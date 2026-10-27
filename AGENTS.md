@@ -1,6 +1,6 @@
 # Music Flow
 
-Read [PROPOSAL.md](PROPOSAL.md) for product rules, [GLOSSARY.md](GLOSSARY.md) for domain terms, and [DESIGN.md](DESIGN.md) for the frontend.
+Read [PROPOSAL.md](docs/PROPOSAL.md) for product rules, [GLOSSARY.md](docs/GLOSSARY.md) for domain terms, and [DESIGN.md](docs/DESIGN.md) for the frontend. [MILESTONES.md](docs/MILESTONES.md) records delivered scope and gaps; [OPERATIONS.md](docs/OPERATIONS.md) holds build, run and recovery guidance.
 
 ## Scope and architecture
 
@@ -34,4 +34,5 @@ Read [PROPOSAL.md](PROPOSAL.md) for product rules, [GLOSSARY.md](GLOSSARY.md) fo
 ## Delivery
 
 - Keep useful instructions in this repository, not only in session notes. Keep build and run instructions current.
+- Record plans, milestones, evidence and detailed guidance in `docs/`. Keep `README.md` a short introduction with links, not a progress journal.
 - No image publication, deployment, production migration or automatic merge without separate authorization.
