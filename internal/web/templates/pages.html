@@ -1,0 +1,503 @@
+{{define "page"}}<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#010102">
+<title>{{.Title}} · Music Flow</title>
+<meta name="htmx-config" content='{"includeIndicatorCSS":false,"mode":"same-origin"}'>
+<link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/vendor/htmx.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+{{if eq .Title "Sign in"}}{{template "login" .}}{{else}}
+<div class="app">
+  <header class="sidebar">
+    <a href="/jobs" class="brand">{{template "icon" "mark"}}<span>Music Flow</span></a>
+    <nav class="side-nav" aria-label="Main">
+      <a href="/jobs" {{if eq .Title "Jobs"}}aria-current="page"{{else if eq .Title "History"}}aria-current="true"{{end}}>{{template "icon" "jobs"}}Jobs</a>
+      <a href="/review" {{if eq .Title "Review"}}aria-current="page"{{end}}>{{template "icon" "review"}}Review</a>
+      <a href="/settings" {{if eq .Title "Settings"}}aria-current="page"{{end}}>{{template "icon" "settings"}}Settings</a>
+    </nav>
+    <form method="post" action="/logout" class="signout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="nav-button">{{template "icon" "signout"}}Sign out</button>
+    </form>
+  </header>
+  <main id="main" class="workspace" tabindex="-1">
+    <div class="topbar">
+      {{- if and (eq .Title "Review") .Job.ID}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/review">Review</a>{{template "icon" "chevron"}}<span aria-current="page">{{(track .Job).File}}</span></nav>
+      {{- else if eq .Title "History"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">History of {{(track .Job).File}}</span></nav>
+      {{- else}}
+      <h1>{{.Title}}</h1>
+      {{- end}}
+      {{- if eq .Title "Jobs"}}
+      <a class="topbar-meta" href="/settings" id="worker-status">{{if .Settings.Paused}}<span class="dot dot-paused"></span>Worker paused{{else}}<span class="dot dot-on"></span>Worker running{{end}}</a>
+      {{- else if and (eq .Title "Review") (not .Job.ID)}}
+      <span class="topbar-meta">{{len .Jobs}} waiting</span>
+      {{- end}}
+    </div>
+    <div class="content">
+      {{- if .Error}}
+      <div class="alert alert-danger" role="alert">{{template "icon" "warning"}}<div><h2>Action not completed</h2><p>{{humanize .Error}}</p>
+        {{- range .Fields}}{{if fieldError $.Error .Key}}<p><a href="#field-{{.Key}}">Go to {{.Label}}</a></p>{{end}}{{end}}</div></div>
+      {{- end}}
+      {{- if .Notice}}
+      <div class="alert alert-notice" role="status">{{template "icon" "check"}}<p>{{.Notice}}</p></div>
+      {{- end}}
+      {{if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else}}{{template "settings" .}}{{end}}
+    </div>
+    <footer class="foot">Manual-import milestone, not the full first release. Sources stay read-only; only approved, validated copies enter the library.</footer>
+  </main>
+</div>
+{{- end}}
+</body>
+</html>{{end}}
+
+{{define "login"}}
+<main id="main" class="auth" tabindex="-1">
+  <div class="auth-card">
+    {{template "icon" "mark"}}
+    <h1>Sign in to Music Flow</h1>
+    <p>Administrator access to this private library.</p>
+    <form method="post" action="/login" class="panel auth-form">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      {{- if .Error}}
+      <div class="alert alert-danger" role="alert" id="login-error">{{template "icon" "warning"}}<p>{{.Error}}</p></div>
+      {{- end}}
+      <label class="form-label" for="password">Password</label>
+      <input class="form-control" type="password" name="password" id="password" autocomplete="current-password" required autofocus {{if .Error}}aria-invalid="true" aria-describedby="login-error"{{end}}>
+      <button class="btn btn-primary">Sign in</button>
+    </form>
+    <p class="auth-note">Use the password from the mounted service configuration.</p>
+  </div>
+</main>
+{{end}}
+
+{{define "jobs"}}
+<section class="panel scan" aria-labelledby="scan-title">
+  <div class="scan-head">
+    <div>
+      <h2 id="scan-title">Scan completed imports</h2>
+      <p>New or changed tracks wait in Review. Nothing is processed until you approve it.</p>
+    </div>
+    <p class="scan-profile">Output <span>{{profileSummary .Settings.Profile}}, stereo</span> <a href="/settings">Change</a></p>
+  </div>
+  <form method="post" action="/scan" class="scan-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="form-check consent">
+      <input class="form-check-input" type="checkbox" name="complete" value="yes" id="complete" required>
+      <label class="form-check-label" for="complete">These files have completed importing. No downloader is still writing them.</label>
+    </div>
+    <button class="btn btn-primary">Scan for review</button>
+  </form>
+  <details class="more">
+    <summary>Scan limits and encoding</summary>
+    <p>A scan reads FLAC, M4A and MP3 files and stops after 500 audio files or two minutes; earlier entries stay in Review. Filenames are never treated as verified identity. Compatible lossy audio keeps its encoding, even at a higher bitrate or in the other supported format.</p>
+  </details>
+</section>
+{{template "job-list" .}}
+{{end}}
+
+{{define "job-list"}}<section id="job-list" class="jobs" aria-labelledby="jobs-title" {{if .Polling}}hx-get="/jobs" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{{end}}>
+  <div class="list-head">
+    <h2 id="jobs-title">Tracks</h2>
+    <p class="list-summary" aria-live="polite">{{if .Jobs}}{{len .Jobs}} total{{range groups .Jobs}} · {{stateLabel .State}} {{len .Jobs}}{{end}}{{else}}None yet{{end}}{{if .Settings.Paused}} · Worker paused{{end}}</p>
+  </div>
+  {{- if and .Settings.Paused .Queued}}
+  <div class="callout callout-warn">{{template "icon" "warning"}}<p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker in <a href="/settings" id="paused-settings">Settings</a>.</p></div>
+  {{- end}}
+  {{- range groups .Jobs}}
+  <div class="group">
+    <h3 class="group-head">{{template "status-icon" .State}}{{stateLabel .State}}<span class="count">{{len .Jobs}}</span></h3>
+    {{- if eq .State "held"}}
+    <p class="group-note group-note-warn"><strong>Blocked until you act.</strong> External changes are never accepted automatically. Restore the recorded files from your backup and select Check and retry, or keep the changed files outside this workflow. Source changes need a new scan. In-app repair and ownership transfer are not supported yet.</p>
+    {{- else if eq .State "failed"}}
+    <p class="group-note">Check and retry rechecks the source and output ownership before it processes the saved approval again.</p>
+    {{- else if eq .State "review"}}
+    <p class="group-note">Find metadata from iTunes, or enter it manually, then confirm each track. Nothing is processed before approval.</p>
+    {{- else if eq .State "queued"}}
+    <p class="group-note">Waiting for the single worker. You can cancel queued work before publication starts.</p>
+    {{- else if eq .State "published"}}
+    <p class="group-note">Rebuild reuses the saved approval with the current output profile. It does not refresh metadata.</p>
+    {{- else if eq .State "skipped"}}
+    <p class="group-note">Skips persist across scans until the source changes.</p>
+    {{- end}}
+    <ul class="items">
+      {{- range .Jobs}}{{$t := track .}}
+      <li class="item" id="job-{{.ID}}">
+        {{template "status-icon" .State}}
+        <div class="item-main">
+          <p class="item-title"><span class="visually-hidden">{{stateLabel .State}}: </span><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
+          <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}<span class="path">{{.Source}}</span></p>
+          {{- if or (eq .State "failed") (eq .State "held") (eq .State "active") (and (eq .State "review") (or .Approved .Lookup))}}
+          <p class="item-message">{{.Message}}</p>
+          {{- end}}
+          {{- if .Owned}}
+          <p class="item-output">Output {{range $i, $f := .Owned}}{{if $i}}, {{end}}<span class="path">{{$f.Path}}</span>{{end}}</p>
+          {{- end}}
+        </div>
+        <div class="item-actions">
+          {{- if eq .State "review"}}
+          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}">Review<span class="visually-hidden"> {{$t.Title}}</span></a>
+          {{- end}}
+          {{- if or (eq .State "review") (eq .State "failed")}}{{if not .Pending}}
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="skip"><button id="job-{{.ID}}-skip" class="btn btn-sm btn-secondary">Skip<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          {{- end}}{{end}}
+          {{- if eq .State "skipped"}}
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="review"><button id="job-{{.ID}}-review-again" class="btn btn-sm btn-secondary">Return to review<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          {{- end}}
+          {{- if and (eq .State "queued") (not .Pending)}}
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="cancel"><button id="job-{{.ID}}-cancel" class="btn btn-sm btn-secondary">Cancel<span class="visually-hidden"> queued work for {{$t.Title}}</span></button></form>
+          {{- end}}
+          {{- if and .Approved (or (eq .State "failed") (eq .State "held"))}}
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          {{- end}}
+          {{- if eq .State "published"}}
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="rebuild"><button id="job-{{.ID}}-rebuild" class="btn btn-sm btn-secondary">Rebuild<span class="visually-hidden"> {{$t.Title}} with saved approval</span></button></form>
+          {{- end}}
+          <a class="btn btn-sm btn-ghost" id="job-{{.ID}}-history" href="/history?id={{.ID}}">History<span class="visually-hidden"> of {{$t.Title}}</span></a>
+        </div>
+      </li>
+      {{- end}}
+    </ul>
+  </div>
+  {{- else}}
+  <div class="empty">
+    {{template "icon" "jobs"}}
+    <h3>No tracks yet</h3>
+    <p>Put completed FLAC, M4A or MP3 files in the read-only input folder, confirm the import above, then scan. No sample tracks are added.</p>
+  </div>
+  {{- end}}
+</section>{{end}}
+
+{{define "review"}}{{if .Job.ID}}{{template "review-track" .}}{{else}}
+<p class="lede">Each new or changed track waits here for your decision. Open a track to find its metadata in iTunes, the only connected catalogue, or to enter it manually. No fingerprint match runs.</p>
+{{- if .Jobs}}
+<ul class="items items-panel">
+  {{- range .Jobs}}{{$t := track .}}
+  <li class="item">
+    {{template "status-icon" .State}}
+    <div class="item-main">
+      <p class="item-title"><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
+      <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}<span class="path">{{.Source}}</span></p>
+      {{- if or .Approved .Lookup}}
+      <p class="item-message">{{.Message}}</p>
+      {{- end}}
+    </div>
+    <div class="item-actions"><a href="/review?id={{.ID}}" class="btn btn-sm btn-secondary">Review<span class="visually-hidden"> {{$t.Title}}</span></a></div>
+  </li>
+  {{- end}}
+</ul>
+{{- else}}
+<div class="empty">
+  {{template "icon" "review"}}
+  <h3>Nothing to review</h3>
+  <p>Scanned tracks appear here. Skipped tracks stay in Jobs until you return them to review.</p>
+  <a class="btn btn-sm btn-secondary" href="/jobs">Open Jobs</a>
+</div>
+{{- end}}
+{{end}}{{end}}
+
+{{define "review-track"}}{{$t := track .Job}}{{$sel := .Job.Selection}}
+<section class="track-head" aria-labelledby="track-title">
+  <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
+  <h1 id="track-title">{{$t.Title}}</h1>
+  {{- if or $t.Artists $t.Album $t.Position .Job.Duration}}
+  <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}{{if .Job.Duration}}<span>Source {{clock (seconds .Job.Duration)}}</span>{{end}}</p>
+  {{- end}}
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/history?id={{.Job.ID}}">History</a></p>
+</section>
+{{$changed := and .Job.Approved (eq .Job.State "review")}}
+<div class="callout{{if $changed}} callout-warn{{end}}">{{template "icon" (or (and $changed "warning") "info")}}<div><p>{{.Job.Message}}</p><p class="callout-sub">{{if $sel}}Identity evidence: the chosen iTunes candidate and the imported tags. No fingerprint or recording identifier confirms them.{{else}}Identity evidence is the imported file tags only. Filenames are not verified identity.{{end}}</p></div></div>
+{{- if .Job.Warning}}
+<p class="track-note">{{.Job.Warning}}</p>
+{{- end}}
+<details class="more">
+  <summary>Imported tags ({{len .Job.Proposed.Tags}}), not independently verified</summary>
+  <dl class="tags">{{range $k, $v := .Job.Proposed.Tags}}<dt>{{$k}}</dt><dd>{{join $v "; "}}</dd>{{end}}</dl>
+</details>
+{{- if eq .Job.State "review"}}
+{{/* One form holds the fields, so a lookup or a candidate choice sends the
+current edits with it. Those buttons use formaction and skip approval checks. */}}
+<form method="post" action="/approve" class="approve">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  {{- if .Job.CanLookup}}{{template "lookup" .}}{{end}}
+  <section class="panel compare" id="metadata" aria-labelledby="compare-title">
+    <div class="panel-head">
+      <h2 id="compare-title">Metadata</h2>
+      <p>All six fields are required. Each proposal is labelled with its source: iTunes, the imported tags or your edit. No script is converted and no catalogue identifier is invented.</p>
+    </div>
+    {{- with $sel}}
+    <div class="selection">
+      <p><strong>Chosen iTunes candidate:</strong> {{.Title}} by {{.Artist}}, from {{.Album}} by {{.AlbumArtist}}.</p>
+      <p class="selection-meta"><span>{{.Store}} storefront</span><span>track {{.TrackID}}</span><span>release {{.CollectionID}}</span>{{if .Released}}<span>released {{.Released}}</span>{{end}}{{if .TrackURL}}<a href="{{.TrackURL}}" rel="noreferrer">Track in Apple Music</a>{{end}}{{if .AlbumURL}}<a href="{{.AlbumURL}}" rel="noreferrer">Release in Apple Music</a>{{end}}</p>
+      {{- with gap .Millis $.Job.Duration}}
+      <p class="warn">{{template "icon" "warning"}}<span>Duration {{clock $sel.Millis}} differs from the source ({{clock (seconds $.Job.Duration)}}) by {{.}}. Check that this is the same recording and edit.</span></p>
+      {{- end}}
+      {{- if lt .Listed .Total}}
+      <p class="warn">{{template "icon" "warning"}}<span>The storefront lists {{.Listed}} of the release's {{.Total}} tracks.</span></p>
+      {{- end}}
+      <p class="hint">A storefront's digital release does not prove your physical edition.</p>
+    </div>
+    {{- end}}
+    <div class="compare-cols" aria-hidden="true"><span>Field</span><span>Current source tags</span><span>Proposed for the listening copy</span></div>
+    {{- range .Fields}}
+    <div class="compare-row{{if .Changed}} is-changed{{end}}">
+      <div class="compare-key"><label for="field-{{.Key}}">{{.Label}}<span class="visually-hidden">, proposed</span></label>{{if .Changed}}<span class="tag tag-changed">Changed</span>{{end}}</div>
+      <div class="compare-cell"><span class="compare-caption">Current</span><div class="value{{if not .Current}} is-missing{{end}}">{{if .Current}}{{.Current}}{{else}}Missing{{end}}</div></div>
+      <div class="compare-cell"><span class="compare-caption" aria-hidden="true">Proposed</span><div>
+        <textarea class="form-control" id="field-{{.Key}}" name="{{.Key}}" rows="{{.Rows}}" maxlength="4096" aria-describedby="origin-{{.Key}}{{if .Hint}} hint-{{.Key}}{{end}} error-{{.Key}}" {{if fieldError $.Error .Key}}aria-invalid="true"{{end}} required>{{.Proposed}}</textarea>
+        <p class="hint" id="origin-{{.Key}}">{{if .Origin}}<span class="origin origin-{{slug .Origin}}">{{.Origin}}</span>{{end}}{{if and .Catalogue (ne .Catalogue .Proposed)}} Your edit is kept. iTunes value: <span class="catalogue">{{.Catalogue}}</span>{{end}}</p>
+        {{- if .Hint}}<p class="hint" id="hint-{{.Key}}">{{.Hint}}</p>{{end}}
+        <p class="field-error" id="error-{{.Key}}">{{fieldError $.Error .Key}}</p>
+      </div></div>
+    </div>
+    {{- end}}
+  </section>
+  <section class="panel approve-panel" aria-labelledby="approve-title">
+    <h2 id="approve-title">Approve this track</h2>
+    <div>
+      <label for="note" class="form-label">{{if $sel}}Additional identity evidence (optional){{else}}Manual identity evidence{{end}}</label>
+      <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="note-help" {{if not $sel}}required{{end}}>{{.Note}}</textarea>
+      <p id="note-help" class="hint">{{if $sel}}The chosen iTunes candidate is recorded as evidence. Add anything else you checked, such as release material or a listening check.{{else}}Record how you confirmed the recording, exact edition, original credits and track position, such as release material and a listening check. Also confirm the existing optional tags and artwork. Missing catalogue identifiers stay missing.{{end}}</p>
+    </div>
+    <dl class="output-fact"><dt>Output</dt><dd><strong>{{profileSummary .Job.Profile}}, stereo</strong> Compatible lossy audio keeps its encoding. The copy mirrors the imported path; later rebuilds keep the saved filename.</dd></dl>
+    {{- if .Job.Approved}}
+    <div class="form-check consent"><input class="form-check-input" id="same-identity" name="same_identity" value="yes" type="checkbox" {{if .SameIdentity}}checked{{end}} required><label class="form-check-label" for="same-identity">The recording and edition are unchanged. Carry the saved metadata, artwork and manual corrections forward.</label></div>
+    {{- end}}
+    <div class="form-check consent"><input class="form-check-input" id="accept" name="accept" value="yes" type="checkbox" required><label class="form-check-label" for="accept">I approve this identity, metadata and output profile. Process this track into an independent listening copy.</label></div>
+    <div class="form-actions"><button class="btn btn-primary" id="approve-button">Approve and queue</button><a class="btn btn-secondary" href="/review">Back to review</a></div>
+    <details class="more">
+      <summary>What this approval does not cover</summary>
+      <p>It approves only this track. Album and album artists must agree with approved tracks in the same source folder. A release-wide correction, or a change to the recording or edition, needs the later release-review workflow.</p>
+    </details>
+  </section>
+</form>
+{{- else}}
+<div class="callout callout-end">{{template "icon" "info"}}<p>This track is not waiting for review. <a href="/jobs">Open Jobs</a> for its available actions.</p></div>
+{{- end}}
+{{end}}
+
+{{/* Lookup is the first step while fields are missing. Results are candidates
+in one storefront, ranked by matching text and duration, never chosen
+automatically. A failure keeps earlier results beside its message. */}}
+{{define "lookup"}}{{$l := .Job.Lookup}}{{$sel := .Job.Selection}}
+<section class="panel lookup" id="lookup" aria-labelledby="lookup-title">
+  <div class="panel-head">
+    <h2 id="lookup-title">Find metadata</h2>
+    <p>Search iTunes, the only connected catalogue, with the title and artist or the title and album entered below. Then choose the matching release. A result is a candidate for review, not verified identity.</p>
+  </div>
+  <div class="lookup-body">
+    {{- if and .Missing (not $sel)}}
+    <p class="lookup-missing">{{template "icon" "info"}}{{$it := "them"}}{{if eq (len .Missing) 1}}{{$it = "it"}}{{end}}<span>{{join .Missing ", "}} {{if eq (len .Missing) 1}}is{{else}}are{{end}} missing. {{if and $l $l.Candidates}}Choose a candidate to propose {{$it}}{{else}}Find metadata to propose {{$it}} from iTunes{{end}}, or enter {{$it}} below.</span></p>
+    {{- end}}
+    <div class="lookup-form">
+      <div><label for="store" class="form-label">Storefront</label><select class="form-select" id="store" name="store" aria-describedby="store-help">{{range stores}}<option value="{{.Code}}" {{if eq .Code $.Store}}selected{{end}}>{{.Name}} ({{.Code}})</option>{{end}}</select></div>
+      <div><label for="by" class="form-label">Search by</label><select class="form-select" id="by" name="by"><option value="artist" {{if eq $.By "artist"}}selected{{end}}>Title and artist</option><option value="album" {{if eq $.By "album"}}selected{{end}}>Title and album</option></select></div>
+      <button class="btn {{if or $l $sel}}btn-secondary{{else}}btn-primary{{end}}" id="lookup-button" name="lookup" value="{{if $l}}retry{{else}}find{{end}}" formaction="/review/lookup" formnovalidate data-busy="Searching iTunes…">{{if $l}}Retry lookup{{else}}Find metadata{{end}}</button>
+    </div>
+    <p class="hint" id="store-help">The storefront is a search hint{{if not $l}}, suggested from the script of the title and artist{{end}}; it does not establish the language of any field. Mainland China is not offered because its iTunes music search returned no results. {{if $l}}Retry lookup asks iTunes again instead of using results from the last hour.{{end}}</p>
+    {{- with $l}}
+    {{- if .Failure}}
+    <div class="callout callout-warn" role="status">{{template "icon" "warning"}}<div><p>{{.Failure}}</p><p class="callout-sub">Earlier candidates, any chosen candidate and your edits are kept. Retry lookup, try another storefront, or enter the fields manually.</p></div></div>
+    {{- end}}
+    {{- if not .At.IsZero}}
+    <p class="lookup-status">{{len .Candidates}} candidate{{if ne (len .Candidates) 1}}s{{end}} · iTunes {{.Store}} storefront · title and {{.By}} · {{.At.UTC.Format "2006-01-02 15:04"}} UTC{{if .Fresh}} · cache bypassed{{end}}{{if .Skipped}} · {{.Skipped}} unreadable results skipped{{end}}</p>
+    {{- if .Candidates}}
+    <p class="hint">Ranked by matching title, artist{{if eq .By "album"}}, album{{end}} and duration. Search order and rank do not prove identity.{{with releases .Candidates}}{{if gt . 1}} {{.}} releases have a matching title and artist: choose the edition that matches your import.{{end}}{{end}}</p>
+    <ol class="candidates" role="list">{{range first 8 .Candidates}}{{template "candidate" (dict $ .)}}{{end}}</ol>
+    {{- with rest 8 .Candidates}}
+    <details class="more">
+      <summary>{{len .}} more candidate{{if ne (len .) 1}}s{{end}}</summary>
+      <ol class="candidates" role="list">{{range .}}{{template "candidate" (dict $ .)}}{{end}}</ol>
+    </details>
+    {{- end}}
+    {{- else}}
+    <p class="lookup-none">iTunes returned no songs. Check the title{{if eq .By "artist"}} and artist{{else}} and album{{end}}, try another storefront or search field, or enter the fields manually.</p>
+    {{- end}}
+    {{- end}}
+    {{- end}}
+  </div>
+</section>
+{{end}}
+
+{{define "candidate"}}{{$c := .C}}{{$sel := .P.Job.Selection}}{{$chosen := $sel.Is $c}}
+<li class="candidate{{if $chosen}} is-chosen{{end}}">
+  <div class="candidate-main">
+    <p class="item-title"><span class="title">{{$c.Title}}</span><span class="artist">{{$c.Artist}}</span></p>
+    <p class="item-meta"><span>{{$c.Album}}</span>{{with placement $c}}<span>{{.}}</span>{{end}}{{if $c.Millis}}<span>{{clock $c.Millis}}</span>{{end}}{{if $c.Released}}<span>{{slice $c.Released 0 4}}</span>{{end}}</p>
+    <p class="evidence">
+      <span class="tag{{if $c.TitleMatch}} tag-ok{{end}}">Title {{if $c.TitleMatch}}matches{{else}}differs{{end}}</span>
+      <span class="tag{{if $c.ArtistMatch}} tag-ok{{end}}">Artist {{if $c.ArtistMatch}}matches{{else}}differs{{end}}</span>
+      {{- if eq .P.Job.Lookup.By "album"}}<span class="tag{{if $c.AlbumMatch}} tag-ok{{end}}">Album {{if $c.AlbumMatch}}matches{{else}}differs{{end}}</span>{{end}}
+      {{- with gap $c.Millis .P.Job.Duration}}<span class="tag tag-warn">{{template "icon" "warning"}}Duration differs by {{.}}</span>{{end}}
+    </p>
+    <p class="candidate-links"><span class="path">track {{$c.TrackID}} · release {{$c.CollectionID}}</span>{{if $c.TrackURL}}<a href="{{$c.TrackURL}}" rel="noreferrer">Apple Music<span class="visually-hidden">: {{$c.Title}}, {{$c.Album}}</span></a>{{end}}</p>
+  </div>
+  <div class="candidate-action">{{if $chosen}}<span class="tag tag-ok">Chosen</span>{{else}}<button class="btn btn-sm btn-secondary" id="choose-{{$c.TrackID}}" name="candidate" value="{{$c.TrackID}}" formaction="/review/select" formnovalidate data-busy="Checking release…">Use this<span class="visually-hidden">: {{$c.Title}}, {{$c.Album}}</span></button>{{end}}</div>
+</li>
+{{end}}
+
+{{define "settings"}}
+<div class="settings">
+  <section aria-labelledby="processing-title">
+    <h2 id="processing-title">Processing</h2>
+    <form method="post" action="/settings" class="panel">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="setting setting-split">
+        <div><label for="profile" class="form-label">Output profile</label><p class="hint" id="profile-help">All profiles are stereo. Applies to new scans and explicit rebuilds; existing approvals and published copies stay unchanged.</p></div>
+        <select class="form-select" id="profile" name="profile" aria-describedby="profile-help">
+          {{- range profileGroups}}<optgroup label="{{.Label}}">{{range .Indexes}}<option value="{{.}}" {{if eq . $.Settings.Profile}}selected{{end}}>{{profileSummary .}}</option>{{end}}</optgroup>{{end}}
+        </select>
+      </div>
+      <div class="setting">
+        <div class="form-check"><input class="form-check-input" id="paused" name="paused" type="checkbox" value="yes" aria-describedby="paused-help" {{if .Settings.Paused}}checked{{end}}><label for="paused" class="form-check-label">Pause new worker starts</label></div>
+        <p class="hint" id="paused-help">One audio worker. An active job finishes safely.</p>
+      </div>
+      <div class="setting-actions"><button class="btn btn-primary">Save settings</button></div>
+    </form>
+    <details class="more">
+      <summary>Supported formats</summary>
+      <p>Outputs are Advanced Audio Coding Low Complexity (AAC-LC) in M4A, or MP3, the MPEG Layer III format. Free Lossless Audio Codec (FLAC) and Apple Lossless Audio Codec (ALAC) sources are encoded. Compatible lossy sources are never encoded again merely to meet a lower bitrate.</p>
+    </details>
+  </section>
+
+  <section aria-labelledby="priority-title">
+    <h2 id="priority-title">Metadata source priority</h2>
+    <p class="section-note">iTunes is connected for lookups you request from Review. The other sources are not connected yet. With one connected source, this order has no effect; changing it never retags published copies or changes approvals.</p>
+    <p class="section-note priority-help" id="priority-help">Drag a source by the handle on its right. With a keyboard, focus a handle and press Space to pick up the source, the up and down arrow keys to move it, then Space to drop it or Escape to cancel.</p>
+    {{template "priority" .}}
+    <p class="section-note priority-status" id="priority-status" role="status"></p>
+  </section>
+
+  <section aria-labelledby="storage-title">
+    <h2 id="storage-title">Storage and access</h2>
+    <dl class="panel facts">
+      <div><dt>Input</dt><dd><span class="path">{{.Input}}</span><span class="tag">Read-only</span></dd></div>
+      <div><dt>Listening library</dt><dd><span class="path">{{.Output}}/library</span><span class="tag">Writable</span></dd></div>
+      <div><dt>Private staging</dt><dd><span class="path">{{.Output}}/.staging</span><span class="tag">Writable</span></dd></div>
+      <div><dt>Administrator password</dt><dd>Configured from a mounted file. The value is never displayed.</dd></div>
+    </dl>
+    <p class="section-note">Mount only the library folder into a player and keep staging private. One service process must own these folders.</p>
+  </section>
+
+  <section aria-labelledby="integrations-title">
+    <h2 id="integrations-title">Integrations</h2>
+    <ul class="panel facts integrations">
+      <li><div><span class="name">Completed-file scan</span><span class="hint">You start each scan from Jobs.</span></div><span class="tag tag-ok">Available</span></li>
+      <li><div><span class="name">iTunes metadata lookup</span><span class="hint">Runs only when you request it in Review. A chosen candidate still needs your approval.</span></div><span class="tag tag-ok">Available</span></li>
+      <li><div><span class="name">Other providers and metadata refresh</span><span class="hint">Needs provider access and exact-edition checks.</span></div><span class="tag">Not implemented</span></li>
+      <li><div><span class="name">Lidarr notifications and reconciliation</span><span class="hint">Needs live schema and identity evidence checks.</span></div><span class="tag">Not implemented</span></li>
+      <li><div><span class="name">Fingerprint lookup</span><span class="hint">Needs service credentials and match checks.</span></div><span class="tag">Not connected</span></li>
+      <li><div><span class="name">Language conversion and classical catalogue</span><span class="hint">Needs field-level language and typed credit evidence.</span></div><span class="tag">Not implemented</span></li>
+      <li><div><span class="name">Plex migration and playback</span><span class="hint">Keep production unchanged until history and playback checks pass.</span></div><span class="tag">Not tested</span></li>
+    </ul>
+    <p class="section-note">LRCLIB is a plain and timed lyrics catalogue. Provider credentials are not accepted or stored in this milestone.</p>
+  </section>
+</div>
+{{end}}
+
+{{/* Each item carries its hidden order field, so the form always submits the
+order on screen. With the script, the handle drags or, from the keyboard,
+picks up, moves and drops its row; its stable id keeps focus across the swap.
+Without the script, the move form below the list places one source.
+Only a rejected order (400) returns the saved list; other errors keep the page. */}}
+{{define "priority"}}<form method="post" action="/settings/priority" id="priority" class="priority-form" hx-post="/settings/priority" hx-target="this" hx-swap="outerHTML" hx-status:4xx="swap:none" hx-status:5xx="swap:none" hx-status:400="swap:outerHTML" data-saved="{{join .Settings.Priority "\n"}}">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{- if .PriorityError}}
+  <div class="alert alert-danger" role="alert">{{template "icon" "warning"}}<div><h2>Order not saved</h2><p>{{humanize .PriorityError}}. The saved order is shown.</p></div></div>
+  {{- end}}
+  <ol class="panel priority" role="list">
+    {{- range .Settings.Priority}}
+    <li data-source="{{.}}">
+      <input type="hidden" name="order" value="{{.}}">
+      <span class="priority-name">{{.}}</span><span class="priority-state">{{if eq . "iTunes"}}Available on request{{else}}Not connected{{end}}</span>
+      <button type="button" class="drag-handle" id="handle-{{slug .}}" aria-label="Reorder {{.}}" aria-describedby="priority-help">{{template "icon" "grip"}}</button>
+    </li>
+    {{- end}}
+  </ol>
+  <div class="priority-fallback">
+    <label for="priority-move">Move</label>
+    <select class="form-select" id="priority-move" name="move"><option value="">Choose a source</option>{{range .Settings.Priority}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+    <label for="priority-to">to position</label>
+    <select class="form-select" id="priority-to" name="to">{{range $i, $name := .Settings.Priority}}<option value="{{position $i}}">{{position $i}}</option>{{end}}</select>
+    <button class="btn btn-sm btn-secondary">Move</button>
+  </div>
+</form>{{end}}
+
+{{define "history"}}{{$t := track .Job}}
+<section class="track-head" aria-labelledby="track-title">
+  <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
+  <h1 id="track-title">{{$t.Title}}</h1>
+  {{- if or $t.Artists $t.Album $t.Position}}
+  <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}</p>
+  {{- end}}
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a>{{if eq .Job.State "review"}}<a href="/review?id={{.Job.ID}}">Review</a>{{end}}</p>
+</section>
+<section class="history" aria-labelledby="history-title">
+  <div class="list-head">
+    <h2 id="history-title">History</h2>
+    <p class="list-summary">{{len .History}} event{{if ne (len .History) 1}}s{{end}}{{if .Job.Attempt}} · {{.Job.Attempt}} worker attempt{{if ne .Job.Attempt 1}}s{{end}}{{end}} · Times in UTC</p>
+  </div>
+  {{- if not .Job.FullHistory}}
+  <div class="callout">{{template "icon" "info"}}<p>Earlier history is unavailable. This track was imported before Music Flow recorded job history, so only later events appear and attempts are counted from then.</p></div>
+  {{- end}}
+  {{- if .History}}
+  <ol class="timeline">
+    {{- range .History}}
+    {{- if .Start}}
+    <li class="timeline-attempt">Attempt {{.Attempt}}</li>
+    {{- end}}
+    <li class="event">
+      {{template "status-icon" .State}}
+      <div class="event-main">
+        <p class="event-head"><span class="event-state">{{stateLabel .State}}</span><time datetime="{{.Time.UTC.Format "2006-01-02T15:04:05.000Z"}}">{{.Time.UTC.Format "2006-01-02 15:04:05"}}</time></p>
+        <p class="event-message">{{.Message}}</p>
+        {{- if .Details}}
+        <dl class="event-context">{{range .Details}}<div><dt>{{.Label}}</dt><dd{{if .Code}} class="path"{{end}}>{{.Value}}</dd></div>{{end}}</dl>
+        {{- end}}
+      </div>
+    </li>
+    {{- end}}
+  </ol>
+  {{- else}}
+  <div class="empty">{{template "icon" "jobs"}}<h3>No events recorded yet</h3><p>Events appear when this track is scanned, approved, processed or changed.</p></div>
+  {{- end}}
+</section>
+{{end}}
+
+{{/* Small line icons. They are decorative: text always states the meaning. */}}
+{{define "icon"}}
+{{- if eq . "mark"}}<svg class="brand-mark" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><rect width="20" height="20" rx="5"/><path d="M6 8.5v3M8.7 6v8M11.3 7.5v5M14 9v2"/></svg>
+{{- else}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+{{- if eq . "jobs"}}<path d="M2.75 4h10.5M2.75 8h10.5M2.75 12h6.5"/>
+{{- else if eq . "review"}}<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.75"/><path d="M5.5 8.2l1.7 1.7 3.3-3.6"/>
+{{- else if eq . "settings"}}<path d="M2.75 4.75h6M12.25 4.75h1M2.75 11.25h1M7.25 11.25h6"/><circle cx="10.5" cy="4.75" r="1.75"/><circle cx="5.5" cy="11.25" r="1.75"/>
+{{- else if eq . "signout"}}<path d="M6.5 13.25H4.25c-.83 0-1.5-.67-1.5-1.5v-7.5c0-.83.67-1.5 1.5-1.5H6.5M10.25 11l3-3-3-3M13.25 8h-7"/>
+{{- else if eq . "chevron"}}<path d="M6.5 4l4 4-4 4"/>
+{{- else if eq . "grip"}}<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01"/>
+{{- else if eq . "check"}}<circle cx="8" cy="8" r="6.25"/><path d="M5.5 8.2l1.7 1.7 3.3-3.6"/>
+{{- else if eq . "warning"}}<path d="M7.13 2.75a1 1 0 0 1 1.74 0l5.2 9.25a1 1 0 0 1-.87 1.5H2.8a1 1 0 0 1-.87-1.5z"/><path d="M8 6.5v2.75M8 11.25v.01"/>
+{{- else}}<circle cx="8" cy="8" r="6.25"/><path d="M8 7.5v3.25M8 5.25v.01"/>
+{{- end}}</svg>
+{{- end}}
+{{- end}}
+
+{{define "status-icon"}}<svg class="icon status-icon status-{{.}}" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+{{- if eq . "queued"}}<circle cx="8" cy="8" r="6" stroke-dasharray="2.36 2.36"/>
+{{- else if eq . "active"}}<circle cx="8" cy="8" r="6"/><path class="fill" d="M8 4.5a3.5 3.5 0 0 1 0 7z"/>
+{{- else if eq . "review"}}<circle cx="8" cy="8" r="6"/><circle class="fill" cx="8" cy="8" r="2.25"/>
+{{- else if eq . "published"}}<circle class="fill" cx="8" cy="8" r="6.75"/><path class="knock" d="M5.4 8.2l1.75 1.75 3.45-3.7"/>
+{{- else if eq . "failed"}}<circle cx="8" cy="8" r="6"/><path d="M6.25 6.25l3.5 3.5M9.75 6.25l-3.5 3.5"/>
+{{- else if eq . "held"}}<circle cx="8" cy="8" r="6"/><path d="M6.6 5.75v4.5M9.4 5.75v4.5"/>
+{{- else}}<circle cx="8" cy="8" r="6"/><path d="M4.75 11.25l6.5-6.5"/>
+{{- end}}</svg>{{end}}

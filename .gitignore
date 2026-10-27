@@ -1,0 +1,11 @@
+.context/
+.env
+.env.*
+!.env.example
+stack.env
+/data/
+/input/
+/output/
+/music-flow
+/bin/
+.DS_Store

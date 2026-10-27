@@ -1,0 +1,223 @@
+// Show controls that need this script, such as drag handles.
+document.documentElement.classList.add('js');
+
+// Do not poll a hidden page. The server removes polling when work stops.
+document.addEventListener('htmx:before:request', function (event) {
+  if (document.hidden && event.target.hasAttribute('hx-get')) event.preventDefault();
+});
+// Ordinary forms work without this enhancement. Disable duplicate submissions.
+// htmx queues its own requests, and disabling a focused button would lose focus.
+// Buttons are disabled after the browser has read the form: a disabled submit
+// button would drop its name and value from the request.
+document.addEventListener('submit', function (event) {
+  const form = event.target;
+  if (form.hasAttribute('hx-post')) return;
+  if (form.dataset.submitting) { event.preventDefault(); return; }
+  form.dataset.submitting = 'true';
+  const submitter = event.submitter;
+  setTimeout(function () {
+    form.querySelectorAll('button').forEach(function (button) { button.disabled = true; });
+    if (submitter && submitter.dataset.busy) {
+      submitter.dataset.label = submitter.innerHTML;
+      submitter.textContent = submitter.dataset.busy;
+    }
+  });
+});
+function release(form) {
+  delete form.dataset.submitting;
+  form.querySelectorAll('button').forEach(function (button) {
+    button.disabled = false;
+    if (button.dataset.label) { button.innerHTML = button.dataset.label; delete button.dataset.label; }
+  });
+}
+window.addEventListener('pageshow', function () {
+  document.querySelectorAll('form[data-submitting]').forEach(release);
+});
+
+// Sort metadata sources with a mouse, pen, touch or keyboard. Each row carries
+// its hidden order field, so submitting the form saves the order on screen.
+// The server returns the saved list, also after a rejected order.
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let sorting = null;
+
+function sources(list) {
+  return Array.from(list.children, function (item) { return item.dataset.source; });
+}
+function rank(item) {
+  return Array.prototype.indexOf.call(item.parentElement.children, item) + 1;
+}
+// Move a neighbour across the item, not the item itself: a moved node loses
+// keyboard focus and pointer capture.
+function step(item, direction) {
+  const other = direction < 0 ? item.previousElementSibling : item.nextElementSibling;
+  if (!other) return false;
+  if (direction < 0) item.after(other); else item.before(other);
+  return true;
+}
+// Put rows in the given order, keeping the row that has focus in place.
+function arrange(list, order) {
+  const keep = list.contains(document.activeElement) ? document.activeElement.closest('li') : null;
+  order.forEach(function (name, i) {
+    const want = Array.from(list.children).find(function (item) { return item.dataset.source === name; });
+    while (list.children[i] !== want) {
+      if (want !== keep) list.children[i].before(want); else keep.after(list.children[i]);
+    }
+  });
+}
+// Change the row order, then slide each row from its previous place on screen
+// to its new one. The row under the pointer is placed by the pointer instead.
+function slide(list, change, except) {
+  const rows = Array.from(list.children).filter(function (row) { return row !== except; });
+  const first = rows.map(function (row) { return row.getBoundingClientRect().top; });
+  change();
+  if (reducedMotion.matches) return;
+  rows.forEach(function (row, i) {
+    row.getAnimations().forEach(function (animation) { animation.cancel(); });
+    const offset = first[i] - row.getBoundingClientRect().top;
+    if (offset) row.animate([{ transform: 'translateY(' + offset + 'px)' }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+  });
+}
+function busy(form) {
+  return sorting || form.dataset.pending || form.classList.contains('htmx-request');
+}
+function begin(item, keyboard) {
+  const list = item.parentElement;
+  sorting = { item: item, list: list, form: list.closest('form'), before: sources(list), keyboard: keyboard };
+  item.classList.add('is-dragging');
+  list.classList.add('is-sorting');
+}
+// Drop the lifted row, or cancel and restore the order from the start of the sort.
+// A changed order is saved after the rows have settled.
+function finish(commit) {
+  const s = sorting;
+  sorting = null;
+  if (s.cleanup) s.cleanup();
+  s.item.classList.remove('is-dragging');
+  s.list.classList.remove('is-sorting');
+  slide(s.list, function () {
+    s.item.style.transform = '';
+    if (!commit) arrange(s.list, s.before);
+  });
+  const name = s.item.dataset.source;
+  const where = 'position ' + rank(s.item) + ' of ' + s.list.children.length;
+  if (!commit) {
+    priorityStatus('Reorder cancelled. ' + name + ' is back at ' + where + '.');
+    return;
+  }
+  if (sources(s.list).join('\n') === s.before.join('\n')) {
+    priorityStatus(name + ' dropped at ' + where + '. The order is unchanged.');
+    return;
+  }
+  priorityStatus(name + ' dropped at ' + where + '. Saving.');
+  s.form.dataset.pending = 'true';
+  const moving = s.list.getAnimations({ subtree: true }).map(function (animation) { return animation.finished; });
+  Promise.allSettled(moving).then(function () {
+    delete s.form.dataset.pending;
+    s.form.requestSubmit();
+  });
+}
+
+document.addEventListener('pointerdown', function (event) {
+  const handle = event.target.closest('.drag-handle');
+  if (!handle || !event.isPrimary || event.button !== 0 || busy(handle.form)) return;
+  event.preventDefault();
+  const item = handle.closest('li');
+  const list = item.parentElement;
+  const base = list.firstElementChild.offsetTop;
+  const start = item.offsetTop - base;
+  const startY = event.pageY;
+  begin(item, false);
+  function move(event) {
+    if (event.pointerId !== sorting.pointer) return;
+    // Keep the row under the pointer, within the list.
+    const height = Array.from(list.children).reduce(function (sum, row) { return sum + row.offsetHeight; }, 0);
+    const top = Math.min(Math.max(start + event.pageY - startY, 0), height - item.offsetHeight);
+    // The row belongs after every other row whose middle is above its top edge.
+    let index = 0;
+    let edge = 0;
+    Array.from(list.children).forEach(function (row) {
+      if (row === item) return;
+      if (edge + row.offsetHeight / 2 <= top) index++;
+      edge += row.offsetHeight;
+    });
+    if (index !== rank(item) - 1) {
+      slide(list, function () {
+        while (rank(item) - 1 < index) step(item, 1);
+        while (rank(item) - 1 > index) step(item, -1);
+      }, item);
+    }
+    item.style.transform = 'translateY(' + (top - (item.offsetTop - base)) + 'px)';
+  }
+  function end(event) {
+    if (event.pointerId === sorting.pointer) finish(event.type === 'pointerup');
+  }
+  sorting.pointer = event.pointerId;
+  sorting.cleanup = function () {
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', end);
+    document.removeEventListener('pointercancel', end);
+  };
+  // Follow the pointer on the document, which also receives captured touch events.
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
+});
+
+// From the keyboard: Space or Enter picks up and drops, the arrow keys move and
+// Escape cancels. Escape also cancels a pointer drag.
+document.addEventListener('keydown', function (event) {
+  if (sorting && !sorting.keyboard) {
+    if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+    return;
+  }
+  const handle = event.target.closest && event.target.closest('.drag-handle');
+  if (!handle) return;
+  const item = handle.closest('li');
+  const name = item.dataset.source;
+  const count = item.parentElement.children.length;
+  if (!sorting) {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    if (busy(handle.form)) return;
+    begin(item, true);
+    priorityStatus(name + ' picked up at position ' + rank(item) + ' of ' + count + '. Press the up and down arrow keys to move it, Space to drop it or Escape to cancel.');
+    return;
+  }
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    let moved = false;
+    slide(item.parentElement, function () { moved = step(item, event.key === 'ArrowUp' ? -1 : 1); });
+    priorityStatus(name + ', position ' + rank(item) + ' of ' + count + (moved ? '.' : '. It cannot move further.'));
+  } else if (event.key === ' ' || event.key === 'Enter') {
+    event.preventDefault();
+    finish(true);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    finish(false);
+  }
+});
+// Leaving a lifted handle cancels its keyboard sort.
+document.addEventListener('focusout', function (event) {
+  if (sorting && sorting.keyboard && event.target === sorting.item.querySelector('.drag-handle')) finish(false);
+});
+function priorityStatus(text) {
+  document.getElementById('priority-status').textContent = text;
+}
+document.addEventListener('htmx:after:request', function (event) {
+  const form = event.target;
+  if (form.id !== 'priority') return;
+  const status = event.detail.ctx.response.status;
+  if (status < 400) priorityStatus('Order saved.');
+  else if (status === 400) priorityStatus('Order not saved. The saved order is shown.');
+  else restore(form, 'Order not saved (error ' + status + '). Reload the page or sign in again.');
+});
+document.addEventListener('htmx:error', function (event) {
+  if (event.target.id === 'priority') restore(event.target, 'Order not saved: the server could not be reached.');
+});
+// Without a replacement list the page still shows the unsaved order.
+function restore(form, text) {
+  const list = form.querySelector('ol');
+  slide(list, function () { arrange(list, form.dataset.saved.split('\n')); });
+  form.querySelector('.alert')?.remove();
+  priorityStatus(text + ' The saved order is restored.');
+}
