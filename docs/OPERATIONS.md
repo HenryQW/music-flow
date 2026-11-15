@@ -2,6 +2,78 @@
 
 This guide covers the local build, a private synthetic run, configuration, review, processing, recovery and checks. Delivered scope and gaps are in [MILESTONES.md](MILESTONES.md). Run every command from the repository root, not from `docs/`. The build context is the repository root.
 
+## Numeric iTunes collection discovery
+
+Open the separate numeric collection page from unapproved Review.
+Choose one listed storefront and enter only a positive canonical decimal collection identifier.
+Give separate lookup consent; use the retry button only to bypass cache.
+Save unsaved main-form edits separately before leaving Review.
+Read the latest attempt separately from retained candidates and the earlier selection.
+Both approval paths retain the protected numeric outcome, including failures, in separate approved provenance.
+Use separate native revalidation when candidate metadata changes, even if its identifiers are unchanged.
+A refused revalidation keeps earlier selection and field decisions.
+After numeric selection and Traditional search, matching identifiers alone do not mark changed song evidence Chosen.
+Use the existing Use this action for changed comparable song evidence.
+That explicit action uses fresh strict native evidence, keeps numeric provenance and clears prior field decisions only on success.
+An ordinary search supplies no new collection-wrapper authority; unchanged comparable songs remain Chosen.
+Select a candidate through the existing native revalidation action; review title, artist and processing permission separately.
+A numeric-backed title or artist capacity refusal preserves the earlier review and all evidence without truncation.
+Numeric artist review uses the same ceiling after an explicit different-identity decision, while keeping the prior approval intact.
+This path never requests a pasted address and grants no trusted association or edition-completeness authority.
+An explicit null in a modeled numeric provider field now fails; supported omission and numeric zero keep their existing meaning.
+The failed attempt keeps earlier candidates and independent decisions; retry can request the same identifier without reusing malformed data.
+VERIFIED: Current targeted offline synthetic tests, scoped static analysis and formatting passed.
+Ordinary text search cannot reset corrupted or missing numeric evidence.
+Stop when the numeric integrity check refuses the saved state.
+Do not treat a new search as evidence repair or renewed field consent.
+A late result preserves external unversioned changes, including removed numeric records.
+Valid text search retains numeric attempt/selection provenance and marks new candidates as ordinary search evidence.
+A numeric-backed text-search start must fit the existing projected-job ceiling before submitted edits save or any request starts.
+The same guard checks final success and failure records, including cached responses.
+A final capacity refusal keeps the valid committed draft/search controls and the exact earlier lookup and decisions.
+It saves no fabricated result or oversized failure audit. Unrelated initial-library preparation remains available.
+VERIFIED: Current D167 focused tests, scoped static analysis, formatting and focused flow race checks passed.
+Earlier D163, full-suite and browser evidence predates D167; full-suite and browser validation remain open for this candidate.
+See [exact forms, lifecycle, limits, checks and open verification](ITUNES-COLLECTION-DISCOVERY.md).
+
+## Published artist-priority refresh
+
+VERIFIED: The separate Refresh artist action uses only complete independently saved artist authority for the exact approved source path and hash.
+Confirm its displayed order and unchecked lookup consent first.
+Review the exact saved and proposed arrays and raw credit evidence before separate application.
+MusicBrainz needs new original-credit, representation and non-classical applicability decisions.
+Manual artists and classical mappings remain protected, including equal text.
+Older evidence from an upgrade or source link cannot authorize another source.
+The action queues normal validated replacement and keeps the previous files until validation.
+See [complete authority, forms, limits, lifecycle, checks and remaining blockers](PUBLISHED-ARTIST-PRIORITY.md).
+
+## Latest offline container checks
+
+The exact root Dockerfile build failed with networking disabled.
+The `go mod download` layer needed an uncached module.
+The Debian package-install layer was cancelled, so its offline availability was not established.
+The build produced no candidate image and was not retried with network access.
+
+A separate offline runtime check used the pinned Go toolchain, cached dependencies and a fresh application binary.
+Its alternate base was `music-flow-check:dev`, not the release image.
+The alternate base included development tools and matched the pinned audio and certificate package versions.
+This does not establish that the root Dockerfile builds or that the release image works.
+
+| Check | Result |
+| --- | --- |
+| Isolation | The application ran as user and group 10001, with a read-only root and no network. |
+| Authentication and consent | A generated account signed in. Missing completion or processing consent was refused without state changes. |
+| Synthetic publication | One generated FLAC source was approved and published as M4A through the normal worker. |
+| Tags and audio | Native read-back matched core fields. Encoded and decoded output matched a separately encoded reference. |
+| Restart | The job, approval, History, empty queue and output stayed unchanged after a graceful restart. |
+| Source | The complete synthetic source checksum stayed unchanged through publication and restart. |
+
+An earlier alternate runtime attempt failed before startup because its logging settings conflicted.
+The corrected retry preserved isolation. A case-sensitive test-helper assertion also needed correction.
+Both failures and the final evidence are in `/tmp/music-flow-alternate-76139d7c.NaiSGy/evidence/REPORT.md`.
+Temporary evidence can expire; this section records its scope and limits.
+Real media, player compatibility, interrupted publication, the exact image and production acceptance remain unverified.
+
 ## Build locally
 
 Use a local Docker daemon, not a production daemon. These commands use Docker Desktop's `desktop-linux` context. `--context` selects the daemon context; `--tag` names the local image.
@@ -22,7 +94,7 @@ The root Dockerfile pins the base images by digest and the main audio packages b
 | Go TagLib | `go.senan.xyz/taglib v0.15.0` |
 | Native file operations | `golang.org/x/sys v0.49.0` |
 | FFmpeg and ffprobe | `7:5.1.9-0+deb12u1` |
-| Chromaprint `fpcalc`, a fingerprint calculator | `1.5.1-2+b1` package; executable 1.5.1 |
+| Chromaprint `fpcalc`, a fingerprint calculator | `1.5.1-2+b1` package; executable 1.5.1; packaged but not used (see [AcoustID fingerprint check](#acoustid-fingerprint-check)) |
 | Runtime base | Debian Bookworm Slim, pinned digest in `Dockerfile` |
 | Bootstrap | 5.3.8, compiled stylesheet and MIT licence |
 | htmx | 4.0.0, compiled script and Zero-Clause BSD licence |
@@ -47,6 +119,8 @@ chmod 444 "$work/admin-password"
 ```
 
 The temporary parent directory is private. The file mode lets the non-root container read the single mounted password file. Put your completed synthetic audio under `$work/input` before scanning.
+
+The AcoustID application key is optional. Without it, the fingerprint check shows that it is not set up and sends nothing. To set it up, write the key that AcoustID issued for a registered application to a file such as `$work/acoustid-key` with mode `444`, without printing it. Then add `--mount "type=bind,source=$work/acoustid-key,target=/run/acoustid-key,readonly"` and `--env MUSIC_FLOW_ACOUSTID_KEY_FILE=/run/acoustid-key` to the command below. Do not use the temporary demonstration key from the AcoustID documentation, and never put a key in Git, logs or a shared draft.
 
 In the command below, `--detach` runs in the background; `--name` names the container; `--read-only` protects the image filesystem; `--cap-drop` removes process capabilities; `--security-opt` forbids privilege gains; `--memory`, `--cpus` and `--pids-limit` bound resources; `--tmpfs` supplies temporary writable memory; `--publish` binds the web port only to loopback; `--mount` supplies storage; and `--env` sets a configuration value.
 
@@ -75,51 +149,1424 @@ Open `http://localhost:8080`. The final image runs as user and group `10001`. Ne
 | `/output/library` | Validated listening copies; a future player mount must be read-only. |
 | `/tmp` | Writable temporary space, including the tag library's compiled cache. |
 | Password file | Read-only, outside Git; at least 16 characters after surrounding whitespace is removed. |
+| AcoustID key file | Optional, read-only, outside Git; one key of 1 to 128 visible ASCII characters after surrounding whitespace is removed. |
 
 Only one process may own the state and output roots. Staging and library must share a filesystem with Linux atomic rename-exchange and no-replace support. The service checks filesystem identity and fails safely if publication operations are unsupported. Input symbolic links and symbolic links in managed output paths are rejected.
 
-Configuration is read at startup: `MUSIC_FLOW_PASSWORD_FILE` is required; `MUSIC_FLOW_ORIGIN` is the exact browser origin without a trailing slash; `MUSIC_FLOW_LISTEN` defaults to `:8080`; `MUSIC_FLOW_INPUT`, `MUSIC_FLOW_OUTPUT` and `MUSIC_FLOW_DATA` default to the paths above. Sessions expire after eight hours and are invalid after restart or another sign-in. Use an HTTPS origin, meaning encrypted web access, behind a trusted private proxy before remote use; secure cookies are enabled for HTTPS. This milestone does not configure that proxy or Tailscale. Do not expose it publicly.
+Source, lyric-file and owned-output reads use Linux `openat2` with `RESOLVE_BENEATH` and `RESOLVE_NO_SYMLINKS`: the open refuses a symbolic link in any path component, even if the path changes after an earlier check. This needs Linux 5.6 or later and a seccomp profile (the kernel system-call filter of the container runtime) that permits `openat2`. Docker 29.8.2 with its built-in profile on kernel 7.0.14 does. At startup the service opens the input root this way, read-only. If `openat2` is unavailable, the service does not start and reports that safe file reads need it; there is no fallback.
+
+A read opens without blocking and without taking a controlling terminal, then refuses any file that is not regular. A FIFO therefore cannot block the service. The open of a device file still reaches its driver before the refusal. Docker's default device control refuses most devices before the driver (a probe refused memory and virtual-terminal nodes), but it permits the console, terminal, null and random devices. A device node that a host administrator puts in the input or output storage can therefore have driver open and close effects, for example on a serial console. The service cannot create device nodes, because it runs without capabilities. Do not put device nodes in these storage areas.
+
+Configuration is read at startup: `MUSIC_FLOW_PASSWORD_FILE` is required; `MUSIC_FLOW_ACOUSTID_KEY_FILE` is optional and, when set, must name a readable key file or the service does not start; `MUSIC_FLOW_ORIGIN` is the exact browser origin without a trailing slash; `MUSIC_FLOW_LISTEN` defaults to `:8080`; `MUSIC_FLOW_INPUT`, `MUSIC_FLOW_OUTPUT` and `MUSIC_FLOW_DATA` default to the paths above. Sessions expire after eight hours and are invalid after restart or another sign-in. Use an HTTPS origin, meaning encrypted web access, behind a trusted private proxy before remote use; secure cookies are enabled for HTTPS. This milestone does not configure that proxy or Tailscale. Do not expose it publicly.
 
 `GET /healthz` returns a process health response. It does not claim that providers or a player are available.
 
+## Worker shutdown between file reads
+
+VERIFIED: Source copying and the pre-journal Ownership check and Source recheck hashes receive the worker context.
+They stop between reads and save Queued with the existing approval, ownership, profile and complete retry budget.
+Ownership interruption creates no stage; Source recheck interruption retains prepared private files without creating a journal or changing published files.
+A later fresh attempt uses normal validation and publication without a new approval.
+Actual missing or changed hashes remain safety holds; actual permission failures remain technical failures, not shutdown retries.
+A prior cancellation can stop ownership hashing before a later source problem is reached; a fresh attempt must still check that source.
+Classical source recheck follows journal creation and also runs during recovery; its final source guard remains synchronous and unchanged.
+A single blocked kernel read, syscall or lock wait still cannot be cancelled by these between-read checks.
+Other synchronous integrity passes, later copies and no-context callers remain separate work.
+VERIFIED: Focused offline tests, relevant race checks, scoped static analysis and formatting passed.
+NOT CHECKED: Current full-suite validation and independent review remain pending until Main accepts this extension.
+Earlier full-suite evidence covers only the preceding source-copy candidate.
+See [exact regressions, offline checks and remaining limits](WORKER-SHUTDOWN.md).
+
+## Input discovery
+
+Discovery starts with the service. After each scheduled pass, it waits five minutes before the next pass. **Scan for review** uses the same engine. Only one scan can run at a time; a second request reports that a scan is running. Pausing the publication worker does not pause discovery.
+
+```mermaid
+flowchart LR
+    A[Startup, timer or manual scan] --> B[Bounded discovery pass]
+    B --> C[Review only; import completion not established]
+    C --> D[Explicit completed-import confirmation and identity approval]
+    D --> E[Normal queue, validation and publication]
+    B --> F[Save continuation and bounded status]
+    F --> B
+```
+
+- Each pass attempts at most 500 supported audio paths or 2,000 new directory entries, with a two-minute context deadline. Each file has a 30-second context deadline. It reads `.flac`, `.m4a` and `.mp3` files, ignores hidden directories, and refuses symbolic links and non-regular source files. Input paths and bytes never change.
+- The `discovery` database row saves the traversal position, counts, last error and last successful full traversal. `CursorBytes` preserves the exact filesystem bytes instead of storing the position as text. This keeps the traversal order across restart even for names that are not valid UTF-8, the Unicode text encoding. Audio with invalid text in any path component is reported with escaped bytes and skipped; it never becomes a job with a changed source path. Older text-only checkpoints restart the traversal instead of trusting a position whose original bytes cannot be established. Later passes continue in directory traversal order, including after restart. Invalid files advance the position so later files can be found. New files behind the saved position wait for the next full traversal. A source deletion never deletes a job or a listening copy. A separate bounded pass checks published/skipped owned output when sources are absent or regular files deny read permission. A permission error remains a separate `SOURCE` diagnostic, even after a proved output discrepancy creates Held. Other source errors and inaccessible ancestors remain outside this addition. See [exact output-integrity scope, fairness, evidence and open gates](DISCOVERY-OUTPUT-INTEGRITY.md).
+- Jobs shows **running**, **partial**, **error** or **complete**, with counts and the latest error, limited to about one kibibyte. A failed or partial traversal does not update the last-complete time. Complete means only that traversal reached its end without a reported error, not that importing finished or identity was verified. A restart changes an interrupted running status to partial. Manual Scan can continue a partial traversal immediately.
+- Hashing, copying, media inspection and output checks run outside the job-state lock. New or changed media is inspected only in a private staging copy. Before saving, discovery checks the actual source hash again, then checks its file identity, size and modification/change times under the lock, along with the job revision and state. A concurrent decision discards the result. Approval independently checks its revision and actual source hash.
+- Unchanged jobs are not saved again. Approved metadata, manual corrections, skips for the same source version, links and their cancellation window, membership, ownership, previous output and external-edit holds stay. Queued or active work and every pending publication journal are left untouched. A changed source needs a new review; it cannot establish a same-edition upgrade or inherit a skip. An output change holds the track even when its source also changed.
+- Every source approval requires the separate unchecked **This source has completed importing. No downloader is still writing it.** confirmation. The server refuses approval without it. This is the administrator's assertion for that approval, not verified Lidarr evidence or permission for future imports. Rebuild and refresh keep their existing current-source approval checks.
+- Normal completion, errors and cancellation remove each private scan copy. A hard process stop can leave an orphaned `scan-` directory; inspect it while the service is stopped before removing it, as with other private staging. Shutdown cancels scan and request contexts and waits for discovery, handlers and publication before closing state or filesystem roots.
+
+Limits: discovery and the review-only Lidarr receiver below provide no completion inference, automatic identity matching, provider request, approval or queueing. The interval is fixed at five minutes in this increment. No source or output watcher is added. Kernel filesystem calls and the pinned tag library have no cancellable interface; the deadlines are checked around these calls and do not impose a hard wall-clock limit on stalled storage or a tag-library call. Directory traversal uses the standard library's sorted directory reads, which read one directory's names together. Stop other filesystem writers before approval or output changes: byte checks observe current files and cannot exclude all external writes. No live import or complete first-release acceptance is claimed.
+
+## Review-only Lidarr notifications
+
+The receiver is based on upstream Lidarr `v3.1.0.4875`. The isolated fixture test below captured native messages, but no production notification has been observed. The read-only inspection recorded in [Proposal](PROPOSAL.md#verified-lidarr-constraints) confirmed the running version but captured no emitted payload. Current monitored editions are not event-time evidence. Sampled source tags lacked identifiers or conflicted with current records; fingerprint execution was not established. Waveform Audio File Format (WAV) is not supported. Do not configure or trigger production notifications without separate authorization.
+
+### Isolated native Lidarr probe
+
+The authorized local probe pulled only `ghcr.io/linuxserver/lidarr:3.1.0.4875-ls45`. Docker recorded digest `sha256:d8549ff9ea29b4015c32257360652c1000c31ea471a2b3f0835ae77292faf35b` for Linux on 64-bit Arm. Native status reported version `3.1.0.4875`, Alpine `3.24.2` and runtime `8.0.12`.
+
+The native executable `/app/lidarr/bin/Lidarr` ran directly, without the image's `/init` wrapper. Docker inspection confirmed network mode `none`, no published ports, no host or volume mounts, and a read-only image filesystem. Private temporary memory filesystems held `/config` and `/tmp`. The process used `TMPDIR=/tmp` and `HOME=/config`. Requests ran inside the container against `127.0.0.1:8686`, with its generated authentication key held in a private curl configuration file, not a command argument or evidence output.
+
+Observed native checks:
+
+- `GET /api/v1/system/status`, `GET /api/v1/notification/schema`, `GET /api/v1/artist`, `GET /api/v1/album` and `GET /api/v1/notification` returned status 200. Artist, album and configured notification counts were zero. The `Webhook` schema reported `supportsOnReleaseImport: true`, `supportsOnUpgrade: true` and fields `url`, `method`, `username`, `password`, `headers`.
+- `GET /api/v1/manualimport?folder=/tmp/synthetic-import&filterExistingFiles=false` returned status 200 for a generated three-second, 440-hertz mono WAV tone, with 16-bit samples at 44,100 samples per second. Native preview recognized its duration and audio format, but returned `albumReleaseId: 0`, `tracks: []` and a permanent rejection: `Couldn't find similar album for [/tmp/synthetic-import/Synthetic Artist/Synthetic Album]`. The synthetic source bytes were unchanged. This response is an import preview, not a webhook payload. Lidarr reading WAV does not add WAV support to Music Flow.
+- Logs showed failed automatic update and AcoustID fingerprint-provider requests while external networking was disabled. No provider result was obtained. No provider response or catalogue record was fabricated.
+
+That first probe stopped at the missing catalogue prerequisite. It configured no notification destination and executed no import or upgrade. The separately authorized continuation below used invented catalogue records; it did not obtain provider evidence.
+
+Native `--help`, the attempted help option, started the application rather than displaying help; the first temporary instance was removed. The final probe corrected its temporary-directory setting. The attempted schema locations `/api/v1/openapi.json` and `/swagger/v1/swagger.json` returned 404 after authentication; the native notification schema above was available. All owned containers and temporary files were removed, and the pulled image was retained. No production service, configuration, credential or media was accessed.
+
+#### Synthetic fixture continuation — 3 November 2026
+
+**Observed result:** native replacement emitted `Download` with `isUpgrade: false`. Native history separately recorded deletion of the earlier file with reason `Upgrade`. No true upgrade flag was observed. Do not use a false flag to conclude that no earlier file was replaced.
+
+The same pinned image ran in one task-owned container, `music-flow-lidarr-synthetic-989b7995`, with identifier `8acd68796fc74ba01980a503e0d92a23a163c1a05bd6fc062dc614c736878ae5`. Inspection before and after the test confirmed network mode `none`, a read-only image filesystem, no host or volume mounts, no published ports and no privileged mode. Private memory filesystems held `/config` (128 MiB, where MiB means 1,048,576 bytes) and `/tmp` (256 MiB). All capabilities were removed. The native application and receiver ran inside this container; all application requests used its loopback interface. No production service or deployment repository was accessed.
+
+```mermaid
+flowchart LR
+    S[Generated tones in private temporary storage] --> M[Native manual import and replacement]
+    F[Invented database fixture] --> M
+    M --> L[Temporary library]
+    M --> R[Receiver in the same network-none container]
+    R --> E[Observed payload only; no identity authority]
+```
+
+**Fixture and interface checks:**
+
+- The image had `curl`, `jq`, `nc`, the native application and SQLite libraries, but no Python interpreter or SQLite command-line tool. A private host temporary directory held standard-library Python test scripts and the stopped, newly initialized test database. Files crossed the container boundary through standard input/output, never through a mount. No existing backup was read. All temporary scripts, database copies and receiver records were removed after evidence was recorded here.
+- The initialized schema had empty `ArtistMetadata`, `Artists`, `Albums`, `AlbumReleases`, `Tracks` and `TrackFiles` tables. The fixture inserted one artist, one release group, one edition and two tracks. Its overview and a separate marker file said `SYNTHETIC TEST DATABASE FIXTURE - invented catalogue; no provider evidence`. The seven foreign identifiers were invented: prefix `989b7995-989b-4999-8999-` with suffixes `000000000001` through `000000000007`, for artist, release group, edition, release track 1, recording 1, release track 2 and recording 2, respectively. Local row identifiers were 1, except track 2.
+- The pinned image's frontend source maps supplied the manual-import request fields, copy mode, replacement option, root-folder fields and fingerprint option. Native interfaces verified the fixture's artist, album, edition, medium and two tracks. An initial fixture medium used the resource field names and read back as medium 0; it was corrected while the application was stopped to stored fields `number`, `name`, `format`, then read back as medium 1 before either import. Database integrity checks passed before and after import.
+- Native `PUT /api/v1/config/mediamanagement` set `allowFingerprinting` to `never` and `copyUsingHardlinks` to `false`. Read-back confirmed the fingerprint setting after restart. Native `POST /api/v1/rootfolder` created `/tmp/library` with quality and metadata profile 1. Generated sources were mono, three-second, 440-hertz WAV tones at 44,100 samples per second: 16-bit first, 24-bit replacement. No real music or source tags supplied identity.
+- Native preview did not automatically identify the tone. `POST /api/v1/manualimport` explicitly assigned artist 1, album 1, edition 1 and track 1, as the pinned manual-import screen permits. Preview still reported a low album-match score and a missing track. The test used manual selection, not automatic acceptance or a changed matching threshold. Both imports used the native preview's WAV quality identifier 13 and revision 1. No event, notification builder, history record or upgrade flag was edited.
+- A bounded `nc` receiver listened only on `127.0.0.1:8765`, saved exact bodies up to 65,536 bytes and returned status 200. Native `POST /api/v1/notification` used the returned `Webhook` schema, destination `http://127.0.0.1:8765/events`, `onReleaseImport: true` and `onUpgrade: true`. Its first save failed with a connection reset during receiver setup and saved no notification. After the receiver was ready, the same save succeeded and emitted the native `Test` body below. A separate empty-body receiver health request was not counted as an event. The generated application authentication key stayed in a private curl configuration file, not arguments or evidence; the native log was checked and did not contain it.
+
+**Native import commands:** both requests went to `POST /api/v1/command`. This is the exact first request; property order has no meaning:
+
+```json
+{"name":"ManualImport","files":[{"path":"/tmp/import-first/01 - SYNTHETIC TEST Tone 1.wav","albumReleaseId":1,"quality":{"quality":{"id":13,"name":"WAV"},"revision":{"version":1,"real":0,"isRepack":false}},"indexerFlags":0,"disableReleaseSwitching":false,"artistId":1,"albumId":1,"trackIds":[1]}],"importMode":"copy","replaceExistingFiles":false}
+```
+
+The replacement request changed only the path to `/tmp/import-replacement/01 - SYNTHETIC TEST Tone 1.wav` and `replaceExistingFiles` to `true`. No downloader identifier was supplied. Each command returned `completed` with `Manually imported 1 files`. The first assigned file 1 to track 1; replacement removed file 1 and assigned file 2 at the same library path. Track 2 retained `trackFileId: 0`. Native history recorded first import, deletion with reason `Upgrade`, then second import. Final database integrity was `ok`, with one file of 396,944 bytes.
+
+**Observed timing:** all wall-clock times below are Coordinated Universal Time (UTC), on 3 November 2026. Receiver timestamps mark completed request headers, before body capture, at one-second resolution. Uptime samples have 0.01-second resolution; they are not precise delivery-latency measurements.
+
+| Operation | Observation |
+| --- | --- |
+| Notification save | Native `Test` headers at `09:48:01`; exact body 312 bytes. |
+| First manual import, command 6 | Native start/end `09:49:12`, duration `00:00:00.0720923`; no corresponding notification was observed. |
+| Replacement, command 9 | Native start `09:49:58`, end `09:49:59`, duration `00:00:00.0689358`. |
+| Replacement notification | Native `Download` headers at `09:49:59`; exact body 1,162 bytes. Container uptime was `375426.48`, versus `375426.38` before the command request and `375426.78` after the completed status was read. |
+| Observation close | `09:50:44.837174`, container uptime `375472.30`; still only one `Test` and one `Download`. The application was then stopped. |
+
+The captured native `Test` body uses Lidarr's built-in example values, not fixture identity:
+
+```json
+{
+  "artist": {
+    "id": 1,
+    "name": "Test Name",
+    "path": "C:\\testpath",
+    "mbId": "aaaaa-aaa-aaaa-aaaaaa",
+    "tags": [
+      "test-tag"
+    ]
+  },
+  "albums": [
+    {
+      "id": 123,
+      "title": "Test title"
+    }
+  ],
+  "eventType": "Test",
+  "instanceName": "Lidarr",
+  "applicationUrl": ""
+}
+```
+
+The exact captured `Download` body follows. Every identity value comes from the invented fixture, not a provider:
+
+```json
+{
+  "artist": {
+    "id": 1,
+    "name": "SYNTHETIC TEST Artist",
+    "path": "/tmp/library/SYNTHETIC TEST Artist",
+    "mbId": "989b7995-989b-4999-8999-000000000001",
+    "overview": "SYNTHETIC TEST DATABASE FIXTURE - invented catalogue; no provider evidence",
+    "genres": [],
+    "images": [],
+    "tags": []
+  },
+  "album": {
+    "id": 1,
+    "mbId": "989b7995-989b-4999-8999-000000000002",
+    "title": "SYNTHETIC TEST Album",
+    "overview": "SYNTHETIC TEST DATABASE FIXTURE - invented catalogue; no provider evidence",
+    "albumType": "Album",
+    "secondaryAlbumTypes": [],
+    "releaseDate": "2020-01-01T00:00:00Z",
+    "genres": [],
+    "images": []
+  },
+  "tracks": [
+    {
+      "id": 1,
+      "title": "SYNTHETIC TEST Tone 1",
+      "trackNumber": "1",
+      "qualityVersion": 0
+    }
+  ],
+  "trackFiles": [
+    {
+      "id": 2,
+      "path": "/tmp/library/SYNTHETIC TEST Artist/01 - SYNTHETIC TEST Tone 1.wav",
+      "quality": "WAV",
+      "qualityVersion": 1,
+      "size": 396944,
+      "dateAdded": "2026-11-03T09:49:59.0046102Z"
+    }
+  ],
+  "isUpgrade": false,
+  "eventType": "Download",
+  "instanceName": "Lidarr",
+  "applicationUrl": ""
+}
+```
+
+**Integrity and limits:** both source checksums were unchanged after both commands. The 16-bit source's SHA-256, a 256-bit integrity checksum, was `529043797e09d1461298fa1c419fea2e46c450f078b9b7feac2648b52cf4e035`; the 24-bit source's was `4c418e3b9b9875a7f6e10047ca4ae13d33df10a8b51594420b4e73fca7d5ecd5`. The final library copy had the second checksum and a distinct inode from either source. The bounded native log was 37,377 bytes; external health and server-notification requests failed with networking disabled. No provider result was obtained.
+
+This test establishes only the native messages and file changes described above. It does not establish why the first import had no message, a true upgrade flag, downloader-driven behavior, production delivery, automatic matching, identity, an event-time edition, complete-release import, successful fingerprinting or end-to-end Music Flow intake. Both tones had the same native WAV quality classification; this was not a quality-profile upgrade test. Music Flow still does not support WAV discovery. Do not infer one-to-one track/file array alignment or broader notification guarantees from this one-file example. The exact owned container and its memory filesystems, host temporary directory, fixture database, scripts and receiver captures were removed. The pinned image was retained. No application code, production configuration, image publication, deployment or commit was made.
+
+#### Native-to-receiver attempt — 3 November 2026
+
+**Initial attempt blocked before application startup:** the inspected local Music Flow binary could not be verified as the current receiver. The offline build then failed because its required Go modules were absent from that container. This attempt adds no native-delivery or discovery evidence. The separately authorized continuation below resolved the build prerequisite with the existing read-only dependency cache.
+
+The local Docker Desktop context `desktop-linux` used its Unix socket and reported server version `29.8.2`. Local command help was inspected before container setup. The pinned Lidarr image above was present with the same digest, and `/app/lidarr/bin/Lidarr` was executable. No image was pulled. Three task-owned containers used network mode `none`, read-only image filesystems, no host or volume mounts, no published ports, no privileged mode, all capabilities removed and privilege gains disabled. Inspection confirmed these settings before checks and again before removal. Only private temporary memory storage was writable; Docker log retention was disabled.
+
+**Binary and build checks:**
+
+- The local `music-flow:milestone` image had identifier `sha256:3f035eba7d8cbb0d26741ab2dce63a5d34eaa188cb9b705389718926ca3f27b6`. Its `/usr/local/bin/music-flow` binary was copied through standard output/input into the temporary tools container. `go version -m` reported Go `1.27.3`, Linux on 64-bit Arm and the application module path; `-m` displays embedded module information. Neither `/notifications/lidarr` nor `MUSIC_FLOW_LIDARR_PASSWORD_FILE` was present in the binary. This image was not used as receiver evidence. No request was sent to it.
+- The local `music-flow-check:dev` image had identifier `sha256:abf763c2dce1f1be323c74a69e5e5ae69210953ed0c3dd137e9cb84606e58abd`. It supplied Go `1.27.3` and FFmpeg, but no module cache at the reported `/root/go/pkg/mod` path. The Lidarr image did not supply `ffmpeg` or `ffprobe` on its command search path. A combined runnable namespace with all required tools was therefore not established.
+- Current `go.mod`, `go.sum`, `cmd/` and `internal/` files crossed into private temporary storage through standard input, with no checkout mount or source edit. The first archive extraction reported ownership errors because capabilities were removed; an initial build also refused the read-only default cache path. A corrected transfer omitted host extended attributes and did not restore ownership; it exited 0. The corrected build used `GOPROXY=off` to disable module downloads, `GOSUMDB=off` to disable the checksum service, `GOTOOLCHAIN=local` to forbid toolchain downloads, `GOMODCACHE=/tmp/module-cache` for private module storage, `GOCACHE=/tmp/go-build` for private build storage and `CGO_ENABLED=0` to disable native C linking.
+- The corrected command was `go build -trimpath -o /tmp/current-music-flow ./cmd/music-flow`: `-trimpath` removes local build paths and `-o` sets the output file. It exited 1 with `module lookup disabled by GOPROXY=off` for `go.senan.xyz/taglib v0.15.0`, `golang.org/x/sys v0.49.0` and `modernc.org/sqlite v1.61.0`. No dependency request could leave the network-disabled container. The failed build produced no current receiver binary. Setup stopped at this prerequisite; no external dependency retrieval or shared cache access followed.
+
+**Coverage limit:** neither application was started. No secret, invented catalogue database, generated Free Lossless Audio Codec (FLAC) source, notification destination or import was created. Thus there is no new native request, receiver status, stored hint, discovery result or source-integrity comparison. Automatic identity, approval, queueing and publication were not exercised. The earlier explicitly labelled invented catalogue fixture remains fixture evidence only; it was not replaced with provider data. Completion, exact edition and upgrade behavior remain unverified. A later attempt needs a verified current Linux receiver binary or an approved offline dependency copy, plus verified audio tools in the same isolated namespace; it must retain all original isolation and synthetic-data limits.
+
+**Cleanup and handoff:** at `2026-11-03T10:07:56Z`, with `Z` denoting Coordinated Universal Time, final inspection passed. Removal targeted only the three exact container identifiers returned at creation, using `docker --context desktop-linux rm --force`; `--context` selects the local daemon and `--force` removes the running owned containers. Their names and identifiers were:
+
+| Owned container | Identifier |
+| --- | --- |
+| `music-flow-receiver-tools-4522bcda` | `2dad3588b495ef47f7a234dcc5eada98cd2898c7c1d74c6b4707154f9f9164f0` |
+| `music-flow-lidarr-receiver-4522bcda` | `83e2f19e30595404be130808c1a9e6bfe4f35d758520218a56ba9601fe008b7b` |
+| `music-flow-receiver-runtime-4522bcda` | `62c128b20793c48f26693a919bf132a1021100655d8da081c53ade753157e29c` |
+
+Removal succeeded for all three, and a subsequent container listing filtered to their names was empty. Removal also deleted their temporary source copies, binary copy and build logs. No host temporary fixture directory was created. A final image inspection confirmed that the pinned Lidarr digest remained. No production Lidarr, credential, provider, production media, external service or deployment repository was accessed. No application code, stage, commit, image publication or deployment was made. The shared checkout was already dirty and remained dirty; this attempt changed only this documentation section.
+
+#### Current receiver with native FLAC delivery — 3 November 2026
+
+**Observed result:** pinned native Lidarr delivered `Test` and `Download` to the current Music Flow receiver through a local capture relay. Both returned status 204. Download saved one pending path hint and no job. A separate protected manual scan observed the supported file and created one Review job. No identity, approval, queued work, worker attempt or published file followed. Both original synthetic sources stayed unchanged.
+
+Native replacement again reported `isUpgrade: false`, although native history recorded deletion with reason `Upgrade`. This time the native quality labels differed: `FLAC` and `FLAC 24bit`. Manual replacement is not proof of an automatic quality-profile upgrade. Track 2 remained absent; no completed release, exact edition or recording identity is established.
+
+```mermaid
+flowchart LR
+    F[Invented catalogue fixture] --> L[Pinned native Lidarr]
+    S[Generated FLAC sources] --> L
+    L --> V[Disposable synthetic library]
+    L --> C[Loopback capture relay: unchanged body]
+    C --> R[Current Music Flow receiver]
+    R --> H[Durable pending hint only]
+    H --> D[Separate protected manual scan]
+    V -->|Read-only mount| D
+    D --> O[Observed hint and Review job; no approval or publication]
+```
+
+**Build and isolation:**
+
+- The continuation explicitly permitted the existing `music-flow-go-cache` volume, read-only source during build, and one new disposable volume for synthetic library files. The builder used `music-flow-check:dev`, with the image identifier recorded in the initial attempt above, network mode `none`, no image pull, a read-only checkout at `/src`, the cache read-only at `/cache`, and private temporary build storage. Neither build mount was present in the actual test containers.
+- The exact build command, from `/src`, was `GOPATH=/cache GOCACHE=/tmp/go-build GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -o /tmp/build/music-flow ./cmd/music-flow`. `GOPATH` selects the dependency location; `GOCACHE` selects build storage; `GOPROXY=off` disables module downloads; `GOSUMDB=off` disables the checksum service; `GOTOOLCHAIN=local` forbids toolchain downloads; `CGO_ENABLED=0` disables native C linking; `-trimpath` removes local build paths; and `-o` selects the output file. It exited 0. Go reported version `1.27.3`. The resulting binary's SHA-256, a 256-bit integrity checksum, was `62e9bceffe41732c9a0929438eeb83347c4a73631373805a6b7ce9bba5b62b96`, equal in the private host copy and runtime container.
+- The native Lidarr container used network mode `none`. The receiver container used `--network container:music-flow-native-lidarr-8ab61797`, where `--network` selects the network namespace. Both reported `net:[4026532829]` and empty network route tables before events and before removal. All application requests used loopback. The runtime containers had no host mount, dependency-cache mount or published port. Both had read-only image filesystems, all capabilities removed, no privileged mode and privilege gains disabled. Their only shared storage was the newly created `music-flow-synthetic-8ab61797` volume at `/synthetic`, writable for Lidarr and read-only for Music Flow. Its only application content was the synthetic library. Temporary memory filesystems held native configuration, receiver state/output, binaries, credentials, raw generated sources and captures. Memory and process counts were bounded. Docker log retention was disabled.
+- The successful runtime setup used `--pull never` to forbid downloads, `--read-only` to protect image files, `--cap-drop ALL` to remove capabilities, `--security-opt no-new-privileges` to prevent privilege gains, and `--tmpfs` for temporary memory storage. The native container had `/config:rw,nosuid,size=256m` and `/tmp:rw,exec,nosuid,size=512m`; the receiver had `/tmp:rw,exec,nosuid,size=1g`. The temporary executable storage was needed for the copied programs. An initial runtime pair was removed before fixture setup; its temporary storage had not explicitly enabled execution. Docker copy also could not locate build files in temporary memory; standard input/output transfer succeeded. No capability or network restriction was relaxed to resolve these setup issues.
+- The image's native service script confirmed `/app/lidarr/bin/Lidarr -nobrowser -data=/config`: `-nobrowser` suppresses browser launch and `-data` selects private state. Native initialization ran with `TMPDIR=/tmp` and `HOME=/config`, then stopped before fixture insertion. Native status later reported `3.1.0.4875`, Alpine `3.24.2` and runtime `8.0.12`. The pinned Lidarr digest stayed unchanged.
+- Source inspection verified the exact receiver dispatch and configuration. The real current binary started with `/synthetic/library` as both its input and reported-path prefix, `/tmp/data` as state, `/tmp/output` as output, and `127.0.0.1:8080` as listener. A local `GET /healthz` returned 200 and `ok`; an unauthenticated `POST /notifications/lidarr` returned 401 and `Notification credentials are required.` Native authenticated delivery below then verified the enabled route. Binary strings alone were not used as acceptance evidence.
+
+**Fixture, tools and native interfaces:**
+
+- The same explicitly labelled invented catalogue fixture was rebuilt in the stopped, newly initialized native database: one artist, one release group, one edition and two tracks, with the seven `989b7995-989b-4999-8999-` identifiers and names from the earlier continuation. Its overview and marker file again said `SYNTHETIC TEST DATABASE FIXTURE - invented catalogue; no provider evidence`. The artist type was the invented value `Person`. The artist path was `/synthetic/library/SYNTHETIC TEST Artist`; the edition medium used the verified stored fields `number`, `name`, `format`. Native artist, album and track reads confirmed the fixture, medium 1 and two initially unimported tracks. The initialized tables were empty before insertion and database integrity was `ok`. No provider result, event, notification payload, history record or upgrade flag was inserted or edited.
+- The local image supplied `/usr/bin/ffmpeg` and `/usr/bin/ffprobe`, version `5.1.9-0+deb12u1`. Local help verified the FLAC encoder and inspection command. FLAC means Free Lossless Audio Codec. The generation command was `ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i sine=frequency=440:sample_rate=44100:duration=3 -c:a flac -sample_fmt s16 /tmp/generated/first.flac`. Here `-nostdin` disables input prompts, `-hide_banner` suppresses build details, `-loglevel` selects diagnostic severity, `-f` selects the input format, `lavfi` selects the synthetic filter source, `-i` selects the input, `-c:a` selects the audio encoder, and `-sample_fmt` selects the sample format. The replacement changed only `s16` to `s32` and the output name to `replacement.flac`. Native inspection confirmed mono, three seconds, 44,100 samples per second, with 16-bit and 24-bit encoded samples respectively. Full decoding of both files succeeded. No music or identity tag was supplied; Music Flow later read only the encoder tag.
+- The generated bytes were copied through standard input/output into native `/tmp/import-first/01 - SYNTHETIC TEST Tone 1.flac` and `/tmp/import-replacement/01 - SYNTHETIC TEST Tone 1.flac`. The original generated files were also retained privately for comparison. None was a real source or seeding file.
+- Native notification schema again exposed `Webhook`, import/upgrade support and separate username/password fields. Native media-management update returned 202 and confirmed `allowFingerprinting: never` and `copyUsingHardlinks: false`; final read-back agreed. Creating the synthetic library root returned 201 with quality and metadata profile 1. Pinned frontend source maps confirmed root-folder fields, manual selection, copy import mode and replacement fields before use.
+- Preview did not identify the first tone: it returned edition 0, no tracks and `Couldn't find similar album for [/tmp/import-first]`. The native manual-selection request assigned fixture artist 1, album 1, edition 1 and track 1. Both selection responses returned 202 but retained the low album-match score and missing-track rejection. No matching threshold was changed. Native preview supplied quality 6, `FLAC`, for the first tone and quality 21, `FLAC 24bit`, for replacement; both used revision 1.
+
+The first `POST /api/v1/command` body was:
+
+```json
+{"name":"ManualImport","files":[{"path":"/tmp/import-first/01 - SYNTHETIC TEST Tone 1.flac","albumReleaseId":1,"quality":{"quality":{"id":6,"name":"FLAC"},"revision":{"version":1,"real":0,"isRepack":false}},"indexerFlags":0,"disableReleaseSwitching":false,"artistId":1,"albumId":1,"trackIds":[1]}],"importMode":"copy","replaceExistingFiles":false}
+```
+
+Replacement changed the path to `/tmp/import-replacement/01 - SYNTHETIC TEST Tone 1.flac`, used the native returned quality 21 named `FLAC 24bit`, and set `replaceExistingFiles: true`. No downloader identifier was supplied. Both command requests returned 201 and later `completed`, with `Manually imported 1 files`. The first assigned native file 1 to track 1; replacement assigned file 2 at the same library path. Track 2 kept file 0. History recorded import, deletion with reason `Upgrade`, and import. No message from the first import was observed within this bounded run.
+
+**Native wire capture and receiver state:** a temporary Go helper used standard-library web networking to listen on `127.0.0.1:8765` and forward only the notification route to `127.0.0.1:8080`. It copied the native method, path, headers and body to the real receiver without editing JSON, where JSON is the JavaScript Object Notation format. It saved exact body bytes, method, route, content type, response status/body and response-time timestamp; it did not save authentication headers. Capture was limited to eight requests and 65,536 body bytes per request. This was a capture relay, not a substitute receiver or an event generator. A separate read-only helper read state in database transactions. It did not invoke internal application actions or edit receiver state.
+
+Native notification creation returned 201 for destination `http://127.0.0.1:8765/notifications/lidarr`, with import and upgrade enabled. Separate generated receiver credentials were supplied through a private request file, and the native authentication key stayed in a private curl configuration file. No secret was a process argument or evidence value. Music Flow administrator sign-in and the manual scan used the ordinary cookie and form-token checks; no approval request was made.
+
+All times below are Coordinated Universal Time (UTC). Capture timestamps were taken after the receiver response, not at initial arrival; they do not measure delivery latency.
+
+| Operation | Verified observation |
+| --- | --- |
+| Native notification save | `Test`, 312 bytes, response 204 at `10:17:03.450631419`. Its body equalled the native built-in example above. Receipt `Test`, files 0; no hint or job. |
+| First native import, command 6 | Start/end `10:17:39`, duration `00:00:00.0542976`; no corresponding notification observed. |
+| Native replacement, command 9 | Start/end `10:17:57`, duration `00:00:00.0359414`. |
+| Native replacement message | `Download`, 1,203 bytes, `POST /notifications/lidarr`, `application/json`; response 204 with empty body at `10:17:57.386823263`. |
+| State before scan | Receipt `Download`, files 1; one pending hint, revision 1, no observed hash; zero jobs or history. |
+| Protected manual scan | `POST /scan` returned 303, reporting one new or changed file. Directory traversal completed at `10:18:16.509013175`, visited 1, changed 1, errors 0. |
+| State after scan | One observed hint, revision 2, observation time `10:18:16.509280008`; one Review job, revision 1, zero attempts. |
+| Final observation window | At `10:19:14`, still only the two captured messages and one Review job. No queued/active/published job, approval, identity selection, release membership, source link or output ownership. |
+
+The exact native Download body was:
+
+```json
+{
+  "artist": {
+    "id": 1,
+    "name": "SYNTHETIC TEST Artist",
+    "path": "/synthetic/library/SYNTHETIC TEST Artist",
+    "mbId": "989b7995-989b-4999-8999-000000000001",
+    "type": "Person",
+    "overview": "SYNTHETIC TEST DATABASE FIXTURE - invented catalogue; no provider evidence",
+    "genres": [],
+    "images": [],
+    "tags": []
+  },
+  "album": {
+    "id": 1,
+    "mbId": "989b7995-989b-4999-8999-000000000002",
+    "title": "SYNTHETIC TEST Album",
+    "overview": "SYNTHETIC TEST DATABASE FIXTURE - invented catalogue; no provider evidence",
+    "albumType": "Album",
+    "secondaryAlbumTypes": [],
+    "releaseDate": "2020-01-01T00:00:00Z",
+    "genres": [],
+    "images": []
+  },
+  "tracks": [
+    {
+      "id": 1,
+      "title": "SYNTHETIC TEST Tone 1",
+      "trackNumber": "1",
+      "qualityVersion": 0
+    }
+  ],
+  "trackFiles": [
+    {
+      "id": 2,
+      "path": "/synthetic/library/SYNTHETIC TEST Artist/01 - SYNTHETIC TEST Tone 1.flac",
+      "quality": "FLAC 24bit",
+      "qualityVersion": 1,
+      "size": 44366,
+      "dateAdded": "2026-11-03T10:17:57.3721957Z"
+    }
+  ],
+  "isUpgrade": false,
+  "eventType": "Download",
+  "instanceName": "Lidarr",
+  "applicationUrl": ""
+}
+```
+
+The saved hint retained reported album/file numbers 1 and 2, album title `SYNTHETIC TEST Album`, release-group hint `989b7995-989b-4999-8999-000000000002`, `Upgrade: false`, prefix `/synthetic/library` and relative path `SYNTHETIC TEST Artist/01 - SYNTHETIC TEST Tone 1.flac`. These stayed unverified reports. Before scan, source hash and observation time were absent. After scan, the observed hash equalled the Review job's source hash and the actual replacement bytes. The sole History row was Review and stated: `Import completion is not established. Confirm completed import, recording, edition, original credits and track position before approval.` The job had no approval, approval note/hash, pending publication journal, selected candidate, provider evidence, release membership or source link. Its only imported tag was `ENCODER: Lavf59.27.100`. Provider caches, release rows and initial-review previews stayed empty. The worker was not paused; no processing request was made.
+
+**Integrity and checks:**
+
+| Synthetic file | Bytes | SHA-256 before and after native imports and discovery |
+| --- | ---: | --- |
+| Original 16-bit source | 44,337 | `27c4864e1f7d1e81637457d48f1147724431b513cb31433b361913e7ea43fbf3` |
+| Original 24-bit source | 44,366 | `84419f9b6ae529aa1deb4b6639bc9e69906fd49a555305ac76ca90ec64c167c1` |
+| Final synthetic library copy | 44,366 | Equal to the 24-bit source; unchanged by Music Flow scan and worker observation. |
+
+Both private generated originals and native import-source copies passed checksum comparison. The library file had a different device/inode pair from each original, consistent with copy mode and disabled hardlinks. Both generated sources passed full decoding. `sha256sum -c` checked saved file-integrity records, where `-c` selects checksum comparison. The final state assertions found exactly one Review job and one Review History row, no approval or processing attempt, an observed hint with the same actual hash, and no provider cache, release or initial-preview rows. The listening library and private staging directory contained no files; only the normal output-root lock file existed. Both applications stopped cleanly before final database copies. Read-only `PRAGMA integrity_check` returned `ok` for both final databases. Native final state held only file 2 at 44,366 bytes. Secret checks of the native log, receiver log, relay log and both capture records passed without printing the secrets. Those logs were 11,717, 103 and 0 bytes respectively.
+
+**Cleanup and limits:** final configuration and integrity checks ran at `10:20:25`. Removal targeted only these exact owned container identifiers, using `docker --context desktop-linux rm --force`; `--context` selects the local daemon and `--force` removes the owned containers:
+
+| Container | Identifier |
+| --- | --- |
+| Builder `music-flow-native-build-8ab61797` | `219f341e42453eb48406651755c97d30ced6593b2a600041088123152ed7aec6` |
+| Receiver `music-flow-native-receiver-8ab61797` | `f71795acce69b640730b07c8e37bc40149e1602e775ed50cb533545a2264d811` |
+| Native `music-flow-native-lidarr-8ab61797` | `61830a38659db8bcef3680a1ae23e451f569a15caf7c11ac0cb71c0efb927159` |
+
+The initial unused receiver/native pair had already been removed by exact identifiers `993f634a4ad1e5ed61b59c5f8e0bdcf2a6e6f469c8d7c2e530ba0e8876f18e06` and `0dc70b0ff2f79359bba330e69c9fdc776fd8b3ceb329538adfbc6ee861236ede`. The command `docker --context desktop-linux volume rm music-flow-synthetic-8ab61797` removed the disposable synthetic library. Subsequent filtered container and volume listings were empty. The exact private host directory `/tmp/music-flow-native-8ab61797.Jzt1xT`, including scripts, binaries, database copies and captures, was removed after documentation checks. The pinned Lidarr image and the read-only shared dependency cache were retained.
+
+This establishes only the described synthetic native-to-current-receiver path, through a local capture relay, and a separate manual discovery pass. It does not establish direct relay-free delivery, timed discovery, downloader-driven imports, production compatibility, provider identity, exact edition, completion, a true upgrade flag, retry behavior, multi-file array relationships, browser accessibility or player acceptance. No production Lidarr, provider, production media, production credential or deployment repository was accessed. No external networking, image pull/publication, deployment, application-code change, staging or commit occurred. The shared dirty checkout was preserved; this continuation changed only this operations evidence.
+
+### Offline regression for the captured bodies
+
+`TestLidarrReceiverAuthorizationReportsAndActions` uses the exact bodies from the earlier synthetic WAV probe: 312 bytes for `Test` and 1,162 bytes for `Download`. A direct text comparison confirmed both copies. The offline receiver accepts `Test` as a receipt only. `Download` saves the reported release-group and path hints, local numbers and album title, with `isUpgrade: false`; these are not accepted identity. A separate generated WAV tone at the mapped path stays visibly unsupported after discovery and a worker attempt. The checks found no source observation, job, identity, approval, queued work or published file, and the tone's bytes stayed unchanged. No application correction was needed.
+
+Focused checks passed in Docker context `desktop-linux`, using the existing `music-flow-check:dev` image, no network or image pull, and read-only checkout and dependency-cache mounts. `GOPATH=/cache` selects the dependency cache; `GOCACHE=/tmp/go-build` selects temporary build storage; `GOPROXY=off` disables module downloads. Formatting passed. The test command was `go test -run '^TestLidarr' -count=1 -timeout=180s ./internal/flow ./internal/web`: `-run` selects the Lidarr tests, `-count=1` disables test-result reuse, and `-timeout=180s` limits each test process to three minutes. This adds offline receiver evidence only, not end-to-end native delivery, production compatibility, completed-import or edition evidence. Independent review and final validation remain separate.
+
+### Configuration and private use
+
+Use the existing build and synthetic run instructions above. Add both startup values to enable this receiver:
+
+| Variable | Required value when enabled |
+| --- | --- |
+| `MUSIC_FLOW_LIDARR_PASSWORD_FILE` | A separate read-only mounted password file outside Git. At most 1,024 bytes in the file; after surrounding whitespace is removed, 16–256 visible ASCII characters, where ASCII is the basic Latin character encoding. No internal spaces. It must differ from the administrator password. |
+| `MUSIC_FLOW_LIDARR_INPUT_PREFIX` | The clean, absolute, non-root POSIX path used by Lidarr for the mounted input library; POSIX names the Unix-style path convention here. For example, `/synthetic/music` maps to this service's input root. No trailing slash, hidden component, traversal, Windows syntax or control character. |
+
+With both values absent, the receiver is disabled. One absent value, an invalid prefix or an unreadable/invalid secret stops startup. There is no secret in Settings, a request address or a log. Settings shows configured/disabled, separate secret presence and the mapping. Existing hints keep their saved mapping, including after restart or disabling the receiver.
+
+For a private synthetic container, mount a separately generated password at `/run/lidarr-password`, read-only, and add these arguments to the run command. `--mount` adds the mounted file; `--env` sets startup configuration. The host file must be readable by container user `10001`. Do not put its value in a command argument.
+
+```sh
+--mount "type=bind,source=$work/lidarr-password,target=/run/lidarr-password,readonly" \
+--env MUSIC_FLOW_LIDARR_PASSWORD_FILE=/run/lidarr-password \
+--env MUSIC_FLOW_LIDARR_INPUT_PREFIX=/synthetic/music
+```
+
+The exact route is `POST /notifications/lidarr`. It requires Basic authentication with fixed username `lidarr` and the separate notification password. Both credentials use fixed-length constant-time comparisons. An administrator session does not authorize it, and notification credentials do not authorize browser actions. Use encrypted private transport for any future remote use; Basic authentication does not encrypt credentials.
+
+Only this exact route bypasses browser form parsing and the browser request token. It rejects every supplied browser Origin or fetch-site header, query parameters, unsupported methods, compressed bodies and content types other than `application/json` with an optional `charset=utf-8`. Browser routes retain their session, origin and cross-site request forgery protections. Authentication occurs before body parsing.
+
+### Wire evidence and validation
+
+The pinned [builder](https://github.com/Lidarr/Lidarr/blob/v3.1.0.4875/src/NzbDrone.Core/Notifications/Webhook/WebhookBase.cs), [settings](https://github.com/Lidarr/Lidarr/blob/v3.1.0.4875/src/NzbDrone.Core/Notifications/Webhook/WebhookSettings.cs), [proxy](https://github.com/Lidarr/Lidarr/blob/v3.1.0.4875/src/NzbDrone.Core/Notifications/Webhook/WebhookProxy.cs), [event enum](https://github.com/Lidarr/Lidarr/blob/v3.1.0.4875/src/NzbDrone.Core/Notifications/Webhook/WebhookEventType.cs) and [Newtonsoft serializer](https://github.com/Lidarr/Lidarr/blob/v3.1.0.4875/src/NzbDrone.Common/Serializer/Newtonsoft.Json/Json.cs) establish these rules:
+
+- The proxy defaults to POST, sets `application/json`, and supports Basic credentials. Its `ToJson` extension uses camel-case property names and omits null properties. The event enum overrides default camel casing: the wire values are exactly `Test` and `Download`.
+- `Test` has sample Windows paths and a deliberately nonstandard sample artist identifier. The receiver validates the bounded JSON structure, where JSON is the JavaScript Object Notation data format, but does not interpret sample paths or identifiers. It commits only the latest receipt type, time and zero file count. It creates no hint or job.
+- `Download` supplies independent `tracks` and `trackFiles` arrays. One file can cover multiple tracks. The receiver never joins their positions. It interprets only `eventType`, `album.id`, `album.mbId`, optional `album.title`, `isUpgrade`, and each `trackFiles` entry's `id` and `path`.
+- `album.mbId` is unverified release-group evidence, not an edition. The pinned [album payload model](https://github.com/Lidarr/Lidarr/blob/v3.1.0.4875/src/NzbDrone.Core/Notifications/Webhook/WebhookAlbum.cs) declares it as a string and copies `ForeignAlbumId` without an identifier check. The serializer omits null properties. Absent, null, empty and all-zero values are therefore treated as no reported identifier; Review says **release group not reported**. Other nonempty values must be a hyphenated UUID, a universally unique identifier; malformed text and non-string values, including numeric zero, are rejected. This model evidence does not establish whether a real successful import emits missing identifiers. Local album/file numbers must be positive 32-bit integers; file numbers and paths must be unique within a delivery. `isUpgrade` must be a boolean. No release, recording, release-track, completion or prior-file relationship is inferred.
+- Unused fields, including tracks, artist details, downloader data, addresses, deleted files and quality, are bounded and discarded. No payload address is fetched. This is not a validator for all unused Lidarr fields and does not claim compatibility with other event types or versions.
+
+Exact request limits: 1 mebibyte of body; one top-level object and no trailing value; 12 nesting levels below the root; 50,000 JSON values; 64 keys per object; 64 bytes per key; 8,192 bytes per string; 512 entries per general array; 1–256 `trackFiles`; 512 bytes for the album title. Duplicate keys, including Unicode case-fold aliases and escaped spellings, are rejected even in discarded data. For example, `s` and `ſ` (U+017F, the Unicode long s character) are equivalent keys. Comparisons stay within the 64-key object limit. Invalid Unicode bytes and unpaired escaped surrogates are rejected, not replaced.
+
+Reported file paths and configured prefixes have a 4,096-byte limit and a 255-byte limit per component. Paths must already be clean and absolute. The receiver refuses explicit dot/traversal components, repeated or trailing separators, hidden components, backslashes, colons, leading/trailing component whitespace, control/format characters and the Unicode replacement character. It does not clean, decode or normalize names before mapping. `/synthetic/music-other/file.flac` is not inside `/synthetic/music`. A valid path outside the prefix remains **unmapped**; mapped formats other than `.flac`, `.m4a` and `.mp3` remain **unsupported**. These reports are visible and are never read or queued.
+
+A successful Test or Download returns status 204 only after durable commit. Download updates all listed paths and the latest receipt in one transaction. A failure returns no success: 401 for credentials, 403 for browser/query requests, 404 when disabled, 405 for methods, 413 for a body that cannot be read within the limit, 415 for content type/encoding, 400 for payload validation, or 503 for a failed save/capacity refusal. The sender must retry failed deliveries; no raw payload is retained for replay.
+
+### Durable hints and observation
+
+```mermaid
+flowchart LR
+    A[Authenticate and validate] --> B[Atomic receipt and latest per-path hints]
+    B --> C[Next scheduled or manual scan]
+    C --> D[Bounded directory discovery first]
+    D --> E[At most 16 hints in 30 seconds]
+    E --> F[Recheck hint revision, job revision and source]
+    F --> G[Atomic observation and Review or existing hold]
+    G --> H[Separate per-track completion and identity approval]
+```
+
+- A hint is the latest report for one reported absolute path, not an event identifier or an exactly-once record. Every delivery advances that hint's revision and clears its previous observation, even if the bytes and identifiers in the report are identical. Each revision saves its reported prefix and mapped relative path. Retry cannot remap it; only a later delivery can replace the mapping.
+- Storage is limited to 1,000 paths and one latest receipt. A delivery that would exceed the limit is refused in full, without updating existing paths or the receipt. There is no automatic eviction or unbounded event history. Jobs lists 50 reports per page, state counts, latest receipt, escaped paths and errors. Revision-bound Dismiss removes only a report; it does not skip discovery or change any job/file. Another delivery can report it again.
+- Pending and deferred reports survive restart and run at the next five-minute or manual scan, not in the request handler. Each scan completes its bounded directory pass first, then tries at most 16 hints with a shared 30-second deadline. Oldest attempts go first. Before the first slow inspection, one transaction saves scheduling progress for the whole selected batch of at most 16 hints under the store lock. Admission changes only the attempt time, not the report revision, evidence, state or receipt. This time records scheduling progress, not successful source inspection; some admitted revisions can become stale or remain uninspected when a pass stops. Duplicate delivery and manual retry preserve the last-attempt time while advancing the revision and clearing the old observation. Repeated delivery cannot reset that scheduling history and keep later pending paths from being tried, including when all 16 selected revisions change during the first slow inspection. Stale results still cannot change newer reports or administrator decisions. A failed admission rolls back the whole batch and starts no inspection. Busy queued/active jobs and all pending publication journals stay **deferred**, without a successful observation claim. A persistent busy path cannot occupy the first slot forever. Worker pause does not stop observation.
+- The same serialized discovery gate, safe source opens, hashes and private inspection copies serve both paths. Symbolic links in any component and non-regular sources are refused. A source observation is saved only after the final hint revision, job revision, busy-state and source checks. Changed job state or a new delivery discards stale results. Observation and any job/history change commit together; a failed save cannot claim successful inspection.
+- States are **pending**, **deferred**, **observed**, **error**, **unsupported** and **unmapped**. An observation error retains a message of at most 1,024 bytes plus a truncation marker and requires the protected Retry observation action. Cancellation or deadline expiry that kills an inspection child process keeps the hint deferred, including when the tool returns a wrapped process-exit error rather than a context error. The existing typed interruption check keeps genuine non-cancellation failures as errors. Revision checks still prevent an interrupted attempt from overwriting a newer report or decision. Pending/deferred work is tried automatically at later scans. Retry of an observed report requests a new observation only. A new delivery can also replace an error. Neither retry nor dismiss changes jobs or files directly.
+- New supported files become Review only. Changed files use the existing source-change/hold rules. Unchanged approvals, profiles, corrections, source-bound skips, ownership and journal behavior stay. An upgrade flag creates no source link; deleted-file data triggers no deletion. No provider request, approval, automatic initial processing, conversion or publication follows from a report. Every approval still requires separate completed-import consent.
+- Review shows unverified reported album/release-group evidence separately from the observed source hash/time and the current saved Review source version. These are observations, not proof of identity or a live file read. A later source change can invalidate an observation; approval independently rechecks the source. Ordinary directory discovery can find files even without a report or after a report is dismissed.
+
+The existing filesystem and tag-library deadline limits still apply: a blocked kernel read or native tag call has no hard cancellation guarantee. No browser/screen-reader, live payload, real-media, production-storage or player acceptance is implied by the offline synthetic tests.
+
+## Reviewed initial-library processing
+
+This path reduces final processing consent, not individual review. It does not match identities, infer completed imports, approve future arrivals or make the milestone production-ready.
+
+1. Open each eligible track in Review. Complete every normal approval input, including identity evidence, identifier and optional-tag choices, evidence retention, profile and completed-import confirmation. Save any separate title, artist, lyric, relationship, accepted-release-value, instrumental or classical-mapping decision through its own action first. Their unsaved controls cannot authorize those decisions.
+2. Select the separate unchecked consent beside **Save complete review unapproved**, then use that button. Individual **Approve and queue** consent is not required. This checks the normal approval rules and saves the complete review at its exact source version and new revision. It changes neither the job profile nor approval, queue or files. Rejected and unsubmitted fields remain escaped on the page; stale values do not move to a newer review.
+3. Open **Reviewed initial library** from Review. Choose 1–1,000 saved reviews within the admission limits below and select **Preview exact selection**. Only never-approved tracks with no output, source link, pending work or earlier processing attempt qualify. The preview freezes those exact members, revisions, decisions, source order and release membership. Its compact summary includes every frozen member, with the exact path, revision, source version, title and profile. Each ordinary detail link shows the existing full member article: effective outgoing fields, profile, identifier omissions, lyrics, artwork size and complete decision evidence. Other tracks remain visibly separate. Read the current and saved discovery status: unsupported files, partial scans and errors can leave files undiscovered, and no traversal establishes import completion.
+4. Inspect the exact saved selection and its linked member details. Each authenticated detail link binds the immutable preview number and fixed stored member index, starting at zero. Absent, replaced or consumed selections and invalid indexes are refused; an old link never opens a newer selection. Opening either page checks the complete saved preview, saved member records, source order, release membership and exact composer-record presence, acceptance, revision and integrity. It does not read sources or reconstruct approvals, and it does not establish current source integrity or release-value authority. One independent unchecked consent names the whole selection and every linked detail, not only the details opened. A detail visit grants no consent. That consent authorizes **Approve exact selection and queue**. Every selected source is read again. Changed revisions, decisions, order, membership, source bytes or approved release-value authority refuse the whole set. The combined proposed approvals must satisfy release credits, positions, known totals, identifiers and the unassociated-folder guard. Proposed approvals cannot supply accepted release values to each other. New arrivals are never added; stale selected members are never omitted.
+5. All selected approvals, queue states, History events and preview consumption commit in one transaction. A write failure rolls them all back. The existing worker processes each approved track independently, with normal staging, validation, ownership and collision checks. A later publication failure affects that track, not other approved tracks. Pause prevents starts; saved reviews, preview and queue survive restart.
+
+```mermaid
+flowchart LR
+    A[Review each exact source] --> B[Save complete review unapproved]
+    B --> C[Select exact saved reviews]
+    C --> D[Compact summary of every frozen member]
+    D --> H1[Exact member links: full values and evidence]
+    H1 --> D
+    D --> E[Whole-selection consent and all checks]
+    E --> F[One transaction for approvals and queues]
+    F --> G[Independent validated publication]
+    A --> H[Unresolved or skipped: no approval]
+```
+
+A later saved track decision invalidates its complete review, including Skip, a draft action, a source change or a source link. Save it again and create a new preview. A new preview replaces the old one; old consent cannot apply the new selection. A Settings profile change does not replace saved choices. A source-order change requires new complete reviews, and any stale title resolution still needs its ordinary explicit resolution first.
+
+The preview is database state, not a filesystem snapshot or publication guarantee. External writers must remain stopped after completed-import confirmation; the worker still refuses changed source bytes. No live provider, real-media, browser, assistive-technology, player or deployment acceptance is established by synthetic tests. Automatic future-import approval and the remaining first-release integration gates stay open.
+
+### Initial-library capacity and offline evidence
+
+**Enabled scope: 1–1,000 individually reviewed initial tracks, only when both current and resulting saved data fit all limits and every normal validation passes.** This is not general support for 1,000-track libraries. Metadata copies in approved records can make a selection too large even when its prepared records fit. One gibibyte (GiB) is 1,073,741,824 bytes. The guarded private probe below used a one-GiB runtime; earlier unguarded measurements are historical, not evidence for this limit change.
+
+Current job count and byte checks run in the database before any job or saved-preview decode:
+
+- At most 1,000 saved job records in total, including unselected and earlier-approved jobs.
+- At most 8,388,608 encoded job bytes in total and 524,288 bytes in any one record, including artwork and evidence.
+- Relevant composer records have a separate initial-only aggregate limit of 8,388,608 encoded bytes and the existing 1,048,576-byte per-record limit. Only the prepared track or frozen/explicitly selected jobs supply release and mapping-draft references. Each distinct release counts once, including unaccepted records. Unrelated unselected composer records cannot block this selection. All-job count and byte limits still include unselected jobs. Composer size checks precede any composer decode. Integrity encoding and full-edition validation run once per distinct authority in each locked initial request, and once again per save transaction. Every track still checks its own source, exact tuple, principals, consents and outgoing tags; no cache survives a request or transaction.
+- After current job admission, a saved preview must fit within 25,165,824 bytes and contain 1–1,000 members before it can be decoded into application records. The size check precedes the database member-count check. Its selected job identifiers then determine composer admission, before any composer record is decoded.
+
+These bounds are not permission to omit artwork, evidence or members. Both current and resulting saved records must fit the same total and per-record byte limits. A smaller selection or individual approvals may be necessary. A smaller selection cannot bypass an over-capacity current library. Do not remove evidence to meet the bound. Initial preparation and approval check the exact bytes that their saves will store. The total is the current raw stored size, minus replaced raw records, plus exact replacement sizes. The shared save transformation includes the new revision and complete-review invalidation; approval projection also includes the final message and actual preview number. Projection does not change retained snapshots. Selected records with unknown structured fields are refused rather than saved with evidence removed. Unselected raw records remain unchanged.
+
+Preparation, preview creation, saved-preview display and final application repeat the check under the store lock. Preview insertion uses its actual database-assigned number inside the transaction; failure rolls back and retains the earlier preview. Display needs no source reads and returns a small capacity refusal without processing consent if the proposed saved jobs no longer fit. Failed saves retain jobs, History and the earlier preview. This guarantee applies only to initial processing: ordinary edits, discovery and publication may later exceed the bounds and block initial requests. An older over-capacity preview needs a new, smaller selection; its old consent cannot apply it.
+
+Preview creation checks input admission before construction. It encodes one bounded member at a time into a fixed-capacity 25,165,824-byte buffer. It checks remaining space before retaining each encoded part; it never encodes the whole selection into an extra temporary buffer before checking its size. A refused preview transaction retains the previous stored preview. The existing single preview record and artwork copies remain; no per-member storage or background workflow was added. Exact decision comparison is per member, and each release's membership is recorded once.
+
+One nonblocking request gate covers preparation, selection preview, summary, member detail and final consent until response writes finish. Other initial requests receive a small 503 busy response, rather than waiting with more loaded snapshots. A capacity refusal returns 409 with escaped submitted choices, within the request-body bound: 131,072 bytes for selection/apply and 328,436 bytes for the complete Review form. Initial mutations refuse query-string fields; exact body fields and existing authentication and request protection remain required. It does not load Review or accepted release values. Each preparation input and response snapshot checks capacity under the same store lock as its job, release-view and source reads. The renderer uses the returned job and release comparison without loading them again. Growth after route admission therefore cannot bypass these limits. Ordinary approval reads keep their existing behavior. The frozen count and stale blocking warning appear before long lists; a current row is selected only at the frozen identifier and revision.
+
+```mermaid
+flowchart LR
+    A[Authenticated initial request] --> B{Response gate free?}
+    B -->|No| C[Small busy response]
+    B -->|Yes| D{Current jobs within bounds?}
+    D -->|No| E[Escaped capacity refusal; preview stays saved]
+    D -->|Yes| H{Exact resulting saved records fit?}
+    H -->|No| E
+    H -->|Yes| F[Normal validation, operation and complete response]
+    E --> G[Release gate]
+    F --> G
+```
+
+Preview and apply failures use a request-only error page, not the saved preview. It retains every parsed submitted value except the request token, including repeated and unknown fields, with escaped text and no consent controls. A single valid submitted preview number can link only to that exact selection; the target refuses an absent, replaced or consumed number. Missing or invalid numbers give no selection link. Preparation keeps valid Review inputs; failures after its save do not claim that nothing was saved. Pre-authentication, body-limit, capacity and busy refusals keep their existing protection.
+
+Compact rendering reduces repeated response content, not stored-preview decoding. Both summary and detail still use the bounded full `Store.Initial` read and validate the complete preview. No evidence is truncated and no member is omitted. A large member can still produce a large detail response. The prior private 1,000-member mapped probe observed about 17.55 million response bytes on both saved-preview and common apply-error pages. That is prior response-size evidence, not a browser-memory or usability measurement. This rendering change has not repeated that private probe; exact-candidate measurement and independent validation remain separate.
+
+Final consent still reads every selected source and rechecks identity, explicit completed import, profile, exact decisions and current approved release authority. It then checks the combined release and folder set. Proposed members supply no accepted release authority. Approval, queue states, History and preview consumption still commit in one transaction. Normal publication remains independent.
+
+**Guarded 1,000-track evidence.** The private report `.context/initial-guarded-9575efa5/report.md` records the exact saved-size guard with only the selected-member limit and its two displayed strings raised. It is prior evidence, not a new measurement of this checkout. Five synthetic runtime cases passed: three approved all 1,000 members, while two refused growth that would exceed the unchanged final limits. The protected preparation, preview, display and consent routes were used. Every case had 1,000 distinct synthetic source files; their hashes were unchanged. The worker stayed paused, and no output was published.
+
+| Prior fixture | Prepared job bytes | Saved preview bytes | Resulting job bytes | Largest resulting job | Full preview response bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Small records | 2,012,540 | 5,094,453 | 3,010,679 | 3,014 | 8,040,738 |
+| Varied artwork and lyrics | 4,756,216 | 13,207,775 | 8,380,325 | 8,795 | 10,489,634 |
+| Varied content with one large record | 4,755,798 | 13,206,539 | 8,379,507 | 523,264 | 10,254,132 |
+| Growth distributed across records | 8,380,294 | 120,211 retained prior preview | Full selection refused | Not saved | Not displayed |
+| Growth with one large record | 8,380,303 | 118,666 retained prior preview | Full selection refused | Not saved | Not displayed |
+
+All 3,000 successful projected record lengths and content hashes matched the actual saves. Each success used one consent, queued 1,000 History rows, consumed the preview and refused replay. The probe also checked exact current aggregate admission and one-byte overflow, a current oversized record, missing consent, last-History-write rollback, stored-row identity, and later unselected growth that raised the exact resulting total to 8,388,609 bytes. Failed requests retained jobs, History and the prior preview. Three blocked response writers each caused 32 concurrent initial requests to return small busy responses. Approval validation and the response-lifetime gate were unchanged.
+
+The runtime containers had no external network, a read-only checkout and dependency cache, a one-GiB memory limit, zero swap and two processor cores. The largest runtime container peak was 220,192,768 bytes, including the test client and charged file cache; it is not the production server's memory use. Runtime memory-event counters and swap use were zero. The separate compiler reached 1,073,745,920 bytes, 4,096 above its configured limit, with 820 memory-limit events, no out-of-memory event and no killed process. Do not describe compilation as strictly below one GiB. These were single runs with synthetic non-audio sources, not latency, real-media or production guarantees.
+
+The successful response bodies were 8,040,738–10,489,634 bytes. This remains a client-memory and review-usability concern; no browser layout, browser memory or human review-quality measurement was made. Current regression fixtures use small records for the protected 1,000-member flow and retain bounded 100-member heavy-record stress. Exact final-boundary tests retain both byte limits, preview-number growth, rollback, later unselected growth, malformed previews, stored identity and unknown structured evidence.
+
+**Current limit-change checks.** The full Go suite, `go vet`, focused race checks and independent source review passed offline under the one-GiB limit. The 1,000-member web test saves each complete review through the protected form, refuses duplicate and 1,001-member selections, checks response-gate concurrency and stale display, rolls back a last-member History failure, then approves all members with one consent. It checks saved values, source hashes, queued History, preview consumption, replay refusal, resulting capacity and pause. The bounded heavy-record cases retain current and projected growth refusals.
+
+A separate synthetic probe used the exact current implementation with normal garbage collection. Three 1,000-member selections passed, with final saved job totals of 3,010,679, 8,380,325 and 8,379,507 bytes; all 3,000 projected records matched the committed records. Two larger results were refused with the prior preview retained. A 25,164,798-byte preview with duplicate member fields was refused before typed member decoding. Across six runtime cases, container peaks ranged from 149,811,200 to 392,773,632 bytes, with no memory-limit or swap events. The worker was paused; no output was published. These measurements do not establish browser usability, real-media performance or whole-service capacity.
+
+**Historical measurements, before exact post-save admission.** The measurements below describe earlier fixtures and limits, not current acceptance. The retained heavy-record tests now use 192-by-192 synthetic artwork and smaller optional text so the final saved jobs also fit.
+
+**Measurement method.** Focused tests used `desktop-linux` and `music-flow-check:dev`, image identifier `sha256:abf763c2dce1f1be323c74a69e5e5ae69210953ed0c3dd137e9cb84606e58abd`. Both builds and runtime probes had two processor cores, a 1 GiB memory limit and no extra swap allowance. Network access and image pulls were disabled. Checkout and dependency-cache mounts were read-only. The environment was `GOPATH=/cache GOCACHE=/tmp/go-build GOPROXY=off`. Build caches, binaries and synthetic stores were temporary; test binaries ran in fresh containers, separate from compilation. No production data, live services or providers were used.
+
+The earlier flow regressions used a valid deterministic 256-by-256 Joint Photographic Experts Group (JPEG) image of 39,934 bytes per track, a 1,740-byte saved identity note, a 4,400-byte optional value, explicit optional-tag decisions, profiles and completed-import confirmation. Every member passed the real complete-review save. The 100-member case was one explicitly associated release. Sources were synthetic byte fixtures; the smaller publication regressions use generated audio.
+
+| Flow probe | Saved job bytes | Preview bytes | Preparation | Preview | Display data | Final consent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 51 tracks | 3,230,760 | 9,432,312 | 0.352 s | 0.169 s | 0.026 s | 0.187 s |
+| 100 tracks | 6,345,076 | 18,524,385 | 0.965 s | 0.365 s | 0.056 s | 0.298 s |
+
+Exact aggregate admission at 8,388,608 bytes passed in 0.406 seconds; one byte over refused. The focused flow container peaked at 223,502,336 bytes, with no memory-limit events or out-of-memory kills. Record-count admission passed at 1,000 and refused at 1,001. Oversized records and prior previews refused before decode. Those tests also covered encoding-buffer exhaustion, 101 selected members against the former 100-member limit, a missing or changed last source, and a last-member History failure with full rollback. The current one-over selection test uses 1,001 members.
+
+**Full handler and slow-response probe.** The ordinary authenticated request test used 100 explicitly reviewed members of one release, with 39,934 artwork bytes, a 1,860-byte identity note, a 17,600-byte optional evidence value and 1,120,000 synthetic source bytes per member. The saved input records totalled 7,863,684 bytes; the largest was 78,639 bytes. The frozen preview was 23,360,709 bytes. Preview creation took 0.591 seconds. The complete escaped page was 5,529,298 bytes and rendered in 0.097 seconds. The maximum-width selection form was 4,969 bytes. Final consent took 0.737 seconds and queued all 100 members atomically.
+
+The test blocked a response writer after the store snapshot was loaded. It then sent 32 concurrent requests across all four initial routes. Every concurrent request returned 503 with at most 256 response bytes, without waiting for the blocked writer. At that point, the container high-water mark was 365,998,080 bytes. The gate became available after response completion. A stale-revision request showed the frozen count and blocking warning before the lists, did not label the changed revision as selected, and offered no final consent.
+
+The same test retained a prior preview enlarged to 48,526,533 bytes, then grew the current library beyond admission. Real handler requests for prepare, preview, apply and display all refused before loading that preview or Review/release data. The four refusals allocated 219,632 bytes in total, retained escaped submitted choices, and left the saved preview unchanged. The library and original preview were restored in the synthetic fixture, and one final consent succeeded.
+
+The recorded capacity probe peaked at 276,373,504 process-resident bytes and 500,699,136 container bytes, including file cache and the deliberately large prior-preview fixture. This left **573,042,688 bytes of measured headroom, or 53.4% of the 1 GiB limit**. There were no memory-limit events or out-of-memory kills. These are measured results for this request envelope, not a guarantee against arbitrary input distributions or all concurrent service activity.
+
+Focused filters were `^TestInitial` in `internal/flow` and `^(TestInitial|TestUnauthorizedMutationsAndSession)` in `internal/web`. Existing tests passed for exact decisions, changed authority/membership, combined release/folder conflicts, source preservation, restart, pause, independent publication, protected forms and request forgery. Formatting and documentation whitespace checks passed. Main owns independent review and full validation.
+
+**Slow-storage and acceptance limits.** The blocked writer tests response lifetime without network access; it is not a browser or transport-throughput test. Source checks remain synchronous. Slow disks or large real sources can keep the gate busy and can exceed the server's three-minute response-write timeout; no throughput or deadline guarantee is made for them. While blocked, further initial requests receive the small busy response. There is no asynchronous approval engine, automatic retry of consent, pagination or automatic future-import authority. Native publication running concurrently with these requests, other-page request floods, browser/assistive-technology usability, real-media, player and deployment acceptance remain unverified. The discovery limit stays 500 supported paths or 2,000 new directory entries per two-minute pass, with durable continuation; no traversal proves completed import.
+
 ## Review and processing
 
-1. Select the output profile in Settings. The default is Advanced Audio Coding Low Complexity (AAC-LC), in `.m4a`, at 192 kilobits per second, stereo and 44,100 hertz. AAC is also available at 128 or 256 kilobits per second and 44,100 hertz, and at 256 kilobits per second and 48,000 hertz. MPEG Layer III (MP3), in `.mp3`, is available at 192, 256 or 320 kilobits per second and 44,100 hertz. All profiles are stereo. Settings and approvals store a profile number; new profiles are added at the end, so a saved number keeps its meaning.
-2. In Jobs, confirm that the input files have completed importing, then scan. Import completion is your assertion for this milestone, not a conclusion from directory events. A scan stops after 500 audio files or two minutes; earlier successful entries remain in Review. Use a small synthetic input directory.
-3. Open each track in Review. When fields are missing, select **Find metadata** to search iTunes with the title and artist, or the title and album, then choose the matching release from the listed candidates. See [Metadata lookup](#metadata-lookup). Otherwise, confirm the recording, exact edition, original credits, track position and existing optional metadata against your own evidence and enter that evidence in the manual identity field. Missing identifiers can be accepted through this explicit manual action; none are created.
-4. Correct core fields as needed. Put separate artist credits on separate lines. The current source tags and proposed values are shown together, and each proposal is labelled iTunes, imported or your edit. Approve the metadata and displayed profile to queue the track.
+1. Select the output profile in Settings. The default is Advanced Audio Coding Low Complexity (AAC-LC), in `.m4a`, at 192 kilobits per second, stereo and 44,100 hertz. AAC is also available at 128 or 256 kilobits per second and 44,100 hertz, and at 256 kilobits per second and 48,000 hertz. MPEG Layer III (MP3), in `.mp3`, is available at 192, 256 or 320 kilobits per second and 44,100 hertz. One additional AAC-LC profile offers mono at 192 kilobits per second and 44,100 hertz. The other profiles and the default remain stereo. Settings and approvals store a profile number; new profiles are added at the end, so a saved number keeps its meaning.
+2. In Jobs, wait for startup discovery or select **Scan for review**. Inspect the scan status and the new or changed files in Review. Discovery establishes neither import completion nor identity; nothing is queued.
+3. Open each track in Review. Select **Find metadata** to search iTunes with the title and artist, or the title and album, then choose a recording candidate. This does not establish the imported edition or fill missing edition fields. See [Metadata lookup](#metadata-lookup). When the imported tags hold MusicBrainz identifiers, you can also compare them with MusicBrainz; see [MusicBrainz identifier check](#musicbrainz-identifier-check). In every case, confirm the recording, exact edition, original credits, track position and existing optional metadata against your own evidence and enter that evidence in the manual identity field. Missing identifiers can be accepted through this explicit manual action; none are created.
+4. Correct core fields as needed. Put separate artist credits on separate lines. The current source tags and proposed values are shown together, and each proposal is labelled iTunes, MusicBrainz, imported or your edit. Decide each imported identifier; see [Identifier verification](#identifier-verification). Choose **Output profile for this approval**. Confirm that this source has completed importing and no downloader is still writing it, then approve the metadata and chosen profile to queue the track.
 5. The worker copies the source into staging, checks its integrity, prepares the output, writes approved tags and artwork, reads them back, checks duration and profile, and decodes the complete result before publication. Source decoder errors stop conversion; a valid previous copy remains unchanged.
 
-Compatible AAC-LC and MP3 audio at 44,100 or 48,000 hertz with at most two channels retains its encoded audio, **even above the selected bitrate or in the other supported format**. Other supported sources are encoded from the source file, not from a published lossy copy. Free Lossless Audio Codec (FLAC) and Apple Lossless Audio Codec (ALAC) sources are supported. Video, playlists disguised as audio, multiple audio streams, unknown codecs, files above 512 mebibytes, tracks over four hours and artwork above two mebibytes are refused. Tool processes have a ten-minute execution limit and bounded diagnostic output.
+The profile selector on a first-approval page initially shows the current Settings default, even when discovery ran before Settings changed. A track with saved approval initially shows its saved job profile. Loading the page, changing Settings and scanning unchanged files do not change the job or its revision. Approval requires one explicitly submitted supported profile, with the existing revision, source, identity and consent checks. It saves that selection even if Settings changed after the page loaded; it never substitutes the latest default. A missing, repeated, invalid or unsupported form choice is refused without saving. A changed source also keeps its saved profile until explicit approval. Check and retry keeps the approved profile; explicit Rebuild still uses the current Settings default. A profile choice is part of this approval, not an ordinary metadata draft. The separate complete first-approval review below explicitly saves it while still unapproved; that saved review then supplies the displayed profile instead of the Settings default.
 
-At first publication, output mirrors the imported directories and filename stem. Only the audio extension can change. Rebuilds retain the recorded published stem and reuse saved approvals, artwork, lyric selection and corrections. Profile changes do not alter existing approvals or copies; select Rebuild explicitly. Source changes at the same path return to review and require confirmation of the same recording and edition before corrections carry forward. A changed source filename is a new scan entry: automatic upgrade association is not implemented.
+Mono mixdown combines channels and loses stereo separation. The saved profile's channel count applies only when a new encode is needed. The worker checks that count in staged output before it creates a publication journal. A mismatch stops publication and keeps the source, failed stage and previous output. Compatible audio instead must keep its original channel count.
 
-Album and album-artist values must agree with already approved tracks in the same source folder. This is a conservative folder-level check, not release identification. It does not resolve a multi-disc release across separate folders, propagate album edits, infer classical credits or merge recordings. Every track needs its own approval. A changed recording or edition and release-wide corrections need the later release-review integration.
+```mermaid
+flowchart LR
+    A[Private source copy] --> B{Compatible lossy audio?}
+    B -->|Yes| C[Copy encoded stream and original channels]
+    B -->|No| D[Encode with saved profile and channel count]
+    C --> E[Validate audio, tags and expected channels]
+    D --> E
+    E --> F[Save journal, then publish]
+```
 
-Pause prevents new worker starts; an active job finishes safely. Cancel applies only to queued work before publication. Skips persist on unchanged scans. A changed skipped source needs review rather than automatic processing. Retry always rechecks saved ownership and source integrity. Approval is tied to the exact source bytes, not the last scan or the presence of saved metadata. After output restoration, retry returns an unapproved source to Review instead of processing it. Records without an approved source version need explicit reapproval; pending publication journals without that evidence stay held for manual recovery. No approval is inferred for older records. The interface does not show actions for unsupported transitions.
+Pending publication recovery uses the saved journal and its validated bytes, not current Settings. It does not mix channels or encode again. Check and retry without a journal uses the saved approval profile; explicit Rebuild uses the current Settings profile. Neither path bypasses source, ownership, identifier or file-set checks.
+
+An offline native probe used FFmpeg 5.1.9 in `music-flow-check:dev`, Docker context `desktop-linux`, no network, read-only checkout and dependency-cache mounts, and `GOPATH=/cache GOCACHE=/tmp/go-build GOPROXY=off`. These Go settings select the dependency cache, temporary build cache and disabled module proxy. The generated one-second stereo source used separate 440- and 660-hertz tones. Encoding with `-c:a aac -b:a 192k -ar 44100 -ac 1` produced AAC-LC, 44,100 hertz and one mono channel; a full decode succeeded. Here `-c:a` selects the audio encoder, `-b:a` sets the audio bitrate target, `-ar` sets the sample rate and `-ac` sets the channel count. The measured stream bitrate was 122,921 bits per second on this short signal: 192 kilobits per second is a target, not a guaranteed measured rate. This probe and the synthetic tests do not establish listening quality, real-media, browser, player or deployment acceptance.
+
+Compatible AAC-LC and MP3 audio at 44,100 or 48,000 hertz with at most two channels retains its encoded audio and original channels, **even with mono selected, above the selected bitrate or in the other supported format**. Other supported sources are encoded from the source file, not from a published lossy copy. Free Lossless Audio Codec (FLAC) and Apple Lossless Audio Codec (ALAC) sources are supported. Video, playlists disguised as audio, multiple audio streams, unknown codecs, files above 512 mebibytes, tracks over four hours and artwork above two mebibytes are refused. Tool processes have a ten-minute execution limit and bounded diagnostic output.
+
+At first publication, output mirrors the imported directories and filename stem. Only the audio extension can change. Rebuilds retain the recorded published stem and reuse saved approvals, artwork, lyric selection and corrections. Profile changes do not alter existing approvals or copies; select Rebuild explicitly. Rebuild never asks a provider; to ask iTunes for newer values, see [Metadata refresh](#metadata-refresh). Source changes at the same path return to review. Confirm the same recording and edition to carry the saved metadata forward, or record a different identity; see [Changed recording or edition](#changed-recording-or-edition). A changed source filename is a new scan entry. You can link it to the published track by hand; see [Link a new source to a published track](#link-a-new-source-to-a-published-track). Automatic upgrade association is not implemented.
+
+Album and album-artist values must agree with already approved tracks in the same source folder. This is a conservative folder-level check, not release identification. It compares only tracks in no release, whose release identity is not established. A track in a release is checked against the approved members of its release instead, so two releases in one folder are not held to each other's album. A member approved as a different identity leaves its release and, at that approval, is held neither to its old release nor to its folder. Once in no release, it counts for later approvals of tracks in no release in its folder. An approval that confirms the same recording and edition keeps unchanged saved album and album-artist values, even where they differ from its folder; a changed value must agree. It does not propagate album edits, infer classical credits or merge recordings. To check a release across folders or discs, associate its tracks explicitly; see [Release membership](#release-membership). Every track needs its own approval. A release-wide correction of the album and album artists is available only for associated members; see [Release-wide correction](#release-wide-correction). A track in no release under review as a different identity still counts, even while skipped, because its published copy keeps the saved approval until its own replacement is validated. A new album or album-artist value for a folder of tracks in no release therefore needs those tracks associated as one release first.
+
+Pause prevents new worker starts; an active job finishes safely. Cancel applies only to queued work before publication. Skip and Cancel save a decision for the exact scanned source version. The decision survives output holds and restart: retaining output changes or a successful Check and retry returns that source to Skipped without queuing work, even without approval. Both actions refuse to restore a skip if the source bytes changed. Return to review or a successful scan of a different source version clears the skip. Older records still in Skipped retain that decision; an older Held record alone cannot establish a lost skip. All five job-action forms submit the displayed revision; a missing, invalid or stale revision changes no state or history. Retry always rechecks saved ownership and source integrity. Approval is tied to the exact source bytes, not the last scan or the presence of saved metadata. After output restoration, retry returns an unapproved source without a saved skip to Review instead of processing it. Records without an approved source version need explicit reapproval; pending publication journals without that evidence stay held for manual recovery. No approval is inferred for older records. The interface does not show actions for unsupported transitions.
+
+### Explicit instrumental status
+
+Open **Instrumental status** from a published row in Jobs, or from Review. **Unknown** means no saved instrumental decision. It does not mean that lyrics exist or that a lookup failed. Missing lyrics, file absence, imported tags and provider results never verify a track automatically. Existing missing-field warnings remain separate from this status.
+
+For a first approval or a current-source review explicitly marked as a different recording or edition, use **Optional instrumental draft — not approved**. A changed source without that identity decision cannot use it. Earlier instrumental evidence and approved lyrics belong to the earlier identity, not the new source. Earlier approved lyrics alone do not block its draft; new-source imported or selected lyrics do. Enter separate instrumental evidence and select its unchecked consent box, then choose **Save instrumental draft**. The ordinary review form also saves the current valid core edits and identity note in the same transaction. Approval consent and completed-import consent do not authorize this action. The draft requires the current revision, unchanged actual source bytes and no pending work. Evidence must contain 1–2000 bytes after surrounding whitespace removal. Imported or selected lyric values block it, including later embedded values after an empty first value. It never removes lyrics. No approval, profile, output, files or queue changes.
+
+A saved draft remains unapproved. It blocks lyric choice and approval with conflicting outgoing lyrics. **Discard instrumental draft** needs separate consent and also saves current valid review edits. Explicit discard is required before replacement; repeated save is refused. Save and discard each add a generic History event without evidence. Failed checks or job/History writes save nothing, including edits. The returned ordinary form keeps unsaved optional-tag choices, evidence and the submitted profile separate from saved metadata. Stale source or revision inputs stay escaped and read-only, not attached to the current review. Review preserves escaped rejected instrumental evidence separately from the identity note. If another tab skips or approves the track, the rejected form still shows **Submitted instrumental evidence — not saved**, even though draft controls are no longer available. Final **Approve and queue** still needs identity evidence, completed-import consent and approval consent. It rechecks the exact source and final effective outgoing lyrics, then promotes that exact draft with its original evidence version and consent time. Approval without a draft remains ordinary.
+
+```mermaid
+flowchart LR
+  N[No draft: status unknown] -->|Separate evidence and consent; source check| D[Unapproved instrumental draft]
+  D -->|Explicit discard; save current review edits| N
+  D -->|Source changes, Skip or return to earlier identity| N
+  D -->|Explicit approval; exact source and outgoing lyric checks| A[Approved instrumental decision]
+  D -->|Conflicting lyric choice or approval| B[Refuse: discard first]
+```
+
+For a lyric-free published track, enter evidence for the exact recording and select the separate unchecked consent box. Evidence must contain 1–2000 bytes after surrounding whitespace removal; this is a byte limit, not a character limit. **Verify instrumental status** saves the evidence, source path, exact source version and consent time. Review and this page show the escaped evidence. Jobs, notices and History do not include the evidence text.
+
+Published verification, unapproved identity drafts and final draft approval use the same lyric-content check. It checks all values, including a nonempty later value after an empty first value. Content keys are `LYRICS`, `SYNCEDLYRICS`, `UNSYNCEDLYRICS`, `SYNCHRONIZEDLYRICS`, `UNSYNCHRONIZEDLYRICS`, `USLT` (the native untimed-lyrics frame) and `SYLT` (the native synchronized-lyrics frame), with case and punctuation normalized and colon-qualified descriptions allowed. `LYRICIST` and `ORIGINALLYRICIST` are credits, not lyric content; they do not block an instrumental decision and remain saved. This narrower content rule does not relax the broader identifier/uncertain whole-tag guard. No lyric value is removed to permit verification.
+
+An offline probe of the pinned `go.senan.xyz/taglib v0.15.0` confirmed that its property interface keeps the listed plain content keys and lyricist credits in synthetic `.flac`, `.mp3` and `.m4a` files. `LYRICS:eng` survived in `.flac` and `.mp3`, but not `.m4a`. The wrapper uses TagLib's property map, not direct native-frame reads. This establishes only those property forms; it is not exhaustive native-tag or player support.
+
+Both verification and **Withdraw instrumental verification** require the displayed revision, approval of the current source, no queued or active work or pending publication journal, and at least one owned output to check. Submission checks actual source bytes and every owned file again. Verification refuses approved outgoing lyrics and owned lyric files. It does not delete lyrics to resolve a conflict. Withdrawal needs its own unchecked consent; it returns status to Unknown without claiming that lyrics exist. Stop other file writers before submitting: these checks observe current bytes, not exclusive access against external writers.
+
+```mermaid
+flowchart LR
+  U[Unknown] -->|Evidence, consent and source/output checks| V[Verified instrumental]
+  V -->|Withdrawal consent and source/output checks| U
+  V -->|Lyric choice or application| B[Refuse: withdraw first]
+```
+
+If saved instrumental evidence conflicts with both actual saved lyric content and its lyric policy, ordinary withdrawal is refused. Follow the link to the [separate audited withdrawal](#withdraw-a-conflicting-saved-instrumental-decision). That action retains the exact old evidence before withdrawal. Ordinary verification and unrelated published-status withdrawal keep their existing requirements.
+
+Each status change clears the saved lyric refresh preview explicitly. A new revision alone does not invalidate that preview; withdrawal must not revive it. After withdrawal, inspect and preview a lyric file again before separate approval. Failed checks, stale forms and failed job or History writes leave all state unchanged. Status and its generic History event commit together. Neither action changes audio, tags, lyrics, files, the queue, ownership, profile or the job's existing message.
+
+Restart and rebuild retain the decision. Explicitly confirmed same-recording, same-edition source upgrades and links keep its original evidence version; they do not rewrite that version as if new evidence had been supplied. A different-identity review keeps the prior published approval's decision until separate approval of the new identity clears it and promotes only the new draft, if any. Earlier published output stays until its replacement passes validation. That old decision does not block a lyric choice for the explicitly different identity. If you discard that identity decision, the new lyric choice and instrumental draft are discarded, and the old instrumental restriction applies again. Source changes and Skip clear the draft too; return to Review cannot revive it. A same-identity link carries only the earlier approved decision, not the new source's draft. Cancelling a source link restores the exact prior new-source review, including its unapproved instrumental draft, and keeps the earlier track's approval and decision.
+
+Limits: this is status only. New identity evidence and draft consent remain separate from final identity, completed-import and approval consent. Release-value reuse still requires no saved approval. This supplies no provider lyric lookup, automatic classification, tag export or player support. Focused checks use synthetic files only; browser, screen-reader, real-media and deployment acceptance remain separate.
+
+### Imported credits, work and movements
+
+Review shows **Credits, work and movements — unverified** when either the current source or the saved approval has one of these TagLib keys: `COMPOSER`, `CONDUCTOR`, `PERFORMER`, `WORK`, `MOVEMENTNAME`, `MOVEMENTNUMBER` or `MOVEMENTCOUNT`. Keys that start with `PERFORMER:` are also shown with their exact suffix, without interpreting it. Values remain separate and in their original order. Other raw tags stay in the imported-tags disclosure; identifier decisions are unchanged.
+
+The two columns distinguish **Saved approval** from **Current source**. Neither column verifies the roles. A first approval starts with these tags from the current source proposal; only independently saved relationship selections can replace Composer, Conductor or Work. Approval of a different identity takes these tags from its current source proposal, without relationship enrichment. A same-identity approval and rebuild keep the saved tags, even when new source tags differ. Title and iTunes refresh leave these tags unchanged. A separate [relationship refresh](#musicbrainz-relationship-refresh) can replace complete composer and conductor tags and exact direct work text after explicit review. Saved work and role decisions appear separately from each other and from unverified imported values. There is no role editor, classification, movement inference or mapping into `ARTIST` or `ALBUMARTIST`. A work name does not verify `MUSICBRAINZ_WORKID`; an unverified work identifier stays saved but is omitted from output.
+
+```mermaid
+flowchart LR
+  Source[Current source proposal] --> Approval[Explicit approval]
+  Approval --> Saved[Saved tags]
+  Saved --> Check[Write and read back in staging]
+  Check -->|Exact values and valid audio|Publish[Publish copy]
+  Check -->|Changed or missing value|Stop[Fail and keep previous copy]
+```
+
+#### Offline tag evidence and limits
+
+The probe used `go.senan.xyz/taglib v0.15.0`, whose bundled TagLib is 2.1.1, with Go 1.27.3 and FFmpeg 5.1.9 in the local Linux ARM64 check image. ARM64 is the 64-bit Arm architecture. The container had no network. Inputs were one-second, stereo 440-hertz tones in Free Lossless Audio Codec (FLAC), MPEG Layer III (MP3) and the MPEG-4 audio container (M4A). `WriteTags` with `taglib.Clear`, which removes tags absent from the supplied map, was followed by `ReadTags` and an encoded-audio hash comparison. No tested write changed the encoded audio. These are TagLib property keys, not a claim about native player fields.
+
+| Tested values | FLAC and MP3 read-back | M4A read-back |
+| --- | --- | --- |
+| Two distinct values with Chinese or Japanese text in each of `COMPOSER`, `CONDUCTOR`, `PERFORMER`, `WORK`, `MOVEMENTNAME` | Exact values and order | Exact values and order |
+| `MOVEMENTNUMBER=2`, `MOVEMENTCOUNT=4` | Exact | Exact |
+| Two values in `PERFORMER:VIOLIN` | Exact | Key absent, although the write reports success |
+| `MOVEMENTNUMBER`: `02`, `2/4`, `Allegro` | Exact | `2`, `2`, `0`, respectively |
+| `MOVEMENTCOUNT`: `04`, `4/8`, `Allegro`, `65536`, `-1` | Exact | `4`, `4`, `0`, `0`, `-1`, respectively |
+| `MOVEMENTNUMBER=[2,3]`, `MOVEMENTCOUNT=[4,5]` | Both values kept | Only the first value kept |
+| One synthetic `MUSICBRAINZ_WORKID` | Exact in the library probe | Exact in the library probe; application output still requires explicit identifier verification |
+
+The service does not normalize numbers, collapse values or rename unsupported keys to make a write pass. Its existing exact read-back check fails with `tag validation failed for KEY` before publication. Tests cover a FLAC source published as MP3, then a failed M4A rebuild for `PERFORMER:VIOLIN`, `MOVEMENTNUMBER=02` and multiple `MOVEMENTCOUNT` values; the published files remain unchanged. An MP3 profile can preserve these tested FLAC tags, but a compatible M4A source stays M4A regardless of the selected profile.
+
+Tests also cover approval, restart, validated output and rebuild from all three source formats, unchanged artist fields and other raw tags, omitted unverified work identifiers, a different-identity composer replacement, and role preservation through metadata refresh using a local fake provider. No live provider is called. Preservation covers only tags exposed by `ReadTags`; other native fields, aliases, qualified performer suffixes and numeric boundaries are not comprehensively tested. The new review panel has Go test evidence, not browser acceptance. Real media, broader role evidence, full classical mapping, Plex/Plexamp display and gapless playback remain separate gates.
+
+### Identifier verification
+
+Recognized imported identifier tags are not trusted. The **Identifiers** panel of the review form lists each one with its family, values and evidence, and asks for one choice per tag: **Verify and embed** or **Omit from the listening copy**. Omit is preselected; a tag with conflicting evidence has no preselected choice. Verifying needs written identifier evidence, which is saved with each tag verified in that request. An approval note, a chosen iTunes candidate, an agreeing MusicBrainz check or an AcoustID result never verifies a tag.
+
+- Families stay separate: MusicBrainz release, release group, release track, recording, original release, track artist, release artist, original artist, work, disc and TRM; MusicIP PUID; AcoustID track; ISRC recording code; barcode; catalogue number; Amazon ASIN.
+- Tag names are compared in upper case without spaces, underscores or punctuation, so TagLib's spellings for FLAC, MP3 and M4A match: for example `MUSICBRAINZ_ALBUMID`, `MusicBrainz Album Id` and `MUSICBRAINZ ALBUM ID`. Recognized variants also include `TSRC` for ISRC, `UPC` and `EAN` for barcode, and `CATALOGUENUMBER`, `CATALOG`, `Catalog #`, `CATALOGNO` and `LABELNO` for catalogue number. Any other non-lyric-content tag whose normalized name ends in `ID`, such as `DISCOGS_RELEASE_ID`, is an "Other identifier"; spellings with the same normalized name, such as `DISCOGS_RELEASE_ID` and `Discogs Release Id`, are one family, and the original key is kept for display and decisions.
+- Values compare without case or surrounding space only where the format is case-insensitive: MusicBrainz, AcoustID, MusicIP and TRM UUIDs, and ISRC codes. MusicBrainz disc identifiers, barcodes, catalogue numbers, ASINs and other identifiers compare exactly, so a case-only change is a conflict.
+- Audio fingerprint tags, any non-lyric-content tag whose normalized name ends in `FINGERPRINT` (such as `ACOUSTID_FINGERPRINT`, `Acoustid Fingerprint` and MusicIP's `MusicMagic Fingerprint`), are never written to a listening copy, whatever the identifier decisions. They stay in the source and the saved approval; the review warning names them, and read-back fails if one is present. They cannot be verified.
+- Work and public-identity codes: `ISWC`, the International Standard Musical Work Code, and `ISNI`, the International Standard Name Identifier. Each is a separate family, not a recording identifier. Their values compare exactly; no punctuation, space or checksum conversion is applied.
+- Catalogue addresses: `SPOTIFY_URI`, `SPOTIFY_TRACK_URI`, `SPOTIFY_ALBUM_URI`, `SPOTIFY_ARTIST_URI`, `SPOTIFY_TRACK_URL`, `SPOTIFY_ALBUM_URL`, `SPOTIFY_ARTIST_URL`, `DISCOGS_RELEASE_URL`, `DISCOGS_MASTER_URL`, `DISCOGS_ARTIST_URL` and `DISCOGS_LABEL_URL`. URI means Uniform Resource Identifier; URL means Uniform Resource Locator. Each listed normalized key has a separate family. Values compare exactly, including case. A bare identifier, an address and another address form are not equated. There is no provider lookup or inferred match.
+- These added keys and the spaced spellings `IS WC`, `IS NI`, `Spotify Track Uri` and `Discogs Release Url` passed an offline TagLib 0.15.0 write/read probe on synthetic FLAC, MP3 and M4A files with FFmpeg 5.1.9. TagLib uppercased the keys and kept their spaces and exact values. Publication tests check each expected omitted key directly, then both verification choices for each key, across restart and rebuild. They keep the source bytes and approved tags unchanged.
+- Generic `URL`, `LICENSE`, `COPYRIGHTURL`, artist homepage tags such as `ARTISTWEBPAGE`, and free text are not automatically classified as identifiers or as descriptive text. They can contain identifiers. Without an explicit decision, unknown keys outside the recognized families and suffix rules keep their present behavior and can pass through. Values in arbitrary free text are not searched. Detection is not exhaustive. See the outgoing snapshot and the decisions below.
+- Conflicting evidence: two tags of one family with different values; several different values in a single-identifier family (release, release group, release track, recording, original release, barcode, ASIN); a MusicBrainz check of this source version that returns another release or recording, or does not list the release track; AcoustID recordings that exclude the imported recording; or, for a changed or linked source, a different value in the new source. Verifying such a tag needs written evidence of the resolution, which is saved with it.
+- A verification covers only the exact values. A confirmed same identity (a changed source approved as unchanged, or a linked source) carries it without new evidence unless evidence now contradicts it. A different identity starts without verifications.
+- Omitted identifiers stay in the saved approval. Approvals saved before identifier verification have no verifications, so their next copy omits every recognized identifier. This also applies to newly recognized keys in earlier approvals; existing published files do not change automatically. A job row lists identifiers that new copies omit. On a published, held or failed approved track, **Identifiers** opens the same choices; saving changes no file and queues nothing. Select Rebuild to apply them.
+- Output is checked by reading the tags back: an identifier without a verification of its exact values fails validation. TagLib maps some MP3 `TXXX` names, such as `MUSICBRAINZ ALBUM ID`, to another key, so verifying such a spelling makes an MP3 copy fail validation instead of writing a different key.
+
+Lyric-content keys take precedence over identifier and fingerprint suffix rules. The [content-key rule](#explicit-instrumental-status) also protects colon-qualified descriptions: `USLT:eng` and `SYLT:eng` cannot be designated as identifier/uncertain, and `LYRICS:ID`, `LYRICS:FINGERPRINT` and `USLT:FINGERPRINT` remain content. Their descriptions do not identify a catalogue identifier or audio fingerprint. The broader whole-tag guards for credits, mixed text, rights and required fields remain unchanged; other identifier and fingerprint keys keep their existing rules.
+
+New first-identity and different-identity approvals record `LyricContentProtected`, which marks the content-aware output policy. Older approvals are not migrated. An older snapshot with a lyric description that the previous identifier/fingerprint suffix rules could omit requires manual review before publication. Any saved designation or verification of a lyric-content key also blocks publication and identifier changes, including stale verifications and pending journals. Rebuild, same-identity approval and an unrelated identifier save cannot erase those decisions or silently restore previously omitted content. The worker holds the job before file changes; saved metadata, owned files and journal evidence remain intact. Publication recovery also refuses these conflicts. A separate confirmation is available only after any active journal has been safely archived, as described below. There is no automatic repair.
+
+Synthetic publication and rebuild checks preserve qualified descriptions in MPEG Layer III (MP3) output. Not all native formats preserve these properties: the pinned MPEG-4 writer did not retain `USLT:ENG`. Exact read-back must reject such output instead of silently omitting content. Source files and saved tag values remain unchanged.
+
+### Confirm saved lyric content policy
+
+Open **Review lyric content policy** from Jobs or **Preview all saved lyric content and decisions** from Identifiers. This protected preview is read-only. It lists every exact saved lyric-content key and all values in order, including empty values. It shows saved designations, full or stale identifier verifications, verification-only decisions with no saved tag, written evidence, saved checks and each policy conflict. Canonical embedded lyrics, saved lyric text and the selected sidecar are shown separately. Every owned path has its recorded and current integrity hash and retained-external marker. No qualified value is selected as canonical lyrics or as a sidecar; a decision without a saved tag cannot invent content.
+
+Stop other source and output writers before preview and confirmation. Checks observe current bytes, not exclusive access or past changes. The separate unchecked consent confirms **all** displayed saved content for future validated copies. There is no omit choice. Content that the old policy omitted may appear after a later fresh build.
+
+Confirmation applies **only to the earlier saved `Approved` snapshot**, not to the current source or its review data. It requires the exact displayed revision and full-record preview, a saved approval with a lyric-policy conflict, a current scanned source version, no queued or active work for this track, and **no active publication journal**. Changed-source Review, linked Review with an empty `ApprovedSourceHash`, and an existing different-identity review can use it. It checks actual current source bytes against `SourceHash` and owned output again before the transaction. It never changes `ApprovedSourceHash`, decides identity, approves the current import or grants permission to process. An absent approved source hash is not permission to process. Changed or missing files, a conflicting saved instrumental decision and a replaced track are refused without changing the job. The instrumental conflict uses the existing all-value lyric check; a decision-only record with no saved lyric content does not withdraw or contradict an instrumental decision. A pending journal always blocks confirmation: changing policy under that journal could publish an old stage without the now-required content.
+
+The preview separates the earlier approval and its recorded source hash from the current scanned source, hash and imported title. A changed or linked source remains unapproved for its review. Same-identity confirmation or a separately evidenced different-identity decision, completed-import consent and explicit source approval stay separate and unchanged. An existing different-identity decision, proposals, drafts, selected lyrics and other review evidence remain exact; none are merged into the earlier approval.
+
+For a linked track, preview does not change cancellation eligibility. **Confirmation is a later decision and closes any remaining source-link cancellation window.** The warning appears before the unchecked consent and links to **Check source-link cancellation before confirming**. That page applies its existing checks; the link does not promise cancellation is available. `LinkPrior`, link ancestry and the old replaced job remain unchanged. If the confirmation transaction fails, it does not close the cancellation window.
+
+One transaction sets only the earlier approval's `LyricContentProtected`, removes its conflicting lyric-content identifier decisions and adds a generic History event without evidence text. The record in `lyric_policy_confirmations` keeps the exact raw pre-action job as a string, the approval-only scope, current `SourceHash` and saved `ApprovedSourceHash` (including absence), the link-cancellation consequence, displayed values, previous policy, raw previous designation/verification evidence (including unknown fields), preview identity, consent and time. Unknown fields in the active job and remaining decisions stay. Tags, lyrics, artwork, field sources, corrections, identity, release, source approval, profile, owned/external markers, skip, job state, message and files stay. Nothing is queued. Database failure rolls back all three writes. The evidence record survives restart and later ordinary job saves; there is no deletion action or separate evidence-history page.
+
+```mermaid
+flowchart TD
+    A[Saved lyric policy conflict] --> B{Active journal?}
+    B -->|Yes| C[Existing archive preview: complete unused arrangement only]
+    C -->|Separate consent and all checks| D[Archive raw evidence; keep Held, approval and files]
+    B -->|No| E[Read-only lyric policy preview]
+    D --> E
+    E --> I{Saved instrumental decision conflicts with saved lyric content?}
+    I -->|Yes; separate withdrawal consent and all checks| W[Retain exact old evidence; withdraw instrumental decision; clear lyric refresh]
+    W --> E
+    I -->|No; separate policy consent and all checks| F[Protect all saved content; retain old decisions; queue nothing]
+    F --> R{Current source already approved?}
+    R -->|No| S[Keep Review and drafts; separate identity and completed-import approval]
+    R -->|Yes| G[Separate retry or rebuild]
+    S --> H[Normal fresh stage and validation only after explicit approval]
+    G --> H
+```
+
+The archive alone cannot bypass the lyric guard. Its current-source approval requirement is unchanged: changed-source journals cannot use this policy confirmation or the archive extension. Exchanged, partly exchanged and uncertain journals remain blocked; there is no recovery action for them here. Never rewrite hashes, adopt files or remove staging to force recovery. If the output format cannot retain a required qualified tag, exact read-back must fail and keep the earlier output, not silently omit that content. Synthetic tests cover supported and unsupported formats; live media, player, browser and assistive-technology acceptance remain open.
+
+### Withdraw a conflicting saved instrumental decision
+
+On **Lyric content policy**, **Withdraw conflicting instrumental decision only** is a separate action. It is available only when an earlier `Approved` snapshot has a lyric-policy conflict, a saved `Instrumental` decision and actual saved lyric content under the existing all-value lyric check. Verification-only evidence with no saved lyric content needs no withdrawal; policy confirmation keeps that instrumental decision.
+
+Inspect the escaped old evidence, its exact source path/version and consent time beside the saved lyric content. The current scanned source and saved approved source version remain separately labelled. Stop other file writers. Select the separate unchecked withdrawal consent, not the policy consent. A linked-track warning appears before consent: preview leaves cancellation eligibility unchanged, but successful withdrawal closes any remaining window through its new revision. The cancellation link applies its own checks and does not promise availability. A refused action or failed transaction leaves eligibility unchanged.
+
+Withdrawal checks the exact full-record preview and revision, a nonempty current `SourceHash`, actual current source bytes and every owned output. Changed ownership or external markers invalidate the preview. No owned output is required. Changed or absent `ApprovedSourceHash` is allowed because this action approves no source. Pending journals, queued/active/replaced work and changed or missing files remain blocked. These checks run again before the transaction; they cannot exclude concurrent external writers.
+
+One transaction writes `instrumental_withdrawals`, removes only `Instrumental` and `LyricRefresh`, advances `Revision` and adds a generic History event without evidence text. The record keeps the exact raw pre-action job and old instrumental object as byte-exact strings, including unknown fields, both saved source versions, preview identity, scope, consent/time and the link-cancellation consequence. The active job keeps all other unknown fields, the still-blocking `Approved` policy, `ApprovedSourceHash`, current different-identity review and `ChosenLyrics`, prior link/draft, skips, profile, state, message and ownership. Files and queue stay unchanged. The record survives restart and later ordinary saves; there is no evidence-deletion action or separate evidence-history page.
+
+Withdrawal does not confirm policy, select lyrics, approve identity or approve a completed import. The stale lyric refresh is explicitly cleared and cannot become actionable. Reload the policy preview and give separate policy consent; an old preview is refused. Current-source identity, completed-import consent and approval remain separate. Publication still requires its normal fresh validation. No ownership adoption, tag deletion, weaker instrumental verification or general recovery is supplied. Pending, changed-source, exchanged and uncertain journals remain outside this withdrawal. Other instrumental inconsistencies without this saved lyric-policy conflict remain outside scope. Live/provider, real-media, browser, screen-reader, player and deployment acceptance remain open.
+
+### Unrecognized optional-tag decisions
+
+An **optional-tag decision** is the administrator's designation of one exact raw key as an identifier or uncertain. It applies only to this track and accepted identity. It changes no imported or saved tag values.
+
+The **Unrecognized fields: outgoing snapshot** panel appears in Review and on **Identifiers**, including tracks with no recognized identifiers. It shows separate values under each raw key and the current-source values beside the outgoing values. With the same identity, the outgoing optional values come from the saved approval, even when a new or linked source has different values. A field present only in that new source is not offered for the saved snapshot.
+
+- **No designation: keep present behavior** leaves an unrecognized field alone. It does not verify it. Existing approvals keep this behavior until an explicit decision.
+- **Identifier: omit the entire optional tag** designates the key as an identifier and omits all its values from later copies.
+- **Uncertain: omit the entire optional tag** records uncertainty and omits all its values. It cannot be verified while uncertain.
+- **Identifier: verify exact values and embed** needs the existing written identifier evidence. It covers every displayed outgoing value, not fresh source values or a guessed provider meaning. An applicable saved verification can carry forward; a conflict needs written resolution.
+
+Use these choices only when the entire field is optional. Required core fields, selected lyrics and audio fingerprints cannot use this action. Known rights fields, including licence and copyright keys, are shown without a decision control and refused if submitted. This model cannot separate an identifier from required rights information or synchronize a partial lyric edit with its sidecar. Do not designate mixed text when whole-tag omission is unsafe; resolve it outside this action. Key checks do not establish the meaning or legal requirements of arbitrary text.
+
+```mermaid
+flowchart TD
+    A[Outgoing raw optional tag] --> B{Explicit decision}
+    B -->|None| C[Keep present behavior; not verified]
+    B -->|Identifier or uncertain| D[Omit the entire tag from later copies]
+    B -->|Identifier with exact-value evidence| E[Verify and embed]
+    A -->|Required field, lyrics, fingerprint or known rights field| F[Refuse this whole-tag action]
+```
+
+A same-identity rebuild or source link keeps applicable designations and verifications. Designations cover exact raw keys, not normalized aliases. Changed values cannot inherit verification. A different identity starts without either decision. Saving on **Identifiers** queues nothing and changes no file; Rebuild applies the decisions through normal validation. The forms require authentication, a request-forgery token and the displayed revision. Forged keys, repeated choices and verification without required evidence are refused.
+
+Read-back and journal recovery enforce designations as well as recognized identifier families. A designated but unverified tag in a pending journal keeps it held before or after exchange. Verifying the exact staged values through the saved snapshot can permit recovery; omission never rewrites or deletes journal or output bytes. If the journal's values differ from the saved snapshot, verification of the saved values cannot release it. Keep the hold and use the paired backup procedure; do not edit bytes or hashes to force recovery.
+
+**Limits:** no exhaustive semantic detection, automatic address classification, general tag editor, mixed-field splitting or rights determination is provided. Older copies can still contain identifiers, including files already exchanged before an interrupted job was held. This decision does not clean, roll back or delete them. No live-provider or player behavior is established by these decisions.
+
+### Changed recording or edition
+
+When the file at an approved source path changes, the track returns to Review with its saved approval. A linked track whose source changed before its own approval gets the same decision; its inherited approval never authorizes processing. The published copy, its files and their ownership do not change. Approval is never inferred from the changed file.
+
+1. Under **Same or different identity?**, compare the saved approval with the new source: the six core fields, the MusicBrainz release, release-track and recording identifiers, artwork and lyrics. Differences are marked.
+2. If the recording and edition are unchanged, use the approval form. Tick the box that confirms the unchanged identity. The saved metadata, artwork, lyrics and corrections carry forward as before. Each unchanged field keeps its saved source (iTunes, imported or your edit), even when the new tags hold the same value; a field that you change becomes your edit. The same applies to a linked source. A field from an older record without a saved source stays without one.
+3. If the source is a different recording or edition, choose the saved manual corrections to carry. None is selected by default. Record your identity evidence, tick the consent box and select **Review as a different identity**. Nothing is approved, processed or published on this step.
+4. The review now starts from the new source. Its tags, identifiers, artwork and lyrics supply the proposal. Only the selected corrections replace new source values, and you can still edit them. The saved identifiers, artwork, lyrics, other saved metadata and unselected corrections are not used. Lookup and the MusicBrainz check are available, as for a first approval.
+5. Approve it separately. The evidence note is required, even with a chosen iTunes candidate. **Return to the saved approval** discards this review instead, records that in History and returns you to the identity decision.
+
+Normal validated publication then replaces the files at the recorded filename stem and retires an obsolete audio extension or lyric sidecar. Until then, the earlier copy stays. Collisions and external output changes hold the track as usual, and an interrupted run resumes after restart.
+
+The decision and the approval are refused when the page is stale or the source changed after its scan. A decision applies only to the scanned source version: a further source change clears it and its carried corrections. A skip keeps the decision until the source changes or you change the decision; returning to review does not approve it. History records each step without notes or tag values. Plex history attached to the published path is not transferred or checked; a different recording at that path can inherit it in Plex.
+
+### Link a new source to a published track
+
+A source upgrade with a new filename, such as an MP3 replaced by a FLAC file, is scanned as a new track. Linking moves the published copy of the earlier track to it. Paths, filenames, tags, durations and fingerprints do not prove identity, so the service never links tracks itself.
+
+1. Open the new track in Review. It must wait for its first approval. Under the approval form, **Replaces a published track?** lists the published tracks. Choose one and select **Compare**. Nothing changes on this step.
+2. The link page shows both source paths and versions, both durations, the new source's tags beside the published track's approved values, and each published file with the filename stem. Each file is marked Unchanged, or Changed or missing.
+3. Record your identity evidence, tick the consent box that both sources are the same recording on the exact same edition, and select **Link and return to review**.
+
+A link saves both tracks in one database transaction. It changes no file:
+
+- The new track receives the approved metadata, manual corrections and artwork, the owned output files and the published filename stem. Its unapproved edits, lookups, checks, chosen lyric text, note and review messages are saved only for cancellation of this unchanged link. Your link evidence becomes its draft approval note.
+- The earlier track becomes **Replaced**. It owns no files and does not run while the link remains. Its source file, approval record and history stay. Scans skip an unchanged file at its path. A different file found there later creates no job or copy; the replaced track's message reports it instead. To import such a file as a new track, move it to a new path outside this service and scan again.
+- The new track stays in Review. Approve it with the box that confirms the unchanged recording and edition. Normal validated publication then replaces the listed files at the same stem and retires an obsolete audio extension or lyric sidecar. Until you approve, the existing copy stays as it is.
+
+The link is refused, and nothing is saved, without evidence or consent, when either track changed after the page loaded, when the new source changed since its scan, when the new track has an approval of its own or is not in Review, and when the earlier track is not Published (for example queued, processing, held or already replaced). If a published file was edited or deleted outside the service, the earlier track is held instead; restore or retain the files first, see [Publication, holds and recovery](#publication-holds-and-recovery). Skips stay in place: a skipped new track must return to review before it can be linked.
+
+#### Cancel a mistaken source link before approval
+
+For links made with this version, **Cancel source link…** in the new track's Review opens a confirmation page. It names both tracks, the files and filename stem that return to the earlier owner, and any original release membership. Read the consequences, tick the required consent box, then select **Cancel source link and restore review**. Sign-in and the form's request token are required.
+
+```mermaid
+flowchart LR
+    A[Future manual link] --> B[Saved prior review and pair revisions]
+    B --> C{Pair, sources, files and release still valid?}
+    C -->|No| D[Refuse; keep all state and files]
+    C -->|Yes, with consent| E[Restore both tracks in one transaction]
+```
+
+The link saves only the new track's overwritten unapproved review fields and the pair's link-time revisions, in the same transaction as the ownership transfer. It does not copy media or add a general undo log. Cancellation restores the earlier track's ownership, filename stem and original membership, including its evidence and date. Its saved approval, manual corrections, identifiers and earlier source-link ancestry stay. The new track returns to its exact prior unapproved review, including lookup failures, chosen candidate, checks, draft values, note and chosen lyric text. The link's draft identity note is removed. Both tracks get history events and new revisions.
+
+Cancellation checks both source files against their saved versions, both owned-file sets, the linked pair and both exact link-time revisions. Neither track can have a worker or publication journal. The restored release must still have consistent approved fields, positions, totals and verified identifiers. An unchanged scan or restart does not close the window. A later skip, return to review, identity decision, saved edit, membership removal, retention, source rescan, approval or publication closes it permanently, even if the page submits current revisions or the visible state later returns to Review. A changed or missing source or owned output blocks cancellation. A changed replaced source that a scan observed remains blocked even if its bytes are later restored.
+
+No file is moved, rewritten, deleted or queued. Retained external files keep their bytes and external status. Files removed from ownership before the link are not recreated. Unrelated tracks and skips stay unchanged. A failed transaction restores neither track and writes neither history event. Cancellation does not cancel work on other tracks.
+
+Limits: older links without the saved prior review explicitly refuse cancellation; the service does not reconstruct it from imported tags. This is not a general unlink, output rollback, recovery tool or way to discard later decisions. Byte checks cannot detect an external change that was reverted before any check. They observe current bytes but do not lock out external writers; later scans and publication checks still guard the files. There is no automatic association, no fingerprint or catalogue check of the link, no link between two unpublished tracks and no change of recording or edition. The new confirmation has Go form-test evidence, not browser or screen-reader acceptance.
+
+### Release membership
+
+A release association records your decision that one or more tracks, in any folders or on any discs, belong to one exact release. One local member can represent a single-track edition or one imported track from a larger edition. Membership does not establish a complete tracklist, total count or completed import. A later track needs its own explicit association evidence and consent; it does not inherit membership or identity approval. The service never infers it from a folder, filename, fingerprint, release group or iTunes release. An association changes no approved metadata, state, skip, job message or file, and queues nothing. It adds one History event to each joining track, which names the release but not your evidence note, and it adds checks to later decisions.
+
+1. In Jobs, select **Releases**. The page lists each release with its members and a completeness line, then the tracks in no release. Replaced tracks are not listed. Nothing is preselected.
+2. Choose one or more tracks to associate. To add tracks to an existing release, also choose one of its members. Select **Compare chosen tracks**. Nothing changes on this step.
+3. The comparison lists each track as Member or Joining, with its state, album, album artists, disc and track position, and its verified MusicBrainz release and release-track identifiers. Approved values are shown; a track without approval shows its imported tags.
+4. Record your release evidence, tick the box that every listed track is on the same exact release at its listed position, and select **Associate**. A joining track without approval needs a second box that confirms its identity.
+
+The association is refused, and nothing is saved, without evidence or consent; when the submitted comparison differs from the current one in any track or version, for example because a track changed or a member joined or left after the page loaded; when the chosen tracks belong to two releases (a merge is ambiguous); when no chosen track is new to the release; and when a joining track is queued, processing, has a pending publication journal, is replaced, has a changed source without its own approval, or, without approval, changed since its scan. It is also refused when the approved members would conflict.
+
+Approved members must agree on all of these:
+
+- the same album and album artists;
+- a distinct disc and track position for each member;
+- the same disc total, and the same track total for each disc, where a member gives a total; no position above a known total;
+- no contradiction between explicitly verified MusicBrainz release identifiers, and no verified release-track identifier on two members.
+
+Unknown totals and unverified identifiers are not conflicts. The same recording at two positions stays two members. A track without approval is checked at its first approval. Later approvals and identifier decisions of members are checked against the other approved members, including a member in a different-identity review or skipped with an approval, because their published copies keep their approval. The folder check does not apply to members; see [Review and processing](#review-and-processing).
+
+A new release takes a number that is never used again, even after all its members leave, so History never mixes two releases. The numbers are kept in the `releases` table of the SQLite database, saved in the same transaction as the association.
+
+To end a membership, select **Remove from release** beside a member on the Releases page. The page shows the release and the consequences; tick the consent box and select **Remove from release**. Only the membership ends: the approval, metadata, identifier decisions, state, skip, job message and published files stay, and nothing is queued. History records the removal. Removal is refused when the page is stale, and while the track is queued, processing or has a pending publication journal. It is available for published, held, failed, skipped and unapproved members. The other members stay in the release. Associate the track again to return it.
+
+- **Skip:** a skip does not remove a membership, and an association keeps a skip.
+- **Link:** a link moves the membership of the published track to the new source in the same transaction. A track that joined a release cannot take over another track.
+- **Changed source:** a changed source of an approved member keeps the membership through review. A **different identity** decision keeps it until approval. Approval of the different recording or edition then removes it, because the new recording is not assumed to be on the same edition; the message and History explain this. Associate the track again if it is on the release. A source change of a member without approval removes its membership at the next scan.
+
+The completeness line counts the positions with an approved member. It names missing positions only when the disc total and the track total of every disc are known; otherwise completeness is unknown.
+
+Limits: two releases cannot be merged; remove members and associate them again instead. Only the album and album artists can be corrected release-wide; there is no release-wide refresh, no provider check of edition eligibility and no classical album-artist resolution.
+
+### Reuse accepted release values
+
+Release-value reuse means selecting current accepted album or album-artist values from another member of the same explicitly associated release for a first approval. It asks no provider and changes no other member.
+
+```mermaid
+flowchart LR
+  A[Explicit release membership] --> B[Compare current accepted values]
+  B --> C[Choose fields and consent]
+  C --> D[Save unapproved choice and review edits]
+  D --> E[Separate final approval and authority checks]
+  E --> F[Normal validated publication]
+  E --> G[Refuse stale authority or conflicting edits]
+```
+
+1. Open Review for a member with no saved approval and no pending publication. All approved members must agree on exact album and album-artist values. Their current source versions must have approval, and their actual source bytes must match the scan. Missing or changed sources block the offer.
+2. Compare each imported value and saved Review value with the accepted values. Order, case and separate values matter. The supplying members, revisions and saved field-source labels are shown. Missing provenance is labelled unknown. Existing release-correction records have no historical values; no old correction is claimed as the source of these exact current values.
+3. Choose Album, Album artists or both. All choices and consent start unchecked. Confirm the separate consent and save. If a selected field has a different manual draft, change that field explicitly to the accepted value or back to the imported value in the normal metadata controls, then select again. Unselected fields are not changed.
+4. The decision stays **UNAPPROVED**. Core edits and the identity note save with it. Optional-tag designations, verification choices, their evidence, other typed evidence and the output profile return as unsaved form inputs. A missing or invalid profile stays unselected, including after a refused action; Settings does not supply a replacement. The choices to keep MusicBrainz and AcoustID checks also return, only for the exact current review and unchanged source bytes. The release action does not accept those checks. Only final approval saves tag decisions and accepts the chosen checks. Leaving or reloading can lose those unsaved inputs. Malformed or stale inputs are shown separately when they cannot safely return to current controls. If consent is given with no release field selected, the error summary links to the selection group and its error.
+5. Final approval uses only the saved selected values. It rechecks the complete membership, supplying revisions and current accepted values, plus target and supplier source bytes. It rejects stale authority and competing edits; it never substitutes new values. Discard with separate consent before selecting again or using another manual value. A different manual value must still pass the normal release consistency checks.
+
+Selection and discard save one transaction with History. They change no imported tags, approved member, skip, identifiers, edition, recording, identity decision, output, queue or source. Field provenance at final approval is `release member`, unless an equal explicit manual draft supplies the value. The exact supplying values and provenance remain in first-approval evidence. That evidence is not a claim about later corrected tags. Source changes and removal of the target's membership clear its draft. Other membership or supplying changes invalidate it. Restart retains the decision. Same-identity upgrades and links retain approved evidence; cancellation restores the prior records; approval of another identity removes it. Tracks with any saved approval, including different-identity Review, cannot use this first-approval action.
+
+All final written identity, completed-import, profile, identifier and publication-safety checks still apply. Existing Review text controls must represent the selected values exactly; final approval refuses a changed value list. This is not shared-field discovery, a provider refresh, classical credit resolution, automatic processing or a general editor. Synthetic offline tests cover consent, independent choices, manual conflicts, stale authority and source bytes, persistence, rollback, identity/link behavior, protected forms, retained optional decisions, publication and source integrity. Live media, browser, assistive-technology, player and deployment acceptance remain open.
+
+## Published title and artist correction
+
+Open **Correct title and artists** from a published row in Jobs. This ordinary protected form needs approval of the current source and owned published output. It does not ask a provider or infer metadata.
+
+1. Compare the exact saved values with your proposed values. Select Title, Artists, or both independently. Enter one title and one nonempty artist per line, in credit order. Do not put whitespace before or after the title, before the first artist or after the last artist: ordinary Review would remove it on later approval. Internal whitespace and artist order stay exact. Unselected edits are not saved. No text conversion or translation occurs.
+2. Write original-credit evidence for every selected field: 1–2000 bytes after surrounding whitespace removal. For an instrumental title, establish the imported-edition title.
+3. Confirm that the recording and exact edition remain unchanged. Give separate consent to save the selected corrections and queue replacement with the saved output profile.
+
+The action refuses empty, invalid or unchanged selected values, unsupported fields, repeated form fields, stale revision, absent evidence or consent, unapproved current sources, busy work, pending publication, changed or missing source bytes, and changed or missing owned output. A refused action changes no job, evidence, preview, History or file. Submitted values stay escaped and visible; stale or repeated fields stay in a read-only submitted-fields panel. Consent is never selected automatically.
+
+```mermaid
+flowchart LR
+    A[Saved approval and independent field choices] --> B[Evidence and separate consent]
+    B --> C[Revision, source and output checks]
+    C --> D[Atomic approval, field evidence, queue and History]
+    D --> E[Normal staging and validation]
+    E --> F[Replace owned output with the saved stem]
+```
+
+Only selected `TITLE` and `ARTIST` values change in a copy of approved metadata. Their field sources become manual. Identity approval text, other tags, verified identifiers, roles, work, lyrics, instrumental evidence, release membership, album values, positions, profile, output ownership and filename stem stay unchanged. Metadata, lyric and unapproved relationship previews are retired. The new job starts a fresh retry budget. Existing output keeps its old values until normal replacement validation succeeds; a failed replacement leaves it intact.
+
+Each field keeps its latest direct-correction evidence separately: exact earlier and corrected ordered values, original evidence source path and hash, note and consent time. Correcting Artists later does not replace Title evidence. Restart, rebuild and confirmed same-identity upgrades or links keep the original evidence version. Link cancellation removes inherited evidence from the new review and restores the earlier track unchanged. Approval of a different identity removes all earlier direct-correction evidence, even if the administrator explicitly carries a manual value forward. An ordinary same-identity approval that changes a corrected field removes that field's now-inapplicable direct-correction record.
+
+Historical provider title and artist decisions remain separate. Manual title provenance blocks both named MusicBrainz title refresh and title-priority refresh; iTunes refresh cannot offer a manual field. A complete, separately reviewed MusicBrainz identity in historical title resolution can still authorize relationship preview, not title replacement. Generic History records the correction action and selected field names, not private evidence text.
+
+Limits: only published current-source approvals can use this form. It is not a general tag editor, identity change, release correction, provider refresh, filename change or field-priority editor. Earlier same-field correction notes are not a separate audit archive; the latest evidence per field is retained. Browser, assistive-technology, real-media, player and live-storage acceptance remain open. Stop other source and output writers during correction and publication.
+
+## Release-wide correction
+
+A release-wide correction changes the album and album artists of every approved member of one explicitly associated release, by your decision with written original-credit evidence. It asks no provider and changes no position, total, identifier, date, artwork, lyrics, identity decision or other value. Base it on documented original credits of this exact edition, not on a related release or a storefront.
+
+1. On the Releases page, select **Correct album and album artists** beside a release. Enter the proposed album and album artists (one credit per line) and select **Preview correction**. The preview is saved with the revision of every current member. It changes no track, approval or file.
+2. The preview lists every member: its state, whether it is approved, the current album and album artists with their source (iTunes, imported, manual or unknown, or the imported tags of a track without approval), which fields change, any manual correction that the change replaces, and the effect on that track or why it blocks the correction.
+3. Record the original-credit evidence, tick the consent box and select **Approve correction and queue**.
+
+Approval applies exactly the previewed values. It is refused, and nothing changes, when the form names another preview or other values than the preview, when a newer preview replaced it, when the preview was already approved, and when any member joined, left or changed after the preview. Each preview has a number that is never used again; approval removes it. It is also refused when an approved member is queued or processing, is held, has a pending publication journal, awaits review of its source (including a different-identity review), or has a source that changed or is missing since its scan, and when an owned output was edited or deleted outside the service. A published member with changed or missing output is held, as at a rebuild; the files are not overwritten, and a skipped or failed member keeps its state.
+
+In one database transaction, every approved member receives the changed values, which become manual corrections; the evidence is saved with each of them, and each gets a History event that names the release and the changed fields, never the values or the evidence. Every other value, field source, identifier decision, owned file and skip stays. Published members are queued; the single worker then replaces their copies one by one through normal validated publication, and each previous copy stays until its own replacement is validated. A restart resumes the queued work. A skipped member stays skipped, and a failed member stays failed: their saved approval changes, but any existing copy keeps the old values until you return the track to review and approve it, or select Check and retry. A member without approval does not change and is not approved; its first approval must agree with the corrected release.
+
+A same-identity link moves the corrected values and their evidence to the new source, and a same-identity approval of a changed source keeps them. Approval of a different recording or edition removes the evidence and the membership.
+
+Limits: only the album and album artists; no correction of a release whose members are not associated; no undo other than another correction; no provider refresh or edition check. The correction pages were checked in headless Chrome only for horizontal overflow at 390 and 1280 pixels.
 
 ### Metadata lookup
 
-Lookup is available for a track in Review that has no saved approval. It runs only when you select **Find metadata** or **Retry lookup**; scanning never queries a provider. The service then sends HTTPS requests to the fixed public endpoints `https://itunes.apple.com/search` and `https://itunes.apple.com/lookup`. No credential is used, and no other address is fetched.
+Lookup is available for a track in Review before its first approval or after an explicit different-identity decision. It runs only when you select **Find metadata** or **Retry lookup**; scanning never queries a provider. The service then sends HTTPS requests to the fixed public endpoints `https://itunes.apple.com/search` and `https://itunes.apple.com/lookup`. No credential is used, and lookup fetches no other address.
 
-1. The request saves the fields, the identity note and the search controls as currently entered. A value that differs from the proposal is kept as your edit and is used for the search. An edit stays yours while you submit it unchanged, even if a chosen candidate proposes the same value; change it to the proposed value to remove it. The storefront and search field show your latest attempt, even after it failed; the status line of the kept candidates names the search that returned them. The search term is the title with the artist, or the title with the album, in the selected storefront. The storefront is suggested from the script of the title and artist; it is a search hint only. Hong Kong, Taiwan, Japan, the United States and the United Kingdom are offered. Mainland China is not, because its iTunes music search returned no results in checks.
+1. The request saves the fields, the identity note and the search controls as currently entered. A value that differs from the proposal is kept as your edit and is used for the search. An edit stays yours while you submit it unchanged, even if a chosen candidate proposes the same value; change it to the proposed value to remove it. The storefront and search field show your latest attempt, even after it failed; the status line of the kept candidates names the search that returned them. The search term is the title with the artist, or the title with the album, in the selected storefront. The storefront is suggested from the script of the title and artist; it is a search hint only. Mainland China, Hong Kong, Taiwan, Japan, the United States and the United Kingdom are offered. Earlier mainland China music searches returned no results; availability is not established. The separate Simplified Chinese choice keeps its mainland China, Hong Kong, then Taiwan order. The explicit Traditional Chinese search hint uses Taiwan, Hong Kong, then mainland China. The explicit Japanese search hint uses Japan, the United States, then the United Kingdom. All guided hints continue only after a valid empty response and stop on candidates or failure. The displayed outcomes name each attempt, including later stores not attempted. These choices do not alter search text or establish language or identity.
 2. Up to 25 songs are listed. Matching title, artist, album and a source duration within 10 seconds rank a candidate higher; nothing is removed or chosen automatically. A duration difference above 10 seconds is shown as a warning. Search rank, storefront and title never establish recording or edition identity.
-3. **Use this** is offered for every candidate except the chosen one, matched by storefront, release and track. It looks up the candidate's release in the same storefront and confirms that it lists the track. The album and album artist come from the release, not from the track; disc and track totals come from the track, so the track total counts its own disc. The chosen candidate proposes all six core fields. Your edits stay in place, beside the iTunes value.
-4. Approval with a chosen candidate records it as identity evidence, so the written note becomes optional. The approved job records whether each core field came from iTunes, the imported tags or your edit, with the iTunes track, release and storefront.
+3. **Use this** is offered for every candidate except the chosen one, matched by storefront, release and track. A repeated track identifier is refused as ambiguous. It looks up the candidate's release in the same storefront and confirms that it lists the track. The album and album artist come from the release, not from the track; disc and track totals come from the track, so the track total counts its own disc. These values stay storefront evidence, with incomplete-listing warnings. They do not become outgoing defaults. Album, album artists, disc/track positions and totals stay imported or explicitly corrected. Title and track artist need their separate original-credit reviews. Selection requires that the release list this track exactly once in its storefront and collection. Your edits stay in place, beside the iTunes evidence.
+4. Approval keeps the chosen candidate as supporting evidence, but always requires a written identity note. A candidate or lookup alone is not identity verification. The approved job records each core field's source, with the iTunes track, release and storefront kept separately from any reviewed MusicBrainz title.
 
-Results stay cached in memory for one hour; **Retry lookup** asks iTunes again. A release that is refused when chosen is removed from the cache, so a later choice asks iTunes again. All requests share one limit of 20 per rolling minute, following Apple's documented guidance. A failed or unreachable service is retried once; a refusal (HTTP 403 or 429) is not. Timeouts, refusals, unavailable service and unreadable data are shown on the review page and in the job history; earlier candidates, a chosen candidate and your edits are kept. A result that arrives after the review or its source changed is discarded. A new source version clears earlier lookup results, the chosen candidate, unapproved edits, the unapproved note and the latest search controls; approval clears them too, except the chosen candidate kept as evidence. The reservation for each request is never earlier than the time it is made, so an idle period does not allow a burst. History messages name the storefront and the iTunes identifiers, never the search text or tag values.
+```mermaid
+flowchart LR
+  I[Imported edition fields] --> C[Explicit corrections if needed]
+  C --> A[Identity and required-field checks]
+  A --> S[Saved approval and provenance]
+  P[iTunes storefront candidate] --> E[Comparison evidence only]
+```
+
+Missing album, album artists or disc/track positions block approval until explicitly corrected. Equal candidate and imported text remains imported; an explicit correction stays manual even when it equals candidate text. Choosing another candidate, an incomplete list or a failed lookup cannot replace those values. Imported and reviewed position conflicts still block title and artist review. Release consistency checks use the outgoing imported or corrected values, not the storefront layout.
+
+This boundary does not migrate saved approvals or their field sources. Rebuilds, confirmed same-identity upgrades and links retain them. A different identity starts edition fields from the new source, except for explicitly carried manual corrections. Link cancellation restores the prior review. The iTunes refresh still compares edition fields but never offers them for replacement.
+
+Search and release results, including empty results, stay cached for one hour in the `itunes_cache` table of the SQLite database, so they survive a restart. Each entry holds the request path and query, including the search text, with the returned fields. When a result is saved, expired entries are removed and at most the 256 newest are kept. Failures are not cached. **Retry lookup** asks iTunes again and replaces the cached search. A release that is refused when chosen is removed from the cache, so a later choice asks iTunes again. All requests share one limit of 20 per rolling minute, following Apple's documented guidance. A failed or unreachable service is retried once; a refusal (HTTP 403 or 429) is not. Timeouts, refusals, unavailable service and unreadable data are shown on the review page and in the job history; earlier candidates, a chosen candidate and your edits are kept. A result that arrives after the review or its source changed is discarded. A new source version clears earlier lookup results, the chosen candidate, unapproved edits, the unapproved note and the latest search controls; approval clears them too, except the chosen candidate kept as evidence. The reservation for each request is never earlier than the time it is made, so an idle period does not allow a burst. History messages name the storefront and the iTunes identifiers, never the search text or tag values.
 
 iTunes returns no recording codes, barcodes or MusicBrainz identifiers, and none are created. A storefront's digital layout does not prove a physical edition. Previews and artwork from iTunes are not fetched. Provider text is shown and written as returned: no script conversion, romanization or title changes. Lookup does not change approved metadata, and rebuilds reuse saved approvals. Apple's terms for promotional content do not explicitly cover reusing text metadata; this milestone writes it only into private local copies, and the distribution and licence review remains open.
 
-### Job history
+### Explicit Japanese search hint
+
+VERIFIED: Review offers **Japanese search hint** as a separate, explicitly selected storefront option.
+
+| Position | Existing storefront | Code |
+| --- | --- | --- |
+| 1 | Japan | JP |
+| 2 | United States | US |
+| 3 | United Kingdom | GB |
+
+Main chose Japan first and two existing wider storefronts as transparent fallbacks.
+The order is an implementation choice, not a user preference or a claim about music language or catalogue coverage.
+Any supported individual storefront remains available; defaults, Chinese hints and source priority stay unchanged.
+Only a valid empty response permits fallback; candidates, refusal or malformed data stop the plan.
+Review shows each attempted country and labels later countries not attempted.
+No candidate is selected automatically.
+
+Input keeps existing whitespace handling only; the hint does not translate, romanize, generate variants or classify language.
+It establishes no recording or edition identity and changes no field decision or processing permission.
+Existing rate, cache, pacing, retry, deadline, cancellation and source-integrity checks remain shared.
+Saved query controls survive restart, separately from retained candidate and numeric provenance.
+Numeric-to-text integrity, strict native revalidation and projected-job capacity checks remain unchanged, including cached-result admission.
+Ordinary and initial-library approvals still require independent evidence and processing consent.
+NOT CHECKED: Full-suite, race, browser, live-provider coverage, real-media, player or production acceptance for this slice.
+Variant generation, trusted Apple-link intake and full language-guided search acceptance remain open.
+See [focused offline commands and results](MILESTONES.md#japanese-storefront-search-hint).
+
+### Explicit Traditional Chinese search hint
+
+VERIFIED: Select **Traditional Chinese search hint** in the ordinary Review storefront control.
+The hint uses only the existing native iTunes search endpoint and concrete storefronts.
+
+| Position | Storefront | Code |
+| --- | --- | --- |
+| 1 | Taiwan | TW |
+| 2 | Hong Kong | HK |
+| 3 | Mainland China | CN |
+
+The implementation puts Taiwan and Hong Kong first as relevant Traditional-script storefronts.
+This is a search preference, not a provider-language or coverage claim.
+No default, individual storefront, Simplified Chinese order or source-priority setting changes.
+Entered text keeps existing whitespace handling only; no translation or script variants are generated.
+The hint establishes no text, recording or edition language or identity, field eligibility or consent.
+Both individual approval and reviewed initial-library processing retain their separate evidence and consent gates.
+
+The shared request limit, persistent per-country cache, retry policy and 25-second operation deadline remain unchanged.
+Retry bypasses each attempted storefront cache; refusal and malformed data stop fallback rather than count as empty.
+Latest attempts remain separate from retained candidate storefront, collection and track identity after failure.
+Saved search controls survive restart; cancellation and stale source/review checks discard late results.
+The existing source-integrity callback still checks each dispatch and retry after provider pacing.
+
+NOT CHECKED: This slice has no browser, assistive-technology, real-provider, real-media, player or production acceptance.
+Variant generation, trusted Apple-link intake, full Chinese conversion and live storefront coverage remain open.
+Focused offline validation commands and results are recorded in [MILESTONES.md](MILESTONES.md#traditional-chinese-storefront-search-hint).
+
+### MusicBrainz identifier check
+
+The check compares the MusicBrainz identifiers in the imported tags with MusicBrainz. It is review evidence only: it never proposes or changes a field, an edit, an iTunes candidate or an approval, and it never selects anything automatically.
+
+1. It is available for a track in Review that has no saved approval. The imported tags must hold exactly one valid identifier each for the release (`MUSICBRAINZ_ALBUMID`), the release track (`MUSICBRAINZ_RELEASETRACKID`) and the recording (`MUSICBRAINZ_TRACKID`). These are the keys that Picard and Lidarr write. A check with synthetic files confirmed that TagLib reads them from FLAC comments, from MP4 `MusicBrainz Album Id`, `MusicBrainz Release Track Id` and `MusicBrainz Track Id` atoms, and from MP3 text frames with the same names plus a unique-file-identifier frame for the recording. Identifiers in your edits are not used. If an identifier is missing, repeated or invalid, the panel says that MusicBrainz was not asked and why, and no request is sent. Release-group identifiers are not used.
+2. **Check MusicBrainz** or **Check again** sends one HTTPS request to `https://musicbrainz.org/ws/2/release/<release>?fmt=json&inc=recordings+artist-credits` with the User-Agent `music-flow/0.1 (https://henry.wang)`. No credential is used, redirects are not followed, the response is limited to 4 mebibytes, and each request times out after 10 seconds. The request saves the fields and note as entered, like a lookup.
+3. The panel shows the release, release-track and recording titles with their credited names, then one result per check: Agrees, Conflicts or Unknown. It compares the imported release identifier with the returned release (a merged identifier returns another release), whether the release lists the imported release track, the imported recording with the track's recording, the proposed disc and track positions and totals with the medium position and count and the track position and count, and the source duration with the track length, within 3 seconds. A missing value, including a track without a length, is Unknown. Positions are compared with the values proposed now; approval compares them with the approved values.
+4. This check shows MusicBrainz names but copies none. MusicBrainz can credit a classical track to its composer; that credit must not become the track artist. The separate title action below changes no artist or typed credit.
+5. Approval offers an optional box: **Save the MusicBrainz check with this approval as evidence**. Without it, approval discards the check. The check never replaces the required written identity note, including when an iTunes candidate is chosen. The approval message and history name the three identifiers and the number of conflicts. Field provenance does not change.
+
+All checks share one schedule with at least one second between requests, the documented limit for one address. MusicBrainz refuses requests that arrive too fast with HTTP 503. A 503 or 429 answer is retried once after the pause in its `Retry-After` header, at least 1 second and otherwise as long as it asks. The header can give seconds or an HTTP date, which is measured from the response `Date` header when present; a value too large to represent is held as the longest possible pause, and an invalid value asks for 1 second. The pause also delays checks that are already waiting and later checks, which still start at least one second apart. It is kept in memory, so a restart clears it. An unreachable or failing service is retried once. A missing release (HTTP 404), another refusal and unreadable data are not retried. A release is unreadable when any of its tracks has an invalid identifier, unreadable text or a negative length; it is refused and never cached. If the next free slot is after the 25-second deadline of a check, it fails at once and says how long to wait. Successful release answers stay cached for one hour in the `musicbrainz_cache` table, keyed by the request path with the release identifier; at most the 256 newest are kept, failures are not cached, and **Check again** asks MusicBrainz again. Failures are shown on the review page and in the history; the earlier check, iTunes candidates and your edits are kept. Until a check succeeds, the failure says that no evidence was received, and the button stays **Check MusicBrainz**. A result that arrives after the review or its source changed is discarded. A new source version clears the check.
+
+Limits: this identifier check supplies evidence only and does not enrich fields. Separate actions can review a release-track title below and preview supported [work and relationship values](#musicbrainz-relationship-refresh). The separate recording discovery below supplies no edition or original-credit authority. This identifier check adds no release-group lookup, classical classification, general typed-credit mapping or artwork. A release track that the returned release does not list is shown as a conflict. MusicBrainz core data uses the CC0 public-domain dedication. One manual request from the development network to this release lookup succeeded; it establishes access only. Access from the deployment network, matching accuracy and catalogue coverage remain unverified entry gates. The User-Agent contact is fixed in the code.
+
+### MusicBrainz recording discovery
+
+In first-approval or explicitly different-identity Review, select **Search MusicBrainz recordings** inside the ordinary review form.
+The request uses the literal Title and Artists entered in Metadata, with 1 to 300 normalized bytes per field.
+It saves core edits and the identity note unapproved before requesting fresh results.
+Other form choices remain unsaved in the response.
+
+| Result | Meaning |
+| --- | --- |
+| Results | At most 25 recordings, with validated identifiers, titles, supplied artist credits and optional duration or disambiguation. |
+| Empty | This attempt returned no recordings. An earlier nonempty list stays separately labelled. |
+| Failed | The attempt failed. Earlier results stay visible with their original query and time. |
+| Incomplete | No result was accepted. The request can have stopped or become stale; request a new search. |
+
+Search never selects or approves a recording.
+A separate selection button copies one exact retained result for unapproved observation only.
+A fixed MusicBrainz recording link opens the catalogue; the service fetches no provider-supplied address.
+Search order, names and nested release data establish no recording identity, edition, original credit or outgoing identifier verification.
+No tags, approval, files or queue change.
+Normal identity, original-credit, completed-import and processing decisions remain separate.
+
+Search shares existing metadata admission, dispatch, pacing, transport bounds, timeout and transient retry.
+Source and revision checks run before requests and retries, after waits and before acceptance.
+Changed sources and identity decisions clear active evidence; permitted exact link cancellation restores prior evidence.
+Search cannot run for an approved same-identity review or pending publication.
+See [contract, bounds, lifecycle and focused evidence](RECORDING-SEARCH.md).
+Live-provider, browser, assistive-technology and production acceptance remain open.
+
+### Recording selection and release inspection
+
+In Review, use **Select recording for observation** beside one saved recording result.
+Selection sends no provider request and saves no identity or original-credit decision.
+Failed and empty searches keep their earlier list selectable, with its existing older-result label.
+A newly received nonempty list clears this separate selection and its inspection.
+
+Enter one bare MusicBrainz release identifier, then select **Inspect release for selected recording**.
+This separate fresh request uses the existing supported-layout reader, shared admission, pacing and request safeguards.
+The complete saved supported layout shows every release-track position, exact title and separate release-track and recording identifiers.
+Every reference to the selected recording is highlighted; repeated recordings stay separate.
+No release track is selected.
+Zero references is a valid observation, not proof of identity or an edition decision.
+
+| Boundary | Effect |
+| --- | --- |
+| Authority | No source/recording identity, exact edition, title/artist decision, identifier verification, membership, completed import or processing permission. |
+| Retention | Latest incomplete/failed attempt stays separate from the last successful observation and its own release, attempt and time. |
+| Bounds | At most 131,072 encoded observation bytes and 524,288 projected job bytes on this path. Larger layouts are refused, not truncated. |
+| Lifecycle | Existing search reset and exact link-cancellation rules cover the nested selection and observation. |
+| Initial reviews | Normal revision invalidation and unchanged initial-library admission and preview limits remain. Snapshots retain observation evidence without promoting it. |
+
+Observed media do not independently prove a complete edition inventory.
+Source bytes, revision, selection and attempt are checked before requests or retries and before acceptance.
+Other Review inputs remain unapproved and unsaved where their separate actions have not run.
+See [precise rules, failure behavior and focused evidence](RECORDING-INSPECTION.md).
+Independently evidenced identity consent and approval integration remain a separate later slice.
+Main owns combined validation, browser checks and independent review for this extension.
+
+### First-approval MusicBrainz title
+
+The identifier check above remains evidence-only. **Review release-track title** is a separate action for a first approval, including a changed source explicitly reviewed as a different identity. It sends no request.
+
+```mermaid
+flowchart LR
+  A[Existing release lookup] --> B{Identifiers, structure, positions and duration agree?}
+  B -->|No or unknown| C[No title offered]
+  B -->|Yes| D[Exact release-track title and explicit evidence review]
+  D --> E[Unapproved title decision; manual title stays first]
+  E --> F[Separate approval and validated publication]
+  F --> G[Saved title and provenance reused by rebuild]
+```
+
+- The imported release, release-track and recording identifiers must each be one valid value and agree with the lookup. The complete release layout must have unique disc positions, unique track positions on each disc, unique release-track identifiers and matching totals. The same recording may occur at different positions. Incomplete layouts are not eligible.
+- Imported and reviewed disc/track positions, including any known totals, must agree. Source and release-track durations must be known and differ by no more than 3 seconds. A failed check, missing title or any conflict prevents the offer. A title with surrounding whitespace is refused because review forms would change its exact text; it is never silently trimmed into a manual correction. The title comes only from the exact release track, never its recording, a work or a release group.
+- Enter written evidence for the recording, exact edition, disc/track position and original title. Tick the explicit confirmation, then select **Use reviewed release-track title**. A lookup or iTunes candidate alone does not verify identity. This decision verifies no outgoing identifier tag; those controls remain separate.
+- The action saves the form's unapproved edits and selects only the title. Manual titles stay first, including an earlier correction equal to the provider text. Artist, album, position, typed credits, identifiers and classical mapping do not come from this action. Review the proposal and approve separately, with the required identity note. A stale review or changed source is refused. Approval checks the saved title evidence and the current check again; changed positions or conflicting later checks require review.
+- The approved title has its own saved source, exact lookup evidence and written decision, separate from iTunes. Approval can discard the optional identifier-check panel without discarding title provenance. Same-identity rebuilds and links keep the approved title and decision. Cancelling an unchanged link restores the earlier unapproved title decision. Changed unapproved sources and different-identity decisions clear draft title choices. The old approval stays intact during changed-source review; a different-identity approval replaces its title provenance.
+
+MusicBrainz retains this exact-edition title gate. A separate iTunes original-title decision can now compete with it at first approval, as described below. An unverified higher-priority iTunes title remains ineligible. Existing approved titles and their sources are not rewritten. Priority for other fields is not implemented. A separately approved [MusicBrainz title refresh](#musicbrainz-title-refresh) is available for published tracks with saved title provenance. Approval and rebuild never ask a provider. Deployment-network access, matching, coverage, browser/screen-reader checks for this action, and player acceptance remain open. Tests use local synthetic responses and media only.
+
+### AcoustID fingerprint check
+
+The check sends an audio fingerprint of the source to AcoustID, a fingerprint identification service, and shows the MusicBrainz recording identifiers that it returns. It is review evidence only: similar audio does not establish the recording, edition, release track or position. It never proposes or changes a field, an edit, an iTunes candidate, another check or an approval, and it never selects anything automatically.
+
+1. It is available for a track in Review that has no saved approval, or that is reviewed as a different identity, and only when an application key is set up. Without a key, the panel and Settings say that it is not set up, and a request is refused before anything is computed or sent.
+2. Before the button, the panel warns that AcoustID receives the fingerprint, the duration, this server's IP address, the application key and the client name, and that the free service is for non-commercial use. **Send fingerprint to AcoustID** or **Send again** first saves the fields and note as entered, like a lookup.
+3. The service copies the reviewed source version into a private staging directory and compares its SHA-256 hash with the reviewed version; a changed source is refused before any request. FFmpeg's Chromaprint muxer then computes the fingerprint of the first 120 seconds, the `fpcalc` default, from that copy. The muxer takes at most two channels, so FFmpeg first mixes the audio to mono, which Chromaprint uses, with its default matrix. Its input is limited to the `file` protocol and the `mov`, `mp3` and `flac` demuxers, so a crafted file cannot make FFmpeg open a playlist, another file or the network. The fingerprint is written to a private file, never to process arguments or logs, and the copy is removed afterwards. Audio too short to give fingerprint items, such as one second, is refused and nothing is sent. The wait for a place, the snapshot, the fingerprint and the request share a one-minute limit. The check is a metadata job, see [Metadata job limit](#metadata-job-limit).
+4. One HTTPS POST form goes to `https://api.acoustid.org/v2/lookup` with `client` (the key), `duration` (whole seconds of the whole file), `fingerprint`, `meta=recordingids` and `format=json`, and the same User-Agent as MusicBrainz. The key and fingerprint are in the request body, never in an address. Redirects are not followed, the response is limited to 1 mebibyte, and each request times out after 10 seconds.
+5. The panel shows each returned AcoustID track identifier with its score and linked recording identifiers, and marks the recording identifier from the imported tags when it is among them. A summary says when there is no match (not evidence against the imported identity, because coverage is incomplete), when matches have no linked recording, and when several different recordings make the result ambiguous.
+6. Approval offers an optional box: **Save the AcoustID check with this approval as evidence**. Without it, approval discards the check. It saves identifiers and scores, not the fingerprint. The written identity note stays required, including with an iTunes candidate. The approval message and history give only the number of matches and recordings.
+
+All checks share one schedule at least 334 milliseconds apart, so no more than three requests are sent in any second, the documented limit. A 503 or 429 answer is retried once after its `Retry-After` pause, handled as for MusicBrainz; an unreachable or failing service is retried once. A refusal is not retried: it shows the HTTP status and AcoustID's numeric error code, never the provider's message text. Unreadable data, a response over the limit, a redirect, a result without its list, and any invalid track or recording identifier or a missing score or one outside 0 to 1 are refused as a whole. Results are never cached. Failures are shown on the review page and in the history; the earlier check, other evidence and your edits are kept. A result that arrives after the review or its source changed is discarded. A new source version clears the check.
+
+Limits: `fpcalc` is packaged in the image but not used: its help lists no input protocol or format limit, so its input isolation could not be established. In a synthetic probe in the image, FFmpeg and `fpcalc` gave identical fingerprints for audio up to 120 seconds; for 150 seconds of noise, 1 of 948 raw values differed by one bit at the cut. For 30 seconds of noise with 1, 2, 3, 4, 6 and 8 channels, the mono mix gave identical raw values for 2, 3, 4 and 8 channels; for 1 and 6 channels, one bit of 221 values differed. There is no fingerprint submission, release or release-group data, search by AcoustID track identifier, field value or automatic choice. Registration of the application, acceptance of the non-commercial terms, access from any network, the response format of the live service, and matching accuracy and coverage are unverified; no request to AcoustID has been made. The AcoustID database is licensed CC BY-SA 3.0 and its MusicBrainz mapping CC0.
+
+### Lyric files beside the source
+
+A lyric file in the input folder can replace the lyrics imported with the source. Nothing is imported automatically: you inspect the files, check the text against the recording and choose one. A matching filename is not evidence that the text belongs to the recording.
+
+1. It is available for a track in Review that has no saved approval, or that is reviewed as a different identity. In the **Lyrics** panel, select **Inspect lyric files beside the source**. This first saves the edited fields and note of the review, unapproved, as a lookup does; a stale or invalid review is shown again with your entries and nothing is saved.
+2. The page reads the source directory inside the read-only input root. The filename stem must match exactly, including case; only the `.lrc` (timed lyrics) and `.txt` (plain lyrics) extensions ignore case. Thus `Song.LrC` is offered for `Song.flac`, but `song.lrc` and `Song.extra.lrc` are not. The page keeps the exact stored path and the lowercase logical type. It reads stored names, not guessed aliases, so a case-insensitive filesystem does not create duplicate candidates. Two stored names of one type block both choices, even with equal contents or the same file identity. Plain text cannot bypass a timed-file conflict. The page shows bounded conflict details. It also shows why a file cannot be chosen: a symbolic link or other non-regular file, a file over 65,536 bytes, text that is not UTF-8 (the Unicode text encoding), control characters other than line breaks (such as tabs), no lyric text, a timed file with an untimed lyric line, or a plain file in which every lyric line has a time stamp. Such files are reported, never relabelled.
+3. To choose a file, tick the box that confirms you checked its text against the recording. If the source has imported lyrics, or you choose the `.txt` file while a valid `.lrc` file exists, a second box names those lyrics: tick it to replace them. Timed lyrics are preferred; plain text replaces them only by this explicit decision.
+4. The choice is refused if the review, the source or either observed lyric-file state changed after the page loaded. Each of the two states includes its lowercase logical type, exact stored path, content integrity hash and problem. A case-only rename, new conflict or missing-to-unreadable change requires reinspection. This context is stored directly, not hashed; the existing SHA-256 hash, a 256-bit content integrity hash, still describes only the file bytes. Old hash-only forms and refresh previews require reinspection. The choice saves the exact file text, its content hash, its path and the lyrics it replaces in the review. Nothing is approved, and no input file changes. **Discard the chosen file** returns to the imported lyrics.
+5. Approval saves the chosen text as the approved lyrics, even if the file changed or disappeared after the choice. A leading byte-order mark and final line breaks are removed, and CRLF line breaks become LF. A `.lrc` choice publishes a `.lrc` sidecar with that text and embeds the text without time stamps and information tags; a `.txt` choice publishes a `.txt` sidecar and embeds the same text. The approval message and history name the file and its hash, not the text.
+
+Directory and file opens use the same confined, no-symbolic-link Linux read path. Directory reads use batches of 128 entries, with limits of 10,000 total entries and 16 matching names. Any directory error or limit refusal blocks both choices; a partial listing is never complete. Problem details have at most 1,024 bytes plus a truncation marker. These limits do not establish exclusive access: stop other file writers during inspection and submission.
+
+```mermaid
+flowchart LR
+  A[Read stored names safely] --> B{Complete and no conflict?}
+  B -->|No| R[Refuse both choices]
+  B -->|Yes| C[Read exact paths and validate text]
+  C --> D[Bind both observed states]
+  D --> E[Explicit choice or refresh preview]
+  E --> F[Recheck both states at refresh approval]
+```
+
+Approved snapshots are not migrated. Output sidecars still use lowercase `.lrc` or `.txt`. Rebuilds and same-identity approvals reuse the approved lyrics and never read the input files again. To use a changed lyric file for a published track, see [Lyric refresh of a published track](#lyric-refresh-of-a-published-track). Do not mark the recording as different only to change its lyrics. A metadata refresh does not read lyric files. Normal validated publication replaces the sidecar and retires an obsolete `.lrc` or `.txt` sidecar, with the usual collision, ownership, external-change and interruption protections. A new source version clears an unapproved choice. Permission to use lyric text is not checked: you are responsible for the right to use the text you choose.
+
+### Lyric refresh of a published track
+
+A lyric refresh replaces only the approved lyrics of a published track with a lyric file beside its source. It asks no provider and does not change the identity, the other metadata, field sources, evidence or your corrections.
+
+1. Select **Refresh lyrics** on a published row with no pending publication. The page discovers the same two logical file types as above, with the same name, conflict and read limits, and shows the approved lyrics.
+2. Tick the box that confirms you checked the text against the recording, then select **Preview**. If you preview the `.txt` file while the approved lyrics are timed or a valid `.lrc` file exists, a second box names those timed lyrics: tick it to reject them. The service refuses a stale page, a changed lyric file, a changed source or the text that is already approved; a changed or missing owned output holds the track. The preview saves the exact file text and the state of both files. Nothing else changes.
+3. The preview shows the approved and proposed sidecar and embedded text side by side, after the same normalization as at approval. Tick the consent box and select **Approve lyrics and queue**. Approval is refused if the track, the source, the owned output or either lyric file changed after the preview; preview again.
+4. Approval saves the previewed text as the approved lyrics and queues normal validated publication. The published copy stays until the replacement is validated, with the usual collision, external-change, interruption and obsolete-sidecar protections, so a `.lrc` refresh retires an owned `.txt` sidecar and the reverse. Later changes to the input file do not affect rebuilds. History records the file and its hash, not the text. A new source version clears an unapproved preview.
+
+**Mixed-case input checks:** focused synthetic flow and web tests passed offline in the local `music-flow-check:dev` image. They cover mixed-case extensions, exact stems, equal-content and same-file name conflicts, stale paths and unreadable states, incomplete directory reads, text limits, symbolic links, pipes, unchanged source bytes, lowercase publication and saved rebuilds. Formatting and `go vet ./internal/flow ./internal/web` passed. The test selection was `go test -v -run '^(TestLyric|TestInstrumental|TestPathAndOwnershipBoundaries|TestReadsRefuseSwappedPaths)' -count=1 -timeout=180s ./internal/flow ./internal/web`: `-v` shows test results, `-run` selects tests, `-count=1` disables result reuse and `-timeout=180s` bounds each test process.
+
+The remaining tests were selected with `-skip`, which excludes the already-passed focused selection. The remaining web tests passed in 91.067 seconds. The flow process first reached its 180-second limit with no reported assertion failure; only that failed process was rerun with `-timeout=360s`, which sets a six-minute limit, and passed in 231.458 seconds. Together the two selections cover the full test suite without repeating successful tests. The application command package also compiled.
+
+After a test portability fix, the affected flow and web tests passed on case-sensitive temporary storage and on a disposable case-insensitive shared directory. They also check that old saved previews without current file states cannot be approved. A focused race-detector run passed for lyric and instrumental tests and safe-path checks under a 2-gibibyte memory limit. The first race attempt did not run because C Go integration was disabled; the successful run compiled with it enabled.
+
+The runs had no network, image pull or production mounts. The ordinary test containers used a non-root process, a read-only checkout and dependency cache, temporary storage, 3 gibibytes of memory, two processors and a 256-process limit. Test containers and the disposable host fixture were removed. `MUSIC_FLOW_CASE_INSENSITIVE_TEST_DIR` selected a disposable host directory shared into Docker. The filesystem resolved a case alias, returned one stored name per type and detected an actual case-only name change. A direct rename to an alias was a no-op on that shared mount; the tests used an intermediate name to change the stored name. Conflicts were tested on case-sensitive storage. This is bounded fixture evidence, not acceptance of every filesystem, concurrent external writers, browser behavior or player display. No instrumental status or content-use rights are inferred.
+
+### iTunes original track-artist review
+
+```mermaid
+flowchart LR
+  A[Exact selected candidate: evidence only] --> B[Check source, unique track, positions, duration and known contradictions]
+  B --> C[Separate written original track-artist evidence and confirmation]
+  C --> D[Manual correction first, then reviewed artist, then imported fallback]
+  D --> E[Separate identity and completed-import approval]
+  E --> F[Normal validated publication]
+```
+
+In Review, inspect the exact artist, storefront, collection, track, positions and duration. Record evidence of the same recording/performance and documented original track-artist credit. Confirm the separate artist box, then select **Use reviewed iTunes artist**. This ordinary form sends no provider request, changes no title or other field, and does not approve publication. No valid title, title decision or MusicBrainz lookup is required. Search and collection lookup keep otherwise valid tracks when the title is missing or invalid. Such titles are stored as unavailable in candidates and previews, not repaired into usable text. They cannot supply a title or be offered by title refresh, including for historic approvals without a title decision. Other required provider fields and identity checks remain mandatory. Both durations must be known and within 3 seconds. Known identity or position contradictions block the decision. Missing or invalid exact artist text is not offered.
+
+The saved decision includes the source hash, exact selection, decision revision, evidence and time. Approval rechecks the exact selection and eligibility. Candidate selection, identifier review, title consent and equal text alone never grant artist provenance. Existing manual corrections stay first, even with equal text. Without an artist decision, imported artist tags remain the fallback; missing required artists still block approval. New selections and changed unapproved sources clear their artist decisions. Restart and rebuild keep saved approvals. Confirmed same-identity source upgrades and links retain accepted decisions; another identity cannot use them. Link cancellation restores the exact previous draft under the existing cancellation checks.
+
+**Discard unapproved iTunes artist** appears only when Review has an unapproved artist decision. It requires its own unchecked consent, the exact job revision and current source version, and a check of actual source bytes. It is available for first approval or an explicitly different recording or edition, with no pending work. The action saves submitted core edits and the identity note against the old displayed proposal **before** it removes only `DraftITunesArtist`. Thus unchanged provider text does not become a manual correction. An existing manual correction stays manual, including equal text; an explicit edit to the imported artist also stays manual. For first approval, the saved proposal remains unchanged until explicit artist resolution. Different-identity review keeps its earlier fallback behavior.
+
+```mermaid
+flowchart LR
+    A[Separate discard consent and exact review/source checks] --> B[Save edits against old proposal]
+    B --> C[Remove unapproved artist decision]
+    C --> D[Review resulting proposal; approve separately]
+```
+
+Candidate selection, title decisions, earlier approvals and their evidence stay unchanged. Discard grants no new identity or classical mapping authority. It removes the provider-artist conflict, but a competing manual, release or relationship decision still needs separate resolution. There is no provider request, file change or queued work. Job and generic History save together; refusal or failed writes change neither. A successful save invalidates a prepared initial-library review and blocks its old frozen selection; prepare and select again. Source links retain their existing exact-cancellation rules: linked approved artist evidence cannot be discarded here, and a refused action does not close cancellation. Permitted cancellation restores the prior unapproved artist decision. The ordinary form keeps unrelated pending tag choices, evidence and profile unsaved; stale or repeated inputs remain escaped and read-only. Browser and assistive-technology acceptance remain open.
+
+No historical approval is changed or retagged. In an existing iTunes refresh preview, **Review and apply iTunes artist** is a separate form with its own written evidence and unchecked confirmation. It offers only saved iTunes artist fields, never manual, imported or unknown-source values. Equal historic text can be offered when no separate artist decision exists. New artist provenance or changed artist text requires this decision; title consent cannot apply it. It checks the exact saved storefront/collection/track, accepted positions/totals, current source, known duration within 3 seconds and known contradictions. It updates only the artist and its own evidence, not the saved title decision or title refresh note, then queues normal validated publication. The previous output stays until replacement validation passes.
+
+The separate first-approval artist resolution now applies Settings to independently eligible artist decisions. Neither path supplies role inference, composer-as-performer mapping or language conversion. Content-use terms, representative live matching, browser and assistive-technology checks, player behavior and first-release acceptance remain open. Only synthetic offline checks cover this slice.
+
+### First-approval artist priority
+
+Review the complete exact MusicBrainz track-credit observation before the separate artist panel.
+Compare every observed name, join phrase and nested identifier with each separate outgoing artist value.
+Use independent exact-edition original/performance-credit evidence, not catalogue names or joins as role proof.
+Give artist consent and representation consent separately.
+Select **Save all reviewed MusicBrainz artists and resolve with displayed order** to save only an unapproved complete choice.
+
+| Action or state | Required behavior |
+| --- | --- |
+| iTunes artist review | Review its own exact candidate independently; no title or MusicBrainz choice is required. |
+| Saved artist proposal | Keep its exact values, order, full evidence and independent source outcomes visible. |
+| Settings or evidence change | Use **Resolve artists with displayed current order** before either final approval. |
+| Manual draft | Keep it first, including equal text. Unchanged submitted provider text never becomes manual automatically. |
+| Discard | Save valid core edits against the old proposal first. Keep the observation and old proposal until explicit resolution. |
+| Skip and return | Retire the active MusicBrainz choice. Keep the old proposal until explicit resolution after return to Review. |
+| Source change | Clear the unapproved artist resolution. Keep any earlier approved historical evidence separate. |
+| Final processing | Require ordinary identity, completed-import, profile and processing decisions independently. |
+
+Both final approval paths reconstruct every saved conditional choice, even a nonwinning choice.
+They retain complete source evidence and exact original consent times with atomic History.
+No new provider request, role inference or shared/title/relationship/classification identity authority is supplied.
+The new MusicBrainz choice stays first-only; different-identity iTunes review and published artist refresh retain their earlier scope.
+See [exact bindings, safety refusals, unchanged limits and focused checks](TRACK-CREDIT.md#separately-reviewed-first-approval-track-artists).
+
+### Metadata refresh
+
+The Refresh page has a [title-priority action](#published-title-priority-refresh) and separate named actions for iTunes values, MusicBrainz titles and MusicBrainz relationships. Each named action uses only its saved accepted identity, not global source priority. Starting a request retires the earlier actionable preview before waiting for a metadata job. Switching providers, failure, interruption or a late result cannot revive the old preview. Approval must name the provider that made the current preview. After admission to a metadata job, each action rechecks the revision, provider eligibility and actual source/output before sending its request.
+
+The iTunes action asks iTunes again for new values for a published track. It is separate from Rebuild, which never asks a provider. It is available only for a published track with no pending publication whose approval of the current source chose an iTunes candidate. A confirmed same-identity source upgrade or link can retain reviewed title or artist identity and use it after approval of the current source. Without a saved candidate or applicable reviewed identity, the action is unavailable.
+
+1. Select **Refresh metadata** on the published row, then **Preview iTunes values**. The service checks the track version, the owned output files and the source. A changed or missing output holds the track, and a changed source must be scanned and reviewed first. It then sends one release lookup for the saved storefront, release and track, which bypasses the cache and uses the shared iTunes limit. It never searches and never chooses another track, release or storefront.
+2. If iTunes fails, does not list the saved track in that release, lists it at another disc or track position or total, or gives a length more than 10 seconds from the saved one, the preview shows that conflict and offers nothing. A length that is unknown on either side is not compared. Saved metadata and the published copy do not change. A result that arrives after the track changed is discarded. Actual source and owned-output checks run again after the request, even when no scan changed the track revision.
+3. The preview shows the six core fields: the saved approval beside iTunes now. Only changed titles or track artists whose saved value came from iTunes are offered. An unchanged historic iTunes artist is also offered when it lacks a separate original track-artist decision. Your manual corrections, imported values and values without a recorded source are kept. Album, album artists, dates, artwork and lyrics are not refreshed, because the release-wide and exact-edition evidence is not implemented. Identifiers, disc and track positions and totals stay in the saved approval; the storefront layout cannot replace them. This refresh uses only the saved iTunes candidate or reviewed title/artist identity, so source order has no effect here. Applying a title updates its separate iTunes title evidence; applying only the artist does not. For reviewed titles, source and new title duration must remain known and within 3 seconds. A reviewed MusicBrainz title is kept; only its separate action below can refresh it.
+4. For titles, check the original-credit evidence below the preview, select the value, record the documented credits, tick the consent box and select **Apply chosen values and queue**. Artists use only the separate **Apply reviewed artist and queue** form described above, with independent same-recording/performance and documented original track-artist evidence and confirmation. The request is refused, and nothing is saved, if the track or preview changed after the page loaded, if the source changed, if a value is not offered or if the note or consent is missing. A changed output holds the track instead.
+5. Approval saves the chosen values in the approved metadata, keeps the field sources, the output profile and all other values, and queues the track. Normal validated publication then replaces the published copy through the publication journal; until then, the previous copy stays. A failed publication or a hold keeps the approved values for Check and retry, and a restart resumes the queued work. A retained external file is replaced like at a rebuild.
+
+History records each preview, failure, conflict and approval with the iTunes identifiers and the field keys, never the values or the evidence note. The latest title refresh note and the separate artist decision are saved with the track. An artist-only refresh does not overwrite title evidence. A same-identity approval of a changed source keeps it; approval of a different recording or edition removes it.
+
+### Published title priority refresh
+
+On a published track, select **Preview title with displayed priority**. This action uses complete saved title decisions or a separately accepted current-source recording identity for an exact MusicBrainz lookup. The accepted-identity path revalidates the complete fresh supported inventory. Raw candidates, drafts, optional checks and matching text alone give no authority. Current-source approval and written identity evidence are required. Manual titles cannot use this action.
+
+```mermaid
+flowchart TD
+  A[Displayed source order and separately reviewed or accepted identity] --> B[Check revision, current source and owned output]
+  B --> C[Ask next eligible title source through paced client]
+  C --> D{Returned identity and title eligible?}
+  D -->|No: save failure or ineligible outcome| E{Another eligible source?}
+  E -->|Yes| C
+  E -->|No| F[Keep saved title]
+  D -->|Yes: stop, even for equal text| G[Save exact title preview and separate source outcomes]
+  G --> H[Fresh written original-credit evidence and unchecked consent]
+  H --> I[Recheck order, revision, identity, source and output]
+  I --> J[Save only changed title and current provenance; queue validated replacement]
+```
+
+- The displayed Settings order is checked and saved with the preview. Only independently reviewed iTunes title identity, independently reviewed MusicBrainz title identity, or accepted current-source recording identity can authorize a query. Other sources remain unqueried and ineligible. The first eligible returned title wins; unchanged text stops lookup too, but offers no change and grants no provenance. A failed higher source stays visible beside a successful fallback. When no source supplies an eligible title, the approved title stays.
+- MusicBrainz uses the exact saved release, release-track and recording tuple. Complete unique release structure, unchanged positions and totals, and known duration within 3 seconds remain mandatory. Distinct release tracks that share a recording stay distinct. iTunes uses the reviewed storefront, collection and unique track, with unchanged accepted positions/totals, both durations known within 3 seconds and known-contradiction checks. Neither provider can change edition fields, identifiers or track order.
+- Requests bypass the cache and use the existing two-job limit, per-provider pacing, bounded transport and one transient retry. Source, owned output, revision and priority are checked before and after requests, including after pacing and before each retry. A changed decision discards the result. Each new preview retires the old one before waiting; interruption cannot revive it. There is no new provider endpoint, search, external address fetch or retry layer.
+- Select the changed Title only. Supply new written original-credit evidence and separate unchecked consent. For iTunes, confirm the same recording/performance and the imported-edition title for an instrumental. Earlier identity/title notes do not authorize new text. Application repeats the saved-preview, source, output, revision, priority and identity checks. A changed order needs a new preview, not an automatic re-resolution.
+- Application changes only the approved title, its current source and its new title decision. It saves the last approved refresh order and outcomes in `RefreshedTitleResolution`; historical `TitleResolution` remains unchanged. The last priority-refresh record is not necessarily the current title after a later named refresh or correction. Relationship authority still comes from independently reviewed identity, never from a new title string. Other fields, corrections, profile, identifier decisions and owned output stay. The old output remains until normal publication validates its replacement.
+- Restart, ordinary rebuild and confirmed same-identity upgrades/links retain these records. A different-identity approval clears the earlier refresh record. Cancelling an unchanged link restores the exact prior review. Errors retain escaped submitted evidence; current choices stay selected only for their exact preview. Evidence and consent errors link to controls that are present.
+
+Limits: two title providers and one track per action only. No artist or release-field priority, automatic identity matching, script conversion, new provider, automatic retagging or production acceptance. Byte checks cannot exclude other writers; stop external writers. Synthetic local provider responses and media are the test inputs. Live catalogue/content-use, real-media, physical-device, assistive-technology, player and deployment acceptance remain open.
+
+### MusicBrainz title refresh
+
+This action is available only for a published track without a pending journal, with approval of its current source and consistent saved MusicBrainz title provenance. It does not use new input identifiers, an iTunes candidate or a search.
+
+```mermaid
+flowchart LR
+  A[Approved current source and saved title tuple] --> B[Check revision, source and owned output]
+  B --> C[Retire earlier preview; fresh paced release lookup]
+  C --> D[Check tuple, structure, title, positions and duration]
+  D --> E[Recheck revision and actual source/output]
+  E --> F[Preview only; approval and files stay]
+  F --> G[Select changed Title; written evidence and separate consent]
+  G --> H[Recheck preview, source and output; save title provenance]
+  H --> I[Normal validated publication]
+```
+
+1. Select **Refresh metadata**, then **Preview MusicBrainz title**. The exact accepted release, release-track and recording identifiers are shown. The request bypasses the cache through the existing paced MusicBrainz client and shared two-job limit, with the same 25-second deadline. No new provider interface or search is used.
+2. The returned release must still list that exact release track and recording. Its complete structure must have unique disc positions, track positions on each disc and release-track identifiers. The same recording at distinct release-track positions remains distinct. Accepted positions and totals must stay, including totals held only in the saved evidence. Source and track duration must be known and within 3 seconds. The exact title must be valid, non-empty and without surrounding whitespace. Failure, unknown evidence or conflict offers nothing and leaves the approval unchanged.
+3. The service checks the revision and actual source and owned output again after the request. A source change or a stale result is refused; an output change holds the track and preserves the bytes. The prior actionable preview was already retired, so failure cannot leave it available.
+4. The preview shows only the saved and current release-track title, with the saved original-title decision. Nothing is selected by default. Select the changed **Title**, write the original-credit evidence, tick consent and submit **Apply chosen values and queue**. An unchanged title, another field, missing evidence or consent, a stale preview/revision, a different provider, a changed source or changed owned output is refused. Evidence and consent errors link to their labelled controls.
+5. Approval changes only the title and its title/refresh evidence, then queues normal publication. Artists, album fields, positions, totals, identifiers, typed credits, manual corrections, artwork, lyrics, output profile and earlier identity approval stay. The published copy stays until the replacement is validated. Rebuild makes no provider request.
+
+A same-identity upgrade or source link can retain older accepted title evidence. The new source must itself be approved and published before refresh; its new imported identifiers cannot replace the saved tuple. A different-identity approval removes the earlier title provenance. A changed source clears its pending preview.
+
+Limits: this title action does not supply roles. The separate relationship action below and the iTunes title/artist action have their own bounded scope. There is no full global priority, other-provider or release-wide refresh. Byte checks observe current files but cannot exclude other writers; stop external writers. Focused tests use local synthetic responses and media. Live matching, deployment-network access, browser and screen-reader acceptance of these forms, and player acceptance remain open.
+
+### Unapproved relationships
+
+This separate path is available in Review for a first approval or a source explicitly marked as a different recording or edition. It requires no pending work. A changed source without that decision, or a same-identity review, cannot use this path. Published refresh stays separate. Release-value reuse still requires no saved approval. Instrumental drafts have their own source-bound review.
+
+For a different identity, start with the new source. An earlier approval, historical title outcomes, role/work evidence and old field-source labels give no new authority. The page shows earlier relationship decisions separately with the approved source version. They remain attached to the earlier approval until final approval replaces it.
+
+1. Complete the separate MusicBrainz title review. Its written identity and original-title evidence and consent time must describe this exact source, release, release track and recording. The structure must be complete and unique; imported and reviewed positions and known totals must agree; known duration must be within 3 seconds. Current identifier, catalogue and fingerprint contradictions block the action. An iTunes or manual title can still win. A candidate, eligibility label, matching text, raw tag, optional identifier or unreviewed lookup gives no authority.
+2. Select **Preview MusicBrainz relationships**. The action first saves core edits and the identity note, and retires earlier relationship previews and selections. It checks actual source bytes, revision and reviewed identity after provider pacing, before each request or transient retry, and before accepting the result. Cancellation after a response also stops acceptance. The existing two-job limit covers all requests, checks and the final save or discard. The paced client supplies a fresh release lookup and the documented direct recording/work relationship request. A wait, provider failure, conflict or late response cannot restore earlier actionable values.
+3. Compare imported and proposed Composer, Conductor and Work. Each choice starts unchecked. The existing parser offers only complete supported direct evidence. Missing, unsupported and conflicting fields keep imported values; missing composer evidence does not block valid work text. Written original-credit evidence and separate consent are required to save chosen fields **UNAPPROVED**. No imported tag, approved state, output, profile, file or queue changes. Submitted optional tag text is never accepted as a value. Applicable manual corrections and current tags designated as identifiers or uncertain cannot be selected. An old manual field-source label cannot block a new identity's choices. Work approves text only and verifies no identifier.
+4. Use **Approve and queue** separately. Approval checks the actual source, exact reviewed identity, selected field eligibility and final identifier decisions again. It applies only saved selections to a metadata copy, and saves role and work evidence separately. All other tags, identity evidence, completed-import consent, release consistency and output-profile checks stay. For a different identity, approval clears earlier role/work authority and promotes only the exact new selections. Unselected fields keep the new source's imported values. The existing staging, validation and read-back path publishes the first copy or replaces the earlier output. Earlier output stays unchanged through review, draft actions, final approval and failed replacement work, until a replacement passes validation. An ordinary approval without relationship choices stays unchanged.
+
+```mermaid
+flowchart LR
+    A[Separate exact identity review] --> B[Fresh relationship preview]
+    B --> C[Unchecked fields and separate credit consent]
+    C --> D[Source-bound unapproved selections]
+    D --> E[Separate final approval and rechecks]
+    E --> F[Validated publication]
+    B -->|Failure or late result| G[No actionable values]
+```
+
+Relationship actions return the ordinary Review form on success and rejection. Valid optional-tag choices, identifier evidence and the choices to keep MusicBrainz and AcoustID checks stay in that form only for the exact current review and unchanged source bytes, including after a failed provider request. These inputs are not saved or approved by a relationship action. Only separate final approval accepts the chosen checks. Stale evidence-retention choices are shown as read-only text, not selected in the current form. A conflicting identifier or uncertain designation blocks selection of that relationship field, including on retry. Stale inputs and malformed tag choices are shown escaped as unsaved text, not copied into current tag controls. A changed review or source also keeps old core edits and notes outside the current controls. Reloading or leaving the page can discard unsaved inputs; final approval saves tag decisions separately.
+
+Restart keeps current previews and selections. A scanned source change, a same/different identity decision, replacement of the separate title-identity consent, or Skip clears them. A later review save makes an earlier preview non-actionable; saved selections remain subject to final identity and eligibility checks. A new preview replaces selections; **Discard relationship choices** removes them with separate consent and without a request. Permitted source-link cancellation restores the prior unapproved review; only a preview that was current before linking is rebound to the restored revision. Same-identity approved upgrades, links and provider-free rebuilds retain exact role/work evidence. Different-identity approval does not inherit earlier role/work evidence. It requires its own current-source title identity, preview, field choices, written credit evidence and consent. Job and History writes are atomic; History contains no written credit evidence.
+
+**Limits:** source hashing is synchronous and cannot be interrupted by the request context. Checks observe current bytes, not all intervening writes; stop other source writers. Synthetic offline checks do not establish live catalogue identity, matching coverage or content-use permission. MusicBrainz core-data terms do not grant rights to other providers' images or lyrics. Real media, browser, keyboard/screen-reader and Plex/Plexamp acceptance remain open. No new provider, relationship type, classification, movement, performer, Chinese conversion, album-credit mapping, parent-work traversal or complete classical model is implemented. The broader Proposal remains the target, not a delivered capability.
+
+### MusicBrainz relationship refresh
+
+A separately accepted recording identity can also authorize this published lookup for its original approved source path and hash.
+It supplies no title authority, original-credit evidence or field consent.
+The bridge checks the complete fresh supported inventory before requesting the exact recording.
+Changed retained authority blocks stale previews and application.
+Each selected role or work value still needs independent selection, written credit evidence and unchecked consent.
+Existing source, owned-output, revision, protected-field and validated-replacement gates remain required.
+Original full evidence stays once on the job, within the existing identity and projected-job limits.
+See [exact scope and exclusions](PUBLISHED-RELATIONSHIP-IDENTITY.md).
+
+This is a separate on-request preview for a published track with explicit approval of its current source. It uses either **consistent saved MusicBrainz title provenance**, or **one complete reviewed MusicBrainz outcome in the approved title resolution** when the current title is from iTunes or a manual correction. The latter need not have won title priority. It must retain a successful eligible outcome, written identity/title evidence and consent time. The service independently checks the exact release, release track and recording, complete positions and totals, and known duration within 3 seconds. An eligible label alone is not authority. Missing, failed, duplicate or inconsistent evidence is refused before a provider request.
+
+Saved approved identifier tags and available MusicBrainz or fingerprint evidence can block a conflicting identity; they cannot supply a missing decision. Drafts, optional identifier verification, raw input tags and equal title text never establish authority. New source tags cannot replace the saved tuple. A broken winning MusicBrainz title decision is refused without fallback. The first-approval resolution stays historical: later approved iTunes title refreshes and manual title corrections do not replace its identity outcome. This does not grant the named MusicBrainz title action, create a new identity-selection form or weaken source approval and completed-import consent. The separate title-priority action can use this reviewed identity, but requires fresh title evidence and consent.
+
+```mermaid
+flowchart LR
+  T[Reviewed winning MusicBrainz title] --> A[Approved source and revalidated exact tuple]
+  R[Reviewed MusicBrainz outcome in approved title resolution] --> A
+  A --> B[Check revision and actual source/output]
+  B --> C[Retire earlier preview; acquire metadata job]
+  C --> D[Fresh release lookup; check exact tuple and structure]
+  D --> E[Fresh recording lookup with direct work and artist relationships]
+  E --> F[Recheck revision and actual source/output]
+  F --> G[Preview complete roles, direct work title and exact evidence]
+  G --> H[Choose each field; written original-credit evidence and consent]
+  H --> I[Recheck preview and files; save separate work and role decisions]
+  I --> J[Validate and publish replacement]
+```
+
+1. Select **Refresh metadata**. The page shows **Saved MusicBrainz relationship identity** separately from title provenance: exact tuple, reviewed title, positions, totals, duration, evidence source version, written evidence and consent time. This identity approves no returned role or work. Select **Preview MusicBrainz relationships**. This retires the current preview from any provider before waiting. It uses the existing two-job limit and paced MusicBrainz client, with a total 25-second deadline, one-second request spacing, a 10-second transport timeout, no redirects and a 4-mebibyte response limit. Each lookup can retry one transient failure. No relationship cache is used.
+2. A fresh release lookup checks the saved release/release-track/recording tuple, complete unique structure, accepted positions/totals and known duration within 3 seconds. It uses the same conservative title-text checks as title refresh but never applies that title. After provider pacing and before each request or transient retry, the service rechecks the revision, eligibility and actual source/output. It repeats the checks between the two lookups and before accepting the result. Cancellation after a response also stops acceptance. The shared metadata slot stays occupied through the final save or discard. A fresh recording lookup requests `inc=artist-rels work-rels work-level-rels` and `fmt=json`. These parameters request direct artist/work relationships, the linked works' relationships and JavaScript Object Notation (JSON), respectively. A different returned recording is a conflict. Neither request searches or reads identity from input tags.
+3. Work text comes only from **one direct, unqualified performance relationship to one work**, with a valid identifier and exact nonempty title. It does not require composer evidence or a work relationship list. Multiple work edges, qualifiers, conflicting type/direction/target, invalid or padded text, or a nonempty `target-credit` different from the work title offer no work text. An equal target credit is allowed; no differing title is guessed or normalized. Composer comes from that direct work and all of its direct unqualified composer relationships. Conductor comes only from all direct unqualified conductor relationships on the accepted recording. No parent work, arranger, lyricist, writer, chorus master, release artist or track artist supplies either role.
+4. Every role has its own result: available, missing, unsupported or conflict. Multiple work relationships and any qualifying attributes make the affected full role unsupported. A mixture of qualified and unqualified credits offers no partial role. Inconsistent type/direction/target, repeated artist relationships or an incomplete work relationship list is a conflict. Missing roles never erase saved tags. Malformed responses fail the preview. A role above the 64-value tag limit is unsupported.
+5. The page shows work and artist identifiers, work titles, relationship type identifiers and directions, qualifiers and exact credited names. A nonempty `target-credit` is the displayed/tagged artist name, including for backward relationships; otherwise the artist's exact `name` is the documented implicit credit. `source-credit`, aliases, sort names and artist-credit strings are not substituted. No script conversion or name normalization occurs.
+6. Only changed nonempty **full** `COMPOSER`, `CONDUCTOR` and `WORK` tags are offered, independently, with none selected by default. `WORK` receives only the exact work title. No work identifier is created, changed or verified. A manual correction or a tag explicitly designated as an identifier or uncertain is never offered, even when the identifier values are verified. Select each field to replace, write the original-credit evidence and tick consent. Approval checks the revision, preview number, named action, accepted tuple and actual source/output again. A stale result, another provider's preview, duplicate/unknown field, missing evidence or consent is refused.
+7. Approval saves the exact preview evidence, written note and time in a separate work decision or the chosen role decision. A work-only choice never approves previewed roles. A later conductor decision keeps the earlier composer and work decisions; a later work decision keeps both role decisions. Other tags, identifiers and their decisions, manual corrections, artwork, lyrics, ownership, encoding profile and earlier identity approval stay. No file changes until normal audio/tag validation and journalled publication succeed. The exact tag read-back must pass; otherwise the previous output stays.
+
+All named refresh previews are bound to the job revision that produced them. An intervening decision, rebuild or link cannot make an older preview actionable again. Previews from an older application version without that binding require a new request. Failed source/output checks also retire actionable values; restoring bytes does not revive them. Same-identity upgrades and links keep the approved identity outcome and work and role decisions, but the new source needs its own approval before another request. Link cancellation restores the prior review and keeps the original track's decisions. A different-identity approval removes the earlier work and role evidence. Existing approvals are not migrated or retagged. Work text that is unavailable never erases saved text. Rebuild and publication never request a provider.
+
+#### Public relationship interface evidence
+
+The public [MusicBrainz interface documentation](https://musicbrainz.org/doc/MusicBrainz_API) documents `artist-rels`, `work-rels` and `work-level-rels` on recording lookups. The relationship pages define the supported edges:
+
+| Edge from the requested entity | Relationship type identifier | Direction |
+| --- | --- | --- |
+| Recording to directly performed work | [`a3005666-a872-32c3-ad06-98af558e99b0`](https://musicbrainz.org/relationship/a3005666-a872-32c3-ad06-98af558e99b0), performance | forward |
+| Work to composer artist | [`d59d99ea-23d4-4a80-b066-edca32ee158f`](https://musicbrainz.org/relationship/d59d99ea-23d4-4a80-b066-edca32ee158f), composer | backward |
+| Recording to conductor artist | [`234670ce-5f22-4fd0-921b-ef1662695c5d`](https://musicbrainz.org/relationship/234670ce-5f22-4fd0-921b-ef1662695c5d), conductor | backward |
+
+The public upstream [relationship serializer](https://github.com/metabrainz/musicbrainz-server/blob/master/lib/MusicBrainz/Server/WebService/Serializer/JSON/2/Relationship.pm) confirms `type-id`, `direction`, `target-type`, `attributes`, attribute maps, dates and source/target credits. The upstream [relationship loader](https://github.com/metabrainz/musicbrainz-server/blob/master/lib/MusicBrainz/Server/Data/Relationship.pm) confirms that backward relationships swap the source and target credits: `target-credit` still belongs to the returned artist. Its merge rules also document an empty credit as the implicit entity name. This is interface research, not copied implementation code or live catalogue evidence. Only documentation and public source were read; no live service lookup was sent.
+
+Limits: this action establishes no classical classification, full composer catalogue coverage, parent-work or movement model, artist mapping, complete provider priority or player acceptance. An available role means complete within the supported direct relationship set, not proof that the catalogue contains every real credit. An available work title identifies only the direct returned work; it does not establish a parent work, movement name/order or automatic recording match. The work choice uses the same existing requests, not another provider operation. Written review against original credits remains required. Live access, matching/coverage, browser, screen-reader and player checks remain open. Tests use distinct synthetic works, artists, performances and release tracks, not real catalogue entries. Stop other filesystem writers; file checks observe current bytes, not all intervening history.
+
+### Metadata job limit
+
+At most two metadata jobs run at a time, for all providers together. A metadata job is one on-request operation that asks a provider: a lookup (**Find metadata** or **Retry lookup**), a candidate choice (**Use this**), a MusicBrainz check, an AcoustID check or a refresh preview. A job first saves the fields and note as entered, where the operation saves them, and then waits for a free place. Other pages are not blocked during the wait. The place is kept for the source copy, the media tools, the provider requests and the save or discard of the result. The time limit of the request includes the wait: 25 seconds, or one minute for an AcoustID check. If the limit ends first, the request stops with an error: it copies no source and sends nothing, and the saved fields and note stay. A job that finishes, fails, is stopped or has its result discarded returns its place. Each provider keeps its own rate limit, so a free place does not increase the request rate. The limit is kept in memory for one service process.
+
+Scans and lyric-file inspection ask no provider, so they are not metadata jobs and do not use these places. Discovery hashes, copies and inspects outside the job-state lock; its final short save checks the revision and source again. Lyric-file inspection reads at most two files of up to 64 KiB with that lock. Publication uses the single encoding worker.
+
+### Queue validation and reservation
+
+SQLite jobs remain authoritative. Startup fully decodes every job in Go and checks that its saved identifier matches its row key before recovery changes any job or History. It keeps only queued row keys and exact retry deadlines in memory. Trigger setup adds a table and three persistent triggers; it does not rewrite earlier job bodies or require a database index over encoded fields. Startup also covers rows saved before trigger installation.
+
+Ordinary job inserts, updates and deletes mark row keys in the same transaction, including both keys when a row key changes. The existing worker still checks once a second. Under the store lock, it takes the database writer lock before reading, fully decodes every marked row regardless of state, and removes deleted keys from its candidate queue. Only after validation does it select the smallest due row key. It reads that complete job again and checks eligibility and saved source approval. Reservation, normal review invalidation, History and mark acknowledgement commit together. The candidate queue becomes visible only after commit. A failure rolls back the whole transaction and returns an error; it does not start an automatic database retry. Pause still returns before queue validation or reservation.
+
+```mermaid
+flowchart LR
+    A[Job write] --> B[Persistent row-key mark]
+    B --> C[Writer lock and full changed-row validation]
+    C --> D[Oldest due job and source approval check]
+    D --> E[Save job, History and acknowledgement together]
+    E --> F[Commit, then update in-memory queue]
+```
+
+Do not edit the database while the service runs. Ordinary writes from the same or an independent connection were checked, but this does not make external edits supported. Marks do not detect page corruption, removed triggers, mark-table tampering or a replaced database file. Uncontrolled external `REPLACE`, `INSERT OR REPLACE` and `UPDATE OR REPLACE` can remove another row without marking its old key under default connection settings. Restart rebuilds the projection from full validation; it is not a corruption repair. Existing source checks, publication recovery, initial-selection atomicity and retry limits remain required. This queue change does not raise initial-library capacity or establish slow-storage or whole-library acceptance.
+
+### Automatic publication retries
+
+Only approved publication work can use this retry budget. The qualifying cause is a single wrapped `ESTALE` operating-system error, which means a stale file handle. Error-message words never determine eligibility. A safety hold always wins, including when it wraps that cause. Joined errors, other operating-system errors, tool failures and generic technical failures are not eligible. Provider requests have their own existing limits and never enter this publication retry path.
+
+The single worker uses the existing saved queue. After a qualifying failure, one transaction saves Queued, the retry count, the earliest next start, the bounded cause and its History event. There are three automatic retries, with waits of **5, 15 and 30 seconds**. The count includes the next scheduled retry; the separate worker-attempt count covers all starts. The worker checks once a second, so the due time is a lower bound, not a promise of an exact start. Older delayed jobs do not block later ready jobs.
+
+```mermaid
+flowchart TD
+    A[Approved queued job is due] --> B[Existing publication worker]
+    B --> C{Outcome}
+    C -->|Success| D[Published]
+    C -->|Safety hold| E[Held; human decision]
+    C -->|Other failure| F[Failed; check cause]
+    C -->|Single wrapped ESTALE| G{Three retries already scheduled?}
+    G -->|Yes| F
+    G -->|No| H[Save wait, count, cause and history together]
+    H --> A
+```
+
+Jobs and History show the queued retry count, cause and due time in Coordinated Universal Time (UTC). Existing ordinary forms remain available: Pause in Settings prevents starts, and Cancel saves a skip only when no publication journal is pending. A paused active job finishes safely. Stale forms cannot cancel work, reset a budget or override a journal. A pending journal must recover before cancellation is available.
+
+Jobs shows the current coarse stage for each active worker attempt. The stage is temporary; it does not change saved jobs, revisions or History. Short stages can finish between refreshes. After restart or a failed worker save, Jobs falls back to the last saved message. Journal recovery shows only stages it actually enters; it does not imply a new encode.
+
+Restart retains the saved count and deadline. Shutdown while waiting changes neither. An interrupted active job keeps its budget through the existing restart path. Shutdown recovery requires a typed context cancellation or a child process killed while the context is cancelled. An unrelated permanent error stays Failed even during shutdown. A qualifying stale-handle failure still consumes its budget when shutdown occurs; a safety hold stays Held. If a worker state or History save fails, the worker returns the error and the service stops. It does not start an in-memory retry. Restart uses only the last committed state and journal.
+
+A retry with no journal repeats the normal source, ownership, audio, profile and identifier checks. Incomplete private stages remain for inspection. A retry with a journal uses its saved stages through the existing identifier and file-set recovery path. It never re-encodes or deletes journal evidence to force progress. Recovery checks the hashes on both sides of a prior exchange and repeats directory synchronization before completion, including after obsolete-file retirement. Existing rules keep external bytes and unrelated files. A new external edit, missing stage, collision or prohibited identifier can turn a queued retry into Held.
+
+If the third automatic retry has another qualifying failure, the job stays Failed with its stage and latest cause. Check the local filesystem before **Check and retry**. That action keeps the approved profile, metadata, corrections and identifier decisions and resets the automatic budget only after its normal checks pass. Explicit approval, Rebuild, approved metadata/title/relationship refresh and lyric refresh also reset the budget. Rebuild alone can select the current default profile. Release-wide corrections reset the old budget of affected approved members; failed and skipped members still do not queue. Cancel, Skip and Return to review clear retry state. Discovery leaves queued work alone and clears the old budget when it accepts a changed source for review.
+
+These limits have synthetic offline checks, not a live stale-handle, storage-fault or power-loss test. No new retry is inferred for provider failures, full disks, permissions, missing sources or integrity failures. Native filesystem and player acceptance remain open.
+
+## Job history
 
 Each saved job state adds one event to the `history` table of the SQLite database, in the same transaction as the state change. If the event cannot be written, the state change fails like any other database error, so recovery and ownership checks still apply. An event records the time in Coordinated Universal Time (UTC), the worker attempt, the state, the job message, the output profile, the source version and the owned output paths. A processing failure names its stage, such as `Source copy` or `Publication check`; a validated output records whether the audio was encoded or kept. Messages are limited to 4 kibibytes. Approval notes, tag values and credentials are not recorded. A save that repeats the previous event, such as a rescan of an unchanged hold, adds no event.
 
 Select History on a job row, or on a review page, to see the events. History is never deleted automatically. Jobs created before history recording show that their earlier history is unavailable; no events are invented for them, and their attempts are counted from the upgrade. Do not run an older image against data written by this version. Older images cannot use the new profile indexes and can remove the job attempt counts and history markers. A rollback requires a matching pre-upgrade backup of both the database and the complete output tree, including staging. Restoring that backup discards later changes and requires explicit approval.
 
+### First-approval title priority
+
+Only `TITLE` uses real source priority, between the existing iTunes selection and the existing MusicBrainz release-track check. No new lookup, provider interface or automatic match is added. Manual title corrections stay first, including saved edits equal to provider text.
+
+```mermaid
+flowchart TD
+  A[Existing selected iTunes candidate] --> B[Exact candidate, duration and contradiction checks]
+  B --> C[Written recording and original-title evidence plus consent]
+  D[Existing MusicBrainz check] --> E[Unchanged exact-edition title gate and written consent]
+  C --> F[Resolve eligible titles with displayed Settings order]
+  E --> F
+  F --> G[Save exact order, proposal, decisions and separate attempt outcomes]
+  G --> H{Order and evidence still current?}
+  H -->|No| I[Refuse approval; explicit resolution required]
+  H -->|Yes| J[Manual title first, then resolved provider]
+  J --> K[Existing identity, import, source and revision gates]
+  K --> L[Approve, validate and publish through existing worker]
+```
+
+1. Choose the iTunes candidate through the existing release-confirmation action. **Review iTunes title** shows its exact storefront, collection, track, title, duration and positions. Older selections without a saved unique-track check must be selected again; **Use this** remains available for them. The new decision itself sends no request.
+2. The selected track must occur exactly once in its collection. A release response that repeats a known positive track identifier in that collection is refused before unreadable text or unsupported entry types can hide the duplicate. Missing identifiers are not inferred. Its exact title must be valid nonempty text with no surrounding whitespace. Source and candidate durations must be known and within 3 seconds. Imported and reviewed known positions and totals must not conflict. Available MusicBrainz and fingerprint contradictions also block the decision. Missing or failed MusicBrainz evidence does not make that service a requirement.
+3. Enter written evidence and select the separate consent box. Confirm that this exact candidate is the same recording/performance and agrees with documented original title credits. For an instrumental, the evidence must establish the imported-edition title. This is not a claim that the storefront edition is the imported edition. It changes no artist, album, identifier, position, artwork or date.
+4. Either provider-title review saves its own exact decision, then resolves eligible titles with the displayed global order. **Resolve titles with displayed order** can resolve existing decisions again without a new provider review or request. Inspect the resulting proposal before separate approval. A successful lookup without original-title consent stays ineligible. Each source records its attempt as succeeded, failed or unqueried, separately from eligibility. A retained eligible iTunes decision can coexist with a later failed lookup; its failure remains visible.
+5. Review keeps the saved proposal even after Settings changes. An unchanged form submission is compared with that proposal, not with a new order. Approval refuses a stale order or changed eligibility. Reload and explicitly resolve again; neither page display nor approval silently applies Settings. Forms also reject missing or repeated order values and stale revisions. New manual text, including text equal to an unselected provider or the imported title, has manual provenance.
+6. Approval records the selected provider from the resolution, not from equal provider text. Direct approval of imported or manual text also saves source-attempt and eligibility outcomes before clearing the lookup panels. It records the submitted title and its already determined source; it sends no request and does not apply a new provider choice. The first-approval snapshot retains the exact order, result, both source decisions and outcomes. The selected source also has its own current title evidence. The normal import-completion, identity, source, identifier, required-field and publication checks remain in force.
+7. Restart, rebuild and explicitly approved same-identity upgrades or source links keep that snapshot. An unchanged link cancellation restores the exact prior draft and choices. A different identity or changed unapproved source clears draft choices. Choosing another iTunes candidate clears its unapproved title decision; the old displayed proposal stays until explicit resolution, and cannot be approved against changed evidence.
+8. Named refresh actions remain provider-specific. The separate [published title-priority action](#published-title-priority-refresh) can use current Settings with these saved reviewed identities. New text needs fresh evidence and consent. An artist-only refresh does not change title evidence. Same-identity links can refresh only after approval and publication of the new source. The first-approval order and decisions remain history, not a new refresh result.
+
+All new controls are ordinary authenticated forms with cross-site request forgery (CSRF) protection. Evidence is escaped and errors link to labelled controls. No browser or screen-reader acceptance is claimed for these new controls. Content-use permission, deployment-network access, representative identity/credit coverage and player acceptance remain open. Other fields, providers, Chinese conversion, classical mapping and complete cross-provider refresh remain outside this slice.
+
 ### Source priority
 
-Settings saves the complete source order in one protected request. The order must name every configured source once; otherwise the saved order is kept and shown with the error. Drag a source by the handle at the right of its row with a mouse, pen or touch. With a keyboard, focus the handle, press Space to pick the source up, the arrow keys to move it, then Space to drop it or Escape to cancel; Escape also cancels a pointer drag. Rows slide to their new places unless the system asks for reduced motion. Without JavaScript, a form below the list moves one source to a chosen position. If the server cannot be reached or the session has ended, the page restores the saved order and reports that it was not saved. Settings marks iTunes as available for lookups you request and the other sources as not connected. With one connected provider the order has no effect, and changing it never retags published copies.
+Settings saves the complete source order in one protected request. The order must name every configured source once; otherwise the saved order is kept and shown with the error. Drag a source by the handle at the right of its row with a mouse, pen or touch. With a keyboard, focus the handle, press Space to pick the source up, the arrow keys to move it, then Space to drop it or Escape to cancel; Escape also cancels a pointer drag. Rows slide to their new places unless the system asks for reduced motion. Without JavaScript, a form below the list moves one source to a chosen position. If the server cannot be reached or the session has ended, the page restores the saved order and reports that it was not saved. Settings marks iTunes as available for requested lookups, MusicBrainz as a check, separate title review and bounded published-role preview, and other sources as not connected. Eligibility precedes priority: only explicitly reviewed iTunes and MusicBrainz titles compete, and manual titles stay first. The bounded first-approval path above saves the displayed order and requires explicit resolution after a Settings change. Other fields do not use this order. Published copies and saved approvals never change automatically.
+
+### Required Chinese-provider entry checks
+
+QQ Music and NetEase remain required for the first release. Neither is connected. Public documentation alone does not establish access from the deployment network, correct-version matching, or permission to keep provider content in permanent tags and sidecars.
+
+- [Tencent's music-service documentation](https://cloud.tencent.com/document/product/1081/67456) describes search, song details and lyrics in its device-panel interface. It requires login authorization for those operations. This is not a direct Go request contract. [QQ Music's user licence](https://y.qq.com/i/user_terms.html), effective 22 December 2025, restricts automated access without prior written permission. An applicable partner agreement may have different conditions; none has been verified for this project.
+- [NetEase's official command-line tool](https://music.163.com/st/ncmcli) documents search and lyric retrieval. Its [tool instructions](https://github.com/NetEase/skills/blob/master/netease-music-cli/SKILL.md) describe application credentials and a login workflow. They do not establish a complete direct service contract for details and artwork. A [NetEase-hosted agreement](https://y.music.163.com/g/yida/36a81250504747a19283b29e4e9ff38c), effective 3 September 2025, restricts unauthorized third-party access and copying. Its applicability to an approved developer application is not established.
+- The user chose the [music-tag-web](https://github.com/xhongc/music-tag-web) reference approach without provider outreach. Bounded searches using the reference request shapes returned no results. See [provider entry evidence](PROVIDER-ENTRY.md#required-chinese-providers). Do not guess endpoints or treat the returned service codes as verified success. The user's choice does not establish provider permission or rights for cached content, permanent tags, artwork or lyric files. Do not claim provider matching or deployment-network access until representative checks pass.
 
 ## Publication, holds and recovery
 
@@ -127,32 +1574,388 @@ Before touching published files, the service saves a journal of the old owned fi
 
 A restart resumes a saved journal by checking both staged and published integrity. It does not erase unknown files, accept an unrelated collision, overwrite an external edit or recreate an externally deleted owned file. Interrupted preparation can start again from the approved source. Source deletion never deletes listening copies.
 
-External changes cause a hold at startup, scanning, rebuild or publication checks. There is no continuous output watcher. Stop other writers before using the managed library. Do not change parent directories or staging while the service runs. If a file changes during an atomic exchange, the changed bytes remain in staging and the job stops for review.
+Startup and worker selection refuse a stored job when its identifier differs from its database row key. They report the mismatch before they change any job or History. Keep the database and its journal files for investigation; do not edit identifiers to force recovery. Restore a verified backup only through a separate recovery decision.
 
-The current safe action is to restore the recorded files from your own backup and select Check and retry, or retain your external files outside this managed workflow. Ownership transfer and an in-app external-edit repair decision are **not implemented**. Do not delete the database or journal to bypass a hold. A collision after approval must be resolved outside the application without overwriting the unrelated file.
+During processing, **Held** is an explicit safety result, not a search for words in an error message or filename. It applies to source changes or disappearance, changed or missing owned files, collisions, unsafe paths, file-size limit violations, staged or backup integrity failures, prohibited identifiers and changes to encoded audio during copying or tagging. Ordinary technical failures, such as an unavailable staging directory or a failed tool or read, remain **Failed**, except for the single wrapped stale-handle cause within the [bounded automatic retry budget](#automatic-publication-retries). Both states keep saved approval, ownership and any pending journal. Shutdown interruption queues technical work for restart, but an explicit safety hold keeps its Held state and diagnostic even when shutdown cancels the context. Fix the reported cause before **Check and retry**; a missing or changed source cannot use a technical retry to bypass source review.
 
-Successful jobs remove only known, unchanged private staging files after the completed state is durable. Failed stages and stages orphaned before a journal was saved remain private for inspection. There is no automatic age-based cleanup. Stop the service and inspect the database and file ownership before removing such files; never delete staging that a pending journal needs.
+External changes cause a hold at startup, scanning, rebuild, metadata refresh or publication checks. There is no continuous output watcher. Stop other writers before using the managed library. Do not change parent directories or staging while the service runs. If a file changes during an atomic exchange, the changed bytes remain in staging and the job stops for review.
+
+For a held track, you can restore the recorded files from your own backup and select Check and retry. Alternatively, select **Check outputs** on the held row. The Outputs page shows each owned file as Unchanged, Changed, Missing or Cannot be retained, with short recorded and current content hashes, and the consequences of retaining. To retain, tick the consent box and select **Retain current files**. The form sends back the state shown on the page. The service checks the files again and saves nothing if a file or the track changed after the page loaded. Retaining:
+
+- keeps changed files in place and records their current content as the owned version, marked as retained external bytes;
+- removes missing files from the owned set and does not create them again;
+- does not change the approval, corrections, metadata, source or unrelated files;
+- returns a skipped source to Skipped without queuing work. Otherwise, it returns the track to Published, or to Review when the current source version has no approval of its own. The job message and history name the changed and missing files.
+
+Retain is refused while a publication journal is pending, when the owned files match the record (for example a collision or a source hold), and for a symbolic link, a directory, a file above 512 mebibytes or an unreadable file at an owned path. Startup, scans, Rebuild and publication check the retained state again, so a later change causes a new hold. A later explicit Rebuild replaces retained files with new copies from the approved source and creates missing files again; an unrelated file now at a missing path is a collision. The replaced or retired retained bytes stay in private staging and are never removed automatically. Copy them elsewhere before you clean staging.
+
+A journal saved before identifier verification can hold a staged copy whose identifiers have no verification. Before publication continues, the service reads the staged audio, wherever an interrupted exchange left it, and holds the track if it holds an audio fingerprint tag or a recognized or explicitly designated identifier that is not verified, or a tag designated uncertain. It reads the tags from a private copy in staging whose hash matches the journal, so a file exchanged at the path during the check cannot change the result; the copy is then removed. If no file matches the journal, the track is held as changed or missing. Nothing is rewritten, discarded or published further. Open **Identifiers** on the held row: when every identifier in the staged copy is verified and it holds no fingerprint tag, select Check and retry to finish publication. A staged fingerprint tag cannot be published. To omit a prohibited tag, first check whether the entire journal still has the unused arrangement described below. If that narrow action is refused, keep the hold, or stop the service and restore the complete state and output pair from a backup taken before that approval, as [Backup and restore](#backup-and-restore) describes. Never delete staging that a pending or archived journal needs.
+
+Do not delete the database or journal to bypass a hold. A collision after approval must be resolved outside the application without overwriting the unrelated file.
+
+Successful jobs remove only known, unchanged private staging files after the completed state is durable, except retained external bytes and archived journal directories. Failed stages and stages orphaned before a journal was saved remain private for inspection. There is no automatic age-based cleanup. Stop the service and inspect the database and file ownership before removing such files; never delete staging that a pending or archived journal needs.
+
+### Archive a held journal
+
+**Archive held journal…** on a held job opens a separate preview. This is not rollback or proof that an exchange never happened. It checks only the arrangement observed now. Stop every other process that writes the source, library or staging files before preview and confirmation. Pause the worker in Settings and wait for active publication to finish. The application cannot exclude an external writer or detect earlier changes that were restored before a check.
+
+The preview lists the complete old output and new stage sets, recorded hashes, external markers, private directory, exact effect and any refusal. The authenticated ordinary form requires request-forgery protection, the exact job revision and an unchecked consent box. Confirmation repeats all checks under the job-state lock:
+
+- The job must be Held with an active journal, with saved approval for the actual source bytes. No publication worker may be active; the worker must remain paused during the action.
+- Owned files must equal the complete journal old set, including retained-external markers. Every old output and every new stage must match its recorded hash. Every new-only destination and every reserved `obsolete-N` backup path must be absent, where `N` is the old file's zero-based journal position.
+- The layout must be one private staging directory with one supported audio stage and at most one lyric sidecar at the same filename stem. Repeated or uncertain paths, symbolic links, unreadable files, missing or changed files and collisions are refused. Equal old and new hashes at an overlapping path are refused: they cannot distinguish the sides of an exchange.
+- There must be either a saved lyric-policy conflict or a prohibited identifier or fingerprint in the hash-matched staged audio under the saved identifier decisions. The preview labels the actual reason. A lyric-policy conflict does not require an unrelated prohibited staged tag and does not claim that staged lyrics are complete. Without that conflict, tag inspection uses the existing private snapshot check. All source and file-set checks run again before saving for either reason.
+- Any observed partial exchange, sidecar publication or obsolete-file retirement is refused. The action never changes exchanged output or restores a backup.
+
+One database transaction inserts the complete raw pre-action job record, including its journal and all saved evidence, into `journal_archives`, with the job number, revision, staging directory, time and observed prohibited tag keys. For a lyric-policy reason, there are no claimed prohibited keys; the archived approval keeps the conflict and History records the reason without lyric or evidence text. It then clears only active `Pending`, keeps the job Held and adds a history event and message. Approvals, corrections, identifier decisions, skips, ownership and earlier history stay. A database failure rolls back the archive, job and event together. No output, stage or archive file is moved, rewritten or deleted, and nothing is queued. The archive survives restart, is not deleted automatically and protects its directory from normal cleanup. There is no archive-removal action or archive-history page; the archive remains in the backed-up database with the files at their original paths.
+
+```mermaid
+flowchart TD
+    A[Held identifier or lyric-policy journal] --> B[Pause worker and stop other writers]
+    B --> C[Preview current complete unused arrangement]
+    C --> D{Checks pass and consent given?}
+    D -->|No| E[Keep journal and every file]
+    D -->|Yes: repeat checks| F[Archive evidence and clear active journal in one transaction]
+    F --> G[Keep Held; keep all files; queue nothing]
+    G --> P[For a lyric-policy conflict: separate policy preview and confirmation]
+    P --> H[Separate Check and retry]
+    G -->|Identifier reason| H
+    H --> I[Current source, ownership, approval and skip checks]
+    I --> J[Fresh stage and normal validation before publication]
+```
+
+For a saved lyric-policy conflict, archive leaves the approval unchanged and publication still blocked. Separately preview and confirm the saved lyric policy before retrying. To create a new listening copy, separately select **Check and retry**, then resume the worker when ready. Retry rechecks the current source and owned output, preserves an explicit skip and uses the saved approval without a provider refresh. It creates a different staging directory and applies the current identifier decisions through the existing tag, audio and publication validation. It does not reuse or clean the archived stage. A later validated replacement may change the owned library files; their archived journal is evidence, not a backup of those old output bytes.
+
+Keep archived staging directories permanently with the database. Their files can still contain the prohibited tags; they remain private, outside the listening library. There is no automatic rollback, retagging, staging deletion or backup restoration in this action. Do not run an older application version against these records.
 
 ### Backup and restore
 
 Stop the local service cleanly with `docker --context desktop-linux stop music-flow-test`. Copy the whole state volume and output volume together, including staging and all SQLite companion files. Keep the source files and password separately. Restore the complete pair while the service is stopped, preserve ownership for user `10001`, then start one instance with the same roots. Do not restore the database alone over newer output. There is no online backup endpoint or production recovery procedure in this milestone.
 
+## Manual classification draft
+
+This is an explicitly incomplete prerequisite, not automatic classification or complete classical mapping. It is available only in Review before first approval or after an explicit different-recording/edition decision, with no pending work.
+
+1. Separately review the current source's exact MusicBrainz identity through the existing title review. Its written identity/original-title evidence and consent must be current. A manual or iTunes title can still win. Imported genre/composer text, equal names, candidates and old approvals are not authority.
+2. Select **Classical**, **Non-classical** or **Uncertain**. Enter a written catalogue reference for the exact release and separate reasoning. Each text requires 1–2000 bytes after surrounding whitespace removal. No reference is fetched or automatically verified.
+3. Give the independent unchecked classification consent and select **Save classification draft unapproved**. The action rechecks revision, actual source bytes, exact reviewed identity, complete structure, positions, known duration and available contradictions. It saves only the draft and generic History, in one transaction. It preserves other decisions and earlier approval/output. No provider, metadata, tag, artist, file or queue changes occur.
+4. Read the saved result and exact source/identity/evidence. Core edits, optional-tag controls, profile and other submitted evidence stay unsaved in the returned ordinary form; leaving or reloading can lose them. Stale or malformed repeated inputs stay escaped and read-only rather than move to a newer review. A saved action advances the review revision and invalidates an earlier complete initial review or actionable relationship preview.
+5. Before any final approval, review the saved evidence and use **Discard classification draft**, with separate consent. Replacement also requires discard first. All three results block both individual and initial-library final approval; there is no acceptance path. A frozen initial selection is retained, not silently reduced. After discard, save complete reviews and preview the initial selection again if needed. Ordinary final approval checks still apply.
+
+```mermaid
+flowchart LR
+    A[Separate current-source identity review] --> B[Manual classification draft]
+    B --> C[Final approval blocked]
+    B --> D[Consented discard]
+    D --> E[Separate ordinary approval checks]
+```
+
+Restart keeps a current draft. A changed source, identity decision, replacement MusicBrainz title consent or Skip clears it, without changing previous approval/output. Returning from Skip does not restore it. Linking removes it from active review and retains it only in the exact prior review. Permitted cancellation restores it with that review; any later saved decision closes the cancellation window. Failed actions and transaction rollback do not remove it. A draft never supplies accepted release values or another member's classification authority.
+
+Genre-use terms, automatic catalogue classification, accepted per-track classification changes and principal performer/ensemble mapping remain open. The separate [human release composer review](#human-release-composer-review) can accept a release-owned record; it never consumes or promotes this per-track draft. No live-provider, real-media, browser, assistive-technology, player or production acceptance is claimed.
+
 ## Checks
 
 The Go test coverage and other acceptance evidence are in [MILESTONES.md](MILESTONES.md#acceptance-evidence).
 
-For a machine without Go or audio tools, run the tests inside the pinned Go image from the repository root, because the command mounts `$PWD`. `--rm` removes the temporary container; `--workdir` selects the project directory; `sh -ec` stops on an error and executes the supplied command. Capture the noisy package installation outside the repository.
+For a machine without Go or audio tools, run the tests inside the pinned Go image from the repository root, because the command mounts `$PWD`. `--rm` removes the temporary container; `--workdir` selects the project directory; `sh -ec` stops on an error and executes the supplied command. Run the tests as a non-root user so permission regressions can exercise real file permissions. Capture the noisy package installation outside the repository.
 
 ```sh
 log="$(mktemp)"
 docker --context desktop-linux run --rm \
   --mount "type=bind,source=$PWD,target=/src" --workdir /src \
   golang:1.27.3-bookworm@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5 \
-  sh -ec 'apt-get update -qq && apt-get install -y --no-install-recommends ffmpeg=7:5.1.9-0+deb12u1 && go test ./... && go vet ./...' \
+  sh -ec 'apt-get update -qq && apt-get install -y --no-install-recommends ffmpeg=7:5.1.9-0+deb12u1 && runuser -u nobody -- env HOME=/tmp GOPATH=/tmp/go GOCACHE=/tmp/go-build sh -ec "go test ./... && go vet ./..."' \
   >"$log" 2>&1
 result=$?
 if [ "$result" -eq 0 ]; then tail -n 20 "$log"; else tail -n 80 "$log"; fi
 printf 'Check exit status: %s\n' "$result"
 ```
 
-Here `-qq` reduces package-manager output; `-y` confirms the package installation; `--no-install-recommends` excludes optional packages; and `tail -n` limits displayed lines.
+Here `-qq` reduces package-manager output; `-y` confirms the package installation; `--no-install-recommends` excludes optional packages; and `tail -n` limits displayed lines. `runuser -u nobody` runs the checks as the unprivileged `nobody` account. `GOPATH` and `GOCACHE` place downloaded modules and build data in temporary storage.
+
+## Unapproved release layout
+
+This is a layout prerequisite, not full classical evidence. On **Releases**, use **Use reviewed identity of…** for an associated member. The member must be in first-approval review or an explicitly different-identity review, with its current source's separate written MusicBrainz identity/title decision. Raw tags, a release group, an optional identifier check, an earlier approval and cached `TitleStructure` cannot supply full-release evidence. A genuine manual or iTunes title can still win; the separate MusicBrainz identity is required.
+
+```mermaid
+flowchart LR
+  A[Separate current-source identity and explicit membership] --> B[Unchecked fresh-lookup consent]
+  B --> C[Check exact members and source bytes]
+  C --> D[Fresh paced release lookup]
+  D --> E[Check observed positions and unchanged binding]
+  E --> F[One release-owned unapproved preview]
+  D --> G[Failure: keep earlier preview and show error]
+  E --> G
+```
+
+The ordinary form carries an integrity token for the exact release, requesting member, complete reviewed identity, duration, membership, revisions, source paths, source versions and imported positions. A release-owned request number refuses repeated forms and late results. All member source bytes and the binding are checked before the request, after shared-slot and provider-pacing waits, before any transport retry and before saving the result. A changed identity, review, membership or source refuses the result. Applicable peer identities can also contradict the request: the existing current-source review validator supplies unapproved reviewed identities, the existing published relationship-identity validator supplies reviewed approved identities, and exact verified release identifiers apply only when the approval belongs to the current source. None supplies capture authority for the requesting member. Missing identities, raw tags and an earlier source's verification do not become mandatory peer approvals. Stop other source writers: hashing observes bytes and cannot exclude a later external write.
+
+The existing documented release lookup is unchanged: `GET /ws/2/release/<release>?fmt=json&inc=recordings+artist-credits`. The existing MusicBrainz client supplies its contact agent, no redirects, the ten-second transport timeout, one transient retry and shared one-second pacing. The provider phase has a 25-second context, including the shared two-operation metadata limit. Source hashing is synchronous and cannot be interrupted by that context. Layout capture itself sends no recording, relationship, artwork or per-position requests. The separate position action below requires its own consent. Neither observation path reads or writes the title cache.
+
+The [pinned upstream medium serializer](https://github.com/metabrainz/musicbrainz-server/blob/1bedfed82b794a23ced029d397da01f2bd4d4256/lib/MusicBrainz/Server/WebService/Serializer/JSON/2/Medium.pm#L9-L54), supplied during review, emits an explicit numeric `track-offset` when it emits tracks. Fresh layout capture therefore requires an explicit integer zero on every medium. Missing, null and nonzero offsets are refused on this path only; the existing title check and cache keep their decoding rules. Hand-written response bodies, independent of the application's encoder, test ordinary tracks, pregaps, data tracks, partial lists, empty media and missing/null/nonzero offsets through the fake provider. The parser also reads `data-track-count` and `data-track-offset`. Nonempty pregaps or data-track lists, nonzero data counts or offsets, incomplete observed positions and duplicate release-track identifiers are refused. Recording identifiers may repeat at distinct release-track positions.
+
+Fresh requesting-track identity, observed positions/counts and known duration must agree with the separate review. This is not independent proof of the release's total number of media: a contiguous returned array and an agreeing earlier observed count cannot prove that a medium was not omitted. The pinned source describes intended upstream serialization, not the deployed service version, live response behavior, catalogue accuracy or complete credits. The offline probe uses the pinned Go 1.27.3 toolchain and checks the existing endpoint, query and contact agent. No live provider or upstream network request was made for these corrections.
+
+Bounds apply before retention:
+
+- At most 100 associated local members, 8,388,608 encoded member bytes in total and 524,288 bytes per member, checked before decoding their bodies. The audit read repeats the per-member byte guard even after a request fails.
+- At most 100 observed media and 1,000 track positions across them, checked from raw response collections before full typed decoding. Repeated modeled release, medium, track and recording fields are refused first, including case variants recognized by Go's decoder. Track and recording guards run inside the bounded track visitor before full typed decoding. An earlier oversized collection or unsupported value cannot be hidden by a later field; separate incomplete recording objects cannot merge into apparently complete evidence. Data-track collections are refused before typed decoding when nonempty. Every medium must have a complete nonempty list with distinct positions, and release-track identifiers must be unique across all observed media.
+- At most 4,194,304 response bytes through the existing transport. Existing identifier and text checks apply to the whole response.
+- At most 1,048,576 encoded bytes for the complete saved record, including the earlier preview on failure. A count-valid release can still exceed this byte limit.
+- The existing 131,072-byte request-body limit applies. Required fields must occur once; unknown fields, missing consent and repeated values are refused. A form submission must have an empty query string; mixed query/body fields are refused.
+
+One `release_layouts` row per explicit local release retains the latest successful preview, current request number, attempt time and bounded failure. Its update and a generic requesting-member History event commit together. Start records an incomplete attempt before waiting; interruption therefore leaves an explicit warning beside the earlier preview. A failed save cannot erase the earlier preview. If the requesting member grows beyond its byte limit during transport, the failure-audit read refuses it without decoding its body; the durable request-start warning and earlier preview stay unchanged. If state or History cannot be written, the response reports the database failure; a new durable error cannot be promised then. No job body or revision changes. In particular, a saved complete initial review is neither approved nor rewritten by this observation.
+
+Each saved position retains its disc, track, disc total, release-track identifier, recording identifier and title. The local member column means only that an explicitly associated file had that imported position at capture time. It is not verification of the local recording. A position with no associated member is reported explicitly; the capture does not scan for unassociated files, create missing-track jobs or infer import completion. The exact saved binding stays visible. Opening the page checks saved membership and revisions, not actual source bytes; the page states this. A fresh request repeats byte checks.
+
+The layout page has no acceptance action. Separate per-position lookup consent can save the observations described below, but the preview cannot approve classification, establish composer or performer coverage, infer roles from track artists, change tags, approve sources or queue processing. Individual and reviewed initial-library approval retain all existing gates; a manual classification draft still blocks final approval until explicit discard. Full composer coverage, ordered complete composer identities and accepted release evidence require the separate [human review](#human-release-composer-review). Principal-performer choices, mapped output and conversion of releases with current approved members remain separate work.
+
+Focused synthetic tests cover complete and repeated-recording layouts, absent associated positions, unsupported representations, bounds, fresh cache bypass, stale forms and results during slot/pacing waits, source/member/identity changes, restart, failed writes, retained earlier previews, unchanged jobs and initial reviews, unchanged synthetic source/output, separate approval gates and protected ordinary forms. Browser, assistive-technology, player, live-provider, production and broader classical acceptance remain open. Main's final source review and full validation are separate.
+
+### Position relationship observations
+
+After a successful layout capture, use the separate unchecked consent beside one exact position, then **Observe relationships**. The server selects the saved recording, including when there is no associated local member. The ordinary protected form accepts only the release, saved anchor member, position index, request binding, browser request token and consent. It refuses unknown, repeated and mixed query/body fields. It accepts no arbitrary recording identifier. Opening the page sends no provider request and rereads no source bytes.
+
+```mermaid
+flowchart TD
+  A[Complete current saved layout] --> B[Separate consent for one exact position]
+  B --> C[Check capture, attempt, membership and source bytes]
+  C --> D[Shared metadata slot and provider pacing]
+  D --> E[Recheck before request and each retry]
+  E --> F[Fresh recording relationships and exact returned identifier]
+  F --> G[Validate bounded response and extract supported evidence]
+  G --> H[Recheck bytes and generation; reread sibling observations]
+  H --> I[Atomic release record and generic History]
+  F --> J[Failure keeps earlier observation]
+  G --> J
+  H --> J
+```
+
+One request uses the existing fresh recording endpoint, `GET /ws/2/recording/<recording>?fmt=json&inc=artist-rels+work-rels+work-level-rels`. It uses the existing contact agent, redirect refusal, 4,194,304-byte response cap, ten-second transport timeout, one transient retry and shared pacing. Its 25-second context includes the two-operation metadata slot. Source hashing remains synchronous. The response identifier must equal the exact requested recording. There is no release lookup, automatic position loop, recording deduplication, classification or artist inference in this action.
+
+The request binding covers the complete saved capture, its layout request number and time, exact anchor and tuple, source and membership evidence, position index and position attempt. Source bytes and the binding are checked at admission, after pacing, before each request or retry and before commit. Late successes and failures cannot overwrite a newer attempt. The final save rereads the release record to preserve results for other positions. A failed or incomplete latest layout makes earlier evidence visible but read-only. Successful layout recapture clears all position observations and attempts. Stop other source writers: these checks cannot exclude an external write after the last hash.
+
+The shared recording-response guard runs before typed decoding. It refuses repeated modeled fields, including case variants, merged targets and hidden qualifiers. It permits at most 256 relationships in total across the recording and its directly related works. Deeper relationship lists, including artist relationship lists, are unsupported; general response nesting is limited to 16 levels. It refuses excess data rather than truncating it. Existing Composer, Conductor and Work extraction keeps supported, missing, unsupported and conflicting evidence and its exact qualifiers. These statuses describe the returned catalogue evidence, not complete real-world credits.
+
+Position evidence and its separate observation time stay in the same `release_layouts` row. The unchanged 1,048,576-byte limit includes layout, all position observations, attempt times and errors. There is no guarantee that all 1,000 positions fit. A start or result that would overflow fails explicitly without deleting sibling evidence. The layout record and generic History event commit together, without job body or revision changes. Audit member and latest History text reads are bounded to 524,288 bytes before decoding or loading. If an audit or write fails, the durable request-start warning can remain incomplete; the response reports the refusal and earlier observations stay unchanged. Restart retains that state.
+
+The page keeps catalogue positions, local imported-position observations and recording responses separate. It escapes provider text, shows failures and earlier evidence, and offers no role selection or accepted-identity label. A position without a local member creates no job. Repeated recordings at separate positions need separate consent and requests; results never transfer between them. Even observations for every position cannot establish full-release composer coverage, principal performers, release completeness or accepted identity. There is no classification, identity acceptance, tag change, job revision, initial-review change, approval or queue effect. These observations are never promoted to future jobs. Normal approval paths remain separate.
+
+Focused offline checks and their limits are recorded in [acceptance evidence](MILESTONES.md#acceptance-evidence). No provider network or production data was used. Browser, assistive-technology, player, deployed-provider and production acceptance remain open.
+
+## Human release composer review
+
+From the layout page, select **Separate human composer review**. This is a release-owned human decision, not approval to process audio or write metadata. It requires **no current approved members**. It does not establish never-approved history. An accepted record remains immutable when membership, sources, jobs or later observations change.
+
+1. Capture a complete supported layout with a separately reviewed current-source anchor. Unsupported pregaps, data tracks and incomplete layouts cannot be overridden. The catalogue's medium count and relationship results are observations, not proof of complete release material or real-world credits.
+2. Select **Start or restart the unaccepted review from the current layout**. The saved snapshot retains exact edition, source identity, membership, position and observation evidence. Restart explicitly replaces only the unaccepted composer draft. It cannot replace an accepted record.
+3. Review every captured position, including positions with no local file and separate positions for a repeated recording. Enter one composer per line: `stable identity | exact credited name | identity and name evidence`. Use a documented person identity, not the name as a key. Distinct people with equal names stay separate. Also document the exact-edition material and why its credits are complete at this position. Ordinary browser multiline text is supported, including CRLF, which means carriage return followed by line feed. Written material and assessment text are retained without line-ending conversion.
+4. After all positions are saved, select every distinct composer identity in the separate shared list. Choose the exact shared name and rank yourself. Document why each differing credited name refers to that identity. The service never infers identity or shared order from names, track order or provider order. Changing position credits or their evidence clears the shared list and classification/completeness assessment. Changing the shared list clears that assessment. Review the dependent decisions again; earlier consent cannot cover new evidence.
+5. Save the separate exact-edition reference, independent complete inventory assessment, all-position composer coverage, classification and classification reasoning. Composer availability alone cannot establish Classical classification. Non-classical and Uncertain remain drafts.
+6. Review the saved revision and confirm its classification. Give **two independent unchecked consents**: classification/completeness and composer identities/names/reconciliation/shared order. Both are required. Acceptance records both consent times and the exact saved evidence. It changes only `release_composers` and an atomic generic History event for the anchor member.
+
+```mermaid
+flowchart TD
+    A[Current reviewed identity and supported layout] --> B[Start unaccepted release review]
+    B --> C[Review every position against release material]
+    C --> D[Select shared identities, names and order]
+    D --> E[Save separate classification and completeness assessment]
+    E --> F[Two independent final consents for the exact revision]
+    F --> G[Immutable historical composer record and atomic History]
+    C -->|Position evidence changes| D
+    G --> H[No metadata, job, file or queue change]
+```
+
+Each mutation rechecks actual source bytes, current membership, member revisions, anchor identity and the exact saved layout, observations and composer revision under the store lock. A stale form cannot overwrite another review. A fresh form cannot accept a stale layout snapshot: recapture where needed, then explicitly restart the unaccepted review. Stop other source writers. These checks observe current bytes and cannot prove that no external write occurs after the check.
+
+The composer record has a 1,048,576-byte encoded limit, including its retained layout. Limits are 1,000 positions, 32 composers per position and 256 shared identities. Identities use at most 256 bytes; names use at most 512 bytes; each evidence or assessment field uses at most 2,000 bytes. A position composer input uses at most 32 lines and 32,768 bytes. The whole ordinary form uses at most 65,536 bytes. These are byte limits, not character counts. Not every maximum-size combination fits.
+
+Composer records and all saved layouts used by these actions are bounded before typed decoding. The checks reject duplicate fields under Unicode case matching, integer position-key aliases, excessive collections and excessive nesting. Position keys use canonical integers from 0 through 999. Qualifier map keys remain exact, case-sensitive strings. Current-member and latest History reads retain their existing byte limits. The exact encoded result is checked before saving. Overflow or a record/History write failure leaves the earlier saved review and History unchanged.
+
+Opening the page makes no provider request and does not read source bytes. An unreadable or oversized current layout does not hide a readable accepted historical record. The page shows the specific failure, keeps historical evidence read-only, and retains rejected form fields as escaped text. Authentication, request protection, exact single known fields and body-only submissions apply. Rejected consent is not copied into new controls.
+
+Acceptance does not change source identity verification, per-track classification or relationship drafts, saved initial reviews, tags, approvals, output or queue state. No later job automatically inherits source approval from this record. Individual performer selection and mapping now use the separate action below. Initial-library processing permits only an existing independently reviewed first-approval mapping draft. It never supplies a missing identity, principal choice or consent. Accepted mappings remain excluded. Automatic classification, conversion of releases with current approved members, browser and assistive-technology checks, real media, live provider, player and deployment acceptance remain open.
+
+## Individual classical mapping
+
+This is an individual first-approval action, not automatic classification or a bulk import action. It uses the immutable accepted Classical composer record. Acceptance alone never approves audio.
+
+```mermaid
+flowchart TD
+    A[Immutable accepted edition composers] --> C[Job-local mapping review]
+    B[This source's separately reviewed exact tuple] --> C
+    C --> D[Explicit typed ordered principals and original-credit evidence]
+    D --> E[Separate performer and mapping consents]
+    E --> F[Unapproved mapping draft only]
+    F --> G[Independent identity, completed-import, profile and processing approval]
+    G --> H[Atomic accepted snapshot and queue]
+    H --> I[Existing private staging, validation and publication]
+```
+
+1. Accept complete composer authority through the release review above. It must cover every supported position, not just imported tracks.
+2. In each track's Review, separately review its current-source MusicBrainz release, release-track and recording tuple with original-title evidence. The title winner can still be manual or another eligible provider. A catalogue observation, classification draft, optional identifier choice or another member's approval is not this identity review.
+3. Open **Review individual classical mapping**. Check the exact immutable authority revision, shared composer order and this job's exact position. The accepted record is checked by version, integrity and position, not by its old mutable layout or member revisions. Later members can use the same edition authority only after their own identity review.
+4. Enter one principal per line, in output order: `performer` or `ensemble` | stable identity | exact credited name | written original-credit evidence. The stable identity must be unique in the list. Names do not establish identity. Pipe characters separate fields. There is no inference from composer, conductor or provider artist order. The input limit is 64 lines and 32,768 bytes; identity, name and evidence limits are 256, 512 and 2,000 bytes. These are byte limits, not character counts.
+5. Give separate, initially unchecked principal-credit and mapping consents. This saves only a source-bound draft and History. No source file, approved metadata or queue changes. A later replacement needs both consents again. Rejected fields remain escaped text separate from new controls; rejected consent is not restored.
+6. Return to Review. Mapped proposals are labelled **Classical mapping — unapproved**, even when imported or provider text is equal. A separate manual edit keeps its own label. `ALBUMARTIST` contains exact accepted shared composer names in their explicit order. `ARTIST` contains exact ordered principal names. `COMPOSER` contains exact composers for the reviewed release-track position. No other tag is mapped. Mapping changes a metadata copy, never imported metadata or source bytes.
+7. Complete the normal independent identity, completed-import, identifier, output-profile and processing review. A remaining manual classification draft still blocks approval until explicit discard. Final approval rechecks the actual source, separate identity, accepted authority and conflicting decisions, then atomically saves the accepted snapshot, approval, queue and History. The worker uses existing encoding, audio-integrity, tag read-back, ownership and safe-publication checks.
+
+For initial-library processing, save the complete review after the separate mapping draft. The preview shows frozen principal roles, identities, names, order, evidence, release authority and both mapping consents as proposed, not accepted for processing. It retains exact Before/After job snapshots. Only the newly generated processing acceptance time is zero in the proposed snapshot; all prior consent times remain exact. Final apply rechecks the exact snapshots and complete proposed group, then stamps private final mapping copies before transaction-local exact saved-byte checks. It never changes frozen pointers. The processing time uses whole-second Coordinated Universal Time (UTC) precision: it identifies the second containing final apply, not the exact commit instant or ordering relative to subsecond consents. Preview/display size projections use the same fixed-width time representation but save no acceptance. Jobs, queues, History and preview consumption still commit or roll back together. An older preview without composer bindings must be recreated; opening it cannot silently add authority. No provider request is added.
+
+Mapping refuses duplicate outgoing names, surrounding whitespace or control characters, invalid text, exact-key aliases/collisions, conflicting manual/provider/release choices and mapped-field identifier or uncertain designations. An explicit manual, provider, relationship or release-field choice blocks mapping save and final approval even when its text is equal. Equal text does not replace its authority or evidence. Refusal keeps both decisions unchanged; resolve the competing choice separately before mapping. This slice adds no general conflict-resolution action. Each outgoing tag can hold at most 64 values. A composer authority with more than 64 shared identities can remain accepted historical evidence, but cannot be mapped by this slice. Distinct people with equal exact names stay distinct in that evidence; mapping refuses their unrepresentable shared name list rather than merge, rename or discard them.
+
+Encoded request limits account for percent encoding, which can use three bytes per input byte. `/review/classical` permits 102,400 encoded bytes: three times the 32,768-byte principal limit plus 4,096 bytes for its other exact controls. The main approval form permits 328,436 encoded bytes: its previous 131,072-byte allowance plus two mapped core fields, each with 64 names of up to 512 bytes and two-byte browser line separators, all percent encoded. This limit applies to `/approve` and every button that submits the same complete form: `/review/lookup`, `/review/select`, `/review/musicbrainz`, `/review/title`, `/review/itunes-title`, `/review/itunes-artist`, `/review/resolve-titles`, `/review/recordings/artists`, `/review/artists/resolve`, `/review/acoustid`, `/review/lyrics`, `/review/release-values`, `/review/relationships`, `/review/classification`, `/review/instrumental` and `/review/initial`. These actions still require their own consent and eligibility checks; the larger request limit grants no processing permission. Decoded credit and name limits stay unchanged. Only mapped artist fields get a larger editable text-area limit. Independent request caps stay unchanged, including 65,536 bytes for `/release/composers` and 131,072 bytes for `/review/identity` and `/settings`. The separate `/review/classical` form keeps its own 102,400-byte cap.
+
+| Action | Mapping protection |
+| --- | --- |
+| First approval or later member | Mapping is required even when no draft exists. Each source needs its own exact identity review. |
+| Initial preparation, preview or application | Permit existing independently reviewed first-approval mapping drafts only. Keep classification and all ordinary processing gates. Freeze exact composer-record presence, acceptance, revision and integrity separately from job revisions. Refuse changed authority, including later acceptance, without changing any selected job or consuming the preview. |
+| Title or album correction | Keep the existing independent action. A changed mapped artist or album artist is refused. |
+| Provider or relationship refresh | Keep unrelated title, work and conductor rules. Do not offer mapped artist/composer replacement; the transaction check also refuses a forged application. |
+| Identifier and optional-tag review | Keep independent identifier rules. A decision that would remove or reinterpret a mapped field is refused. |
+| Skip, cancel and return to Review | Keep accepted protection. Skip clears an unapproved mapping draft but cannot remove the release requirement. |
+| Changed unapproved source | Clear the source-bound mapping draft. Keep accepted-release protection and require this source's new identity review. |
+| Same-identity rebuild or upgrade | Keep the immutable accepted snapshot. A changed source still needs normal explicit same-identity and completed-import approval. No metadata refresh is implied. |
+| Same-identity source link | Transfer accepted protection with membership and output ownership, but not approval of the new source. Exact permitted cancellation restores the earlier protection and the new job's prior review. |
+| Membership removal or different identity | Refuse unsupported conversion instead of dropping accepted protection. Published conversion is not implemented. |
+| Retry and journal recovery | Check accepted authority and the protected saved values. Read the exact mapped values from hash-matched private staged audio before publication, and recheck the actual approved source before a file move. A mismatch keeps files and the journal; never rewrite staged evidence to force recovery. |
+
+Limitations: no automatic classification, performer discovery, role inference, name conversion, general credit editor, accepted-authority revision, published conversion, different-identity replacement or automatic initial-library mapping. Mapping does not prove catalogue accuracy or complete real-world credits; the human release-material review supplies that evidence. It does not make an old journal valid by changing metadata. The existing archive action retains its bounded identifier/lyric reasons and unused-arrangement checks; a classical-only mismatch has no new automatic archive action. Other filesystem writers must stay stopped. No live provider, real-media, browser or assistive-technology, player, production-filesystem, migration or deployment acceptance is claimed.
+
+## Unapproved recording identity draft
+
+This optional Review action records no processing permission.
+Ordinary approval and reviewed-initial-library approval revalidate a saved draft before promoting its exact identity evidence.
+A stale or invalid saved draft refuses approval until review or explicit discard.
+Without a draft, the existing manual approval path stays unchanged.
+See [complete binding, lifecycle and limits](RECORDING-IDENTITY.md).
+
+1. Select one saved MusicBrainz recording explicitly.
+2. Inspect a bare release identifier separately.
+3. Choose one actual saved release-track occurrence that references the selected recording.
+4. Enter independent source recording, performance and position evidence.
+5. Give its separate recording consent.
+6. Cite actual material for the exact edition.
+7. Explain its complete inventory independently of the observed provider array.
+8. Give separate edition and inventory consent.
+9. Select **Save recording identity draft unapproved**.
+10. Read the exact saved source, tuple, position, durations, evidence and consent times.
+
+The application fetches no address from written evidence and cannot verify its truth.
+Observed media alone do not establish a complete physical-edition inventory.
+The exact chosen release-track and source durations must be known and within 3 seconds, inclusive.
+Older observations without release-track durations remain readable but require fresh inspection before drafting.
+Each evidence field permits 1 to 2,000 bytes; exact saved text can include line breaks.
+
+Save and discard also save valid current core edits unapproved.
+They change no tags, approved metadata, identifier verification, membership, ownership, files or queue.
+They check the current source bytes and existing owned output.
+Written evidence and separate consent times commit with the job and generic History, or not at all.
+The existing 131,072-byte selected-recording path and 524,288-byte projected job limits include this evidence.
+Initial-library limits do not increase.
+
+Use separate unchecked discard consent before **Discard unapproved recording identity draft**.
+Replacement requires explicit discard first.
+A changed source, identity decision, Skip, new accepted search list, reselection or new inspection attempt also clears this draft.
+A failed new inspection retains older observations without restoring their draft authority.
+A failed or empty search retains the exact earlier draft only with its unchanged selected list and inspection binding.
+Restart and permitted exact link cancellation preserve or restore it under the existing checks.
+
+Other buttons never consume these identity choices or consents.
+Stale, repeated or differently bound fields stay escaped and read-only.
+A successful separate Review action can show pending identity fields read-only with a continuation link instead of redirecting immediately.
+Continuing can lose unsaved fields; it does not save identity consent.
+The new endpoint `/review/recordings/identity` keeps the same 328,436-byte main-form request limit as recording selection and inspection.
+Request tokens, authenticated sessions, origin checks, singleton fields and body-only action submissions remain required.
+
+VERIFIED: Focused offline synthetic tests and scoped static analysis passed in `music-flow-check:dev` with pinned Go 1.27.3.
+Checkout and dependency-cache mounts were read-only; network access and image pulls were disabled.
+NOT CHECKED: Browser, screen-reader, scripts-disabled, physical-device, real-edition, live-provider, player and production acceptance for these controls.
+Identity promotion now follows the separate rules below; automatic matching and future-import approval remain later work.
+
+
+## Recording identity promotion
+
+1. Save the independently evidenced draft described above.
+2. Check the proposed identity separately from outgoing metadata and identifier decisions.
+3. Complete ordinary approval, or save the complete review for a frozen initial selection.
+4. Give the separate processing consent only after checking the exact saved evidence.
+
+Both paths use `constructApproval` and repeat current-source, decision, duration, position, contradiction and owned-output checks.
+Invalid drafts refuse approval rather than disappear or fall back to manual approval.
+Explicit discard remains separate.
+Promotion retains exact notes, both original consent times, the selected recording and the complete successful inspection outside the cleared search path.
+It creates no identifier tag and grants no title, artist, original-credit, relationship or classical permission.
+
+| Later operation | Identity rule |
+| --- | --- |
+| Same-identity upgrade, rebuild or source link | Keep original evidence source/version. A new source still needs its own completed-import and processing approval. |
+| Different-identity approval | Clear earlier identity authority; promote only a valid new draft. Keep existing release-removal behavior. |
+| Association, identifier decision or release correction | Compare accepted identity with separately verified tags and every associated approved member. |
+| Link cancellation | Recheck the restored release with its original accepted identity and restore the exact prior unapproved review. |
+| Initial preview or apply | Freeze complete evidence, preserve consent times and fresh folder checks, and refuse any changed source, decision, membership or preview. |
+| Any failed write | Roll back approvals, identity, queue state, History and initial-preview consumption together. |
+
+Complete accepted inventories constrain release identities, exact positions and totals even when outgoing tags omit identifiers or totals.
+One release track belongs to one member; identical authority channels on that member count once.
+The same recording can occur at distinct release tracks.
+Unapproved peers supply no authority.
+
+Existing 1,000-member, retained-path, job, aggregate, composer and preview limits do not increase.
+Every projection counts the complete snapshot and refuses overflow without truncation.
+No file changes before the existing validated publication path.
+See [snapshot contents, tests and remaining gaps](RECORDING-IDENTITY.md#accepted-identity-snapshot).
+
+## Conditional first-approval original title
+
+Use this action only for a never-approved track with a separately saved recording identity draft.
+Its exact saved release-track occurrence supplies the title, positions and duration, not the recording result's title.
+
+| Step | Required action or result |
+| --- | --- |
+| Identity | Save the recording identity draft with its independent recording and complete edition-inventory evidence and separate consents. |
+| Original title | Write independent original-title evidence, including the imported-edition title for instrumentals. |
+| Consent | Select the separate unchecked conditional-title consent. |
+| Save | Select **Save conditional original title unapproved**. This saves valid core edits against the earlier displayed proposal first. |
+| Priority | Review the saved source order and title proposal. Manual corrections and iTunes priority stay first. |
+| Processing | Give separate individual processing consent, or save a complete review and approve its exact reviewed initial-library selection. |
+
+The title note permits 1 to 2,000 valid bytes and preserves internal line endings verbatim.
+Surrounding whitespace and invalid text are refused, not trimmed.
+The exact provider title must satisfy the existing title-text limits without surrounding whitespace.
+Saving the choice sends no provider request and changes no approval, outgoing identifier, file or queue.
+Other buttons never consume its consent.
+Pending title text stays escaped and read-only; rejected consent never returns checked.
+
+| Later event | Result |
+| --- | --- |
+| Identity discard, recording reselection or new inspection start | Retire the dependent title, including when inspection later fails. |
+| Successful nonempty replacement search list | Retire selection and its dependent title. |
+| Empty or failed search | Keep the earlier exact choice and original consent. Keep the latest search outcome separate. |
+| Stale source order, observation or saved title resolution | Refuse processing until explicit review and resolution. Never infer a manual correction from unchanged old provider text. |
+| Invalid nonwinning choice | Refuse both processing paths, even when iTunes or manual text wins. |
+| Skip, source change or different identity | Remove current conditional authority. Keep earlier approved evidence separately where applicable. |
+| Permitted source-link cancellation | Restore the exact prior choice, reference, evidence and consent time. |
+| Same-identity rebuild | Reuse the saved title and its original independent evidence. |
+| Same-identity source upgrade | Retain historical evidence without granting current-source lookup or processing permission. |
+
+The existing per-observation, accepted-snapshot, projected-job and initial-library limits remain unchanged.
+Capacity refusals retain complete evidence without truncation or limit increases.
+Frozen initial details show proposed identity and conditional-title evidence separately from outgoing tags.
+Final application reconstructs the exact selection and original timestamps before its single transaction.
+A changed member or failed job, History or preview write rolls back the complete operation.
+
+Published exact-source title-priority and relationship previews distinguish this saved-inspection origin from optional identifier checks.
+Failed optional checks and recording searches remain visible independently of the successful inspection.
+Shared title-identity, unapproved relationship, classification, release-layout and classical-mapping gates do not gain this authority.
+See [the slice contract and exact validation](FIRST-TITLE-CHOICE.md).
+
+## Published manual genre correction
+
+Open **Correct genre** from a published Jobs row.
+Enter one exact descriptive value to replace the complete displayed canonical set.
+Supply independent genre rationale, select the field, confirm unchanged recording/exact edition and consent to queue the replacement.
+Genre never establishes classification or original music credits, including when its value is `Classical`.
+Existing output remains until normal exact native tag read-back and validated replacement succeed.
+See [integrity checks, refusals, evidence, lifecycle, offline validation and remaining gates](GENRE-CORRECTION.md).
