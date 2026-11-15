@@ -1,0 +1,44 @@
+{{define "lidarr-reports"}}
+<section class="panel" id="lidarr-reports" aria-labelledby="lidarr-title">
+  <div class="panel-head">
+    <h2 id="lidarr-title">Lidarr path reports</h2>
+    <p role="status" aria-live="polite">{{len .Lidarr.Hints}} of 1000 saved paths{{range $state, $count := .Lidarr.Counts}} · {{$state}} {{$count}}{{end}}.</p>
+    {{with .Lidarr.Receipt}}{{if .Event}}<p>Latest durable receipt: {{.Event}} · {{.Files}} listed files · {{.At.UTC.Format "2006-01-02 15:04:05"}} (Coordinated Universal Time).</p>{{else}}<p>No notification receipt.</p>{{end}}{{end}}
+    <p>Reports are unverified. Each delivery replaces the path report and requests a new observation, not approval. A scan tries at most 16 pending or deferred paths after directory discovery. Errors need Retry observation. Unmapped and unsupported files are not read.</p>
+    <p>Dismiss removes only this report. It changes no track, skip, source or output. Directory discovery still runs. Another delivery can report the path again. Retry keeps the saved mapping; it never queues publication.</p>
+  </div>
+  {{if .LidarrHints}}
+  <div class="table-responsive" role="region" aria-labelledby="lidarr-title" tabindex="0"><table class="table">
+    <thead><tr><th scope="col">Reported path and saved mapping</th><th scope="col">Report state</th><th scope="col">Action</th></tr></thead>
+    <tbody>{{range .LidarrHints}}<tr>
+      <th scope="row"><div class="path">{{.ReportedPath}}</div><div class="hint">Prefix: {{.Prefix}}</div><div class="hint">Input relative path: {{if .Relative}}{{.Relative}}{{else}}Not mapped{{end}}</div></th>
+      <td>{{.State}}{{with .Problem}}<p>{{.}}</p>{{end}}{{if .SourceHash}}<p>Observed source <code>{{short .SourceHash}}</code>. Identity and completion are not established.</p>{{end}}</td>
+      <td><form method="post" action="/notifications/lidarr/action">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}">
+        {{if .CanRetry}}<button class="btn btn-sm btn-secondary" id="hint-retry-{{.ID}}" name="action" value="retry">Retry observation<span class="visually-hidden"> for {{.ReportedPath}}</span></button>{{end}}
+        <button class="btn btn-sm btn-secondary" id="hint-dismiss-{{.ID}}" name="action" value="dismiss">Dismiss<span class="visually-hidden"> {{.ReportedPath}}</span></button>
+      </form></td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  <nav aria-label="Lidarr report pages">{{if .HintPrevious}}<a id="hint-previous" href="/jobs?reports={{.HintPrevious}}#lidarr-reports">Previous reports</a>{{end}} {{if .HintNext}}<a id="hint-next" href="/jobs?reports={{.HintNext}}#lidarr-reports">Next reports</a>{{end}}</nav>
+  {{end}}
+</section>
+{{end}}
+
+{{define "lidarr-review"}}
+{{with .LidarrError}}<p role="alert">{{.}}</p>{{end}}
+{{if .LidarrHints}}<section class="panel" aria-labelledby="lidarr-evidence-title">
+  <div class="panel-head"><h2 id="lidarr-evidence-title">Unverified Lidarr report and source observation</h2>
+    <p>Review source version: <code>{{.Job.SourceHash}}</code>. This is the saved source observation, not a live file read. Approval checks the source again.</p>
+    <p>A release group is not an edition. A reported upgrade does not identify an older file. No report establishes completion, identity, track position, fingerprint execution or permission to publish.</p>
+  </div>
+  {{range .LidarrHints}}<dl class="tags">
+    <dt>Reported path</dt><dd>{{.ReportedPath}}</dd>
+    <dt>Saved mapping</dt><dd>{{.Prefix}} → {{.Relative}}</dd>
+    <dt>Reported album</dt><dd>{{.Album}} · local number {{.AlbumID}} · release group {{if .ReleaseGroup}}{{.ReleaseGroup}}{{else}}not reported{{end}}</dd>
+    <dt>Reported file</dt><dd>Local number {{.FileID}} · upgrade flag {{.Upgrade}} (reported only)</dd>
+    <dt>Received</dt><dd>{{.Received.UTC.Format "2006-01-02 15:04:05"}} (Coordinated Universal Time)</dd>
+    <dt>Observation</dt><dd>{{.State}}{{with .Problem}}: {{.}}{{end}}{{if .SourceHash}} · {{.Observed.UTC.Format "2006-01-02 15:04:05"}} · source <code>{{.SourceHash}}</code>{{if eq .SourceHash $.Job.SourceHash}} · same bytes as the Review snapshot, not verified identity{{else}} · differs from the Review snapshot{{end}}{{else}} · no successful observation for this report revision{{end}}</dd>
+  </dl>{{end}}
+</section>{{end}}
+{{end}}

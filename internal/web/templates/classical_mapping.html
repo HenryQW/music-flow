@@ -1,0 +1,43 @@
+{{define "classical-mapping"}}
+<section class="panel" aria-labelledby="mapping-heading">
+<h2 id="mapping-heading">Individual classical mapping</h2>
+<p>Accepted composers are immutable edition authority, not approval of this audio. This job needs its own reviewed release, release-track and recording identity. Principal performers, names and order are never inferred.</p>
+<p>Only exact ALBUMARTIST, ARTIST and COMPOSER tags change in a metadata copy. ALBUMARTIST uses the accepted shared composer order. ARTIST uses your ordered principal performers and ensembles. COMPOSER uses the accepted composers at this exact position. Conflicting decisions, tag-name collisions, duplicate names and more than 64 values are refused.</p>
+<p>Saving these separate consents queues nothing. Return to Review for independent completed-import, identity and output-profile review. You can approve individually, or save the complete first-approval review unapproved, select it in Reviewed initial library and give separate processing consent. Accepted mappings remain outside initial-library processing. Different-identity replacement and changes to accepted credits are not supported.</p>
+{{with .MappingSubmitted}}<section aria-labelledby="mapping-rejected"><h3 id="mapping-rejected">Submitted fields — not saved</h3><p>These fields were rejected. Check the current review and enter the intended choices again. Consent is not restored.</p><dl>{{range $key, $values := .}}<dt>{{$key}}</dt>{{range $values}}<dd class="value">{{.}}</dd>{{end}}{{end}}</dl></section>{{end}}
+{{with .ClassicalMapping}}
+{{if .Job.ID}}<p><a href="/review?id={{.Job.ID}}">Return to Review</a> · Source <span class="path">{{.Job.Source}}</span></p>{{end}}
+{{with .Problem}}<p class="warn">Mapping unavailable: {{.}}</p>{{end}}
+{{if not .Authority.AcceptedAt.IsZero}}
+<h3>Immutable edition authority</h3>
+<p>Release {{.Job.Release.ID}}; accepted revision {{.Authority.Revision}}. Integrity value <span class="path">{{.Hash}}</span>.</p>
+{{with .Authority.Layout.Preview}}<p>Catalogue release {{.Layout.Release}}; {{.Layout.Media}} media. Historical member revisions do not approve this job.</p>{{end}}
+<ol>{{range .Authority.Shared}}<li>{{.Name}} — {{.Identity}}<p class="value">{{.Evidence}}</p></li>{{end}}</ol>
+{{end}}
+{{with .Job.DraftTitle}}<h3>This source's separate identity review</h3><p>Release {{.Evidence.Release}}; release track {{.Evidence.ReleaseTrack}}; recording {{.Evidence.Recording}}. Disc {{.Evidence.Disc}}, track {{.Evidence.Track}}.</p><p class="value">{{.Note}}</p>{{end}}
+{{with .Job.Classical}}<h3>Accepted mapping — read only</h3>{{template "classical-snapshot" .}}{{else}}
+{{with .Job.DraftClassical}}<h3>Saved mapping — not processing approval</h3>{{template "classical-snapshot" .}}{{end}}
+{{if not .Problem}}
+<h3>Review principal credits and exact position</h3>
+{{with index .Authority.Layout.Preview.Layout.Positions .Position}}<p>{{.Title}}; disc {{.Disc}}, track {{.Track}} of {{.Tracks}}; release track {{.ReleaseTrack}}, recording {{.Recording}}.</p>{{end}}
+<h4>Exact position composers</h4><ol>{{range (index .Authority.Positions .Position).Composers}}<li>{{.Name}} — {{.Identity}}<p class="value">{{.Evidence}}</p></li>{{end}}</ol>
+<form method="post" action="/review/classical">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="source" value="{{.Job.SourceHash}}"><input type="hidden" name="authority" value="{{.Hash}}">
+<label for="mapping-principals" class="form-label">Ordered principal performers and ensembles, with original-credit evidence</label>
+<p id="mapping-format">One line per principal, in output order: performer or ensemble | stable identity | exact credited name | written original-credit evidence. Use an explicit identity, not a name as identity. Maximum 64 lines and 32768 bytes. A pipe separates fields and cannot be part of a name. No role or order is inferred.</p>
+<textarea class="form-control" id="mapping-principals" name="principals" rows="6" maxlength="32768" required aria-describedby="mapping-format mapping-error" {{if $.Error}}aria-invalid="true"{{end}}></textarea>
+<p id="mapping-error" class="field-error">{{$.Error}}</p>
+<div class="form-check consent"><input class="form-check-input" id="mapping-performer-consent" type="checkbox" name="performer_consent" value="yes" required aria-describedby="mapping-error"><label class="form-check-label" for="mapping-performer-consent">I independently confirm each principal's type, identity, exact original-credit name, written evidence and order for this source.</label></div>
+<div class="form-check consent"><input class="form-check-input" id="mapping-tag-consent" type="checkbox" name="mapping_consent" value="yes" required aria-describedby="mapping-error"><label class="form-check-label" for="mapping-tag-consent">I separately confirm the exact three-field mapping from this immutable edition record and this source's reviewed position. This is not completed-import or processing approval.</label></div>
+<button class="btn btn-primary">Save mapping unapproved</button>
+</form>
+{{end}}{{end}}{{end}}
+</section>
+{{end}}
+
+{{define "classical-snapshot"}}
+<p>Reviewed source {{.Source}}, version <span class="path">{{.SourceHash}}</span>. Authority revision {{.AuthorityRevision}}.</p>
+<ol>{{range .Performers}}<li>{{.Kind}}: {{.Name}} — {{.Identity}}<p class="value">{{.Evidence}}</p></li>{{end}}</ol>
+<dl>{{range $key, $values := .Tags}}<dt>{{$key}}</dt>{{range $values}}<dd class="value">{{.}}</dd>{{end}}{{end}}</dl>
+<p>Principal consent {{.PerformerConsent.UTC.Format "2006-01-02 15:04"}}; mapping consent {{.MappingConsent.UTC.Format "2006-01-02 15:04"}}, Coordinated Universal Time.{{if not .AcceptedAt.IsZero}} Separate processing approval {{.AcceptedAt.UTC.Format "2006-01-02 15:04"}}.{{end}}</p>
+{{end}}

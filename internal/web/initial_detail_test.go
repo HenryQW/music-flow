@@ -1,0 +1,249 @@
+package web
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/HenryQW/music-flow/internal/flow"
+)
+
+func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input")
+	if err := os.Mkdir(input, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := flow.Open(filepath.Join(dir, "data"), input, filepath.Join(dir, "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "data", "music-flow.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(query string) string {
+		t.Helper()
+		var raw string
+		if err := db.QueryRow(query).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	payload := []byte("synthetic non-audio source")
+	hash := fmt.Sprintf("%x", sha256.Sum256(payload))
+	selected := map[int64]int{1: 1, 2: 1, 3: 1}
+	for i := 1; i <= 4; i++ {
+		path := fmt.Sprintf("%d-<source>.flac", i)
+		if err := os.WriteFile(filepath.Join(input, path), payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+		m := flow.Metadata{Tags: map[string][]string{"TITLE": {path}, "ARTIST": {"B", "A"}, "ALBUM": {"Album"}, "ALBUMARTIST": {"B", "A"}, "DISCNUMBER": {"1"}, "TRACKNUMBER": {strconv.Itoa(i)}, "COMMENT": {strings.Repeat(fmt.Sprintf("Exact <%d> credit\n", i), 2000)}}}
+		j := flow.Job{ID: int64(i), Revision: 1, Source: path, SourceHash: hash, State: "review", Proposed: m, Release: &flow.Membership{ID: 1, Note: "Synthetic edition membership"}}
+		j.InitialReview = &flow.InitialReview{Revision: 1, Source: path, SourceHash: hash, Order: s.Settings().Priority, Input: flow.ApprovalInput{Metadata: m, Note: fmt.Sprintf("Identity <%d> evidence", i), ImportComplete: true, Profile: 7}}
+		body, err := json.Marshal(j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", i, path, string(body))
+	}
+	number, err := s.PreviewInitial(selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(s, "synthetic-password-for-tests", "http://localhost:8080", LidarrConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cookies []*http.Cookie
+	build := func(method, path string, form url.Values) *http.Request {
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		return r
+	}
+	request := func(method, path string, form url.Values) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, build(method, path, form))
+		return w
+	}
+	link := func(number int64, index int) string {
+		return fmt.Sprintf("/initial/member?preview=%d&member=%d", number, index)
+	}
+	if w := request("GET", link(number, 0), nil); w.Code != 303 || strings.Contains(w.Body.String(), "Identity") {
+		t.Fatal("detail was not protected", w.Code)
+	}
+	token := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`)
+	w := request("GET", "/login", nil)
+	cookies = w.Result().Cookies()
+	w = request("POST", "/login", url.Values{"password": {"synthetic-password-for-tests"}, "csrf": {token.FindStringSubmatch(w.Body.String())[1]}})
+	if w.Code != 303 {
+		t.Fatal("login", w.Code)
+	}
+	cookies = append(cookies, w.Result().Cookies()...)
+	w = request("GET", fmt.Sprintf("/initial?preview=%d", number), nil)
+	page := w.Body.String()
+	csrf := token.FindStringSubmatch(page)[1]
+	if w.Code != 200 || strings.Count(page, "/initial/member?preview=") != 3 || strings.Contains(page, "Exact &lt;") || strings.Contains(page, "Identity &lt;") || !strings.Contains(page, "all 3 exact saved reviews in selection "+strconv.FormatInt(number, 10)) || !strings.Contains(page, "whole selection, not only details I opened") || regexp.MustCompile(`id="initial-consent"[^>]*\bchecked\b`).MatchString(page) {
+		t.Fatal("summary omitted members, rendered evidence, or lost whole-selection consent")
+	}
+	frozen, err := s.Initial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, member := range frozen.Preview.Members {
+		if !strings.Contains(page, html.EscapeString(link(number, index))) {
+			t.Fatal("missing fixed index link", index)
+		}
+		w = request("GET", link(number, index), nil)
+		body := w.Body.String()
+		if w.Code != 200 || strings.Count(body, "<article") != 1 || !strings.Contains(body, html.EscapeString(member.Evidence())) || !strings.Contains(body, html.EscapeString(member.After.Approved.Value("COMMENT"))) || !strings.Contains(body, html.EscapeString(member.Before.Source)) || strings.Contains(body, "name=\"consent\"") || !strings.Contains(body, fmt.Sprintf(`href="/initial?preview=%d"`, number)) {
+			t.Fatal("detail changed exact frozen values or granted consent", index, w.Code)
+		}
+	}
+	for _, query := range []string{"", "preview=1", "member=0", "preview=1&member=-1", "preview=1&member=3", "preview=1&member=00", "preview=01&member=0", "preview=0&member=0", "preview=1&member=+1", "preview=1&member=999999999999999999999", "preview=1&member=0&member=1", "preview=1&preview=1&member=0", "preview=1&member=0&unknown=yes", "preview=%zz&member=0"} {
+		if w := request("GET", "/initial/member?"+query, nil); w.Code != 400 || strings.Contains(w.Body.String(), "<article") {
+			t.Fatal("invalid detail link accepted", query, w.Code)
+		}
+	}
+	for _, query := range []string{"preview=", "preview=01", "preview=1&preview=1", "preview=1&unknown=yes", "preview=%zz"} {
+		if w := request("GET", "/initial?"+query, nil); w.Code != 400 {
+			t.Fatal("invalid summary link accepted", query, w.Code)
+		}
+	}
+	// The viewed member stays frozen when another selected member changes.
+	last := read("SELECT body FROM jobs WHERE id=1")
+	exec("UPDATE jobs SET body=json_set(body,'$.Revision',2) WHERE id=1")
+	w = request("GET", link(number, 0), nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Processing is blocked") || !strings.Contains(w.Body.String(), html.EscapeString(frozen.Preview.Members[0].Evidence())) {
+		t.Fatal("out-of-view selected conflict was hidden")
+	}
+	apply := url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}, "consent": {"yes"}}
+	if w = request("POST", "/initial/apply", apply); w.Code != 400 || w.Body.Len() > 4096 {
+		t.Fatal("out-of-view conflict was applied or re-rendered", w.Code)
+	}
+	exec("UPDATE jobs SET body=? WHERE id=1", last)
+	// Display reads no source bytes. Apply must still read every member.
+	source := filepath.Join(input, "1-<source>.flac")
+	if err := os.Remove(source); err != nil {
+		t.Fatal(err)
+	}
+	if w = request("GET", link(number, 0), nil); w.Code != 200 {
+		t.Fatal("detail read source bytes", w.Code)
+	}
+	if w = request("POST", "/initial/apply", apply); w.Code != 400 || w.Body.Len() > 4096 {
+		t.Fatal("missing out-of-view source was applied", w.Code)
+	}
+	if err := os.WriteFile(source, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// An unselected approved peer still participates in final group checks.
+	peer := read("SELECT body FROM jobs WHERE id=4")
+	exec(`UPDATE jobs SET body=json_set(body,'$.Approved',json_extract(body,'$.Proposed'),'$.Approved.Tags.ALBUMARTIST',json('["Conflicting artist"]')) WHERE id=4`)
+	if w = request("POST", "/initial/apply", apply); w.Code != 400 || w.Body.Len() > 4096 {
+		t.Fatal("unselected peer conflict was applied", w.Code)
+	}
+	exec("UPDATE jobs SET body=? WHERE id=4", peer)
+	// Errors keep every parsed value, including repeats and unknown fields,
+	// but no request token, consent control or full stored preview.
+	bad := url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}, "consent": {"yes"}, "<unknown>": {"<script>first</script>", "second & last", ""}}
+	for _, path := range []string{"/initial/preview", "/initial/apply"} {
+		w = request("POST", path, bad)
+		body := w.Body.String()
+		if w.Code != 400 || len(body) > 4096 || strings.Contains(body, csrf) || strings.Contains(body, "<script>") || strings.Contains(body, "<form") || strings.Contains(body, "Identity &lt;") || !strings.Contains(body, "&lt;unknown&gt;") || !strings.Contains(body, "&lt;script&gt;first&lt;/script&gt;") || !strings.Contains(body, "second &amp; last") || !strings.Contains(body, ">Empty<") || !strings.Contains(body, fmt.Sprintf(`href="/initial?preview=%d"`, number)) {
+			t.Fatal("error lost escaped request values or loaded preview", path, w.Code, len(body))
+		}
+		// A malformed saved preview cannot affect this request-only failure.
+		raw := read("SELECT body FROM initial_previews")
+		exec("UPDATE initial_previews SET body='not a preview'")
+		if got := request("POST", path, bad); got.Code != w.Code || got.Body.String() != body {
+			t.Fatal("request-only error depends on stored preview", path)
+		}
+		exec("UPDATE initial_previews SET body=?", raw)
+	}
+	for _, value := range [][]string{nil, {"0"}, {"01"}, {"bad"}, {"1", "1"}} {
+		bad["preview"] = value
+		if w = request("POST", "/initial/apply", bad); strings.Contains(w.Body.String(), `href="/initial?preview=`) {
+			t.Fatal("invalid or repeated preview was linked", value)
+		}
+	}
+	// Both a detail and a request-only error hold admission through writing.
+	for _, path := range []string{link(number, 0), "/initial/apply"} {
+		method := "GET"
+		if path == "/initial/apply" {
+			method = "POST"
+		}
+		slow := &initialSlowResponse{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), resume: make(chan struct{})}
+		finished := make(chan struct{})
+		go func() { handler.ServeHTTP(slow, build(method, path, bad)); close(finished) }()
+		select {
+		case <-slow.entered:
+		case <-time.After(5 * time.Second):
+			close(slow.resume)
+			t.Fatal("response did not reach writer")
+		}
+		for _, other := range []string{"/initial", link(number, 2)} {
+			if w = request("GET", other, nil); w.Code != 503 || w.Body.Len() > 256 {
+				t.Error("response gate released before writing ended", path, w.Code)
+			}
+		}
+		close(slow.resume)
+		<-finished
+	}
+	// A final write failure must retain every job, History and the preview.
+	jobs := read("SELECT json_group_array(body) FROM (SELECT body FROM jobs ORDER BY id)")
+	preview := read("SELECT body FROM initial_previews")
+	history := read("SELECT CAST(count(*) AS TEXT) FROM history")
+	exec(`CREATE TRIGGER refuse_detail_apply BEFORE INSERT ON history WHEN NEW.job=1 AND NEW.state='queued' BEGIN SELECT RAISE(ABORT,'late <write> failure'); END`)
+	w = request("POST", "/initial/apply", apply)
+	if w.Code != 400 || w.Body.Len() > 4096 || !strings.Contains(w.Body.String(), "late &lt;write&gt; failure") || read("SELECT json_group_array(body) FROM (SELECT body FROM jobs ORDER BY id)") != jobs || read("SELECT body FROM initial_previews") != preview || read("SELECT CAST(count(*) AS TEXT) FROM history") != history {
+		t.Fatal("failed apply lost rollback or bounded escaped error", w.Code)
+	}
+	exec("DROP TRIGGER refuse_detail_apply")
+	w = request("POST", "/initial/preview", url.Values{"csrf": {csrf}, "member": {"1:1", "2:1", "3:1"}})
+	newNumber, err := strconv.ParseInt(read("SELECT CAST(id AS TEXT) FROM initial_previews"), 10, 64)
+	if err != nil || newNumber == number || w.Code != 303 || w.Header().Get("Location") != fmt.Sprintf("/initial?preview=%d", newNumber) {
+		t.Fatal("replacement preview did not return its exact selection", w.Code, err)
+	}
+	for _, path := range []string{link(number, 0), fmt.Sprintf("/initial?preview=%d", number), link(newNumber+1, 0)} {
+		if w = request("GET", path, nil); w.Code != 409 || strings.Contains(w.Body.String(), "<article") || strings.Contains(w.Body.String(), "name=\"consent\"") {
+			t.Fatal("old or absent link switched selection", path, w.Code)
+		}
+	}
+	w = request("POST", "/initial/apply", apply)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), fmt.Sprintf(`href="/initial?preview=%d"`, number)) || strings.Contains(w.Body.String(), fmt.Sprintf(`href="/initial?preview=%d"`, newNumber)) {
+		t.Fatal("stale error switched to new selection")
+	}
+	apply.Set("preview", strconv.FormatInt(newNumber, 10))
+	if w = request("POST", "/initial/apply", apply); w.Code != 303 {
+		t.Fatal("whole-selection consent refused", w.Code, w.Body.String())
+	}
+	if read("SELECT CAST(count(*) AS TEXT) FROM jobs WHERE json_extract(body,'$.State')='queued'") != "3" || read("SELECT body FROM jobs WHERE id=4") != peer {
+		t.Fatal("whole-selection consent omitted a member or changed unselected peer")
+	}
+	if w = request("GET", link(newNumber, 2), nil); w.Code != 409 {
+		t.Fatal("consumed link accepted", w.Code)
+	}
+}

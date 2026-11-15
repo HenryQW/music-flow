@@ -1,0 +1,55 @@
+{{define "published-artist-refresh"}}
+{{with .ArtistRefreshSubmitted}}<section class="panel" aria-labelledby="artist-submitted"><h2 id="artist-submitted">Submitted artist refresh fields, not applied</h2><p>These fields remain read-only. They grant no consent to the current evidence.</p><dl class="tags">{{range $key, $values := .}}<dt>{{$key}}</dt>{{range $values}}<dd><pre class="value">{{.}}</pre></dd>{{end}}{{end}}</dl></section>{{end}}
+<section class="panel" aria-labelledby="artist-priority-heading">
+<h2 id="artist-priority-heading">Published ARTIST priority refresh</h2>
+<p>Only independently reviewed artist authorities for this exact source path and hash permit lookup. Identity, titles and historical links do not.</p>
+<p>Manual artists and classical mappings stay protected, including equal text. No search, role inference, classification, translation or release-wide change occurs.</p>
+<p>Displayed Settings order: {{join .Settings.Priority " → "}}. Stop at the first eligible artist list, including unchanged arrays.</p>
+{{if .Job.PriorityArtistRefreshable}}
+<form method="post" action="/refresh/artists/preview">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="artist_order" value="{{join .Settings.Priority "|"}}">
+<div class="form-check consent"><input class="form-check-input" id="artist-lookup-accept" name="lookup_accept" value="yes" type="checkbox" required><label class="form-check-label" for="artist-lookup-accept">Request fresh artist evidence in this displayed order from saved current-source artist authorities. Save no artist application.</label></div>
+<button class="btn btn-secondary" data-busy="Checking reviewed artist sources…">Preview artists with displayed priority</button>
+</form>
+{{else}}<p class="hint">Artist refresh is unavailable: {{.Job.CanPriorityArtistRefresh}}</p>{{end}}
+{{with .Job.RefreshedArtist}}<details><summary>Last approved artist priority decision, separate from first approval</summary><pre class="value">{{.EvidenceJSON}}</pre></details>{{end}}
+</section>
+{{end}}
+
+{{define "published-artist-preview"}}{{$r := .Job.Refresh}}{{$p := $r.Artist}}
+<section class="panel" id="artist-preview" aria-labelledby="artist-preview-heading">
+<h2 id="artist-preview-heading">Exact artist preview {{$r.Number}}</h2>
+<p>Saved order: {{join $p.Order " → "}}. Selected artist source: {{$p.Provider}}.</p>
+<p>Source: <span class="path">{{$p.Source}}</span>. Source hash: <span class="value">{{$p.SourceHash}}</span>.</p>
+{{if ne (join $p.Order "|") (join .Settings.Priority "|")}}<p class="field-error">Order changed. Request a new preview. This page never reranks evidence.</p>{{end}}
+{{if $r.Failure}}<p class="field-error" role="status">{{$r.Failure}}</p>{{end}}
+<div class="table-responsive" role="region" tabindex="0" aria-label="Exact saved and proposed ordered artist arrays"><table class="table"><thead><tr><th scope="col">Saved ARTIST array</th><th scope="col">Proposed ARTIST array</th></tr></thead><tbody><tr><td><ol>{{range $p.Saved}}<li><pre class="value">{{.}}</pre></li>{{end}}</ol></td><td><ol>{{range $p.Values}}<li><pre class="value">{{.}}</pre></li>{{end}}</ol></td></tr></tbody></table></div>
+<h3>Independent source attempts</h3>
+<ul>{{range $p.Outcomes}}<li><strong>{{.Source}}</strong>: request {{.Attempt}}; credit {{.Presence}}; {{.Eligibility}}. {{.Reason}} {{.Failure}}
+{{with .Observation}}{{with .Credit}}<div class="table-responsive" role="region" tabindex="0" aria-label="Exact fresh track-credit names and raw joins"><table class="table"><thead><tr><th scope="col">Entry</th><th scope="col">Exact credited name</th><th scope="col">Exact raw join phrase</th><th scope="col">Artist identifier</th></tr></thead><tbody>{{range $i, $entry := .Entries}}<tr><th scope="row">{{$i}}</th><td><pre class="value">{{$entry.Name}}</pre></td><td>{{if $entry.Joinphrase}}<pre class="value">{{$entry.Joinphrase}}</pre>{{else}}Empty string{{end}}</td><td class="value">{{$entry.Artist.ID}}</td></tr>{{end}}</tbody></table></div>{{end}}{{end}}
+</li>{{end}}</ul>
+<p>Catalogue credits establish no performer roles. Recording and release credits never replace exact track credits. Missing credit differs from malformed data or provider failure.</p>
+<details><summary>Complete exact authorities, original consents, fresh inventories and raw credits</summary><pre class="value">{{$p.EvidenceJSON}}</pre></details>
+{{if .Job.PriorityArtistOffered}}
+{{if eq (join $p.Order "|") (join .Settings.Priority "|")}}
+<form method="post" action="/refresh/artists/apply" aria-labelledby="artist-apply-heading">
+<h3 id="artist-apply-heading">Independently review the complete changed artist list</h3>
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="preview" value="{{$r.Number}}"><input type="hidden" name="artist_order" value="{{join $p.Order "|"}}"><input type="hidden" name="artist_preview" value="{{.Job.PriorityArtistPreviewToken}}">
+<label class="form-label" for="artist-refresh-note">Independent exact-edition original/performance-credit evidence</label><textarea class="form-control" id="artist-refresh-note" name="artist_note" rows="3" maxlength="2000" required aria-describedby="artist-credit-help"></textarea>
+<p id="artist-credit-help" class="hint">Record independent documented original credits for this same recording and edition. Rank, catalogue text and earlier consent are insufficient.</p>
+{{if eq $p.Provider "MusicBrainz"}}
+<label class="form-label" for="artist-applicability-note">Independent non-classical applicability evidence</label><textarea class="form-control" id="artist-applicability-note" name="applicability_note" rows="3" maxlength="2000" required aria-describedby="artist-applicability-help"></textarea>
+<p id="artist-applicability-help" class="hint">Establish the non-classical rule for this recording and exact edition. Every displayed name must be an applicable performing artist, not merely a composer. Classical or uncertain cases cannot use this action.</p>
+<div class="form-check consent"><input class="form-check-input" id="artist-representation-accept" name="representation_accept" value="yes" type="checkbox" required><label class="form-check-label" for="artist-representation-accept">Approve the complete exact names and order as separate values, with raw joins retained only as evidence. No final join phrase is lost.</label></div>
+<div class="form-check consent"><input class="form-check-input" id="artist-applicability-accept" name="applicability_accept" value="yes" type="checkbox" required><label class="form-check-label" for="artist-applicability-accept">Independent evidence establishes this non-classical rule and each name as an applicable performing artist. This grants no classification or role authority.</label></div>
+{{end}}
+<div class="form-check consent"><input class="form-check-input" id="artist-refresh-accept" name="artist_accept" value="yes" type="checkbox" required><label class="form-check-label" for="artist-refresh-accept">Independent original/performance credits agree with this entire changed artist list for the same recording. Approve only ARTIST and queue normal validated replacement.</label></div>
+<p>The previous files and unrelated metadata stay until replacement validation. This action changes no source file.</p>
+<button class="btn btn-primary">Apply reviewed artist array and queue</button>
+</form>
+{{end}}
+{{else}}<p>No changed eligible complete artist array is offered. Approved values remain. Equal arrays grant no new provenance.</p>{{end}}
+</section>
+{{end}}
+
+{{define "published-artist-refusal"}}<!doctype html><html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Artist refresh refused</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head><body><main><h1>Artist refresh refused</h1><p role="alert">{{.Error}}</p><p>These submitted fields remain read-only. This request saves no artist decision and grants no consent.</p><dl>{{range $key, $values := .ArtistRefreshSubmitted}}<dt class="path">{{$key}}</dt>{{range $values}}<dd class="value">{{if .}}{{.}}{{else}}Empty{{end}}</dd>{{end}}{{end}}</dl><p><a href="/jobs">Return to Jobs</a></p></main></body></html>{{end}}

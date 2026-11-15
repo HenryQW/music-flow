@@ -1,0 +1,64 @@
+{{define "lyric-policy"}}
+<section class="track-head" aria-labelledby="track-title">
+  <h1 id="track-title">Lyric content policy of {{(track .Job).Title}}</h1>
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/jobs">Back to Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+</section>
+<div class="approve">
+<div class="callout callout-warn">Stop other source and output writers before preview and confirmation. Checks show current bytes, not exclusive access or past changes. Content previously omitted may appear in a later fresh build.</div>
+<section aria-labelledby="lyric-policy-scope">
+<h2 id="lyric-policy-scope">Earlier saved approval only — not current-source approval</h2>
+<p>This action changes only the lyric policy of the earlier saved approval. It does not decide source identity, approve an import or set the approved source hash.</p>
+<dl><dt>Saved approval title</dt><dd>{{with .Job.Approved}}{{.Value "TITLE"}}{{else}}No saved approval{{end}}</dd>
+<dt>Saved approved source hash</dt><dd class="path">{{if .Job.ApprovedSourceHash}}{{.Job.ApprovedSourceHash}}{{else}}Not recorded. This is not permission to process.{{end}}</dd>
+<dt>Current scanned source</dt><dd class="path">{{.Job.Source}}</dd>
+<dt>Current scanned source hash</dt><dd class="path">{{.Job.SourceHash}}</dd>
+<dt>Current imported title — not selected here</dt><dd>{{.Job.Proposed.Value "TITLE"}}</dd></dl>
+{{if or (eq .Job.State "review") (ne .Job.ApprovedSourceHash .Job.SourceHash) .Job.NewIdentity}}<p>The current source remains unapproved for this review. Confirm the same recording and edition or keep a separately evidenced different-identity review, then approve the source with completed-import consent. Policy consent does not replace those steps.</p>{{end}}
+{{if .Job.NewIdentity}}<p>The existing different-identity review, proposals, drafts and evidence stay unchanged. They are not merged into the earlier saved approval. Confirmation does not select that earlier metadata for the new identity.</p>{{end}}
+</section>
+<section aria-labelledby="lyric-values-title">
+<h2 id="lyric-values-title">All saved lyric-content keys and decisions</h2>
+<p>Keep every saved value below in future validated copies. This does not select qualified content as canonical lyrics or as a sidecar. There is no omit choice. Verification here is an old identifier decision, not approval of lyric text.</p>
+{{range .LyricPolicy.Tags}}
+<section><h3><code>{{.Key}}</code></h3>
+<p>{{if .Reason}}{{.Reason}}{{else}}Saved lyric content stays protected.{{end}}</p>
+{{if .Present}}<ol>{{range .Values}}<li>{{if eq . ""}}<span>Empty value</span>{{else}}<pre>{{.}}</pre>{{end}}</li>{{else}}<li>No values in the saved tag.</li>{{end}}</ol>{{else}}<p>Decision only: no saved tag. No value will be invented or restored from verification evidence.</p>{{end}}
+<p>Saved designation: {{if .Designated}}{{.Designated}}{{else}}None{{end}}</p>
+{{if .Verified}}<p>Saved verification: {{.VerificationStatus}}</p><ol>{{range .Verified.Values}}<li>{{if eq . ""}}Empty value{{else}}<pre>{{.}}</pre>{{end}}</li>{{else}}<li>No verification values.</li>{{end}}</ol><p>Written evidence:</p><pre>{{.Verified.Evidence}}</pre><p>Saved check:</p><pre>{{.Verified.Check}}</pre>{{else}}<p>Saved verification: None</p>{{end}}
+</section>
+{{else}}<p>No saved lyric content or decisions.</p>{{end}}
+</section>
+{{with .Job.Approved}}
+<section aria-labelledby="canonical-title"><h2 id="canonical-title">Saved canonical lyrics — unchanged</h2>
+<p>Saved lyric text{{if .TimedLyrics}} (timed){{end}}:</p><pre>{{.Lyrics}}</pre>
+<p>Canonical embedded text:</p><pre>{{.Value "LYRICS"}}</pre>
+<p>Saved sidecar{{if $.LyricPolicy.Sidecar}} ({{$.LyricPolicy.SidecarExtension}}){{else}}: None{{end}}</p><pre>{{$.LyricPolicy.Sidecar}}</pre>
+</section>{{end}}
+<section aria-labelledby="lyric-output-title"><h2 id="lyric-output-title">Owned output integrity</h2>
+<ul>{{range .LyricPolicy.Outputs}}<li><span class="path">{{.Path}}</span>{{if .External}} — Retained external bytes{{end}}<br>Recorded hash: <span class="path">{{.Hash}}</span><br>Current hash: <span class="path">{{.Current}}</span><br>{{if .Problem}}{{.Problem}}{{else if eq .Hash .Current}}Unchanged{{else}}Changed or missing{{end}}</li>{{else}}<li>No owned output. This can be a first publication.</li>{{end}}</ul>
+</section>
+<p id="lyric-policy-effects">Confirmation changes only the earlier saved approval's content-aware policy and removes its conflicting lyric-content identifier decisions. The exact pre-action job, previous evidence, scope and consent stay in the database. Keep all tags, lyrics, artwork, current review and identity decision, drafts, other decisions, approval source hash, corrections, link ancestry, ownership, profile, skip and files. Keep the job state and queue nothing. Current-source approval remains separate. A later retry or rebuild needs approved source bytes and fresh validated output; an unsupported tag format must fail read-back, not omit content.</p>
+{{if .Job.Replaces}}<div class="callout callout-warn" id="lyric-policy-link"><p>{{.LyricPolicy.LinkCancellationConsequence}} This applies to policy confirmation and to the separate instrumental withdrawal. The prior link record and the replaced track stay unchanged.</p><p><a href="/link/cancel?id={{.Job.ID}}">Check source-link cancellation before confirming</a>. That page applies its own checks; this link does not mean cancellation is available.</p></div>{{end}}
+{{if .Job.InstrumentalLyricConflict}}
+<section class="panel" aria-labelledby="lyric-withdraw-title">
+<h2 id="lyric-withdraw-title">Separate withdrawal of the conflicting saved instrumental decision</h2>
+{{with .Job.Instrumental}}<dl><dt>Old instrumental evidence — conflicts with saved lyric content above</dt><dd><pre>{{.Note}}</pre></dd><dt>Evidence source</dt><dd class="path">{{.Source}}</dd><dt>Evidence source hash</dt><dd class="path">{{.SourceHash}}</dd><dt>Saved consent time — Coordinated Universal Time</dt><dd>{{.At.UTC.Format "2006-01-02 15:04:05.999999999"}}</dd></dl>{{end}}
+<p id="lyric-withdraw-effects">Withdraw only this earlier instrumental decision and clear the stale lyric refresh preview. Retain its exact old evidence and pre-action job. Keep all saved lyrics, the still-blocking lyric policy, current review and chosen lyrics, source approval, link record, state, ownership and files. Queue nothing. This does not confirm the lyric policy or approve an identity or import. After withdrawal, inspect a fresh policy preview and give separate policy consent. Source approval and completed-import consent remain separate.</p>
+{{if .LyricPolicy.WithdrawalBlocked}}<p class="callout callout-warn">Withdrawal refused: {{.LyricPolicy.WithdrawalBlocked}}</p>{{else}}
+<form method="post" action="/lyrics/policy/withdraw-instrumental">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="preview" value="{{.LyricPolicy.Token}}">
+<div class="form-check consent"><input class="form-check-input" type="checkbox" id="lyric-withdraw-accept" name="withdraw_accept" value="yes" aria-describedby="lyric-withdraw-effects{{if .Job.Replaces}} lyric-policy-link{{end}}" required><label class="form-check-label" for="lyric-withdraw-accept">No other process writes these files. Withdraw only the conflicting saved instrumental decision, retain its evidence and clear the stale lyric refresh. Do not confirm policy or approve the current source.{{if .Job.Replaces}} I understand that this withdrawal closes any remaining source-link cancellation window; preview alone does not change eligibility.{{end}}</label></div>
+<button class="btn btn-primary" id="lyric-withdraw-confirm">Withdraw conflicting instrumental decision only</button>
+</form>{{end}}
+</section>{{end}}
+{{if .Blocked}}<div class="callout callout-warn">Refused: {{.Blocked}} Nothing was changed.{{if .Job.Pending}} <a href="/journal/archive?id={{.Job.ID}}">Check the separate journal archive</a>. Exchanged or uncertain files cannot use that action.{{end}}</div>
+{{else}}
+<form method="post" action="/lyrics/policy" class="panel approve-panel">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="preview" value="{{.LyricPolicy.Token}}">
+<div class="form-check consent"><input class="form-check-input" type="checkbox" id="lyric-policy-accept" name="accept" value="yes" aria-describedby="lyric-policy-effects{{if .Job.Replaces}} lyric-policy-link{{end}}" required><label class="form-check-label" for="lyric-policy-accept">No other process writes these files. Confirm the policy of the earlier saved approval only and retain the exact pre-action record and old decisions. Do not approve the current source or decide its identity. I understand that previously omitted content may appear after separate source approval and a validated build.{{if .Job.Replaces}} I understand that confirmation closes any remaining source-link cancellation window.{{end}}</label></div>
+<div class="form-actions"><button class="btn btn-primary" id="lyric-policy-confirm">Confirm lyric content policy</button><a class="btn btn-secondary" href="/jobs">Keep saved policy</a></div>
+</form>
+{{end}}
+</div>
+{{end}}

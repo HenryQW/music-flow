@@ -1,0 +1,816 @@
+package flow
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// ApprovalInput is the complete ordinary approval choice. Separate title,
+// artist, relationship, release, lyric and instrumental decisions stay on Job.
+type ApprovalInput struct {
+	Metadata                                                    Metadata
+	Note, IdentifierNote                                        string
+	SameIdentity, KeepEvidence, KeepFingerprint, ImportComplete bool
+	Profile                                                     int
+}
+
+// InitialReview is unapproved and valid only at this exact saved revision.
+// Any later job save removes it. It grants no worker or release-value authority.
+type InitialReview struct {
+	Revision           int
+	Source, SourceHash string
+	Order              []string
+	Input              ApprovalInput
+	At                 time.Time
+}
+
+// InitialMember freezes both the reviewed state and its effective approval.
+// Neither snapshot is a stored approval or a queue entry.
+type InitialMember struct{ Before, After Job }
+
+// InitialAuthority binds record presence as well as acceptance. A missing or
+// unaccepted record grants no mapping authority, but later acceptance is stale.
+type InitialAuthority struct {
+	Present, Accepted bool
+	Revision          int
+	Hash              string
+}
+
+type InitialPreview struct {
+	Composers map[int64]InitialAuthority
+	Number    int64 `json:"-"`
+	Members   []InitialMember
+	Releases  map[int64]map[int64]Membership
+	Order     []string
+	Discovery Discovery
+	At        time.Time
+}
+
+type InitialPage struct {
+	Preview   *InitialPreview
+	Jobs      []Job
+	Discovery Discovery
+	Problem   string
+}
+
+const (
+	MaxInitialTracks = 1000
+	// Job admission precedes job decode; selected composer admission is separate.
+	MaxInitialJobs          = 1000
+	MaxInitialJobBytes      = 8 << 20
+	MaxInitialRecordBytes   = 512 << 10
+	MaxInitialPreviewBytes  = 24 << 20
+	MaxInitialComposerBytes = 8388608
+)
+
+var ErrInitialCapacity = errors.New("initial-library capacity exceeded: at most 1,000 saved jobs, 8,388,608 encoded job bytes in total and 524,288 bytes per job, including unselected jobs; use individual approvals")
+var errInitialSaveSize = fmt.Errorf("%w; proposed saved jobs do not fit; select fewer reviews or use individual approvals", ErrInitialCapacity)
+var errInitialRecord = errors.New("initial-library save refused: a selected job has unsupported saved data; use a service version that supports it; no changes were saved")
+var errInitialPreviewSize = fmt.Errorf("%w; a saved preview must contain 1 to 1,000 members and fit within 25,165,824 bytes; select fewer reviews and preview again", ErrInitialCapacity)
+
+// CheckInitialCapacity only supplies an early refusal. Initial read methods
+// must recheck capacity under the same lock as their reads.
+func (s *Store) CheckInitialCapacity() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checkInitialCapacity()
+}
+
+func (s *Store) checkInitialCapacity() error { return checkInitialReplacement(s.db) }
+
+// Admit distinct relevant records, including unaccepted drafts, before decoding
+// any composer record. Many jobs in one release count its stored bytes once.
+func (s *Store) checkInitialComposers(jobs []Job) error {
+	seen := map[int64]bool{}
+	var total int64
+	for _, j := range jobs {
+		var release, draft int64
+		if j.Release != nil {
+			release = j.Release.ID
+		}
+		if j.DraftClassical != nil {
+			draft = j.DraftClassical.Release
+		}
+		for _, id := range []int64{release, draft} {
+			if id == 0 || seen[id] {
+				continue
+			}
+			seen[id] = true
+			var size int64
+			if err := s.db.QueryRow("SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM release_composers WHERE release=?", id).Scan(&size); err != nil {
+				return err
+			}
+			total += size
+			if size > maxComposerBytes || total > MaxInitialComposerBytes {
+				return fmt.Errorf("%w; relevant composer records must fit within 8,388,608 encoded bytes in total and 1,048,576 bytes per release, including unaccepted drafts", ErrInitialCapacity)
+			}
+		}
+	}
+	return nil
+}
+
+// Admit only the prepared/selected jobs' distinct records before any composer
+// decode. Group checks need other jobs' metadata, not their composer records.
+func (s *Store) initialComposers(jobs []Job, selected map[int64]int) (map[int64]mappingAuthority, error) {
+	var relevant []Job
+	for _, j := range jobs {
+		if _, ok := selected[j.ID]; ok {
+			relevant = append(relevant, j)
+		}
+	}
+	if err := s.checkInitialComposers(relevant); err != nil {
+		return nil, err
+	}
+	out := map[int64]mappingAuthority{}
+	for _, j := range relevant {
+		if j.Release == nil {
+			continue
+		}
+		if _, ok := out[j.Release.ID]; ok {
+			continue
+		}
+		p, err := s.composerRecord(j.Release.ID)
+		if err != nil {
+			return nil, err
+		}
+		out[j.Release.ID] = inspectMappingAuthority(p)
+	}
+	return out, nil
+}
+
+func initialAuthority(composers map[int64]mappingAuthority) map[int64]InitialAuthority {
+	out := map[int64]InitialAuthority{}
+	for id, p := range composers {
+		out[id] = InitialAuthority{Present: p.Version != 0, Accepted: !p.AcceptedAt.IsZero(), Revision: p.Revision, Hash: p.hash}
+	}
+	return out
+}
+
+// The caller holds Store.mu. Use tx during a write transaction: the store has
+// one connection. Count unselected records from raw bytes, not typed re-encoding.
+func checkInitialReplacement(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, jobs ...*Job) error {
+	var count, size, largest int64
+	if err := q.QueryRow("SELECT count(*), coalesce(sum(length(CAST(body AS BLOB))),0), coalesce(max(length(CAST(body AS BLOB))),0) FROM jobs").Scan(&count, &size, &largest); err != nil {
+		return err
+	}
+	if count > MaxInitialJobs || size > MaxInitialJobBytes || largest > MaxInitialRecordBytes {
+		return ErrInitialCapacity
+	}
+	for _, j := range jobs {
+		var raw string
+		if err := q.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&raw); err != nil {
+			return err
+		}
+		if _, err := checkRawEditionFields(raw, hasEditionRecord(*j)); err != nil {
+			return err
+		}
+		// A typed save would silently remove unknown structured evidence.
+		// Tag and other map keys remain valid; only selected records are saved.
+		var stored Job
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&stored); err != nil {
+			return errInitialRecord
+		}
+		b, err := json.Marshal(jobForSave(*j))
+		if err != nil {
+			return err
+		}
+		if len(b) > MaxInitialRecordBytes {
+			return errInitialSaveSize
+		}
+		size += int64(len(b) - len(raw))
+	}
+	if size > MaxInitialJobBytes {
+		return errInitialSaveSize
+	}
+	return nil
+}
+
+// InitialJob admits and reads the input for preparation under one store lock.
+func (s *Store) InitialJob(id int64) (Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkInitialCapacity(); err != nil {
+		return Job{}, err
+	}
+	j, err := s.initialJob(id)
+	if err != nil {
+		return Job{}, err
+	}
+	if err = s.checkInitialComposers([]Job{j}); err != nil {
+		return Job{}, err
+	}
+	return j, nil
+}
+
+// InitialReviewView contains only admitted data for the preparation response.
+// Current permits submitted edits only while the source and review are current.
+type InitialReviewView struct {
+	Job           Job
+	ReleaseValues ReleaseReusePage
+	Current       bool
+}
+
+func (s *Store) InitialReviewView(id int64, rev int, sourceHash string) (InitialReviewView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := InitialReviewView{}
+	if err := s.checkInitialCapacity(); err != nil {
+		return p, err
+	}
+	j, err := s.initialJob(id)
+	if err != nil {
+		return p, err
+	}
+	if err = s.checkInitialComposers([]Job{j}); err != nil {
+		return p, err
+	}
+	p.Job = j
+	if j.State == "review" && j.Approved == nil && j.Pending == nil && (j.Release != nil || j.DraftRelease != nil) {
+		p.ReleaseValues, err = s.releaseValues(j)
+		if err != nil {
+			p.ReleaseValues.Problem = "Cannot read accepted release values. Reload before selecting."
+		}
+	}
+	p.Current = s.checkRelationshipSource(j, rev, sourceHash, false) == nil
+	return p, nil
+}
+
+func (s *Store) initialJobs() ([]Job, error) {
+	if err := checkInitialReplacement(s.db); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT id, body FROM jobs ORDER BY id DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var jobs []Job
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err = rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		j, err := decodeJob(id, raw)
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, j)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if err = rows.Close(); err != nil {
+		return nil, err
+	}
+	return jobs, nil
+}
+
+// The caller holds Store.mu and has checked initial capacity.
+func (s *Store) initialJob(id int64) (Job, error) {
+	var raw string
+	if err := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&raw); err != nil {
+		return Job{}, err
+	}
+	return decodeJob(id, raw)
+}
+
+func (j Job) CanPrepareInitial() bool {
+	return j.Classical == nil && j.State == "review" && j.Approved == nil && j.ApprovedSourceHash == "" && j.ApprovalNote == "" &&
+		j.Pending == nil && len(j.Owned) == 0 && j.PublishedStem == "" && j.Replaces == 0 && j.ReplacedBy == 0 && j.LinkPrior == nil && j.Attempt == 0 && j.SkippedSourceHash == ""
+}
+
+// PrepareInitial saves all normal approval inputs, not an approval. Actual
+// source and ordinary approval checks run now and again at final consent.
+func (s *Store) PrepareInitial(id int64, rev int, source string, order []string, input ApprovalInput, consent bool) error {
+	if !consent {
+		return errors.New("confirm saving this complete review unapproved; processing consent is separate")
+	}
+	if !utf8.ValidString(input.Note) || !utf8.ValidString(input.IdentifierNote) || len(input.IdentifierNote) > 2000 {
+		return errors.New("review evidence must be valid text of at most 2000 bytes")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	jobs, err := s.initialJobs()
+	if err != nil {
+		return err
+	}
+	j, err := s.initialJob(id)
+	if err != nil {
+		return err
+	}
+	if !j.CanPrepareInitial() || j.Revision != rev || source == "" || source != j.SourceHash {
+		return errors.New("this source or review changed, or this track is not eligible for first-approval processing")
+	}
+	if !slices.Equal(order, s.settings.Priority) {
+		return errors.New("source order changed; review with the current order")
+	}
+	// Construct from a separate database read: construction must not mutate
+	// the drafts or evidence kept in the unapproved review.
+	candidate, err := s.initialJob(id)
+	if err != nil {
+		return err
+	}
+	composers, err := s.initialComposers(jobs, map[int64]int{id: rev})
+	if err != nil {
+		return err
+	}
+	if err = s.constructInitial(&candidate, input, jobs, composers); err != nil {
+		return err
+	}
+	values := map[string]string{NoteField: input.Note}
+	for _, key := range Core {
+		values[key] = input.Metadata.Value(key)
+	}
+	if err = j.setDraft(values); err != nil {
+		return err
+	}
+	j.InitialReview = &InitialReview{Revision: rev + 1, Source: j.Source, SourceHash: j.SourceHash, Order: slices.Clone(order), Input: input, At: time.Now().UTC()}
+	j.decision = "Complete first-approval review saved unapproved. No processing or file changes."
+	return s.update(func(tx *sql.Tx) error {
+		if err := s.checkEditionSupplierSnapshot(tx, j); err != nil {
+			return err
+		}
+		return checkInitialReplacement(tx, &j)
+	}, &j)
+}
+
+func (s *Store) constructInitial(j *Job, input ApprovalInput, jobs []Job, composers map[int64]mappingAuthority) error {
+	if !j.CanPrepareInitial() {
+		return errors.New("this track is not eligible for first-approval processing")
+	}
+	if err := s.constructApproval(j, j.Revision, input.Metadata, input.Note, input.SameIdentity, input.KeepEvidence, input.KeepFingerprint, input.ImportComplete, input.Profile, jobs, composers); err != nil {
+		return err
+	}
+	// This is only a proposal. Normalize only the new processing acceptance;
+	// all identity, principal, mapping and release consent times stay exact.
+	if j.Classical != nil {
+		j.Classical.AcceptedAt = time.Time{}
+	}
+	if j.AcceptedEditionReuse != nil {
+		j.AcceptedEditionReuse.ApprovedAt = time.Time{}
+	}
+	return nil
+}
+
+func initialReleases(jobs []Job, selected []InitialMember) map[int64]map[int64]Membership {
+	out := map[int64]map[int64]Membership{}
+	for _, row := range selected {
+		if r := row.Before.Release; r != nil {
+			if _, saved := out[r.ID]; saved {
+				continue
+			}
+			group := map[int64]Membership{}
+			for _, member := range members(jobs, r.ID) {
+				group[member.ID] = *member.Release
+			}
+			out[r.ID] = group
+		}
+	}
+	return out
+}
+
+// initialCandidates rechecks saved inputs against current approved authority,
+// then validates the complete proposed set. Proposed members must never supply
+// accepted release values to another member.
+func (s *Store) initialCandidates(jobs []Job, seen map[int64]int, composers map[int64]mappingAuthority) ([]InitialMember, error) {
+	if len(seen) == 0 || len(seen) > MaxInitialTracks {
+		return nil, fmt.Errorf("select 1 to %d saved reviews", MaxInitialTracks)
+	}
+	var rows []InitialMember
+	for _, j := range jobs {
+		rev, selected := seen[j.ID]
+		if !selected {
+			continue
+		}
+		if j.DraftClassification != nil {
+			return nil, fmt.Errorf("%s: %w", j.Source, errClassificationDraft)
+		}
+		d := j.InitialReview
+		if !j.CanPrepareInitial() || j.Revision != rev || d == nil || d.Revision != rev || d.Source != j.Source || d.SourceHash != j.SourceHash {
+			return nil, fmt.Errorf("%s: selected review changed; save the complete review and preview again", j.Source)
+		}
+		if !slices.Equal(d.Order, s.settings.Priority) {
+			return nil, errors.New("source order changed; save the complete reviews and preview again")
+		}
+		candidate, err := s.initialJob(j.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err = s.constructInitial(&candidate, d.Input, jobs, composers); err != nil {
+			return nil, fmt.Errorf("%s: %w", j.Source, err)
+		}
+		rows = append(rows, InitialMember{Before: j, After: candidate})
+	}
+	if len(rows) != len(seen) {
+		return nil, errors.New("a selected track is missing; nothing was approved")
+	}
+	combined := slices.Clone(jobs)
+	for _, row := range rows {
+		for i := range combined {
+			if combined[i].ID == row.Before.ID {
+				combined[i] = row.After
+			}
+		}
+	}
+	checkedReleases := map[int64]bool{}
+	for _, row := range rows {
+		// The complete combined release needs one consistency check, not one per
+		// member. Unassociated tracks still need their individual fresh folder check.
+		if r := row.Before.Release; r != nil {
+			if checkedReleases[r.ID] {
+				continue
+			}
+			checkedReleases[r.ID] = true
+		}
+		// Keep Fresh and folder semantics from Before. Supply only the prospective
+		// identity from After, alongside the existing prospective metadata.
+		before := row.Before
+		before.AcceptedRecordingIdentity = row.After.AcceptedRecordingIdentity
+		if err := checkApprovalGroup(combined, before, *row.After.Approved); err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
+}
+
+func (s *Store) initialPreview() (*InitialPreview, error) {
+	p := &InitialPreview{}
+	var raw sql.NullString
+	err := s.db.QueryRow("SELECT id, CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM initial_previews ORDER BY id DESC LIMIT 1", MaxInitialPreviewBytes).Scan(&p.Number, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !raw.Valid {
+		return nil, errInitialPreviewSize
+	}
+	// json_each keeps duplicate keys and decodes escaped names. EqualFold
+	// matches encoding/json's Unicode field matching, unlike SQLite NOCASE.
+	// Check every matching array before decoding any typed member: Go reads
+	// repeated fields in order, even when a later field replaces their value.
+	rows, err := s.db.Query("SELECT key, CASE WHEN type='array' THEN json_array_length(value) ELSE 0 END FROM json_each(?)", raw.String)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	members := 0
+	for rows.Next() {
+		var key sql.NullString
+		var count int
+		if err = rows.Scan(&key, &count); err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(key.String, "Members") {
+			if members != 0 {
+				return nil, fmt.Errorf("%w; saved preview has repeated Members fields", errInitialPreviewSize)
+			}
+			if count < 1 || count > MaxInitialTracks {
+				return nil, errInitialPreviewSize
+			}
+			members = count
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if members == 0 {
+		return nil, errInitialPreviewSize
+	}
+	if err = json.Unmarshal([]byte(raw.String), p); err != nil {
+		return nil, err
+	}
+	seen := make(map[int64]bool, len(p.Members))
+	for _, row := range p.Members {
+		if seen[row.Before.ID] || row.Before.ID != row.After.ID {
+			return nil, errors.New("saved initial-library preview has repeated or mismatched job identifiers; preview again")
+		}
+		seen[row.Before.ID] = true
+	}
+	return p, nil
+}
+
+// PreviewInitial freezes only explicitly selected saved reviews. New arrivals
+// never join it, and a stale selected review can never be silently omitted.
+func (s *Store) PreviewInitial(seen map[int64]int) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(seen) == 0 || len(seen) > MaxInitialTracks {
+		return 0, fmt.Errorf("select 1 to %d saved reviews", MaxInitialTracks)
+	}
+	jobs, err := s.initialJobs()
+	if err != nil {
+		return 0, err
+	}
+	composers, err := s.initialComposers(jobs, seen)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.initialCandidates(jobs, seen, composers)
+	if err != nil {
+		return 0, err
+	}
+	p := InitialPreview{Members: rows, Composers: initialAuthority(composers), Releases: initialReleases(jobs, rows), Order: slices.Clone(s.settings.Priority), Discovery: s.discovery, At: time.Now().UTC()}
+	raw, err := encodeInitial(p)
+	if err != nil {
+		return 0, err
+	}
+	err = s.update(func(tx *sql.Tx) error {
+		for _, row := range p.Members {
+			if err := s.checkEditionSupplierSnapshot(tx, row.Before); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec("DELETE FROM initial_previews"); err != nil {
+			return err
+		}
+		res, err := tx.Exec("INSERT INTO initial_previews(body) VALUES(?)", string(raw))
+		if err != nil {
+			return err
+		}
+		p.Number, err = res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		return checkInitialReplacement(tx, initialApprovals(p.Members, p.Number)...)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return p.Number, nil
+}
+
+// initialJSON retains at most the admitted preview bytes. Encode one member at
+// a time: Encoder.Encode on the whole preview would allocate it before Write.
+// Each member comes from a size-checked record, with no provider requests.
+type initialJSON struct{ bytes.Buffer }
+
+func (b *initialJSON) Write(p []byte) (int, error) {
+	if len(p) > MaxInitialPreviewBytes-b.Len() {
+		return 0, errInitialPreviewSize
+	}
+	return b.Buffer.Write(p)
+}
+
+func encodeInitial(p InitialPreview) ([]byte, error) {
+	b := &initialJSON{*bytes.NewBuffer(make([]byte, 0, MaxInitialPreviewBytes))}
+	b.Write([]byte(`{"Members":[`))
+	enc := json.NewEncoder(b)
+	for i := range p.Members {
+		if i > 0 {
+			if _, err := b.Write([]byte(",")); err != nil {
+				return nil, err
+			}
+		}
+		if err := enc.Encode(p.Members[i]); err != nil {
+			return nil, err
+		}
+	}
+	header, err := json.Marshal(map[string]any{"Composers": p.Composers, "Releases": p.Releases, "Order": p.Order, "Discovery": p.Discovery, "At": p.At})
+	if err != nil {
+		return nil, err
+	}
+	if _, err = b.Write([]byte("],")); err != nil {
+		return nil, err
+	}
+	if _, err = b.Write(header[1:]); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+// checkInitialState checks the saved database state only. Display never reads
+// sources or constructs new approvals. Final consent runs every approval check.
+func (s *Store) checkInitialState(p *InitialPreview, jobs []Job, composers map[int64]mappingAuthority) error {
+	if !slices.Equal(p.Order, s.settings.Priority) {
+		return errors.New("source order changed; save the reviews and preview again")
+	}
+	if !reflect.DeepEqual(p.Releases, initialReleases(jobs, p.Members)) {
+		return errors.New("release membership changed; preview again")
+	}
+	current := make(map[int64]*Job, len(jobs))
+	for i := range jobs {
+		current[jobs[i].ID] = &jobs[i]
+	}
+	if !initialEqual(p.Composers, initialAuthority(composers)) {
+		return errors.New("release composer authority presence, acceptance or exact record changed; preview again")
+	}
+	for _, row := range p.Members {
+		if len(row.Before.DraftEditionReuse) > 0 {
+			d, err := decodeEditionReuse(row.Before.DraftEditionReuse)
+			if err != nil {
+				return err
+			}
+			a, err := s.editionAuthority(row.Before, false)
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(a, d.Authority) {
+				return errors.New("edition suppliers or complete evidence changed; preview again")
+			}
+		}
+		j := current[row.Before.ID]
+		if j != nil && j.DraftClassification != nil {
+			return fmt.Errorf("%s: %w", j.Source, errClassificationDraft)
+		}
+		if j == nil || !initialEqual(j, row.Before) {
+			return errors.New("selected review changed or is missing; save the complete review and preview again")
+		}
+	}
+	return nil
+}
+
+// Compare one durable member at a time. Empty optional fields compare the same
+// after reload, without allocating two complete encoded copies of the library.
+func initialEqual(a, b any) bool {
+	x, ex := json.Marshal(a)
+	y, ey := json.Marshal(b)
+	return ex == nil && ey == nil && bytes.Equal(x, y)
+}
+
+func (s *Store) checkInitial(p *InitialPreview, jobs []Job) ([]InitialMember, error) {
+	seen := map[int64]int{}
+	for _, row := range p.Members {
+		seen[row.Before.ID] = row.Before.Revision
+	}
+	composers, err := s.initialComposers(jobs, seen)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.checkInitialState(p, jobs, composers); err != nil {
+		return nil, err
+	}
+	rows, err := s.initialCandidates(jobs, seen, composers)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != len(p.Members) {
+		return nil, errors.New("selected review count changed; preview again")
+	}
+	for i := range rows {
+		if !initialEqual(rows[i], p.Members[i]) {
+			return nil, errors.New("selected review decisions or effective metadata changed; preview again")
+		}
+	}
+	return rows, nil
+}
+
+func (s *Store) Initial() (InitialPage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := InitialPage{Discovery: s.discovery}
+	var err error
+	if p.Jobs, err = s.initialJobs(); err != nil {
+		return p, err
+	}
+	if p.Preview, err = s.initialPreview(); err != nil {
+		return p, err
+	}
+	if p.Preview != nil {
+		seen := map[int64]int{}
+		for _, row := range p.Preview.Members {
+			seen[row.Before.ID] = row.Before.Revision
+		}
+		var composers map[int64]mappingAuthority
+		composers, err = s.initialComposers(p.Jobs, seen)
+		if err == nil {
+			err = s.checkInitialState(p.Preview, p.Jobs, composers)
+		}
+		if err == nil {
+			err = checkInitialReplacement(s.db, initialApprovals(p.Preview.Members, p.Preview.Number)...)
+		}
+		if errors.Is(err, ErrInitialCapacity) {
+			return InitialPage{}, err
+		}
+		if err != nil {
+			p.Problem = err.Error()
+		}
+	}
+	return p, nil
+}
+
+// ApplyInitial commits selected approvals, queue states, History and preview
+// consumption together. The normal worker independently validates each output.
+func (s *Store) ApplyInitial(number int64, consent bool) error {
+	if !consent {
+		return errors.New("confirm processing only the exact saved selection")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	jobs, err := s.initialJobs()
+	if err != nil {
+		return err
+	}
+	p, err := s.initialPreview()
+	if err != nil {
+		return err
+	}
+	if p == nil || p.Number != number {
+		return errors.New("this initial-library preview is no longer current; preview again")
+	}
+	rows, err := s.checkInitial(p, jobs)
+	if err != nil {
+		return err
+	}
+	updated := initialApprovals(rows, number)
+	return s.update(func(tx *sql.Tx) error {
+		for _, row := range p.Members {
+			if err := s.checkEditionSupplierSnapshot(tx, row.Before); err != nil {
+				return err
+			}
+		}
+		if err := checkInitialReplacement(tx, updated...); err != nil {
+			return err
+		}
+		_, err := tx.Exec("DELETE FROM initial_previews WHERE id=?", number)
+		return err
+	}, updated...)
+}
+
+// Add the final message and processing time to private copies. Whole-second
+// UTC precision gives the same encoded size at preview, display and final apply.
+// Only the final apply copies are saved; frozen pointers are never changed.
+func initialApprovals(rows []InitialMember, number int64) []*Job {
+	at := time.Now().UTC().Truncate(time.Second)
+	updated := make([]*Job, 0, len(rows))
+	for _, row := range rows {
+		j := row.After
+		if row.Before.Classical == nil && j.Classical != nil {
+			mapping := *j.Classical
+			mapping.AcceptedAt = at
+			j.Classical = &mapping
+		}
+		if row.Before.AcceptedEditionReuse == nil && j.AcceptedEditionReuse != nil {
+			edition := *j.AcceptedEditionReuse
+			edition.ApprovedAt = at
+			j.AcceptedEditionReuse = &edition
+		}
+		j.Message += fmt.Sprintf(" Reviewed initial-library selection %d approved.", number)
+		updated = append(updated, &j)
+	}
+	return updated
+}
+
+// InitialSelected lets ordinary forms mark exact frozen members, not new jobs.
+func (p InitialPage) Selected(id int64, rev int) bool {
+	if p.Preview != nil {
+		for _, row := range p.Preview.Members {
+			if row.Before.ID == id && row.Before.Revision == rev {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Evidence shows the exact retained decisions, separate from outgoing values.
+func (m InitialMember) Evidence() string {
+	j := m.Before
+	b, _ := json.MarshalIndent(map[string]any{
+		"complete unapproved review":                          j.InitialReview,
+		"manual core drafts":                                  j.Draft,
+		"identifier values and checks at review":              j.IdentifierTags(),
+		"optional values at review":                           j.OptionalTags(),
+		"MusicBrainz check at review":                         j.MusicBrainz,
+		"unapproved recording observation":                    j.RecordingSearch,
+		"proposed accepted recording identity":                m.After.AcceptedRecordingIdentity,
+		"AcoustID check at review":                            j.AcoustID,
+		"iTunes discovery and numeric attempt":                j.Lookup,
+		"chosen candidate":                                    j.Selected,
+		"title decision":                                      j.DraftTitle,
+		"iTunes title decision":                               j.DraftITunesTitle,
+		"iTunes artist decision":                              j.DraftITunesArtist,
+		"conditional MusicBrainz artist choice":               j.TrackArtistChoice(),
+		"artist resolution and complete retained observation": m.After.ArtistResolution,
+		"title resolution":                                    m.After.TitleResolution,
+		"relationship decisions":                              j.DraftRelationships,
+		"conditional relationship selections":                 j.RecordingRelationshipChoice(),
+		"proposed accepted conditional relationships":         m.After.AcceptedRecordingRelationships,
+		"release membership":                                  j.Release,
+		"release value decision":                              j.DraftRelease,
+		"unapproved edition-only reuse":                       j.DraftEditionReuse,
+		"proposed accepted edition-only reuse":                m.After.AcceptedEditionReuse,
+		"chosen lyrics":                                       j.ChosenLyrics,
+		"instrumental decision":                               j.DraftInstrumental,
+		"classical mapping proposal":                          j.DraftClassical,
+		"retained MusicBrainz check":                          m.After.MusicBrainz,
+		"retained AcoustID check":                             m.After.AcoustID,
+		"effective identifier verification":                   m.After.Approved.Verified,
+		"effective optional decisions":                        m.After.Approved.Designated,
+	}, "", "  ")
+	return string(b)
+}

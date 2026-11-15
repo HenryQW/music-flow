@@ -1,0 +1,47 @@
+{{define "recording-observation"}}
+{{with .Job.RecordingObservation}}{{$selection := .}}
+<section class="panel lookup" id="recording-observation" aria-labelledby="recording-observation-title">
+  <div class="panel-head">
+    <h2 id="recording-observation-title">Selected recording and release observation: UNAPPROVED</h2>
+    <p>Selected saved recording: <strong>{{.Result.Title}}</strong>. Identifier: <span class="path">{{.Result.ID}}</span>.</p>
+    {{with .Result.Artist}}<p>Supplied recording artist credit: {{.}}.</p>{{end}}
+    <p>Source: <span class="path">{{.Source}}</span>. Source version: <span class="path">{{.SourceHash}}</span>.</p>
+    <p>Selection time: {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+    <p id="recording-inspection-help">This is observation only, not accepted identity, an exact edition, original credit, completed import or processing permission. No title, artist, identifier or release-track decision is saved. No membership, tags, files or queue change.</p>
+  </div>
+  <div class="lookup-body">
+    <label class="form-label" for="recording-release">MusicBrainz release identifier for inspection</label>
+    <input class="form-control" id="recording-release" name="recording_release" value="{{$.RecordingRelease}}" maxlength="36" aria-describedby="recording-release-help recording-release-error" {{if fieldError $.Error "recording release identifier"}}aria-invalid="true"{{end}}>
+    <p class="hint" id="recording-release-help">Enter one bare 36-character identifier, not an address. Uppercase is normalized. This input is optional for other Review actions.</p>
+    <p class="field-error" id="recording-release-error">{{fieldError $.Error "recording release identifier"}}</p>
+    <button class="btn btn-secondary" id="recording-inspect-button" name="recording_inspect" value="{{.RequestToken}}" formaction="/review/recordings/release" formnovalidate aria-describedby="recording-inspection-help" data-busy="Inspecting MusicBrainz release…">Inspect release for selected recording</button>
+    <p>Inspection is a separate fresh request. It saves core edits unapproved and retains other form choices unsaved. Display reads saved evidence, not current source bytes.</p>
+    <p>At most 131,072 encoded observation bytes and 524,288 projected job bytes can be saved. Larger supported layouts are refused without truncation.</p>
+    {{with .Inspection}}
+      {{if .Number}}
+      <p role="status">Inspection attempt {{.Number}}: {{.Status}}. Requested release: <span class="path">{{.Release}}</span>. Started {{.AttemptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+      {{if eq .Status "incomplete"}}<p class="warn">This attempt has no accepted result. It can have stopped or become stale. Inspect again for this selection.</p>{{end}}
+      {{with .Failure}}<p class="warn">Inspection failed: {{.}}</p>{{end}}
+      {{end}}
+      {{with .Preview}}{{$capture := .}}
+        {{if ne $selection.Inspection.Status "observed"}}<p><strong>Retained earlier observation, not a fresh result of the latest attempt.</strong></p>{{end}}
+        <h3 id="recording-layout-title">Saved supported release layout: UNAPPROVED</h3>
+        <p>{{.Title}}. Release identifier: <span class="path">{{.Layout.Release}}</span>. Successful attempt {{.Number}}, received {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+        <p>{{.Layout.Media}} observed media and {{len .Layout.Positions}} supported positions. Observed media do not independently prove a complete edition inventory.</p>
+        <p><strong>{{.References $selection.Result.ID}} positions reference the selected recording.</strong> Repeated recordings remain separate positions. No release track is selected.</p>
+        <div class="table-responsive" role="region" aria-labelledby="recording-layout-title" tabindex="0"><table class="table">
+          <thead><tr><th scope="col">Position</th><th scope="col">Release-track title</th><th scope="col">Release-track identifier</th><th scope="col">Recording identifier</th><th scope="col">Release-track duration</th><th scope="col">Reference</th></tr></thead>
+          <tbody>{{range .Layout.Positions}}<tr><th scope="row">Disc {{.Disc}}, track {{.Track}}/{{.Tracks}}</th><td>{{.Title}}</td><td class="path">{{.ReleaseTrack}}</td><td class="path">{{.Recording}}</td><td>{{with index $capture.Millis .ReleaseTrack}}{{.}} milliseconds{{else}}Unknown{{end}}</td><td>{{if eq .Recording $selection.Result.ID}}<strong>References selected recording</strong>{{else}}Another recording{{end}}</td></tr>{{end}}</tbody>
+        </table></div>
+      {{else}}<p>No earlier successful release observation is retained for this selection.</p>{{end}}
+    {{end}}
+  </div>
+</section>
+{{end}}
+{{template "recording-identity" .}}
+{{template "recording-title" .}}
+{{template "recording-relationship" .}}
+{{template "track-credit" .}}
+{{end}}
+
+{{define "recording-refusal"}}<!doctype html><html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recording observation refused</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head><body><main><h1>Recording observation refused</h1><p role="alert">{{.Error}}</p><p>No observation was saved by this request. These inputs remain read-only and grant no identity or processing permission.</p><dl>{{range $key, $values := .RelationshipInputs}}<dt class="path">{{$key}}</dt>{{range $values}}<dd class="value">{{if .}}{{.}}{{else}}Empty{{end}}</dd>{{end}}{{end}}</dl><p><a href="/review">Return to Review</a></p></main></body></html>{{end}}

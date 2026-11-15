@@ -1,0 +1,49 @@
+{{define "track-credit"}}
+{{if or .Job.TrackCreditObservation .Job.TrackCreditToken}}
+<section class="panel" id="track-credit" aria-labelledby="track-credit-heading">
+ <h2 id="track-credit-heading">Exact release-track artist-credit observation: UNAPPROVED</h2>
+ <p id="track-credit-help">This explicit request reads one fresh exact MusicBrainz release and checks its complete supported inventory and durations.</p>
+ <p class="warn">MusicBrainz classical track credits may name composers. These entries do not establish performers or roles. Join phrases are exact text, not role evidence.</p>
+ <p>No ARTIST, role, identifier, metadata, identity, completed-import, queue or processing authority is given. Only the separate artist review can select the complete exact-name representation.</p>
+ <p>Only this exact release-track occurrence supplies credit evidence. Recording and release credits are never substitutes.</p>
+ <p>Core edits save unapproved. Other form choices remain unsaved. A new request retires this path's earlier observation and dependent artist choice.</p>
+ <p>Display reads saved evidence, not current source bytes. Limits remain 131,072 encoded selected-observation bytes and 524,288 job bytes. Results must fit in full.</p>
+ {{with .Job.TrackCreditToken}}
+ <button class="btn btn-secondary" name="recording_track_credit_observe" value="{{.}}" formaction="/review/recordings/track-credit" formnovalidate aria-describedby="track-credit-help">Request UNAPPROVED exact track-credit observation only</button>
+ {{else}}<p class="warn">This saved observation cannot authorize a request. Review the separate recording identity draft.</p>{{end}}
+ {{with .Job.TrackCreditObservation}}
+ <p role="status">Attempt {{.Number}}: {{.Status}}. Started {{.AttemptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+ <p class="path">Source {{.Source}}. Source version {{.SourceHash}}. Start revision {{.Revision}}.</p>
+ <p class="value">Complete prospective identity reference: {{.Authority}}</p>
+ {{if eq .Status "incomplete"}}<p class="warn">No completed result is saved. This attempt can have stopped or become stale. Request again with the current identity.</p>{{end}}
+ {{with .Failure}}<p class="warn">Observation failed: {{.}}</p>{{end}}
+ {{with .Credit}}
+ <h3>Exact selected occurrence: UNAPPROVED</h3>
+ <p class="value">Disc {{.Position.Disc}}, track {{.Position.Track}}/{{.Position.Tracks}}: {{.Position.Title}}</p>
+ <p class="path">Release-track identifier {{.Position.ReleaseTrack}}. Recording identifier {{.Position.Recording}}.</p>
+ <p>Credit state: {{.Status}}.</p>
+ {{if eq .Status "missing"}}<p>The response omitted this track's artist-credit field. No credit is inferred.</p>{{end}}
+ {{if eq .Status "null"}}<p>The response supplied null for this track's artist-credit. No credit is inferred.</p>{{end}}
+ {{if eq .Status "empty"}}<p>The response supplied an empty artist-credit list. No credit is inferred.</p>{{end}}
+ {{if .Entries}}
+ <h3 id="track-credit-entries">Ordered exact credit entries: UNAPPROVED</h3>
+ <div class="table-responsive" role="region" aria-labelledby="track-credit-entries" tabindex="0"><table class="table">
+ <thead><tr><th scope="col">Order, starting at zero</th><th scope="col">Exact credited name</th><th scope="col">Exact join phrase</th><th scope="col">Nested artist identifier, not verified</th></tr></thead>
+ <tbody>{{range $i, $entry := .Entries}}<tr><th scope="row">{{$i}}</th><td><pre class="value">{{$entry.Name}}</pre></td><td>{{if $entry.Joinphrase}}<pre class="value">{{$entry.Joinphrase}}</pre>{{else}}Empty string{{end}}</td><td class="path">{{$entry.Artist.ID}}</td></tr>{{end}}</tbody>
+ </table></div>
+ {{end}}
+ {{end}}
+ {{with .Inventory}}{{$inventory := .}}
+ <h3 id="track-credit-inventory">Fresh supported inventory: UNAPPROVED</h3>
+ <p class="value">{{.Title}}. Release {{.Layout.Release}}.</p>
+ <p>{{.Layout.Media}} observed media; {{len .Layout.Positions}} positions. Received {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+ <div class="table-responsive" role="region" aria-labelledby="track-credit-inventory" tabindex="0"><table class="table">
+ <thead><tr><th scope="col">Position</th><th scope="col">Exact title</th><th scope="col">Release-track identifier</th><th scope="col">Recording identifier</th><th scope="col">Supplied milliseconds</th></tr></thead>
+ <tbody>{{range .Layout.Positions}}<tr><th scope="row">Disc {{.Disc}}, track {{.Track}}/{{.Tracks}}</th><td>{{.Title}}</td><td class="path">{{.ReleaseTrack}}</td><td class="path">{{.Recording}}</td><td>{{$inventory.SuppliedMillis .ReleaseTrack}}</td></tr>{{end}}</tbody>
+ </table></div>
+ {{end}}
+ <details><summary>Complete saved track-credit and inventory evidence, never accepted provenance</summary><pre class="value">{{.EvidenceJSON}}</pre></details>
+ {{end}}
+</section>
+{{end}}
+{{end}}

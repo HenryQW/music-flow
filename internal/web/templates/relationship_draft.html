@@ -1,0 +1,48 @@
+{{define "relationship-draft"}}
+<section class="panel lookup" id="relationship-draft" aria-labelledby="relationship-draft-heading">
+  <div class="panel-head"><h2 id="relationship-draft-heading">Optional relationships — UNAPPROVED</h2>
+    {{if .Job.Approved}}<p>This source was marked as a different recording or edition. The earlier approval and its title, role and work evidence give no authority here. The published copy stays until a separately approved replacement passes validation.</p>{{end}}
+    <p>Use the current source's separately reviewed MusicBrainz identity, even when iTunes or your manual title wins. Title review does not approve any returned credit. Imported tags and identifiers alone give no authority.</p>
+    <p>A new preview saves your core edits and identity note and removes earlier previews and choices before it asks MusicBrainz. Selection saves only an unapproved draft. Final approval is separate; no files or queue change here. Relationship actions return this form with its unsaved tag choices and identifier evidence. Reloading or leaving the form can discard those inputs; only final approval saves tag decisions.</p>
+  </div>
+  <div class="lookup-body">
+    <input type="hidden" name="relationship_source" value="{{.Job.SourceHash}}">
+    {{with .Job.RelationshipDraftProblem}}<p class="warn">Relationship preview unavailable: {{.}}</p>{{else}}
+    {{with .Job.DraftTitle}}<details><summary>Reviewed relationship identity — not role or work approval</summary>
+      <p>Release {{.Evidence.Release}}; release track {{.Evidence.ReleaseTrack}}; recording {{.Evidence.Recording}}.</p>
+      <p>{{.Evidence.TrackTitle}}. Disc {{.Evidence.Disc}} of {{.Evidence.Media}}, track {{.Evidence.Track}} of {{.Evidence.Tracks}}; duration {{.Evidence.Millis}} milliseconds.</p>
+      <p>Source version {{.Evidence.SourceHash}}. Written identity and original-title evidence: {{.Note}}. Consent: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+    </details>{{end}}
+    <p><button class="btn btn-secondary" name="relationship_action" value="preview" formaction="/review/relationships" formnovalidate data-busy="Asking MusicBrainz…">Preview MusicBrainz relationships</button></p>
+    {{end}}
+    {{with .Job.RelationshipPreview}}
+      {{with .Failure}}<p class="warn">{{.}}</p>{{end}}
+      {{with .Evidence}}<details><summary>Fetched relationship evidence — not approval</summary>{{template "relationship-evidence" .}}</details>{{end}}
+    {{end}}
+    {{$fields := .Job.RelationshipDraftFields}}
+    {{if $fields}}
+    <input type="hidden" name="relationship_preview" value="{{.Job.RelationshipPreview.Revision}}">
+    <div class="table-responsive" role="region" aria-label="Unapproved relationship comparison" tabindex="0"><table class="table"><thead><tr><th scope="col">Field</th><th scope="col">Imported — unverified</th><th scope="col">Proposed</th><th scope="col">Choose independently</th></tr></thead><tbody>
+      {{range $fields}}<tr><th scope="row">{{label .Key}} <code>{{.Key}}</code></th><td class="value">{{if .Saved}}{{.Saved}}{{else}}Missing{{end}}</td><td class="value">{{if .Fetched}}{{.Fetched}}{{else}}No value{{end}}</td><td>{{if .Offered}}<input type="checkbox" id="relationship-{{.Key}}" name="relationship_field" value="{{.Key}}" {{if carried $.Chosen .Key}}checked{{end}}> <label for="relationship-{{.Key}}">Select {{label .Key}}</label>{{else}}{{.Reason}}{{end}}</td></tr>{{end}}
+    </tbody></table></div>
+    {{end}}
+    {{with .Job.DraftRelationships}}
+      <h3>Saved selections — UNAPPROVED</h3><p>Source {{.Source}}, version {{.SourceHash}}. Consent: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+      <ul>{{range $.Job.SelectedRelationshipFields}}<li>{{label .Key}}: <span class="value">{{.Fetched}}</span></li>{{end}}</ul>
+      <p class="value">Original-credit evidence: {{.Note}}</p>
+      <details><summary>Saved selection evidence</summary>{{template "relationship-evidence" .Evidence}}</details>
+      <p>Only these exact choices can enter final approval. Imported values stay unchanged. Preview again to replace the choices, or discard them below.</p>
+    {{end}}
+    <label for="relationship-note" class="form-label">Separate original-credit evidence for the selected fields</label>
+    <textarea class="form-control" id="relationship-note" name="relationship_note" rows="3" maxlength="2000" aria-describedby="relationship-note-error" {{if fieldError .Error "relationship evidence"}}aria-invalid="true"{{end}}>{{.RelationshipNote}}</textarea>
+    <p class="field-error" id="relationship-note-error">{{fieldError .Error "relationship evidence"}}</p>
+    {{if or $fields .Job.DraftRelationships}}
+    <div class="form-check consent"><input class="form-check-input" type="checkbox" id="relationship-accept" name="relationship_accept" value="yes" aria-describedby="relationship-consent-error" {{if fieldError .Error "relationship consent"}}aria-invalid="true"{{end}}><label class="form-check-label" for="relationship-accept">I confirm the documented original credits for each selected field, or the explicit discard of these unapproved choices.</label></div>
+    <p class="field-error" id="relationship-consent-error">{{fieldError .Error "relationship consent"}}</p>
+    {{if $fields}}<button class="btn btn-secondary" name="relationship_action" value="select" formaction="/review/relationships" formnovalidate>Save selected relationships unapproved</button>{{end}}
+    {{if .Job.DraftRelationships}}<button class="btn btn-secondary" name="relationship_action" value="discard" formaction="/review/relationships" formnovalidate>Discard relationship choices</button>{{end}}
+    {{end}}
+    <p class="hint">Work selects text only: it verifies no identifier. Missing, unsupported or conflicting fields do not remove imported values. Manual corrections and identifier or uncertain tags stay protected. No classification, movement, performer, album-credit mapping or Chinese conversion is supplied. Release-value reuse still requires no saved approval. Instrumental drafts use their separate evidence and consent below. Player support is not established.</p>
+  </div>
+</section>
+{{end}}

@@ -1,0 +1,286 @@
+package web
+
+import (
+	"database/sql"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/HenryQW/music-flow/internal/flow"
+	"go.senan.xyz/taglib"
+)
+
+func TestInitialProtectedOrdinaryForms(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input")
+	if err := os.Mkdir(input, 0700); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(input, "<song>.flac")
+	if b, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.1", "-ac", "2", source).CombinedOutput(); err != nil {
+		t.Fatal(string(b), err)
+	}
+	tags := map[string][]string{"TITLE": {"<song>"}, "ARTIST": {"B", "A"}, "ALBUM": {"Album"}, "ALBUMARTIST": {"B", "A"}, "DISCNUMBER": {"1"}, "TRACKNUMBER": {"1"}, "COMMENT": {"<optional-id>"}}
+	if err := taglib.WriteTags(source, tags, taglib.Clear); err != nil {
+		t.Fatal(err)
+	}
+	s, err := flow.Open(filepath.Join(dir, "data"), input, filepath.Join(dir, "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err = s.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	j, _ := s.Get(1)
+	handler, err := New(s, "synthetic-password-for-tests", "http://localhost:8080", LidarrConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cookies []*http.Cookie
+	request := func(method, path string, form url.Values) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, cookie := range cookies {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		cookies = append(cookies, w.Result().Cookies()...)
+		return w
+	}
+	token := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`)
+	page := request("GET", "/login", nil).Body.String()
+	if w := request("POST", "/login", url.Values{"password": {"synthetic-password-for-tests"}, "csrf": {token.FindStringSubmatch(page)[1]}}); w.Code != 303 {
+		t.Fatal("login failed")
+	}
+	page = request("GET", "/review?id=1", nil).Body.String()
+	csrf := token.FindStringSubmatch(page)[1]
+	form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {j.SourceHash}, "initial_accept": {"yes"}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "note": {"Identity <script>private</script>"}, "profile": {"7"}, "complete": {"yes"}, "identifier_note": {"Identifier <evidence>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsubmitted <instrumental> evidence"}, "relationship_note": {"Unsubmitted <relationship> evidence"}}
+	for _, key := range flow.Core {
+		form[key] = []string{j.Proposed.Value(key)}
+	}
+	clone := func() url.Values {
+		v := url.Values{}
+		for k, values := range form {
+			v[k] = append([]string(nil), values...)
+		}
+		return v
+	}
+	history, _ := s.History(j.ID)
+	for _, trial := range []struct {
+		key    string
+		values []string
+	}{
+		{"id", []string{"invalid"}}, {"id", []string{"999999"}},
+		{"initial_accept", nil}, {"initial_accept", []string{"yes", "yes"}}, {"complete", nil}, {"profile", nil}, {"profile", []string{"7", "0"}},
+		{"initial_source", []string{"wrong"}}, {"title_order", []string{"wrong"}}, {"TITLE", []string{"One", "Two"}}, {"note", []string{"One", "Two"}},
+		{"designation:COMMENT", nil}, {"designation:COMMENT", []string{""}}, {"designation:COMMENT", []string{"uncertain", "verify"}}, {"keep_musicbrainz", []string{"maybe"}}, {"unexpected", []string{"<unsafe>"}},
+	} {
+		values := clone()
+		if trial.values == nil {
+			delete(values, trial.key)
+		} else {
+			values[trial.key] = trial.values
+		}
+		w := request("POST", "/review/initial", values)
+		if w.Code != 400 {
+			t.Fatal(trial.key, w.Code, w.Body.String())
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, `href="#initial-submitted"`) || !strings.Contains(body, html.EscapeString(form.Get("instrumental_note"))) || strings.Contains(body, "<script>private</script>") {
+			t.Fatal("lost or unescaped rejected inputs", trial.key)
+		}
+		got, _ := s.Get(j.ID)
+		events, _ := s.History(j.ID)
+		if !reflect.DeepEqual(got, j) || !reflect.DeepEqual(history, events) {
+			t.Fatal("rejection saved work", trial.key)
+		}
+	}
+	w := request("POST", "/review/initial", form)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `value="uncertain" selected`) || !strings.Contains(w.Body.String(), `value="7" selected`) || !strings.Contains(w.Body.String(), html.EscapeString(form.Get("relationship_note"))) {
+		t.Fatal("save lost unsubmitted review choices")
+	}
+	saved, _ := s.Get(j.ID)
+	if saved.InitialReview == nil || saved.Approved != nil || saved.State != "review" || saved.Profile != j.Profile {
+		t.Fatal("save changed approval or profile")
+	}
+	page = request("GET", "/review?id=1", nil).Body.String()
+	if !strings.Contains(page, `value="7" selected`) || !strings.Contains(page, `value="uncertain" selected`) {
+		t.Fatal("saved review inputs lost on reload")
+	}
+	// A stale tab cannot transfer its edits to the saved revision.
+	form.Set("note", "Stale <note>")
+	if w = request("POST", "/review/initial", form); w.Code != 400 || !strings.Contains(w.Body.String(), "Stale &lt;note&gt;") {
+		t.Fatal("stale request lost evidence")
+	}
+	got, _ := s.Get(j.ID)
+	if !reflect.DeepEqual(saved, got) {
+		t.Fatal("stale save changed review")
+	}
+	selection := url.Values{"csrf": {csrf}, "member": {strconv.FormatInt(j.ID, 10) + ":" + strconv.Itoa(saved.Revision)}}
+	if w = request("POST", "/initial/preview", selection); w.Code != 303 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	page = request("GET", "/initial", nil).Body.String()
+	if strings.Contains(page, "<song>") || !strings.Contains(page, "&lt;song&gt;.flac") || strings.Contains(page, "Identity &lt;script&gt;private&lt;/script&gt;") || !strings.Contains(page, "mono") || !strings.Contains(page, "Current traversal:") {
+		t.Fatal("preview lost exact or escaped values")
+	}
+	preview, _ := s.Initial()
+	number := strconv.FormatInt(preview.Preview.Number, 10)
+	page = request("GET", "/initial/member?preview="+number+"&member=0", nil).Body.String()
+	if !strings.Contains(page, "Identity &lt;script&gt;private&lt;/script&gt;") || !strings.Contains(page, html.EscapeString(preview.Preview.Members[0].Evidence())) {
+		t.Fatal("detail lost exact saved evidence")
+	}
+	consent := url.Values{"csrf": {csrf}, "preview": {number}}
+	if w = request("POST", "/initial/apply", consent); w.Code != 400 || w.Body.Len() > 4096 || !strings.Contains(w.Body.String(), `href="/initial?preview=`+number+`"`) {
+		t.Fatal("missing processing consent accepted or inaccessible error")
+	}
+	consent.Set("consent", "yes")
+	consent.Add("preview", number)
+	if w = request("POST", "/initial/apply", consent); w.Code != 400 {
+		t.Fatal("repeated preview accepted")
+	}
+	consent["preview"] = []string{number}
+	// Keep a second valid current job so mismatched preview IDs are both real.
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(input, "unselected.flac"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	unselected, err := s.Get(2)
+	if err != nil || unselected.Source != "unselected.flac" || unselected.State != "review" || unselected.Approved != nil {
+		t.Fatal("second current job is not a valid unselected review", err)
+	}
+
+	// A corrupt saved preview must not offer consent or change durable state.
+	db, err := sql.Open("sqlite", filepath.Join(dir, "data", "music-flow.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var raw string
+	if err = db.QueryRow("SELECT body FROM initial_previews").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.List()
+	if err != nil || len(jobs) != 2 {
+		t.Fatal("expected both valid current jobs", err)
+	}
+	snapshotJobs := func() []string {
+		rows, err := db.Query("SELECT id, body FROM jobs ORDER BY id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var saved []string
+		for rows.Next() {
+			var id int64
+			var body string
+			if err := rows.Scan(&id, &body); err != nil {
+				t.Fatal(err)
+			}
+			saved = append(saved, strconv.FormatInt(id, 10)+"\x00"+body)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	rawJobs := snapshotJobs()
+	histories := make(map[int64][]flow.Event, len(jobs))
+	for _, current := range jobs {
+		histories[current.ID], err = s.History(current.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		name     string
+		mutation string
+		status   int
+	}{
+		{"duplicate identical member", "json_insert(body, '$.Members[#]', json_extract(body, '$.Members[0]'))", http.StatusInternalServerError},
+		{"different Before and After IDs", "json_set(body, '$.Members[0].After.ID', 2)", http.StatusInternalServerError},
+		{"duplicate Members key", `substr(body,1,length(body)-1)||',"Members":[{"Before":{"ID":"not-an-integer"}}]}'`, http.StatusConflict},
+		{"case-folded members key", `substr(body,1,length(body)-1)||',"members":[{"Before":{"ID":"not-an-integer"}}]}'`, http.StatusConflict},
+		{"Unicode-folded members key", `substr(body,1,length(body)-1)||',"Member\u017f":[{"Before":{"ID":"not-an-integer"}}]}'`, http.StatusConflict},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err = db.Exec("UPDATE initial_previews SET body=" + test.mutation); err != nil {
+				t.Fatal(err)
+			}
+			var corrupt string
+			if err = db.QueryRow("SELECT body FROM initial_previews").Scan(&corrupt); err != nil {
+				t.Fatal(err)
+			}
+			if page, err := s.Initial(); err == nil || page.Preview != nil {
+				t.Fatal("Initial displayed a corrupt preview", err)
+			}
+			if err = s.ApplyInitial(preview.Preview.Number, true); err == nil {
+				t.Fatal("ApplyInitial accepted a corrupt preview")
+			}
+			for _, path := range []string{"/initial", "/initial/member?preview=" + number + "&member=0", "/initial/apply"} {
+				method := "GET"
+				if path == "/initial/apply" {
+					method = "POST"
+				}
+				w := request(method, path, consent)
+				status := test.status
+				if method == "POST" {
+					status = http.StatusBadRequest
+					if test.status == http.StatusConflict {
+						status = http.StatusConflict
+					}
+				}
+				if w.Code != status || strings.Contains(w.Body.String(), `action="/initial/apply"`) || strings.Contains(w.Body.String(), `id="initial-consent"`) {
+					t.Fatal("corrupt saved preview offered consent or applied", method, w.Code)
+				}
+			}
+			gotJobs, err := s.List()
+			if err != nil || !reflect.DeepEqual(jobs, gotJobs) || !reflect.DeepEqual(rawJobs, snapshotJobs()) {
+				t.Fatal("corrupt preview changed raw jobs", err)
+			}
+			for _, current := range jobs {
+				gotHistory, err := s.History(current.ID)
+				if err != nil || !reflect.DeepEqual(histories[current.ID], gotHistory) {
+					t.Fatal("corrupt preview changed History", current.ID, err)
+				}
+			}
+			var retained string
+			if err = db.QueryRow("SELECT body FROM initial_previews").Scan(&retained); err != nil || retained != corrupt {
+				t.Fatal("corrupt preview was consumed or repaired", err)
+			}
+			if _, err = db.Exec("UPDATE initial_previews SET body=?", raw); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if w = request("POST", "/initial/apply", consent); w.Code != 303 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	got, _ = s.Get(j.ID)
+	if got.State != "queued" || got.Profile != 7 || got.ApprovalNote != saved.InitialReview.Input.Note || got.Approved.Designated["COMMENT"] != "uncertain" {
+		t.Fatal("final consent lost reviewed decisions")
+	}
+	if w = request("POST", "/initial/apply", consent); w.Code != 400 {
+		t.Fatal("consent replay accepted")
+	}
+}

@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -31,17 +32,50 @@ type Job struct {
 	Profile                                                    int
 	Owned                                                      []OwnedFile
 	Pending                                                    *Journal
+	// SkippedSourceHash keeps an explicit skip or cancellation through output
+	// holds. Only a new scanned source or a return to review clears it.
+	SkippedSourceHash string `json:",omitempty"`
 	// Attempt counts worker runs. FullHistory is false for jobs created before
 	// history was recorded; their earlier events are unavailable.
 	Attempt     int
 	FullHistory bool
+	Retry       *PublicationRetry `json:",omitempty"`
 	// Lookup, Selected and Draft belong to the current source version of a
-	// track awaiting its first approval; a new source version clears them.
+	// track awaiting its first approval or a different identity; a new source
+	// version clears them.
 	// Draft holds unapproved manual corrections of core fields; imported tags
-	// stay in Proposed and the chosen catalogue values in Selected.
+	// stay in Proposed and the chosen catalogue evidence in Selected.
 	Lookup   *Lookup           `json:",omitempty"`
 	Selected *Selection        `json:",omitempty"`
 	Draft    map[string]string `json:",omitempty"`
+	// DraftTitle is an unapproved title decision. Title is its approved
+	// provenance, retained while a changed source awaits an identity decision.
+	DraftTitle            *TitleChoice           `json:",omitempty"`
+	Title                 *TitleChoice           `json:",omitempty"`
+	DraftITunesTitle      *ITunesTitleChoice     `json:",omitempty"`
+	ITunesTitle           *ITunesTitleChoice     `json:",omitempty"`
+	DraftITunesArtist     *ITunesArtistChoice    `json:",omitempty"`
+	ITunesArtist          *ITunesArtistChoice    `json:",omitempty"`
+	DraftArtistResolution *ArtistResolution      `json:",omitempty"`
+	ArtistResolution      *ArtistResolution      `json:",omitempty"`
+	RefreshedArtist       *ArtistRefreshDecision `json:",omitempty"`
+	DraftResolution       *TitleResolution       `json:",omitempty"`
+	TitleResolution       *TitleResolution       `json:",omitempty"`
+	// RefreshedTitleResolution records the last approved priority refresh;
+	// TitleResolution remains the historical first-approval identity review.
+	RefreshedTitleResolution *TitleResolution `json:",omitempty"`
+	// Roles keeps each approved relationship role and its exact evidence.
+	Roles map[string]RoleChoice `json:",omitempty"`
+	// Work keeps approved direct work text separate from role decisions.
+	Work *WorkChoice `json:",omitempty"`
+	// Unapproved relationships stay separate from imported and approved metadata.
+	RelationshipPreview  *RelationshipPreview  `json:",omitempty"`
+	DraftRelationships   *RelationshipDraft    `json:",omitempty"`
+	DraftRelease         *ReleaseReuse         `json:",omitempty"`
+	AcceptedRelease      *ReleaseReuse         `json:",omitempty"`
+	DraftEditionReuse    json.RawMessage       `json:",omitempty"`
+	AcceptedEditionReuse *AcceptedEditionReuse `json:",omitempty"`
+	RetiredEditionReuse  *AcceptedEditionReuse `json:",omitempty"`
 	// DraftNote is the unapproved identity note; Query holds the storefront
 	// and search field of the latest lookup attempt. Lookup.Store and
 	// Lookup.By instead name the search that returned the kept candidates.
@@ -50,35 +84,121 @@ type Job struct {
 	// Duration is the source length in seconds; 0 until measured.
 	Duration float64 `json:",omitempty"`
 	// FieldSources records where each approved core field came from:
-	// iTunes, imported or manual.
+	// iTunes, MusicBrainz, imported, manual or release member. Older records can lack a field's source.
 	FieldSources map[string]string `json:",omitempty"`
+	// MusicBrainz is the latest check of the imported identifiers for the
+	// current source version. Approval keeps it only when the administrator
+	// chooses to save it; it never supplies field values.
+	MusicBrainz *Evidence `json:",omitempty"`
+	// RecordingSearch is unapproved discovery evidence for the current source.
+	RecordingSearch *RecordingSearch `json:",omitempty"`
+	// AcceptedRecordingIdentity grants exact identity constraints only. Its original
+	// evidence source/version never grants completed-import consent to another source.
+	AcceptedRecordingIdentity *AcceptedRecordingIdentity `json:",omitempty"`
+	// Full first-approval relationship evidence is separate from identity.
+	AcceptedRecordingRelationships *AcceptedRecordingRelationships `json:",omitempty"`
+	// AcoustID is the latest fingerprint lookup for the current source
+	// version, kept with approval only on request like MusicBrainz.
+	AcoustID *Fingerprint `json:",omitempty"`
+	// Replaces names the published job whose copy, approved metadata and
+	// output this job took over by an explicit link; ReplacedBy names that
+	// newer job on the replaced one, which owns nothing and does not run
+	// while the link remains.
+	Replaces   int64 `json:",omitempty"`
+	ReplacedBy int64 `json:",omitempty"`
+	// LinkPrior is saved atomically with a future link, never reconstructed
+	// for older links. Only the exact post-link revisions can be cancelled.
+	LinkPrior *LinkPrior `json:",omitempty"`
+	// NewIdentity is the source version that the administrator marked as a
+	// different recording or edition from the saved approval. Its review
+	// starts from that source; the saved approval only describes the
+	// published copy until a new approval replaces it.
+	NewIdentity string `json:",omitempty"`
+	// Refresh is the latest metadata-refresh preview of the published approved
+	// source; RefreshNote is the original-credit evidence of the latest
+	// applied refresh.
+	Refresh     *Refresh `json:",omitempty"`
+	RefreshNote string   `json:",omitempty"`
+	// ChosenLyrics is the lyric file chosen in the review of the current
+	// source version. Approval copies its text into the approved metadata and
+	// keeps it as provenance; a new source version clears it.
+	ChosenLyrics *LyricChoice `json:",omitempty"`
+	// LyricRefresh is the latest lyric-file preview of the published approved
+	// source. Applying it saves its text and moves it to ChosenLyrics.
+	LyricRefresh *LyricChoice `json:",omitempty"`
+	// Instrumental is an explicit decision for the saved approved identity.
+	// Missing lyrics never create it; different-identity approval clears it.
+	Instrumental *InstrumentalDecision `json:",omitempty"`
+	// DraftInstrumental belongs to a first approval or an explicitly different
+	// identity review. Approval promotes it after source and outgoing lyric checks.
+	DraftInstrumental   *InstrumentalDecision `json:",omitempty"`
+	DraftClassification *ClassificationDraft  `json:",omitempty"`
+	DraftClassical      *ClassicalMapping     `json:",omitempty"`
+	Classical           *ClassicalMapping     `json:",omitempty"`
+	// Release is the explicit membership of one exact release. A link moves
+	// it to the new source; approval of a different identity and a changed
+	// source before the first approval remove it.
+	Release *Membership `json:",omitempty"`
+	// Correction is the evidence of the latest release-wide correction of the
+	// approved album values. A same-identity link carries it; approval of a
+	// different identity removes it.
+	Correction *Correction `json:",omitempty"`
+	// TrackCorrections keeps separate independent evidence for each current
+	// manual title or artist correction, not the identity approval note.
+	TrackCorrections map[string]TrackCorrection `json:",omitempty"`
+	// decision, when set, is the history event of a save that changes only a
+	// decision, such as release membership, and leaves the job message.
+	InitialReview *InitialReview `json:",omitempty"`
+	decision      string
 }
 
 // Lookup is the latest metadata search for one source version. A failed
 // attempt keeps the earlier candidates and records the failure beside them.
 type Lookup struct {
-	Number     int
-	SourceHash string
-	Store, By  string
-	At         time.Time
-	Fresh      bool
-	Candidates []Candidate
-	Skipped    int
-	Failure    string
-	FailedAt   time.Time
+	// Origin and CollectionID name numeric discovery, never title search.
+	Origin                            string             `json:",omitempty"`
+	CollectionID                      int64              `json:",omitempty"`
+	CollectionTitle, CollectionArtist string             `json:",omitempty"`
+	CollectionTracks                  int                `json:",omitempty"`
+	Integrity                         string             `json:",omitempty"`
+	Collection                        *CollectionAttempt `json:",omitempty"`
+	CollectionIntegrity               string             `json:",omitempty"`
+	// Keep the numeric selection's existing seal outside its removable record.
+	CollectionSelectionIntegrity string `json:",omitempty"`
+	Number                       int
+	SourceHash                   string
+	Store, By                    string
+	At                           time.Time
+	Fresh                        bool
+	Candidates                   []Candidate
+	Skipped                      int
+	Failure                      string
+	FailedAt                     time.Time
+	Attempts                     []LookupAttempt `json:",omitempty"`
 }
 
-// Selection is a candidate confirmed against its release lookup. It proposes
-// values only; approval remains a separate, explicit decision.
+// LookupAttempt records one storefront in an explicitly guided search.
+type LookupAttempt struct {
+	Store, Status string
+}
+
+// Selection is a candidate confirmed against its release lookup. It supplies
+// evidence, not edition defaults; title and artist need separate reviews.
 type Selection struct {
+	// CollectionAlbum is the exact song collectionName before native Album
+	// confirmation replaces Album with the collection wrapper's title.
+	CollectionAlbum string `json:",omitempty"`
+	Origin          string `json:",omitempty"`
+	Integrity       string `json:",omitempty"`
 	Candidate
 	AlbumArtist   string
 	SourceHash    string
 	At            time.Time
 	Listed, Total int
+	UniqueTrack   bool
 }
 
-// Value is the proposed core field from the catalogue.
+// Value is a core field in the catalogue evidence, not an outgoing default.
 func (s Selection) Value(k string) string {
 	position := func(n, total int) string {
 		if total >= n {
@@ -103,10 +223,34 @@ func (s Selection) Value(k string) string {
 	return ""
 }
 
-// CanLookup reports whether a catalogue lookup may change this job's proposal.
+// CanLookup reports whether this job permits a catalogue evidence lookup.
 // Approved identities are not refreshed by lookup.
 func (j Job) CanLookup() bool {
-	return j.State == "review" && j.Approved == nil && j.Pending == nil
+	return j.State == "review" && j.Fresh() && j.Pending == nil
+}
+
+// Fresh reports whether proposals start from the current source: a first
+// approval, or a source marked as a different recording or edition.
+func (j Job) Fresh() bool {
+	return j.Approved == nil || j.NewIdentity == j.SourceHash
+}
+
+// SourceChanged reports whether a track with saved metadata awaits review of a
+// source version that was never approved: a changed file at its path, or a
+// linked source that inherited the approval of the track it replaces.
+func (j Job) SourceChanged() bool {
+	return j.State == "review" && j.Pending == nil && j.Approved != nil && j.ApprovedSourceHash != j.SourceHash
+}
+
+// Corrections lists the saved manual corrections of the approved core fields.
+func (j Job) Corrections() []string {
+	var out []string
+	for _, k := range Core {
+		if j.Approved != nil && j.FieldSources[k] == "manual" {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // Is reports whether the selection is this candidate: the same track in the
@@ -117,20 +261,43 @@ func (s *Selection) Is(c Candidate) bool {
 
 // Selection is the chosen candidate for the current source version, if any.
 func (j Job) Selection() *Selection {
-	if j.Approved == nil && j.Selected != nil && j.Selected.SourceHash == j.SourceHash {
+	if j.Fresh() && j.Selected != nil && j.Selected.SourceHash == j.SourceHash {
 		return j.Selected
 	}
 	return nil
 }
 
 // Default is a core field's proposal without manual corrections: saved
-// approval, then the chosen candidate, then the imported tag.
+// approval unless the review is fresh, then reviewed title/artist choices,
+// then the imported tag. A candidate never establishes the imported edition.
 func (j Job) Default(k string) string {
-	if j.Approved != nil {
+	if !j.Fresh() {
 		return j.Approved.Value(k)
 	}
-	if s := j.Selection(); s != nil {
-		return s.Value(k)
+	if d := j.DraftClassical; d != nil && d.Source == j.Source && d.SourceHash == j.SourceHash && (k == "ARTIST" || k == "ALBUMARTIST") {
+		return strings.Join(d.Tags[k], "\n")
+	}
+	if d := j.DraftRelease; d != nil && j.Approved == nil && d.Source == j.Source && d.SourceHash == j.SourceHash && slices.Contains(d.Keys, k) {
+		return strings.Join(d.Authority.Suppliers[0].Tags[k], "\n")
+	}
+	if k == "TITLE" {
+		if r := j.DraftResolution; r != nil {
+			return r.Value
+		}
+		if t := j.DraftTitle; t != nil && t.Evidence.SourceHash == j.SourceHash {
+			return t.Evidence.TrackTitle
+		}
+		// An iTunes candidate has no verified original-title decision.
+		return j.Proposed.Value(k)
+	}
+	if k == "ARTIST" {
+		if r := j.DraftArtistResolution; r != nil && j.Approved == nil {
+			return strings.Join(r.Values, "\n")
+		}
+		if c := j.DraftITunesArtist; c != nil && c.Selection.SourceHash == j.SourceHash {
+			return c.Selection.Artist
+		}
+		return j.Proposed.Value(k)
 	}
 	return j.Proposed.Value(k)
 }
@@ -218,13 +385,25 @@ type Settings struct {
 }
 type Store struct {
 	mu                    sync.Mutex
+	scanMu                sync.Mutex
+	discovery             Discovery
 	db                    *sql.DB
 	input, output         *os.Root
 	InputPath, OutputPath string
 	locks                 []*os.File
 	settings              Settings
-	// Catalogue is the iTunes client; requests run outside the store lock.
-	Catalogue *ITunes
+	queued                map[int64]time.Time       // Derived queued row keys and exact retry deadlines; protected by mu.
+	processing            map[int64]processingStage // Live worker attempts and stages; protected by mu, never saved.
+	// Catalogue is the iTunes client, MusicBrainz the identifier check client
+	// and AcoustID the fingerprint lookup client; requests run outside the
+	// store lock.
+	Catalogue   *ITunes
+	MusicBrainz *MusicBrainz
+	AcoustID    *AcoustID
+	// slots admits at most two on-request metadata jobs at once, whichever
+	// provider they ask, so concurrent requests cannot fill staging, exhaust
+	// processes or queue unbounded provider work.
+	slots chan struct{}
 }
 
 func Open(data, input, output string) (*Store, error) {
@@ -253,7 +432,7 @@ func Open(data, input, output string) (*Store, error) {
 			return nil, e
 		}
 	}
-	s := &Store{InputPath: paths[1], OutputPath: paths[2], settings: Settings{Priority: []string{"iTunes", "MusicBrainz", "QQ Music", "NetEase", "Cover Art Archive", "LRCLIB"}}, Catalogue: NewITunes("https://itunes.apple.com")}
+	s := &Store{InputPath: paths[1], OutputPath: paths[2], settings: Settings{Priority: []string{"iTunes", "MusicBrainz", "QQ Music", "NetEase", "Cover Art Archive", "LRCLIB"}}}
 	fail := func(e error) (*Store, error) { s.Close(); return nil, e }
 	for _, p := range []string{paths[0], paths[2]} {
 		f, e := os.OpenFile(filepath.Join(p, ".music-flow.lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -268,6 +447,9 @@ func Open(data, input, output string) (*Store, error) {
 	var e error
 	s.input, e = os.OpenRoot(paths[1])
 	if e != nil {
+		return fail(e)
+	}
+	if e = checkOpenat2(s.input); e != nil {
 		return fail(e)
 	}
 	s.output, e = os.OpenRoot(paths[2])
@@ -303,12 +485,42 @@ func Open(data, input, output string) (*Store, error) {
 		return fail(e)
 	}
 	s.db.SetMaxOpenConns(1)
+	s.Catalogue = newITunes(s.db)
+	s.MusicBrainz = newMusicBrainz(s.db)
+	s.AcoustID, s.slots = newAcoustID(), make(chan struct{}, 2)
 	_, e = s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, source TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS job_changes(id INTEGER PRIMARY KEY);
+ CREATE TRIGGER IF NOT EXISTS jobs_insert AFTER INSERT ON jobs BEGIN
+  INSERT OR IGNORE INTO job_changes(id) VALUES(NEW.id);
+ END;
+ CREATE TRIGGER IF NOT EXISTS jobs_update AFTER UPDATE ON jobs BEGIN
+  INSERT OR IGNORE INTO job_changes(id) VALUES(OLD.id);
+  INSERT OR IGNORE INTO job_changes(id) VALUES(NEW.id);
+ END;
+ CREATE TRIGGER IF NOT EXISTS jobs_delete AFTER DELETE ON jobs BEGIN
+  INSERT OR IGNORE INTO job_changes(id) VALUES(OLD.id);
+ END;
+ CREATE TABLE IF NOT EXISTS discovery(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS lidarr_hints(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS lidarr_receipt(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, at TEXT NOT NULL, attempt INTEGER NOT NULL,
   state TEXT NOT NULL, message TEXT NOT NULL, profile INTEGER NOT NULL, source TEXT NOT NULL, outputs TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS history_job ON history(job, id);`)
+ CREATE INDEX IF NOT EXISTS history_job ON history(job, id);
+ CREATE TABLE IF NOT EXISTS journal_archives(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, revision INTEGER NOT NULL,
+  directory TEXT NOT NULL UNIQUE, at TEXT NOT NULL, prohibited TEXT NOT NULL, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS lyric_policy_confirmations(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, revision INTEGER NOT NULL,
+  at TEXT NOT NULL, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS instrumental_withdrawals(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, revision INTEGER NOT NULL,
+  at TEXT NOT NULL, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS itunes_cache(key TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS musicbrainz_cache(key TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS releases(id INTEGER PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS release_layouts(release INTEGER PRIMARY KEY REFERENCES releases(id), body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS release_composers(release INTEGER PRIMARY KEY REFERENCES releases(id), body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS initial_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS release_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);`)
 	if e != nil {
 		return fail(e)
 	}
@@ -321,13 +533,40 @@ func Open(data, input, output string) (*Store, error) {
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		return fail(e)
 	}
-	// Active jobs without a publication journal restart from their approved source.
-	jobs, e := s.list()
-	if e != nil {
+	if e = s.loadDiscovery(); e != nil {
 		return fail(e)
 	}
-	for _, j := range jobs {
-		if j.State == "published" {
+	// Validate every job before recovery writes and retain only queue keys.
+	if e = s.initializeQueue(); e != nil {
+		return fail(e)
+	}
+	// Read one row at a time in the same order. Scan closes each cursor before
+	// save needs the single connection. Use the row key, not the decoded ID.
+	query := "SELECT id, body FROM jobs ORDER BY id DESC LIMIT 1"
+	var args []any
+	for {
+		var id int64
+		e = s.db.QueryRow(query, args...).Scan(&id, &raw)
+		if errors.Is(e, sql.ErrNoRows) {
+			break
+		}
+		if e != nil {
+			return fail(e)
+		}
+		var j Job
+		if e = json.Unmarshal([]byte(raw), &j); e != nil {
+			return fail(e)
+		}
+		query, args = "SELECT id, body FROM jobs WHERE id < ? ORDER BY id DESC LIMIT 1", []any{id}
+		// Older skipped records still name the skipped source. An older hold
+		// does not establish a skip, and a journal must keep its recovery path.
+		if j.State == "skipped" && j.Pending == nil && j.SkippedSourceHash == "" && j.SourceHash != "" {
+			j.SkippedSourceHash = j.SourceHash
+			if e = s.save(&j); e != nil {
+				return fail(e)
+			}
+		}
+		if j.State == "published" || j.State == "skipped" {
 			if err := checkOwned(s.output, j.Owned); err != nil {
 				j.State = "held"
 				j.Message = err.Error()
@@ -379,45 +618,81 @@ func (s *Store) Close() {
 	}
 }
 
-// save stores the job and appends its history event in one transaction, so a
-// state change never commits without its event, and a failed history write
-// fails the save like any other database error.
-func (s *Store) save(j *Job) error {
+// save stores the jobs and appends their history events in one transaction,
+// so a state change never commits without its event or the other jobs, and a
+// failed history write fails the save like any other database error.
+func (s *Store) save(jobs ...*Job) error { return s.update(nil, jobs...) }
+
+// update runs first, if set, then saves the jobs, in one transaction.
+func (s *Store) update(first func(*sql.Tx) error, jobs ...*Job) error {
 	tx, e := s.db.Begin()
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
-	if j.ID == 0 {
-		res, e := tx.Exec("INSERT INTO jobs(source,body) VALUES(?, '{}')", j.Source)
-		if e != nil {
+	if first != nil {
+		if e = first(tx); e != nil {
 			return e
 		}
-		j.ID, e = res.LastInsertId()
-		if e != nil {
-			return e
-		}
-		j.FullHistory = true
 	}
-	j.Revision++
-	b, e := json.Marshal(j)
-	if e != nil {
-		return e
-	}
-	if _, e = tx.Exec("UPDATE jobs SET body=? WHERE id=?", string(b), j.ID); e != nil {
-		return e
-	}
-	if e = record(tx, j); e != nil {
+	if e = saveJobs(tx, jobs...); e != nil {
 		return e
 	}
 	return tx.Commit()
+}
+
+// jobForSave applies the stored revision and review changes to a value copy.
+// Keep it free of mutations through pointers, maps or slices: initial admission
+// uses the same transformation without changing its retained snapshots.
+func jobForSave(j Job) Job {
+	j.Revision++
+	if j.InitialReview != nil && j.InitialReview.Revision != j.Revision {
+		j.InitialReview = nil
+	}
+	return j
+}
+
+// saveJobs is the transaction-local save path, including review invalidation
+// and History. The caller must roll back the whole transaction on failure.
+func saveJobs(tx *sql.Tx, jobs ...*Job) error {
+	if err := guardEditionSaves(tx, jobs...); err != nil {
+		return err
+	}
+	if err := guardClassicalSave(tx, jobs...); err != nil {
+		return err
+	}
+	for _, j := range jobs {
+		if j.ID == 0 {
+			res, e := tx.Exec("INSERT INTO jobs(source,body) VALUES(?, '{}')", j.Source)
+			if e != nil {
+				return e
+			}
+			j.ID, e = res.LastInsertId()
+			if e != nil {
+				return e
+			}
+			j.FullHistory = true
+		}
+		*j = jobForSave(*j)
+		b, e := json.Marshal(j)
+		if e != nil {
+			return e
+		}
+		if _, e = tx.Exec("UPDATE jobs SET body=? WHERE id=?", string(b), j.ID); e != nil {
+			return e
+		}
+		if e = record(tx, j); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 // record appends the saved state with bounded text. Approval notes and tag
 // values are not recorded. A save that repeats the previous event, such as a
 // rescan of an unchanged hold, adds nothing.
 func record(tx *sql.Tx, j *Job) error {
-	message := j.Message
+	message := cmp.Or(j.decision, j.Message)
 	if len(message) > maxEventMessage {
 		message = strings.ToValidUTF8(message[:maxEventMessage], "") + " [truncated]"
 	}
@@ -499,6 +774,71 @@ func (s *Store) list() ([]Job, error) {
 	}
 	return jobs, rows.Err()
 }
+
+// LinkTarget contains only the saved values needed by the Review select.
+// Title uses the approved tags.
+type LinkTarget struct {
+	ID            int64
+	Source, Title string
+}
+
+// LinkTargets decodes every job in List order, but retains only published
+// targets with saved approval and no pending work. The caller must check the source and exclude it.
+func (s *Store) LinkTargets() ([]LinkTarget, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, e := s.db.Query("SELECT body FROM jobs ORDER BY id DESC")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var targets []LinkTarget
+	for rows.Next() {
+		var b string
+		if e = rows.Scan(&b); e != nil {
+			return nil, e
+		}
+		var j Job
+		if e = json.Unmarshal([]byte(b), &j); e != nil {
+			return nil, e
+		}
+		if j.State == "published" && j.Pending == nil && j.Approved != nil {
+			targets = append(targets, LinkTarget{ID: j.ID, Source: j.Source, Title: strings.Join(j.Approved.Tags["TITLE"], " / ")})
+		}
+	}
+	return targets, rows.Err()
+}
+
+// VisitJobs decodes complete saved jobs in List order without retaining them.
+// It supplies a separate live stage only for the matching active attempt.
+// The locked visitor must not call Store methods or retain jobs. A later decode
+// error can follow earlier visits; callers must discard their results on failure.
+func (s *Store) VisitJobs(visit func(Job, string)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, e := s.db.Query("SELECT body FROM jobs ORDER BY id DESC")
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b string
+		if e = rows.Scan(&b); e != nil {
+			return e
+		}
+		var j Job
+		if e = json.Unmarshal([]byte(b), &j); e != nil {
+			return e
+		}
+		stage := ""
+		if p, ok := s.processing[j.ID]; ok && j.State == "active" && p.attempt == j.Attempt {
+			stage = p.name
+		}
+		visit(j, stage)
+	}
+	return rows.Err()
+}
+
 func (s *Store) List() ([]Job, error)      { s.mu.Lock(); defer s.mu.Unlock(); return s.list() }
 func (s *Store) Get(id int64) (Job, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.get(id) }
 func (s *Store) Settings() Settings {
@@ -549,105 +889,18 @@ func (s *Store) saveSettings(v Settings) error {
 	s.settings = v
 	return nil
 }
-func (s *Store) Scan(ctx context.Context) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	jobs, e := s.list()
-	if e != nil {
-		return 0, e
-	}
-	bySource := map[string]Job{}
-	for _, j := range jobs {
-		bySource[j.Source] = j
-	}
-	count := 0
-	visited := 0
-	e = fs.WalkDir(s.input.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if e := ctx.Err(); e != nil {
-			return e
-		}
-		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), ".") && rel != "." {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		ext := strings.ToLower(filepath.Ext(rel))
-		if ext != ".m4a" && ext != ".mp3" && ext != ".flac" {
-			return nil
-		}
-		visited++
-		if visited > 500 {
-			return errors.New("scan limit is 500 audio files; use a smaller completed-input directory")
-		}
-		j, exists := bySource[rel]
-		if exists && (j.State == "active" || j.State == "queued" || j.Pending != nil) {
-			return nil
-		}
-		hash, e := rootHash(s.input, rel)
-		if e != nil {
-			return fmt.Errorf("%s: %w", rel, e)
-		}
-		if exists && hash == j.SourceHash {
-			if len(j.Owned) > 0 {
-				if e = checkOwned(s.output, j.Owned); e != nil {
-					j.State = "held"
-					j.Message = e.Error()
-					return s.save(&j)
-				}
-			}
-			return nil
-		}
-		dir, e := os.MkdirTemp(filepath.Join(s.OutputPath, ".staging"), "scan-")
-		if e != nil {
-			return e
-		}
-		defer os.RemoveAll(dir)
-		snapshot := filepath.Join(dir, "source"+ext)
-		hash, e = copySource(s.input, rel, snapshot)
-		if e != nil {
-			return e
-		}
-		info, e := inspect(ctx, snapshot)
-		if e != nil {
-			return fmt.Errorf("%s: %w", rel, e)
-		}
-		m, e := readMetadata(snapshot)
-		if e != nil {
-			return fmt.Errorf("%s: %w", rel, e)
-		}
-		j.Source = rel
-		j.SourceHash = hash
-		j.Duration = info.Duration
-		j.Lookup, j.Selected, j.Draft, j.DraftNote, j.Query = nil, nil, nil, "", nil
-		j.Proposed = m
-		j.State = "review"
-		j.Warning = m.Warnings()
-		j.Message = "No provider or fingerprint verification. Confirm the recording, edition, original credits and track position before approval."
-		if j.Approved != nil {
-			j.Message = "Source bytes changed. Confirm the same recording and edition before carrying saved corrections forward. A different identity is not supported in this milestone."
-		}
-		j.Profile = s.settings.Profile
-		if e = s.save(&j); e != nil {
-			return e
-		}
-		count++
-		return nil
-	})
-	return count, e
-}
-func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity bool) error {
-	if e := m.Validate(); e != nil {
-		return e
-	}
+
+const changedSource = "Source bytes changed. Confirm the same recording and edition to carry the saved metadata forward, or record a different recording or edition and choose which saved corrections to carry. The published copy stays unchanged until a replacement is approved and validated."
+
+// DecideIdentity records whether a changed source is a different recording or
+// edition from its saved approval. A different identity starts the review from
+// the new source and drafts only the saved manual corrections named in carry;
+// it needs written evidence. Returning to the same identity discards that
+// review. Neither choice approves, processes or changes output.
+func (s *Store) DecideIdentity(id int64, rev int, different bool, carry []string, note string) error {
 	note = strings.TrimSpace(note)
-	if len(note) > 2000 {
-		return errors.New("identity evidence can have up to 2000 characters")
+	if different && (note == "" || len(note) > 2000) {
+		return errors.New("record the evidence that this source is a different recording or edition (up to 2000 characters)")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -655,21 +908,164 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 	if e != nil {
 		return e
 	}
+	if different && j.Classical != nil {
+		return errors.New("different-identity replacement of accepted classical mapping is not supported")
+	}
+	if j.Revision != rev || !j.SourceChanged() || different == j.Fresh() {
+		return errors.New("review changed; reload before deciding the identity")
+	}
+	saved := j.Corrections()
+	draft := map[string]string{}
+	for _, k := range carry {
+		if !different || !slices.Contains(saved, k) {
+			return errors.New("only saved manual corrections can be carried to a different identity")
+		}
+		draft[k] = j.Approved.Value(k)
+	}
+	h, e := rootHash(s.input, j.Source)
+	if e != nil {
+		return e
+	}
+	if h != j.SourceHash {
+		return errors.New("source changed; scan and review it again")
+	}
+	j.Lookup, j.Selected, j.Query, j.MusicBrainz, j.AcoustID, j.Draft, j.DraftNote, j.NewIdentity, j.ChosenLyrics = nil, nil, nil, nil, nil, nil, "", "", nil
+	j.RecordingSearch = nil
+	j.DraftEditionReuse = nil
+	j.DraftTitle, j.DraftITunesTitle, j.DraftResolution = nil, nil, nil
+	j.DraftITunesArtist, j.DraftInstrumental = nil, nil
+	j.DraftArtistResolution = nil
+	j.RelationshipPreview, j.DraftRelationships = nil, nil
+	j.DraftClassification = nil
+	j.Message = "Different-identity review discarded by the administrator; its note, edits, lookups, checks, instrumental and classification drafts and lyric file choice were removed. The saved approval is offered again: confirm the same recording and edition to carry it forward, or record a different identity. The published copy is unchanged."
+	if different {
+		j.Draft, j.DraftNote, j.NewIdentity = draft, note, j.SourceHash
+		j.Message = fmt.Sprintf("Different recording or edition recorded for this source; %d of %d saved manual corrections carried. Metadata starts from the new source; the saved identifiers, artwork, lyrics and other saved metadata are not used. Approve explicitly to replace the published copy, which stays until the replacement is validated.", len(draft), len(saved))
+	}
+	return s.save(&j)
+}
+
+// Approve saves the reviewed metadata for the current source version. With
+// keepEvidence, the current MusicBrainz check is saved with the approval as
+// evidence, and with keepFingerprint the current AcoustID check; otherwise
+// they are discarded. Neither changes a field. m.Verified names the
+// identifier tags the administrator verified, with their evidence; the
+// listening copy omits every other identifier. profile is the explicit choice
+// displayed for this approval, never a substitute from current Settings.
+func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity, keepEvidence, keepFingerprint, importComplete bool, profile int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, e := s.editionRecipientJob(id, false)
+	if e != nil {
+		return e
+	}
+	editionBefore := j
+	if len(j.DraftEditionReuse) > 0 {
+		// Admit raw suppliers before the ordinary permissive member reader.
+		if _, e = s.editionAuthority(j, true); e != nil {
+			return e
+		}
+	}
+	rows, e := s.db.Query("SELECT body FROM jobs ORDER BY id DESC")
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	var jobs []Job
+	for rows.Next() {
+		var body string
+		if e = rows.Scan(&body); e != nil {
+			return e
+		}
+		var other Job
+		if e = json.Unmarshal([]byte(body), &other); e != nil {
+			return e
+		}
+		// Keep current membership, even for a different-identity review.
+		// Decode every complete job before any approval check.
+		if j.Release != nil && other.Release != nil && j.Release.ID == other.Release.ID ||
+			j.Release == nil && other.Release == nil && filepath.Dir(j.Source) == filepath.Dir(other.Source) {
+			jobs = append(jobs, other)
+		}
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	if e = s.constructApproval(&j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, nil); e != nil {
+		return e
+	}
+	return s.update(func(tx *sql.Tx) error { return s.checkEditionSupplierSnapshot(tx, editionBefore) }, &j)
+}
+
+// constructApproval changes only a private job copy. Both approval paths use
+// these checks and provenance rules before their own single transaction.
+func (s *Store) constructApproval(j *Job, rev int, m Metadata, note string, sameIdentity, keepEvidence, keepFingerprint, importComplete bool, profile int, jobs []Job, composers map[int64]mappingAuthority) error {
+	var e error
+	if !importComplete {
+		return errors.New("confirm that this source has completed importing and no downloader is still writing it")
+	}
+	if profile < 0 || profile >= len(Profiles) {
+		return errors.New("select a supported output profile")
+	}
+	if e := m.Validate(); e != nil {
+		return e
+	}
+	note = strings.TrimSpace(note)
+	if len(note) > 2000 {
+		return errors.New("identity evidence can have up to 2000 characters")
+	}
 	if j.Revision != rev || j.State != "review" || j.Pending != nil {
 		return errors.New("review changed; reload before approval")
 	}
-	// A chosen candidate for this source version is recorded evidence; without
-	// one, the manual decision needs a written note.
-	selected := j.Selection()
-	if note == "" && selected == nil {
-		return errors.New("record the evidence used for this manual identity decision (up to 2000 characters), or choose an iTunes candidate")
+	if j.DraftClassification != nil {
+		return errClassificationDraft
 	}
-	if j.Approved != nil && !sameIdentity {
+	if e = j.checkCollectionEvidence(); e != nil {
+		return e
+	}
+	// A saved invalid conditional choice blocks even a nonwinning title.
+	if e = j.checkConditionalRecordingTitle(m.Value); e != nil {
+		return e
+	}
+	// Refuse a changed order before interpreting unchanged submitted text.
+	if j.Fresh() {
+		if e = j.checkTitleResolution(s.settings.Priority, m.Value); e != nil {
+			return e
+		}
+	}
+	if j.Approved == nil && (j.DraftArtistResolution != nil || j.TrackArtistChoice() != nil) {
+		if e = checkTrackCreditSize(*j); e != nil {
+			return e
+		}
+	}
+	if e = j.checkArtistResolution(s.settings.Priority, m); e != nil {
+		return e
+	}
+	// A candidate is supporting evidence, never identity verification.
+	selected := j.Selection()
+	// A different identity always needs a written note; it replaces the saved
+	// approval, which the new metadata does not start from.
+	different := j.Approved != nil && j.Fresh()
+	if note == "" && different {
+		return errors.New("record the evidence that this source is a different recording or edition (up to 2000 characters)")
+	}
+	if note == "" {
+		return errors.New("record the evidence used for this manual identity decision (up to 2000 characters); an iTunes candidate alone does not verify identity")
+	}
+	if !j.Fresh() && !sameIdentity {
 		return errors.New("confirm the unchanged recording and edition to carry corrections forward")
+	}
+	evidence := j.MusicBrainz
+	if keepEvidence && (evidence == nil || evidence.At.IsZero() || evidence.SourceHash != j.SourceHash) {
+		return errors.New("check MusicBrainz for this source version before saving its evidence")
+	}
+	fingerprint := j.AcoustID
+	if keepFingerprint && (fingerprint == nil || fingerprint.At.IsZero() || fingerprint.SourceHash != j.SourceHash) {
+		return errors.New("check the fingerprint with AcoustID for this source version before saving its evidence")
 	}
 	// Only the six core fields can be edited. Keep all other evidence unchanged.
 	base := j.Proposed
-	if j.Approved != nil {
+	if !j.Fresh() {
 		base = *j.Approved
 	}
 	tags := map[string][]string{}
@@ -680,21 +1076,65 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 		tags[k] = m.Tags[k]
 	}
 	base.Tags = tags
-	if e = base.Validate(); e != nil {
+	if j.Fresh() {
+		base.LyricContentProtected = true
+	}
+	if e = base.designate(m.Designated); e != nil {
 		return e
 	}
-	jobs, e := s.list()
+	identifiers := j.withIdentifierMetadata(base).IdentifierTags()
+	if base.Verified, e = verify(identifiers, m.Verified); e != nil {
+		return e
+	}
+	// A chosen lyric file replaces the imported lyrics: the sidecar and the
+	// embedded plain text both come from its saved text.
+	lyrics := j.LyricChoice()
+	if lyrics != nil {
+		if e = lyrics.apply(&base); e != nil {
+			return e
+		}
+	}
+	if !j.Fresh() {
+		if e = j.checkAcceptedRecordingRelationships(); e != nil {
+			return e
+		}
+	}
+	conditional, conditionalEvidence, e := j.applyRecordingRelationships(&base)
 	if e != nil {
 		return e
 	}
-	for _, other := range jobs {
-		if other.ID != j.ID && other.Approved != nil && filepath.Dir(other.Source) == filepath.Dir(j.Source) {
-			for _, k := range []string{"ALBUM", "ALBUMARTIST"} {
-				if !reflect.DeepEqual(base.Tags[k], other.Approved.Tags[k]) {
-					return fmt.Errorf("%s must agree with approved track %s; release-wide corrections are not implemented", k, other.Source)
-				}
-			}
+	if e = j.applyRelationshipDraft(&base); e != nil {
+		return e
+	}
+	if e = s.applyClassical(j, &base, composers); e != nil {
+		return e
+	}
+	if e = base.Validate(); e != nil {
+		return e
+	}
+	if d := j.DraftInstrumental; d != nil {
+		if !j.Fresh() || d.Source != j.Source || d.SourceHash != j.SourceHash {
+			return errors.New("instrumental draft does not belong to this unapproved identity and source; scan and review it again")
 		}
+		if hasInstrumentalLyrics(base) {
+			return errors.New("outgoing lyrics conflict with the instrumental draft; discard the draft before approval")
+		}
+	}
+	if e = s.checkReleaseReuse(*j, jobs, base); e != nil {
+		return e
+	}
+	edition, e := s.prospectiveEditionReuse(*j, base)
+	if e != nil {
+		return e
+	}
+	identity, e := j.prospectiveRecordingIdentity(base)
+	if e != nil {
+		return e
+	}
+	prospective := *j
+	prospective.AcceptedRecordingIdentity = identity
+	if e = checkApprovalGroup(jobs, prospective, base); e != nil {
+		return e
 	}
 	if e = checkOwned(s.output, j.Owned); e != nil {
 		return e
@@ -706,42 +1146,237 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 	if h != j.SourceHash {
 		return errors.New("source changed; scan and review it again")
 	}
+	// The same identity keeps the saved provenance of each unchanged field; a
+	// field without one, from an older record, stays without one. Equality with
+	// the new source's tags proves nothing about where a saved value came from.
+	saved := j.FieldSources
 	j.FieldSources = map[string]string{}
+	// Optional-field corrections stay protected for this identity too.
+	for key, source := range saved {
+		if !different && !slices.Contains(Core, key) {
+			j.FieldSources[key] = source
+		}
+	}
 	fromCatalogue := 0
 	for _, k := range Core {
 		v := base.Value(k)
 		_, drafted := j.Draft[k]
 		switch {
+		case !j.Fresh() && v == j.Approved.Value(k):
+			if src, ok := saved[k]; ok {
+				j.FieldSources[k] = src
+			}
+		case !j.Fresh():
+			j.FieldSources[k] = "manual"
 		case drafted && v == j.Draft[k]:
 			j.FieldSources[k] = "manual"
-		case selected != nil && v == selected.Value(k):
+		case j.DraftRelease != nil && slices.Contains(j.DraftRelease.Keys, k):
+			j.FieldSources[k] = "release member"
+		case k == "TITLE" && j.DraftResolution != nil && v == j.DraftResolution.Value:
+			j.FieldSources[k] = j.DraftResolution.Provider
+			if j.DraftResolution.Provider == "iTunes" {
+				fromCatalogue++
+			}
+		case k == "TITLE" && j.DraftResolution != nil:
+			j.FieldSources[k] = "manual"
+		case k == "TITLE" && j.DraftTitle != nil && v == j.DraftTitle.Evidence.TrackTitle:
+			if problem := j.titleProblem(j.MusicBrainz, base.Value); problem != "" {
+				return fmt.Errorf("review the title again: %s", problem)
+			}
+			if j.MusicBrainz.TrackTitle != v {
+				return errors.New("the checked release-track title changed; review the title again")
+			}
+			if problem := j.titleProblem(&j.DraftTitle.Evidence, base.Value); problem != "" {
+				return fmt.Errorf("review the title again: %s", problem)
+			}
+			j.FieldSources[k] = "MusicBrainz"
+		case k == "ARTIST" && j.Approved == nil && j.DraftArtistResolution != nil && slices.Equal(base.Tags[k], j.DraftArtistResolution.Values):
+			j.FieldSources[k] = j.DraftArtistResolution.Provider
+			if j.DraftArtistResolution.Provider == "iTunes" {
+				fromCatalogue++
+			}
+		case k == "ARTIST" && j.Approved == nil && j.DraftArtistResolution != nil:
+			j.FieldSources[k] = "manual"
+		case k == "ARTIST" && j.DraftITunesArtist != nil && v == j.DraftITunesArtist.Selection.Artist:
+			if problem := j.artistChoiceProblem(base.Value); problem != "" {
+				return errors.New(problem)
+			}
 			j.FieldSources[k] = "iTunes"
 			fromCatalogue++
+		case k == "ARTIST" && j.DraftITunesArtist != nil:
+			j.FieldSources[k] = "manual"
 		case v == j.Proposed.Value(k):
 			j.FieldSources[k] = "imported"
 		default:
 			j.FieldSources[k] = "manual"
 		}
 	}
+	if j.Approved == nil {
+		j.ArtistResolution = j.DraftArtistResolution
+		if j.ArtistResolution == nil {
+			j.ArtistResolution = j.resolveArtists(s.settings.Priority, base.Value)
+		}
+	} else if different {
+		j.ArtistResolution = nil
+		j.RefreshedArtist = nil
+	}
+	if j.Fresh() {
+		j.RefreshedTitleResolution = nil
+		j.ITunesArtist = j.DraftITunesArtist
+		j.TitleResolution = j.DraftResolution
+		if j.TitleResolution == nil {
+			// Direct approval must retain attempt outcomes too. Record them only
+			// after provenance is decided; never replace the submitted title.
+			j.TitleResolution = j.resolveTitles(s.settings.Priority, base.Value)
+		}
+		if j.Lookup != nil && j.Lookup.Collection != nil {
+			// Freeze private copies; never mutate an initial preview's retained pointers.
+			resolution, attempt := *j.TitleResolution, *j.Lookup.Collection
+			resolution.Collection = &attempt
+			resolution.CollectionIntegrity = j.Lookup.CollectionIntegrity
+			j.TitleResolution = &resolution
+		}
+		j.TitleResolution.Provider, j.TitleResolution.Value = j.FieldSources["TITLE"], base.Value("TITLE")
+		j.ITunesTitle = nil
+		if j.FieldSources["TITLE"] == "iTunes" {
+			j.ITunesTitle = j.DraftITunesTitle
+		}
+		j.Roles, j.Work, j.Instrumental = nil, nil, nil
+		j.AcceptedRecordingRelationships = nil
+		j.Title = nil
+		if c := j.RecordingTitleChoice(); c != nil {
+			// Retain independent consent even when iTunes or manual text wins.
+			j.Title = c
+		} else if j.FieldSources["TITLE"] == "MusicBrainz" {
+			j.Title = j.DraftTitle
+		}
+	}
+	// Same-identity approval keeps historical provider decisions even after a
+	// manual correction. Refresh gates check current field provenance separately.
+	j.DraftTitle, j.DraftITunesTitle, j.DraftResolution = nil, nil, nil
+	j.DraftITunesArtist = nil
+	j.DraftArtistResolution = nil
+	if j.Fresh() {
+		j.Instrumental = j.DraftInstrumental
+	}
+	j.DraftInstrumental = nil
+	if d := j.DraftRelationships; d != nil {
+		for _, key := range d.Keys {
+			if key == "WORK" {
+				j.Work = &WorkChoice{Evidence: d.Evidence, Note: d.Note, At: d.At}
+			} else {
+				if j.Roles == nil {
+					j.Roles = map[string]RoleChoice{}
+				}
+				j.Roles[key] = RoleChoice{Evidence: d.Evidence, Note: d.Note, At: d.At}
+			}
+		}
+	}
+	if conditional != nil {
+		j.AcceptedRecordingRelationships = conditional
+		for _, key := range conditional.Choice.Keys {
+			if key == "WORK" {
+				j.Work = &WorkChoice{Evidence: conditionalEvidence, Note: conditional.Choice.Note, At: conditional.Choice.At}
+			} else {
+				if j.Roles == nil {
+					j.Roles = map[string]RoleChoice{}
+				}
+				j.Roles[key] = RoleChoice{Evidence: conditionalEvidence, Note: conditional.Choice.Note, At: conditional.Choice.At}
+			}
+		}
+	}
+	j.RelationshipPreview, j.DraftRelationships = nil, nil
+	if j.Approved == nil {
+		j.AcceptedRelease = j.DraftRelease
+	}
+	j.DraftRelease = nil
+	for key, correction := range j.TrackCorrections {
+		if different || !slices.Equal(base.Tags[key], correction.Values) {
+			delete(j.TrackCorrections, key)
+		}
+	}
+	if j.Classical == nil && j.DraftClassical != nil {
+		accepted := *j.DraftClassical
+		accepted.AcceptedAt = time.Now().UTC()
+		j.Classical = &accepted
+	}
+	j.DraftClassical = nil
+	if j.Classical != nil {
+		for key := range j.Classical.Tags {
+			j.FieldSources[key] = classicalSource
+		}
+	}
+	// Stamp the accepted resolution only after final provenance overrides.
+	if j.Approved == nil {
+		j.ArtistResolution.Provider, j.ArtistResolution.Values = j.FieldSources["ARTIST"], slices.Clone(base.Tags["ARTIST"])
+	}
+	j.AcceptedRecordingIdentity = identity
+	if different && j.AcceptedEditionReuse != nil {
+		j.RetiredEditionReuse = j.AcceptedEditionReuse
+	}
+	j.AcceptedEditionReuse, j.DraftEditionReuse = edition, nil
 	j.Approved = &base
+	j.Profile = profile
 	j.ApprovedSourceHash = h
 	j.ApprovalNote = note
-	j.Draft, j.DraftNote, j.Query, j.Lookup = nil, "", nil, nil
-	j.State = "queued"
-	j.Message = "Explicit manual approval saved. Waiting for the worker."
+	j.RecordingSearch = nil
+	j.Draft, j.DraftNote, j.Query, j.Lookup, j.MusicBrainz, j.AcoustID, j.NewIdentity = nil, "", nil, nil, nil, nil, ""
+	j.queue()
+	j.Message = "Explicit manual approval saved."
 	if selected != nil {
-		j.Message = fmt.Sprintf("Explicit approval saved with iTunes candidate evidence: track %d in release %d (%s storefront); %d of %d fields from iTunes. Waiting for the worker.",
+		j.Message = fmt.Sprintf("Explicit approval saved with iTunes candidate evidence: track %d in release %d (%s storefront); %d of %d fields from iTunes.",
 			selected.TrackID, selected.CollectionID, selected.Store, fromCatalogue, len(Core))
 	}
+	if identity != nil {
+		j.Message += " Separately consented recording/edition identity retained with its original full evidence; it grants no metadata or outgoing identifier permission."
+	}
+	if edition != nil {
+		j.Message += " Separate edition-only reuse retained with original supplier evidence and independent recipient consent; no recipient recording authority was created."
+	}
+	j.Message += " The administrator confirmed completed import with no downloader still writing this source."
+	if identifiers != nil {
+		j.Message += fmt.Sprintf(" Identifiers: %d verified, %d omitted from the listening copy.", len(base.Verified), len(identifiers)-len(base.Verified))
+	}
+	if lyrics != nil {
+		j.Message += fmt.Sprintf(" Lyrics saved from input file %s (version %s).", lyrics.Path, lyrics.Hash[:12])
+	}
+	if different {
+		// Original-credit evidence of an earlier refresh or release correction
+		// describes the old identity.
+		j.RefreshNote, j.Correction, j.AcceptedRelease = "", nil, nil
+		j.Message += " It replaces the previous approval with a different recording or edition; the published copy stays until the replacement is validated."
+		if j.Release != nil {
+			j.Message += fmt.Sprintf(" Association with release %d removed: a different recording or edition is not assumed to be on the same release. Associate it again explicitly if it is.", j.Release.ID)
+			j.Release = nil
+		}
+	}
+	if keepEvidence {
+		checks := evidence.Checks(base.Value, j.Duration)
+		evidence.Accepted, j.MusicBrainz = true, evidence
+		j.Message += fmt.Sprintf(" MusicBrainz evidence saved: release %s, release track %s, recording %s; %d of %d checks conflict.",
+			evidence.Release, evidence.ReleaseTrack, evidence.Recording, conflicts(checks), len(checks))
+	}
+	if keepFingerprint {
+		fingerprint.Accepted, j.AcoustID = true, fingerprint
+		j.Message += fmt.Sprintf(" AcoustID evidence saved: %d match(es), %d recording identifier(s).", len(fingerprint.Results), len(fingerprint.Recordings()))
+	}
+	j.Message += " Waiting for the worker."
 	j.Warning = base.Warnings()
-	return s.save(&j)
+	j.InitialReview = nil
+	if identity != nil || edition != nil || j.RetiredEditionReuse != nil || j.ArtistResolution != nil {
+		return checkRecordingObservationSize(*j)
+	}
+	return checkNumericReviewSize(*j)
 }
-func (s *Store) Action(id int64, action string) error {
+func (s *Store) Action(id int64, rev int, action string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, e := s.get(id)
 	if e != nil {
 		return e
+	}
+	if j.Revision != rev {
+		return errors.New("track changed; reload Jobs before choosing an action")
 	}
 	switch action {
 	case "skip":
@@ -752,18 +1387,29 @@ func (s *Store) Action(id int64, action string) error {
 			return errors.New("publication recovery must finish before skipping")
 		}
 		j.State = "skipped"
+		j.SkippedSourceHash = j.SourceHash
+		j.RecordingSearch = nil
+		j.DraftEditionReuse = nil
+		j.DraftClassical = nil
+		j.RelationshipPreview, j.DraftRelationships, j.DraftInstrumental = nil, nil, nil
 		j.Message = "Skipped by the administrator. Scans keep this decision until the source changes."
+		if j.DraftClassification != nil {
+			j.DraftClassification = nil
+			j.Message += " Unapproved classification draft cleared; metadata and output stay unchanged."
+		}
 	case "review":
 		if j.State != "skipped" {
 			return errors.New("only skipped jobs can return to review")
 		}
 		j.State = "review"
+		j.SkippedSourceHash = ""
 		j.Message = "Review the identity and metadata before approval."
 	case "cancel":
 		if j.State != "queued" || j.Pending != nil {
 			return errors.New("only queued jobs before publication can be cancelled")
 		}
 		j.State = "skipped"
+		j.SkippedSourceHash = j.SourceHash
 		j.Message = "Queued work cancelled. Existing output is unchanged."
 	case "retry", "rebuild":
 		if action == "retry" && j.State != "failed" && j.State != "held" {
@@ -792,6 +1438,11 @@ func (s *Store) Action(id int64, action string) error {
 			if h != j.SourceHash {
 				return errors.New("source changed; scan and confirm its identity first")
 			}
+			if j.SkippedSourceHash == h {
+				j.State = "skipped"
+				j.Message = "Source and output checks passed. The saved skip is unchanged; no work was queued."
+				break
+			}
 			if action == "rebuild" {
 				j.Profile = s.settings.Profile
 			}
@@ -802,10 +1453,244 @@ func (s *Store) Action(id int64, action string) error {
 			}
 			return e
 		}
-		j.State = "queued"
+		j.queue()
 		j.Message = message
 	default:
 		return errors.New("unsupported action")
+	}
+	j.Retry = nil
+	return s.save(&j)
+}
+
+// CanLink explains why job j cannot take over the published copy of target,
+// or returns nil. Only a newly scanned track awaiting its first approval can
+// take over, and only from a published track; replaced, pending, queued and
+// active jobs are refused.
+func (j Job) CanLink(target Job) error {
+	if e := j.CanLinkSource(); e != nil {
+		return e
+	}
+	if target.ID == j.ID || target.State != "published" || target.Pending != nil {
+		return errors.New("only a published track can be replaced; it must not be queued, processing, held or already replaced")
+	}
+	if target.Approved == nil {
+		return errors.New("the published track has no saved approval to transfer")
+	}
+	return nil
+}
+
+// CanLinkSource reports whether this job can take over a published track.
+func (j Job) CanLinkSource() error {
+	if j.State != "review" || j.Approved != nil || j.Pending != nil {
+		return errors.New("only a newly scanned track awaiting its first approval can take over a published track")
+	}
+	if j.Release != nil {
+		return fmt.Errorf("this track is associated with release %d, so it cannot take over another track", j.Release.ID)
+	}
+	return nil
+}
+
+// Link moves the approved metadata, output ownership and published filename
+// stem of target to job id after the administrator confirmed the same
+// recording and exact edition. No file changes: job id stays in review, and
+// only its own explicit approval and normal validated publication replace the
+// copy. target keeps its source file, approval record and history, owns
+// nothing and does not run while the link remains. Both jobs and the prior
+// unapproved review for bounded cancellation are saved in one transaction.
+func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string) error {
+	note = strings.TrimSpace(note)
+	if note == "" || len(note) > 2000 {
+		return errors.New("record the evidence that both sources are the same recording and exact edition (up to 2000 characters)")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, e := s.get(id)
+	if e != nil {
+		return e
+	}
+	old, e := s.get(target)
+	if e != nil {
+		return e
+	}
+	if j.Revision != rev || old.Revision != targetRev {
+		return errors.New("a track changed; compare them again before linking")
+	}
+	if e = j.CanLink(old); e != nil {
+		return e
+	}
+	if e = checkOwned(s.output, old.Owned); e != nil {
+		old.State, old.Message = "held", e.Error()
+		if saveErr := s.save(&old); saveErr != nil {
+			return saveErr
+		}
+		return e
+	}
+	h, e := rootHash(s.input, j.Source)
+	if e != nil {
+		return e
+	}
+	if h != j.SourceHash {
+		return errors.New("source changed; scan and review it again")
+	}
+	j.LinkPrior = &LinkPrior{Target: old.ID, Revision: j.Revision + 1, TargetRevision: old.Revision + 1,
+		Review: LinkReview{Lookup: j.Lookup, Selected: j.Selected, Draft: j.Draft, DraftNote: j.DraftNote, Query: j.Query,
+			RecordingSearch: j.RecordingSearch, MusicBrainz: j.MusicBrainz, AcoustID: j.AcoustID, ChosenLyrics: j.ChosenLyrics, DraftTitle: j.DraftTitle, DraftITunesTitle: j.DraftITunesTitle, DraftITunesArtist: j.DraftITunesArtist, DraftArtistResolution: j.DraftArtistResolution, DraftResolution: j.DraftResolution, DraftInstrumental: j.DraftInstrumental, DraftClassification: j.DraftClassification, DraftClassical: j.DraftClassical, RelationshipPreview: j.RelationshipPreview, DraftRelationships: j.DraftRelationships, DraftRelease: j.DraftRelease, DraftEditionReuse: j.DraftEditionReuse, Message: j.Message, Warning: j.Warning}}
+	j.Approved, j.ApprovalNote, j.FieldSources, j.Correction = old.Approved, old.ApprovalNote, old.FieldSources, old.Correction
+	j.AcceptedRecordingIdentity = old.AcceptedRecordingIdentity
+	j.AcceptedRecordingRelationships = old.AcceptedRecordingRelationships
+	j.TrackCorrections = old.TrackCorrections
+	j.Classical, j.DraftClassical = old.Classical, nil
+	j.Title, j.DraftTitle, j.Roles, j.Work = old.Title, nil, old.Roles, old.Work
+	j.Instrumental, j.DraftInstrumental = old.Instrumental, nil
+	j.DraftClassification = nil
+	j.AcceptedRelease, j.DraftRelease = old.AcceptedRelease, nil
+	j.AcceptedEditionReuse, j.DraftEditionReuse = old.AcceptedEditionReuse, nil
+	j.RetiredEditionReuse = old.RetiredEditionReuse
+	j.RelationshipPreview, j.DraftRelationships = nil, nil
+	j.ITunesTitle, j.TitleResolution = old.ITunesTitle, old.TitleResolution
+	j.RefreshedTitleResolution = old.RefreshedTitleResolution
+	j.ITunesArtist, j.DraftITunesArtist = old.ITunesArtist, nil
+	j.ArtistResolution, j.DraftArtistResolution = old.ArtistResolution, nil
+	j.RefreshedArtist = old.RefreshedArtist
+	j.DraftITunesTitle, j.DraftResolution = nil, nil
+	j.Owned, j.PublishedStem, j.Replaces = old.Owned, old.PublishedStem, old.ID
+	j.RecordingSearch = nil
+	j.Lookup, j.Selected, j.Draft, j.Query, j.MusicBrainz, j.AcoustID, j.ChosenLyrics = nil, nil, nil, nil, nil, nil, nil
+	j.DraftNote = note
+	j.Warning = j.Approved.Warnings()
+	j.Message = fmt.Sprintf("Linked to published job %d (%s): the administrator confirmed the same recording and exact edition. Its approved metadata, corrections, owned output and filename stem %s now belong to this source; no file changed. Approve this source to rebuild the published copy from it.", old.ID, old.Source, old.PublishedStem)
+	old.Owned, old.PublishedStem, old.ReplacedBy = nil, "", j.ID
+	old.State = "replaced"
+	old.Message = fmt.Sprintf("Replaced by job %d (%s): its owned output, filename stem and approved metadata moved there. This source file, its approval record and history are kept; scans no longer process this path.", j.ID, j.Source)
+	if old.Release != nil {
+		j.Message += fmt.Sprintf(" Its association with release %d moved here too.", old.Release.ID)
+		old.Message += fmt.Sprintf(" Its association with release %d moved there too.", old.Release.ID)
+		j.Release, old.Release = old.Release, nil
+	}
+	jobs, e := s.list()
+	if e != nil {
+		return e
+	}
+	// Remove the earlier owner from the proposed membership, as Link does.
+	for i := range jobs {
+		if jobs[i].ID == old.ID {
+			jobs[i].Release = nil
+		}
+	}
+	if e = checkRelease(jobs, j, *j.Approved); e != nil {
+		return e
+	}
+	if j.RefreshedArtist != nil {
+		if e = checkPublishedArtistSize(j); e != nil {
+			return e
+		}
+	} else if j.AcceptedRecordingIdentity != nil || j.AcceptedEditionReuse != nil || j.RetiredEditionReuse != nil || len(j.LinkPrior.Review.DraftEditionReuse) > 0 {
+		if e = checkRecordingObservationSize(j); e != nil {
+			return e
+		}
+	}
+	return s.save(&j, &old)
+}
+
+// CanRetain explains why these observed outputs cannot be retained, or returns
+// nil. A pending journal must recover first, and a collision or other hold
+// with unchanged owned files has nothing to retain.
+func (j Job) CanRetain(checks []OutputCheck) error {
+	if j.Pending != nil {
+		return errors.New("a publication journal is pending; its recovery must finish before external changes can be retained")
+	}
+	if j.State != "held" {
+		return errors.New("only held tracks can retain external output changes")
+	}
+	changed := false
+	for _, c := range checks {
+		if c.Problem != "" {
+			return fmt.Errorf("output %s cannot be retained: %s", c.Path, c.Problem)
+		}
+		changed = changed || c.Current != c.Hash
+	}
+	if !changed {
+		return errors.New("owned files match the saved record, so there is nothing to retain; resolve other holds outside the application, then select Check and retry")
+	}
+	return nil
+}
+
+// Outputs observes each owned file of a job for the retain decision.
+func (s *Store) Outputs(id int64) (Job, []OutputCheck, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, e := s.get(id)
+	if e != nil {
+		return j, nil, e
+	}
+	return j, observe(s.output, j.Owned), nil
+}
+
+// Retain saves the observed state of a held job's owned files as its owned
+// set. seen holds the hash of each owned file as shown to the administrator,
+// in order, empty for a missing file; any difference refuses the request.
+// Changed files stay in place as retained external bytes. Missing files leave
+// the owned set and are not recreated. Approval and metadata are unchanged.
+func (s *Store) Retain(id int64, rev int, seen []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, e := s.get(id)
+	if e != nil {
+		return e
+	}
+	if j.Revision != rev {
+		return errors.New("track changed; check its outputs again before retaining")
+	}
+	if j.SkippedSourceHash != "" {
+		h, err := rootHash(s.input, j.Source)
+		if err != nil {
+			return err
+		}
+		if h != j.SourceHash || h != j.SkippedSourceHash {
+			return errors.New("source changed; scan and review it before retaining a skipped track")
+		}
+	}
+	checks := observe(s.output, j.Owned)
+	if e = j.CanRetain(checks); e != nil {
+		return e
+	}
+	if len(seen) != len(checks) {
+		return errors.New("submitted output check is incomplete; check the outputs again")
+	}
+	var owned []OwnedFile
+	var kept, missing []string
+	for i, c := range checks {
+		if c.Current != seen[i] {
+			return fmt.Errorf("output %s changed after the check; check the outputs again", c.Path)
+		}
+		switch {
+		case c.Current == "":
+			missing = append(missing, c.Path)
+		case c.Current != c.Hash:
+			kept = append(kept, c.Path)
+			owned = append(owned, OwnedFile{Path: c.Path, Hash: c.Current, External: true})
+		default:
+			owned = append(owned, c.OwnedFile)
+		}
+	}
+	j.Owned = owned
+	j.State = "published"
+	j.Message = "External output changes retained by the administrator."
+	if kept != nil {
+		j.Message += " Changed files kept in place: " + strings.Join(kept, ", ") + "."
+	}
+	if missing != nil {
+		j.Message += " Missing files no longer owned and not recreated: " + strings.Join(missing, ", ") + "."
+	}
+	j.Message += " A later rebuild replaces retained files, keeps their bytes in private staging and creates missing files again."
+	// A saved skip needs no approval. Other sources without their own approval
+	// return to review instead of publication.
+	retained := j.Message
+	if j.SkippedSourceHash != "" {
+		j.State = "skipped"
+		j.Message += " The saved skip is unchanged; no work was queued."
+	} else if j.requireSourceApproval() != nil {
+		j.Message = retained + " " + j.Message
 	}
 	return s.save(&j)
 }
@@ -829,36 +1714,29 @@ func (s *Store) ProcessOne(ctx context.Context) (bool, error) {
 		s.mu.Unlock()
 		return false, nil
 	}
-	jobs, e := s.list()
-	if e != nil {
-		s.mu.Unlock()
-		return false, e
-	}
-	var job *Job
-	for i := len(jobs) - 1; i >= 0; i-- {
-		if jobs[i].State == "queued" {
-			job = &jobs[i]
-			break
+	job, e := s.reserveJob()
+	if e == nil && job != nil && job.State == "active" {
+		if s.processing == nil {
+			s.processing = make(map[int64]processingStage)
 		}
+		s.processing[job.ID] = processingStage{attempt: job.Attempt}
 	}
-	if job == nil {
-		s.mu.Unlock()
-		return false, nil
-	}
-	if job.requireSourceApproval() != nil {
-		e = s.save(job)
-		s.mu.Unlock()
-		return true, e
-	}
-	job.Attempt++
-	job.State = "active"
-	job.Message = "Preparing and validating a private listening copy."
-	e = s.save(job)
 	s.mu.Unlock()
 	if e != nil {
-		return false, e
+		return job != nil && job.State != "active", e
 	}
+	if job == nil {
+		return false, nil
+	}
+	if job.State != "active" {
+		return true, nil
+	}
+	defer s.clearProcessing(job.ID, job.Attempt)
 	e = s.process(ctx, job)
+	var saveFailure jobSaveError
+	if errors.As(e, &saveFailure) {
+		return true, e
+	}
 	completed := job.Pending
 	if e == nil {
 		job.Pending = nil
@@ -868,10 +1746,12 @@ func (s *Store) ProcessOne(ctx context.Context) (bool, error) {
 	if e != nil {
 		job.State = "failed"
 		job.Message = e.Error()
-		if strings.Contains(e.Error(), "changed") || strings.Contains(e.Error(), "missing") || strings.Contains(e.Error(), "collision") {
+		var hold safetyHold
+		if errors.As(e, &hold) {
 			job.State = "held"
-		}
-		if ctx.Err() != nil {
+		} else if job.retryPublication(e, time.Now()) {
+			// The retry or exhausted budget is saved with its history below.
+		} else if shutdownInterrupted(ctx, e) {
 			job.State = "queued"
 			job.Message = "Interrupted during shutdown. Saved approval will resume after restart."
 		}
@@ -880,56 +1760,84 @@ func (s *Store) ProcessOne(ctx context.Context) (bool, error) {
 		return true, saveErr
 	}
 	if e == nil && completed != nil {
-		cleanupStage(s.output, *completed, job.Source, job.ApprovedSourceHash)
+		s.cleanupStage(*completed, job.Source, job.ApprovedSourceHash)
 	}
 	return true, nil
 }
 
-// process names the stage of any failure for the job message and history.
-// Stage names avoid the words that classify a failure as held.
+type processingStage struct {
+	attempt int
+	name    string
+}
+
+// clearProcessing cannot clear a later reservation after this worker unlocks.
+func (s *Store) clearProcessing(id int64, attempt int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.processing[id]; ok && p.attempt == attempt {
+		delete(s.processing, id)
+	}
+}
+
+// process shares each entered stage between live display and failure labels.
 func (s *Store) process(ctx context.Context, j *Job) (err error) {
-	stage := "Ownership check"
+	attempt := j.Attempt
+	stage := ""
+	enter := func(name string) {
+		stage = name
+		s.mu.Lock()
+		if p, ok := s.processing[j.ID]; ok && p.attempt == attempt {
+			s.processing[j.ID] = processingStage{attempt: attempt, name: name}
+		}
+		s.mu.Unlock()
+	}
+	enter("Ownership check")
 	defer func() {
 		if err != nil {
 			err = fmt.Errorf("%s: %w", stage, err)
 		}
 	}()
+	s.mu.Lock()
+	mappingErr := s.checkClassicalPublication(*j)
+	s.mu.Unlock()
+	if mappingErr != nil {
+		return safetyHold{mappingErr}
+	}
+	if e := j.Approved.checkLyricContent(); e != nil {
+		return e
+	}
 	if j.Pending == nil {
-		if e := checkOwned(s.output, j.Owned); e != nil {
+		if e := checkOwnedContext(ctx, s.output, j.Owned); e != nil {
 			return e
 		}
-		stage = "Source copy"
+		enter("Source copy")
 		dir, e := os.MkdirTemp(filepath.Join(s.OutputPath, ".staging"), fmt.Sprintf("job-%d-", j.ID))
 		if e != nil {
 			return e
 		}
 		// Failed and interrupted stages are retained for inspection, never exposed.
 		src := filepath.Join(dir, "source"+strings.ToLower(filepath.Ext(j.Source)))
-		hash, e := copySource(s.input, j.Source, src)
+		hash, e := copySourceContext(ctx, s.input, j.Source, src)
 		if e != nil {
 			return e
 		}
 		if hash != j.ApprovedSourceHash {
-			return errors.New("approved source changed; scan and review again")
+			return safetyHold{errors.New("approved source changed; scan and review again")}
 		}
-		stage = "Audio preparation"
+		enter("Audio preparation")
 		audio, summary, e := renderAudio(ctx, src, dir, *j.Approved, Profiles[j.Profile])
 		if e != nil {
 			return e
 		}
-		stage = "Source recheck"
-		current, e := rootHash(s.input, j.Source)
-		if e != nil {
+		enter("Source recheck")
+		if e := checkHashContext(ctx, s.input, j.Source, hash, "source changed during processing"); e != nil {
 			return e
-		}
-		if current != hash {
-			return errors.New("source changed during processing")
 		}
 		stem := j.PublishedStem
 		if stem == "" {
 			stem = filepath.Join("library", strings.TrimSuffix(j.Source, filepath.Ext(j.Source)))
 		}
-		stage = "Output staging"
+		enter("Output staging")
 		relDir, e := filepath.Rel(s.OutputPath, dir)
 		if e != nil {
 			return e
@@ -968,11 +1876,11 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 		if e = syncDir(s.output, relDir); e != nil {
 			return e
 		}
-		stage = "Publication check"
+		enter("Publication check")
 		if e = preflight(s.output, *journal); e != nil {
 			return e
 		}
-		stage = "Publication journal"
+		enter("Publication journal")
 		j.Pending = journal
 		j.PublishedStem = stem
 		j.Message = "Validated output: " + summary + ". Publication journal saved before file changes."
@@ -980,18 +1888,66 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 		e = s.save(j)
 		s.mu.Unlock()
 		if e != nil {
+			return jobSaveError{e}
+		}
+	}
+	enter("Identifier check")
+	if held, e := s.stagedMetadata(*j.Pending, *j.Approved, j.Classical); e != nil {
+		return e
+	} else if held != nil {
+		return fmt.Errorf("%w: %s. No further file was changed; the journal, staged files and published copy are kept. Verify unverified identifiers, then select Check and retry; a fingerprint or an identifier to omit needs the separate Archive held journal check, which refuses any exchanged or uncertain arrangement, or manual recovery as the operations guide describes", errUnverified, strings.Join(held, ", "))
+	}
+	if j.Classical != nil {
+		enter("Classical source recheck")
+		if e := checkHash(s.input, j.Source, j.ApprovedSourceHash, "approved classical source changed or is missing"); e != nil {
 			return e
 		}
 	}
-	stage = "Publication"
+	enter("Publication")
 	if e := publish(s.output, *j.Pending); e != nil {
 		return e
 	}
 	j.Owned = nil
 	for _, f := range j.Pending.New {
-		j.Owned = append(j.Owned, OwnedFile{f.Path, f.Hash})
+		j.Owned = append(j.Owned, OwnedFile{Path: f.Path, Hash: f.Hash})
 	}
 	j.State = "published"
-	j.Message = "Validated independent copy published. Saved manual approval is unchanged."
+	j.Message = "Validated independent copy published with the approved metadata."
+	return nil
+}
+
+// checkApprovalGroup also checks a complete proposed set before any save.
+func checkApprovalGroup(jobs []Job, j Job, base Metadata) error {
+	different := j.Approved != nil && j.Fresh()
+	// A different identity leaves its release at approval. A track that stays in a
+	// release is checked against that release only; the folder guard compares
+	// tracks in no release, whose release identity is not established. A
+	// member confirmed as a different identity is not assumed to share a
+	// release with its folder either, so neither check applies to it.
+	if j.Release != nil && !different {
+		if e := checkRelease(jobs, j, base); e != nil {
+			return e
+		}
+	} else if a := j.AcceptedRecordingIdentity; a != nil {
+		if err := a.checkMetadata(base); err != nil {
+			return err
+		}
+	}
+	// A track reviewed as a different identity still counts: its published
+	// copy keeps the saved approval until its own replacement is validated.
+	for _, other := range jobs {
+		if j.Release == nil && other.Release == nil && other.ID != j.ID && other.Approved != nil && other.State != "replaced" && filepath.Dir(other.Source) == filepath.Dir(j.Source) {
+			for _, k := range []string{"ALBUM", "ALBUMARTIST"} {
+				// A confirmed same identity keeps its unchanged saved value;
+				// only a changed value must agree with the folder.
+				if !j.Fresh() && reflect.DeepEqual(base.Tags[k], j.Approved.Tags[k]) {
+					continue
+				}
+				if !reflect.DeepEqual(base.Tags[k], other.Approved.Tags[k]) {
+					return fmt.Errorf("%s must agree with approved track %s; a release-wide correction needs the tracks associated as one release", k, other.Source)
+				}
+			}
+		}
+	}
 	return nil
 }

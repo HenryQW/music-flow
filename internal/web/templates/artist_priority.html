@@ -1,0 +1,72 @@
+{{define "track-artist-review"}}
+{{if not .Job.Approved}}
+<section class="panel" id="track-artist-review" aria-labelledby="track-artist-heading">
+ <h2 id="track-artist-heading">MusicBrainz track artists: separate first-approval review</h2>
+ <p class="warn">Catalogue names can credit composers. Names and join phrases prove no performer, guest, composer, principal, role or identity.</p>
+ <p>Use independent exact-edition original/performance-credit evidence. Select the complete list or none; never split, trim, translate or infer names.</p>
+ <p class="warn">This path requires independent evidence that the non-classical track-artist rule applies to this recording and exact edition.</p>
+ <p>Every displayed name must be an applicable performing artist, not merely a composer. Classical or uncertain cases must not use this path.</p>
+ <p>Absence of an accepted classical mapping proves no applicability. This assertion creates no accepted release classification or performer-role authority.</p>
+ <p>Each outgoing ARTIST value contains one exact credited name. Join phrases stay in evidence, not in these separate values.</p>
+ <p>This decision supplies no title, shared identity, relationship, classification, identifier, completed-import or processing authority.</p>
+ {{with .Job.TrackArtistChoice}}
+ <h3>Saved complete choice: UNAPPROVED</h3>
+ <ol>{{range .Values}}<li><pre class="value">{{.}}</pre></li>{{end}}</ol>
+ <p class="value">Independent exact-edition original/performance-credit evidence: {{.Note}}</p>
+ <p class="value">Independent non-classical applicability and performing-artist evidence: {{.ApplicabilityNote}}</p>
+ <p>Artist consent time: {{.ArtistAt}}. Representation consent time: {{.RepresentationAt}}. Applicability consent time: {{.ApplicabilityAt}}.</p>
+ {{if .ApplicabilityAt.IsZero}}<p class="warn">Applicability consent is missing. Explicitly discard this older choice and review all three independent consents again.</p>{{end}}
+ <p class="path">Original source: {{.Source}}. Version: {{.SourceHash}}. Identity: {{.Identity}}. Observation: {{.Observation}}.</p>
+ <div class="consent"><input type="checkbox" id="track-artist-discard-accept" name="track_artist_discard_accept" value="yes"><label for="track-artist-discard-accept">Discard only this unapproved MusicBrainz artist choice and save current core edits against the old proposal.</label></div>
+ <button class="btn btn-secondary" name="track_artist_discard" value="{{$.Job.TrackArtistDiscardToken}}" formaction="/review/recordings/artists" formnovalidate>Discard MusicBrainz artist choice</button>
+ <p>The observation and previously resolved proposal stay. Explicitly resolve artists before final approval.</p>
+ {{else}}
+ {{with .Job.TrackArtistValues}}
+ <h3 id="track-artist-values">Exact ordered outgoing ARTIST values if MusicBrainz wins</h3>
+ <div class="table-responsive" role="region" aria-labelledby="track-artist-values" tabindex="0"><table class="table"><thead><tr><th scope="col">Order, starting at zero</th><th scope="col">One exact credited name per value</th></tr></thead><tbody>{{range $i, $name := .}}<tr><th scope="row">{{$i}}</th><td><pre class="value">{{$name}}</pre></td></tr>{{end}}</tbody></table></div>
+ <label class="form-label" for="track-artist-note">Independent written exact-edition original/performance-credit evidence</label>
+ <textarea class="form-control" id="track-artist-note" name="track_artist_note" rows="3" maxlength="2000" aria-describedby="track-artist-help"></textarea>
+ <p id="track-artist-help">Use 1 to 2,000 valid bytes without surrounding whitespace. Identify the exact edition material and original performance credits independently.</p>
+ <label class="form-label" for="track-artist-applicability-note">Independent evidence for non-classical applicability and every performing artist</label>
+ <textarea class="form-control" id="track-artist-applicability-note" name="track_artist_applicability_note" rows="3" maxlength="2000" aria-describedby="track-artist-applicability-help"></textarea>
+ <p id="track-artist-applicability-help">Use 1 to 2,000 valid bytes without surrounding whitespace. Cite independent material for this recording and exact edition.</p>
+ <p>Explain why the non-classical track-artist rule applies and why every displayed name is an applicable performing artist, not merely a composer.</p>
+ <div class="consent"><input type="checkbox" id="track-artist-accept" name="track_artist_accept" value="yes"><label for="track-artist-accept">My independent evidence establishes all these exact original track-artist credits for this recording and exact edition.</label></div>
+ <div class="consent"><input type="checkbox" id="track-artist-representation-accept" name="track_artist_representation_accept" value="yes"><label for="track-artist-representation-accept">I explicitly approve every displayed exact credited name as a separate ordered ARTIST value, without the observed join phrases.</label></div>
+ <div class="consent"><input type="checkbox" id="track-artist-applicability-accept" name="track_artist_applicability_accept" value="yes" aria-describedby="track-artist-applicability-help"><label for="track-artist-applicability-accept">Independent evidence establishes that the non-classical track-artist rule applies to this recording and exact edition. Every displayed name is an applicable performing artist, not merely a composer.</label></div>
+ <button class="btn btn-secondary" name="track_artist_save" value="{{$.Job.TrackArtistToken}}" formaction="/review/recordings/artists" formnovalidate>Save all reviewed MusicBrainz artists and resolve with displayed order</button>
+ {{end}}
+ {{with .Job.TrackArtistProblem}}<p class="warn">MusicBrainz artists not selectable: {{.}} The exact observation remains evidence only.</p>{{end}}
+ {{end}}
+ {{if fieldError .Error "MusicBrainz artist"}}<p class="field-error"><a href="#track-artist-heading">{{.Error}}</a></p>{{end}}
+</section>
+{{end}}
+{{end}}
+
+{{define "artist-resolution"}}
+ <p>Saved exact order: {{join .Order " → "}}. Saved proposal source: {{.Provider}}.</p>
+ <h3>Saved exact ordered ARTIST values</h3><ol>{{range .Values}}<li><pre class="value">{{.}}</pre></li>{{end}}</ol>
+ <div class="table-responsive" role="region" aria-label="Saved independent artist source outcomes" tabindex="0"><table class="table"><thead><tr><th scope="col">Source</th><th scope="col">Attempt</th><th scope="col">Credit presence</th><th scope="col">Eligibility</th><th scope="col">Reason</th><th scope="col">Failure</th></tr></thead><tbody>{{range .Outcomes}}<tr><th scope="row">{{.Source}}</th><td>{{.Attempt}}</td><td>{{.Presence}}</td><td>{{.Eligibility}}</td><td>{{.Reason}}</td><td class="value">{{.Failure}}</td></tr>{{end}}</tbody></table></div>
+ {{range .Outcomes}}{{with .Observation}}{{with .Credit}}{{if .Entries}}
+ <h3>Retained observed release-track credit, not the outgoing value list</h3>
+ <p class="value">Disc {{.Position.Disc}}, track {{.Position.Track}}/{{.Position.Tracks}}: {{.Position.Title}}</p>
+ <div class="table-responsive" role="region" aria-label="Complete retained exact artist credit entries" tabindex="0"><table class="table"><thead><tr><th scope="col">Order, starting at zero</th><th scope="col">Exact credited name</th><th scope="col">Exact join phrase</th><th scope="col">Nested artist identifier, not verified</th></tr></thead><tbody>{{range $i, $entry := .Entries}}<tr><th scope="row">{{$i}}</th><td><pre class="value">{{$entry.Name}}</pre></td><td>{{if $entry.Joinphrase}}<pre class="value">{{$entry.Joinphrase}}</pre>{{else}}Empty string{{end}}</td><td class="path">{{$entry.Artist.ID}}</td></tr>{{end}}</tbody></table></div>
+ {{end}}{{end}}{{end}}{{end}}
+ <details><summary>Full retained artist decisions, exact observation, inventory, durations and original consent times</summary><pre class="value">{{.EvidenceJSON}}</pre></details>
+{{end}}
+
+{{define "artist-priority"}}
+{{if not .Job.Approved}}
+<section class="panel" id="artist-priority" aria-labelledby="artist-priority-heading">
+ <h2 id="artist-priority-heading">Separate first-approval artist priority</h2>
+ <input type="hidden" name="artist_order" value="{{join .Settings.Priority "|"}}">
+ <p>Current displayed Settings order: {{join .Settings.Priority " → "}}.</p>
+ <p>Manual drafts stay first, including equal text. Independently eligible sources follow this order. Exact imported ordered artists are fallback.</p>
+ <p>Display and ordinary submission never rerank a saved proposal. Changed settings or evidence require explicit resolution before either final approval.</p>
+ {{with .Job.DraftArtistResolution}}{{template "artist-resolution" .}}{{else}}<p>No explicit artist resolution is saved.</p>{{end}}
+ {{with .Job.ArtistResolutionProblem .Settings.Priority}}<p class="warn">Final approval blocked: {{.}}</p>{{end}}
+ <button class="btn btn-secondary" name="artist_resolve" value="yes" formaction="/review/artists/resolve" formnovalidate>Resolve artists with displayed current order</button>
+ <p>This action saves current core edits against the old proposal. No provider request occurs. Final processing consent stays separate.</p>
+</section>
+{{end}}
+{{end}}

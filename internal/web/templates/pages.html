@@ -19,8 +19,9 @@
   <header class="sidebar">
     <a href="/jobs" class="brand">{{template "icon" "mark"}}<span>Music Flow</span></a>
     <nav class="side-nav" aria-label="Main">
-      <a href="/jobs" {{if eq .Title "Jobs"}}aria-current="page"{{else if eq .Title "History"}}aria-current="true"{{end}}>{{template "icon" "jobs"}}Jobs</a>
-      <a href="/review" {{if eq .Title "Review"}}aria-current="page"{{end}}>{{template "icon" "review"}}Review</a>
+      {{- $refreshLyrics := and (eq .Title "Lyrics") (not .Job.Fresh)}}
+      <a href="/jobs" {{if eq .Title "Jobs"}}aria-current="page"{{else if or (eq .Title "History") (eq .Title "Instrumental status") (eq .Title "Outputs") (eq .Title "Archive held journal") (eq .Title "Lyric content policy") (eq .Title "Refresh") (eq .Title "Identifiers") (eq .Title "Releases") (eq .Title "Release layout") (eq .Title "Release") (eq .Title "Leave") (eq .Title "Correct release") $refreshLyrics}}aria-current="true"{{end}}>{{template "icon" "jobs"}}Jobs</a>
+      <a href="/review" {{if eq .Title "Review"}}aria-current="page"{{else if or (eq .Title "Reviewed initial library") (eq .Title "Initial member") (eq .Title "Link") (eq .Title "Cancel source link") (and (eq .Title "Lyrics") (not $refreshLyrics))}}aria-current="true"{{end}}>{{template "icon" "review"}}Review</a>
       <a href="/settings" {{if eq .Title "Settings"}}aria-current="page"{{end}}>{{template "icon" "settings"}}Settings</a>
     </nav>
     <form method="post" action="/logout" class="signout">
@@ -32,8 +33,36 @@
     <div class="topbar">
       {{- if and (eq .Title "Review") .Job.ID}}
       <nav class="crumbs" aria-label="Breadcrumb"><a href="/review">Review</a>{{template "icon" "chevron"}}<span aria-current="page">{{(track .Job).File}}</span></nav>
+      {{- else if eq .Title "Instrumental status"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Instrumental status of {{(track .Job).File}}</span></nav>
       {{- else if eq .Title "History"}}
       <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">History of {{(track .Job).File}}</span></nav>
+      {{- else if eq .Title "Outputs"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Outputs of {{(track .Job).File}}</span></nav>
+      {{- else if eq .Title "Refresh"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Metadata refresh of {{(track .Job).File}}</span></nav>
+      {{- else if eq .Title "Lyric content policy"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Lyric content policy</span></nav>
+      {{- else if eq .Title "Archive held journal"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Archive held journal of {{(track .Job).File}}</span></nav>
+      {{- else if eq .Title "Identifiers"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Identifiers of {{(track .Job).File}}</span></nav>
+      {{- else if eq .Title "Releases"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Releases</span></nav>
+      {{- else if eq .Title "Correct release"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<a href="/releases">Releases</a>{{template "icon" "chevron"}}<span aria-current="page">Correct release {{.Correction.Release}}</span></nav>
+      {{- else if eq .Title "Leave"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<a href="/releases">Releases</a>{{template "icon" "chevron"}}<span aria-current="page">Remove {{(track .Job).File}}</span></nav>
+      {{- else if eq .Title "Release"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<a href="/releases">Releases</a>{{template "icon" "chevron"}}<span aria-current="page">Compare tracks</span></nav>
+      {{- else if eq .Title "Cancel source link"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/review">Review</a>{{template "icon" "chevron"}}<a href="/review?id={{.Job.ID}}">{{(track .Job).File}}</a>{{template "icon" "chevron"}}<span aria-current="page">Cancel source link</span></nav>
+      {{- else if eq .Title "Link"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/review">Review</a>{{template "icon" "chevron"}}<a href="/review?id={{.Job.ID}}">{{(track .Job).File}}</a>{{template "icon" "chevron"}}<span aria-current="page">Link to a published track</span></nav>
+      {{- else if and (eq .Title "Lyrics") (not .Job.Fresh)}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Lyric refresh of {{(track .Job).File}}</span></nav>
+      {{- else if eq .Title "Lyrics"}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/review">Review</a>{{template "icon" "chevron"}}<a href="/review?id={{.Job.ID}}">{{(track .Job).File}}</a>{{template "icon" "chevron"}}<span aria-current="page">Lyric files</span></nav>
       {{- else}}
       <h1>{{.Title}}</h1>
       {{- end}}
@@ -46,12 +75,39 @@
     <div class="content">
       {{- if .Error}}
       <div class="alert alert-danger" role="alert">{{template "icon" "warning"}}<div><h2>Action not completed</h2><p>{{humanize .Error}}</p>
-        {{- range .Fields}}{{if fieldError $.Error .Key}}<p><a href="#field-{{.Key}}">Go to {{.Label}}</a></p>{{end}}{{end}}</div></div>
+        {{if eq .Title "Classical mapping"}}<p><a href="#mapping-rejected">Check rejected fields</a>{{if and (not .ClassicalMapping.Problem) (not .ClassicalMapping.Job.Classical)}} · <a href="#mapping-principals">Check principal credits</a> · <a href="#mapping-performer-consent">Check performer consent</a> · <a href="#mapping-tag-consent">Check mapping consent</a>{{end}}</p>{{end}}
+        {{if eq .Title "Reviewed initial library"}}<p><a href="#initial-selection">Check selected reviews</a>{{if and .Initial.Preview (not .Initial.Problem)}} · <a href="#initial-consent">Check separate processing consent</a>{{end}}</p>{{end}}
+        {{if .InitialInputs}}<p><a href="#initial-submitted">Check submitted review fields</a>{{if .Job.CanPrepareInitial}} · <a href="#initial-accept">Check unapproved-save consent</a> · <a href="#note">Check identity evidence</a> · <a href="#complete">Check completed-import confirmation</a>{{end}}</p>{{end}}
+        {{- if eq .Title "Correct genre"}}<p><a href="#submitted-genre">Check submitted genre fields</a></p>{{if not .Blocked}}<p><a href="#genre-value">Check exact GENRE</a> · <a href="#genre-select">Select GENRE</a> · <a href="#genre-note">Check independent genre rationale</a> · <a href="#genre-identity">Confirm unchanged identity</a> · <a href="#genre-accept">Check replacement consent</a></p>{{end}}{{end}}
+      {{- if eq .Title "Correct title and artists"}}<p><a href="#submitted-correction">Check submitted correction fields</a></p>{{if not .Blocked}}<p><a href="#correction-title">Check Title</a> · <a href="#correction-artists">Check Artists</a> · <a href="#correction-note">Check original-credit evidence</a> · <a href="#correction-identity">Confirm unchanged identity</a> · <a href="#correction-accept">Check separate correction consent</a></p>{{end}}{{end}}
+        {{- if eq .Title "Lyric content policy"}}{{if not .Blocked}}<p><a href="#lyric-policy-accept">Check lyric policy consent</a></p>{{else if not .LyricPolicy.WithdrawalBlocked}}<p><a href="#lyric-withdraw-accept">Check separate instrumental withdrawal consent</a></p>{{end}}{{end}}
+        {{- if and (eq .Title "Archive held journal") (not .Blocked)}}<p><a href="#archive-accept">Check archive consent</a></p>{{end}}
+        {{- if and (eq .Title "Instrumental status") (not .Blocked)}}{{if fieldError .Error "record instrumental evidence"}}<p><a href="#instrumental-note">Go to instrumental evidence</a></p>{{end}}{{if fieldError .Error "confirm the instrumental status"}}<p><a href="#instrumental-accept">Go to instrumental consent</a></p>{{end}}{{end}}
+        {{- if and (eq .Title "Review") .Job.CanLookup}}{{if fieldError .Error "relationship evidence"}}<p><a href="#relationship-note">Go to relationship evidence</a></p>{{end}}{{if and (fieldError .Error "relationship consent") (or .Job.RelationshipDraftFields .Job.DraftRelationships)}}<p><a href="#relationship-accept">Go to relationship consent</a></p>{{end}}{{end}}
+        {{- if and (eq .Title "Review") (eq .Job.State "review") (not .Job.Approved)}}{{if fieldError .Error "release consent"}}<p><a href="#release-accept">Go to release consent</a></p>{{end}}{{if and .ReleaseValues.Token (fieldError .Error "choose at least one release")}}<p><a href="#release-fields">Go to release field choices</a></p>{{end}}{{end}}
+        {{- if and (eq .Title "Review") .Job.CanLookup}}{{if fieldError .Error "classification result"}}<p><a href="#classification-result">Go to classification result</a></p>{{end}}{{if fieldError .Error "classification reference"}}<p><a href="#classification-reference">Go to catalogue reference</a></p>{{end}}{{if fieldError .Error "classification reasoning"}}<p><a href="#classification-note">Go to classification reasoning</a></p>{{end}}{{if fieldError .Error "classification consent"}}<p><a href="#classification-accept">Go to classification consent</a></p>{{end}}{{end}}
+        {{- if and (eq .Title "Review") .Job.CanLookup}}{{if fieldError .Error "instrumental draft evidence"}}<p><a href="#instrumental-draft-note">Go to instrumental draft evidence</a></p>{{end}}{{if fieldError .Error "instrumental draft consent"}}<p><a href="#instrumental-draft-accept">Go to instrumental draft consent</a></p>{{end}}{{end}}
+        {{- if and .Job.CanLookup .Job.RecordingObservation (fieldError .Error "recording release identifier")}}<p><a href="#recording-release">Check the release identifier for inspection</a></p>{{end}}
+        {{- if fieldError .Error "conditional relationship"}}{{if or .Job.RecordingRelationshipChoice .Job.RecordingRelationshipSelectionToken}}<p><a href="#conditional-relationships">Check conditional relationship evidence, independent consent or discard</a></p>{{else if .RelationshipInputs}}<p><a href="#submitted-tag-inputs">Read submitted conditional relationship fields, not saved consent</a></p>{{end}}{{end}}
+        {{- if and .Job.CanLookup (not .Job.Approved)}}{{if or (fieldError .Error "MusicBrainz artist") (fieldError .Error "track artist")}}<p><a href="#track-artist-heading">Check independent artist evidence, representation and applicability consents, or discard</a></p>{{end}}{{if or (fieldError .Error "artist order") (fieldError .Error "artist source order") (fieldError .Error "resolve artists")}}<p><a href="#artist-priority">Check the saved artist proposal and displayed order</a></p>{{end}}{{end}}
+        {{- if and .Job.CanLookup (fieldError .Error "recording identity")}}<p><a href="#recording-identity">Check the separate recording identity draft and consents</a></p>{{end}}
+        {{- if and .Job.CanLookup (fieldError .Error "recording search needs")}}<p><a href="#field-TITLE">Check the search title</a> · <a href="#field-ARTIST">Check the search artists</a></p>{{end}}
+        {{- range .Fields}}{{if fieldError $.Error .Key}}<p><a href="#field-{{.Key}}">Go to {{.Label}}</a></p>{{end}}{{end}}
+        {{- if and .Job.ID (eq .Title "Review") (fieldError .Error "select a supported")}}<p><a href="#approval-profile">Go to output profile</a></p>{{end}}
+        {{- if and .Job.ID (eq .Title "Review") (fieldError .Error "confirm that this source")}}<p><a href="#complete">Go to completed-import confirmation</a></p>{{end}}
+        {{- $artistControls := .Job.CanLookup}}{{if eq .Title "Refresh"}}{{range .Job.RefreshFields}}{{if and .Offered (eq .Key "ARTIST")}}{{$artistControls = true}}{{end}}{{end}}{{end}}
+{{- if and .Job.CanLookup .Job.DraftITunesArtist}}{{if fieldError .Error "iTunes artist discard consent"}}<p><a href="#discard-itunes-artist">Confirm discard of the unapproved artist decision.</a></p>{{end}}{{end}}
+{{- if $artistControls}}{{if fieldError .Error "iTunes artist evidence"}}<p><a href="#itunes-artist-note">Check the artist evidence.</a></p>{{end}}{{if fieldError .Error "iTunes artist confirmation"}}<p><a href="#confirm-itunes-artist">Confirm the original track-artist credit.</a></p>{{end}}{{end}}
+{{- if and .Job.CanLookup (fieldError .Error "iTunes title evidence")}}<p><a href="#itunes-title-note">Go to iTunes title evidence</a></p>{{end}}
+        {{- if and .Job.CanLookup (not .Job.ITunesTitleProblem) (fieldError .Error "iTunes title confirmation")}}<p><a href="#confirm-itunes-title">Go to iTunes title confirmation</a></p>{{end}}
+        {{- if and .Job.CanLookup (fieldError .Error "title evidence")}}<p><a href="#title-note">Go to title evidence</a></p>{{end}}
+        {{- if and .Job.CanLookup (not .Job.TitleProblem) (fieldError .Error "title confirmation")}}<p><a href="#confirm-title">Go to title confirmation</a></p>{{end}}
+        {{- if eq .Title "Refresh"}}{{$refreshControls := false}}{{range .Job.RefreshFields}}{{if and .Offered (ne .Key "ARTIST")}}{{$refreshControls = true}}{{end}}{{end}}{{if fieldError .Error "record the original-credit"}}<p><a href="{{if $refreshControls}}#note{{else}}#submitted-refresh-note{{end}}">Go to original-credit evidence</a></p>{{end}}{{if and $refreshControls (fieldError .Error "confirm that documented")}}<p><a href="#accept">Go to refresh consent</a></p>{{end}}{{if and $refreshControls (fieldError .Error "choose at least")}}<p><a href="#preview-title">Go to offered values</a></p>{{end}}{{end}}</div></div>
       {{- end}}
       {{- if .Notice}}
       <div class="alert alert-notice" role="status">{{template "icon" "check"}}<p>{{.Notice}}</p></div>
       {{- end}}
-      {{if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else}}{{template "settings" .}}{{end}}
+      {{if eq .Title "Numeric collection discovery"}}{{template "collection-discovery" .}}{{else if eq .Title "Initial member"}}{{template "initial-detail" .}}{{else if eq .Title "Reviewed initial library"}}{{template "initial" .}}{{else if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else if eq .Title "Outputs"}}{{template "outputs" .}}{{else if eq .Title "Archive held journal"}}{{template "journal-recovery" .}}{{else if eq .Title "Lyric content policy"}}{{template "lyric-policy" .}}{{else if eq .Title "Link"}}{{template "link" .}}{{else if eq .Title "Cancel source link"}}{{template "cancel-link" .}}{{else if eq .Title "Refresh"}}{{template "refresh" .}}{{else if eq .Title "Identifiers"}}{{template "identifiers-page" .}}{{else if eq .Title "Instrumental status"}}{{template "instrumental" .}}{{else if eq .Title "Lyrics"}}{{template "lyrics" .}}{{else if eq .Title "Classical mapping"}}{{template "classical-mapping" .}}{{else if eq .Title "Release composers"}}{{template "release-composers" .}}{{else if eq .Title "Release layout"}}{{template "release-layout" .}}{{else if eq .Title "Releases"}}{{template "releases" .}}{{else if eq .Title "Release"}}{{template "release" .}}{{else if eq .Title "Leave"}}{{template "leave" .}}{{else if eq .Title "Correct genre"}}{{template "genre-correction" .}}{{else if eq .Title "Correct title and artists"}}{{template "track-correction" .}}{{else if eq .Title "Correct release"}}{{template "correction" .}}{{else}}{{template "settings" .}}{{end}}
     </div>
     <footer class="foot">Manual-import milestone, not the full first release. Sources stay read-only; only approved, validated copies enter the library.</footer>
   </main>
@@ -84,40 +140,39 @@
 <section class="panel scan" aria-labelledby="scan-title">
   <div class="scan-head">
     <div>
-      <h2 id="scan-title">Scan completed imports</h2>
-      <p>New or changed tracks wait in Review. Nothing is processed until you approve it.</p>
+      <h2 id="scan-title">Input discovery</h2>
+      <p>Discovery runs at startup and every five minutes. New or changed tracks wait in Review. Scanning never approves processing.</p>
     </div>
-    <p class="scan-profile">Output <span>{{profileSummary .Settings.Profile}}, stereo</span> <a href="/settings">Change</a></p>
+    <p class="scan-profile">Default output <span>{{profileSummary .Settings.Profile}}</span> <a href="/settings">Change</a></p>
   </div>
   <form method="post" action="/scan" class="scan-form">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <div class="form-check consent">
-      <input class="form-check-input" type="checkbox" name="complete" value="yes" id="complete" required>
-      <label class="form-check-label" for="complete">These files have completed importing. No downloader is still writing them.</label>
-    </div>
     <button class="btn btn-primary">Scan for review</button>
   </form>
   <details class="more">
     <summary>Scan limits and encoding</summary>
-    <p>A scan reads FLAC, M4A and MP3 files and stops after 500 audio files or two minutes; earlier entries stay in Review. Filenames are never treated as verified identity. Compatible lossy audio keeps its encoding, even at a higher bitrate or in the other supported format.</p>
+    <p>Source traversal reads supported audio files and stops after 500 supported paths, 2,000 directory entries or two minutes. The next source pass continues from a saved path, also after restart. Before source traversal, a separate output check admits at most 100 saved jobs with a 15-second context deadline. Filesystem calls and lock waits can exceed context deadlines. It checks owned output for published or skipped jobs with absent sources or permission-denied regular source files. Other source failures remain diagnostics only. It saves independent continuation across restart. Invalid files are reported without blocking later paths. Worker pause does not pause discovery. Filenames are never treated as verified identity. Compatible lossy audio keeps its encoding, even at a higher bitrate or in the other supported format.</p>
   </details>
 </section>
 {{template "job-list" .}}
 {{end}}
 
-{{define "job-list"}}<section id="job-list" class="jobs" aria-labelledby="jobs-title" {{if .Polling}}hx-get="/jobs" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{{end}}>
+{{define "job-list"}}<section id="job-list" class="jobs" aria-labelledby="jobs-title" hx-get="/jobs?reports={{.HintPage}}" hx-trigger="every {{if .Polling}}2s{{else}}30s{{end}}" hx-target="this" hx-swap="outerHTML">
+  <div class="callout" role="status" aria-live="polite"><div><strong>Scan: {{.Discovery.State}}</strong><p>{{.Discovery.Visited}} paths attempted · {{.Discovery.Changed}} new or changed · {{.Discovery.Errors}} errors in this traversal.{{if .Discovery.Cursor}} Next pass continues after <span class="mono">{{printf "%q" .Discovery.Cursor}}</span>.{{end}}{{if not .Discovery.LastComplete.IsZero}} Last complete traversal: {{.Discovery.LastComplete.UTC.Format "2006-01-02 15:04:05"}} (Coordinated Universal Time).{{end}}</p>{{with .Discovery.Problem}}<p>{{.}}</p>{{end}}{{with .Discovery.Outputs}}{{if .State}}<p><strong>Independent owned output check: {{.State}}</strong>. {{.Visited}} saved jobs attempted · {{.Errors}} evidence errors.{{if .Through}} Next pass continues after job {{.Cursor}}, through job {{.Through}}.{{end}}{{with .Problem}} {{.}}{{end}}</p>{{end}}{{end}}<p><strong>Import completion is not established by discovery.</strong> Each approval needs your confirmation that importing has finished and no downloader is still writing the source. Lidarr reports do not replace that confirmation.</p></div></div>
+  {{template "lidarr-reports" .}}
   <div class="list-head">
     <h2 id="jobs-title">Tracks</h2>
-    <p class="list-summary" aria-live="polite">{{if .Jobs}}{{len .Jobs}} total{{range groups .Jobs}} · {{stateLabel .State}} {{len .Jobs}}{{end}}{{else}}None yet{{end}}{{if .Settings.Paused}} · Worker paused{{end}}</p>
+    <a class="btn btn-sm btn-ghost" id="releases-link" href="/releases">Releases</a>
+    <p class="list-summary" aria-live="polite">{{if .JobRows}}{{len .JobRows}} total{{range groups .JobRows}} · {{stateLabel .State}} {{len .Jobs}}{{end}}{{else}}None yet{{end}}{{if .Settings.Paused}} · Worker paused{{end}}</p>
   </div>
   {{- if and .Settings.Paused .Queued}}
   <div class="callout callout-warn">{{template "icon" "warning"}}<p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker in <a href="/settings" id="paused-settings">Settings</a>.</p></div>
   {{- end}}
-  {{- range groups .Jobs}}
+  {{- range groups .JobRows}}
   <div class="group">
     <h3 class="group-head">{{template "status-icon" .State}}{{stateLabel .State}}<span class="count">{{len .Jobs}}</span></h3>
     {{- if eq .State "held"}}
-    <p class="group-note group-note-warn"><strong>Blocked until you act.</strong> External changes are never accepted automatically. Restore the recorded files from your backup and select Check and retry, or keep the changed files outside this workflow. Source changes need a new scan. In-app repair and ownership transfer are not supported yet.</p>
+    <p class="group-note group-note-warn"><strong>Blocked until you act.</strong> External changes are never accepted automatically. Restore the recorded files from your backup and select Check and retry, or check the outputs to retain changed or deleted files as they are. Both actions keep saved skips. Source changes need a new scan.</p>
     {{- else if eq .State "failed"}}
     <p class="group-note">Check and retry rechecks the source and output ownership before it processes the saved approval again.</p>
     {{- else if eq .State "review"}}
@@ -125,42 +180,72 @@
     {{- else if eq .State "queued"}}
     <p class="group-note">Waiting for the single worker. You can cancel queued work before publication starts.</p>
     {{- else if eq .State "published"}}
-    <p class="group-note">Rebuild reuses the saved approval with the current output profile. It does not refresh metadata.</p>
+    <p class="group-note">Rebuild reuses the saved approval with the current output profile. It does not refresh metadata. Refresh metadata offers separate previews for saved iTunes candidates and reviewed MusicBrainz titles and direct composer/conductor relationships. Nothing changes until you approve selected values.</p>
     {{- else if eq .State "skipped"}}
     <p class="group-note">Skips persist across scans until the source changes.</p>
+    {{- else if eq .State "replaced"}}
+    <p class="group-note">A newer source took over the published copy and saved metadata of these tracks. Their source files and history are kept; scans no longer process their paths.</p>
     {{- end}}
     <ul class="items">
-      {{- range .Jobs}}{{$t := track .}}
+      {{- range .Jobs}}{{$t := .Track}}
       <li class="item" id="job-{{.ID}}">
         {{template "status-icon" .State}}
         <div class="item-main">
           <p class="item-title"><span class="visually-hidden">{{stateLabel .State}}: </span><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
-          <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}<span class="path">{{.Source}}</span></p>
-          {{- if or (eq .State "failed") (eq .State "held") (eq .State "active") (and (eq .State "review") (or .Approved .Lookup))}}
+          <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if .HasRelease}}<a href="/releases#release-{{.ReleaseID}}" id="job-{{.ID}}-release">Release {{.ReleaseID}}</a>{{end}}<span class="path">{{.Source}}</span></p>
+          {{- if .ShowMessage}}
           <p class="item-message">{{.Message}}</p>
           {{- end}}
+          <p class="item-message">Instrumental status: {{if .Instrumental}}Verified instrumental{{else}}Unknown{{end}}.</p>
+          {{template "retry-wait" .}}
+          {{- with .Unverified}}
+          <p class="item-message">Identifiers without verification are omitted from new listening copies: {{join . ", "}}. A copy published before identifier verification can still hold them.</p>
+          {{- end}}
           {{- if .Owned}}
-          <p class="item-output">Output {{range $i, $f := .Owned}}{{if $i}}, {{end}}<span class="path">{{$f.Path}}</span>{{end}}</p>
+          <p class="item-output">Output {{range $i, $f := .Owned}}{{if $i}}, {{end}}<span class="path">{{$f}}</span>{{end}}</p>
           {{- end}}
         </div>
         <div class="item-actions">
-          {{- if eq .State "review"}}
+          {{- if .Review}}
           <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}">Review<span class="visually-hidden"> {{$t.Title}}</span></a>
           {{- end}}
-          {{- if or (eq .State "review") (eq .State "failed")}}{{if not .Pending}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="skip"><button id="job-{{.ID}}-skip" class="btn btn-sm btn-secondary">Skip<span class="visually-hidden"> {{$t.Title}}</span></button></form>
-          {{- end}}{{end}}
-          {{- if eq .State "skipped"}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="review"><button id="job-{{.ID}}-review-again" class="btn btn-sm btn-secondary">Return to review<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          {{- if .Skip}}
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="skip"><button id="job-{{.ID}}-skip" class="btn btn-sm btn-secondary">Skip<span class="visually-hidden"> {{$t.Title}}</span></button></form>
           {{- end}}
-          {{- if and (eq .State "queued") (not .Pending)}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="cancel"><button id="job-{{.ID}}-cancel" class="btn btn-sm btn-secondary">Cancel<span class="visually-hidden"> queued work for {{$t.Title}}</span></button></form>
+          {{- if .ReturnToReview}}
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="review"><button id="job-{{.ID}}-review-again" class="btn btn-sm btn-secondary">Return to review<span class="visually-hidden"> {{$t.Title}}</span></button></form>
           {{- end}}
-          {{- if and .Approved (or (eq .State "failed") (eq .State "held"))}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          {{- if .Cancel}}
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="cancel"><button id="job-{{.ID}}-cancel" class="btn btn-sm btn-secondary">Cancel<span class="visually-hidden"> queued work for {{$t.Title}}</span></button></form>
           {{- end}}
-          {{- if eq .State "published"}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="rebuild"><button id="job-{{.ID}}-rebuild" class="btn btn-sm btn-secondary">Rebuild<span class="visually-hidden"> {{$t.Title}} with saved approval</span></button></form>
+          {{- if .CanRetry}}
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          {{- end}}
+          {{- if .LyricPolicy}}
+          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-lyric-policy" href="/lyrics/policy?id={{.ID}}">Review lyric content policy<span class="visually-hidden"> of {{$t.Title}}</span></a>
+          {{- end}}
+          {{- if .Archive}}
+          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-archive" href="/journal/archive?id={{.ID}}">Archive held journal…<span class="visually-hidden"> of {{$t.Title}}</span></a>
+          {{- end}}
+          {{- if .CheckOutputs}}
+          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-outputs" href="/outputs?id={{.ID}}">Check outputs<span class="visually-hidden"> of {{$t.Title}}</span></a>
+          {{- end}}
+          {{- if .Rebuild}}
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="rebuild"><button id="job-{{.ID}}-rebuild" class="btn btn-sm btn-secondary">Rebuild<span class="visually-hidden"> {{$t.Title}} with saved approval</span></button></form>
+          {{- end}}
+          {{- if .InstrumentalAction}}
+          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-instrumental" href="/instrumental?id={{.ID}}">Instrumental status<span class="visually-hidden"> of {{$t.Title}}</span></a>
+          {{if .Lyrics}}<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-lyrics" href="/lyrics?id={{.ID}}">Refresh lyrics<span class="visually-hidden"> of {{$t.Title}}</span></a>{{end}}
+          {{- end}}
+          {{- if .CorrectTrack}}
+          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-correct-track" href="/correct-track?id={{.ID}}">Correct title and artists<span class="visually-hidden"> of {{$t.Title}}</span></a>
+          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-correct-genre" href="/correct-genre?id={{.ID}}">Correct genre<span class="visually-hidden"> of {{$t.Title}}</span></a>
+          {{- end}}
+          {{- if .Verifiable}}
+          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-identifiers" href="/identifiers?id={{.ID}}">Identifiers<span class="visually-hidden"> of {{$t.Title}}</span></a>
+          {{- end}}
+          {{- if .Refreshable}}
+          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-refresh" href="/refresh?id={{.ID}}">Refresh metadata<span class="visually-hidden"> of {{$t.Title}}</span></a>
           {{- end}}
           <a class="btn btn-sm btn-ghost" id="job-{{.ID}}-history" href="/history?id={{.ID}}">History<span class="visually-hidden"> of {{$t.Title}}</span></a>
         </div>
@@ -172,13 +257,13 @@
   <div class="empty">
     {{template "icon" "jobs"}}
     <h3>No tracks yet</h3>
-    <p>Put completed FLAC, M4A or MP3 files in the read-only input folder, confirm the import above, then scan. No sample tracks are added.</p>
+    <p>Put supported audio files in the read-only input folder and wait for discovery, or select Scan for review. Before each approval, confirm that importing has finished. No sample tracks are added.</p>
   </div>
   {{- end}}
 </section>{{end}}
 
-{{define "review"}}{{if .Job.ID}}{{template "review-track" .}}{{else}}
-<p class="lede">Each new or changed track waits here for your decision. Open a track to find its metadata in iTunes, the only connected catalogue, or to enter it manually. No fingerprint match runs.</p>
+{{define "review"}}<p><a href="/initial">Reviewed initial library</a> — save complete track reviews, then select an exact set for separate processing consent.</p>{{if .Job.ID}}{{template "review-track" .}}{{else}}
+<p class="lede">Each new or changed track waits here for your decision. Open a track to search iTunes, discover MusicBrainz recordings, check imported identifiers, request fingerprint evidence, or enter metadata manually. No check runs automatically.</p>
 {{- if .Jobs}}
 <ul class="items items-panel">
   {{- range .Jobs}}{{$t := track .}}
@@ -205,7 +290,7 @@
 {{- end}}
 {{end}}{{end}}
 
-{{define "review-track"}}{{$t := track .Job}}{{$sel := .Job.Selection}}
+{{define "review-track"}}{{$t := track .Job}}{{$sel := .Job.Selection}}{{$different := and .Job.Approved .Job.Fresh}}
 <section class="track-head" aria-labelledby="track-title">
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">{{$t.Title}}</h1>
@@ -213,31 +298,76 @@
   <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}{{if .Job.Duration}}<span>Source {{clock (seconds .Job.Duration)}}</span>{{end}}</p>
   {{- end}}
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="/history?id={{.Job.ID}}">History</a>{{if .Job.Replaces}}<a href="/link/cancel?id={{.Job.ID}}">Cancel source link…</a>{{end}}</p>
 </section>
+{{template "track-correction-evidence" .Job}}
+{{template "instrumental-status" .Job}}
+<p class="track-links"><a href="/instrumental?id={{.Job.ID}}">Inspect or change instrumental status</a></p>
+{{template "lidarr-review" .}}
 {{$changed := and .Job.Approved (eq .Job.State "review")}}
 <div class="callout{{if $changed}} callout-warn{{end}}">{{template "icon" (or (and $changed "warning") "info")}}<div><p>{{.Job.Message}}</p><p class="callout-sub">{{if $sel}}Identity evidence: the chosen iTunes candidate and the imported tags. No fingerprint or recording identifier confirms them.{{else}}Identity evidence is the imported file tags only. Filenames are not verified identity.{{end}}</p></div></div>
 {{- if .Job.Warning}}
 <p class="track-note">{{.Job.Warning}}</p>
 {{- end}}
+{{- with .Job.CreditTags}}
+<section class="panel" id="credits" aria-labelledby="credits-title">
+  <div class="panel-head">
+    <h2 id="credits-title">Credits, work and movements</h2>
+    <p>Imported file tags are unverified. Only the separate saved relationship decisions below record approved provider roles or work text. No role classifies the release. They stay separate from ARTIST and ALBUMARTIST. Work and movement tags do not establish a work identity or movement order.</p>
+    {{- if $.Job.Fresh}}<p>Approval starts with the current source proposal below, not any earlier saved credits. For a first approval or an explicitly different identity, only separately saved new-source relationship choices can replace Composer, Conductor or Work.</p>{{else}}<p>Approval and rebuild reuse the saved tags below, not newly imported tags. Only a separately approved relationship refresh can replace composer, conductor or work tags.</p>{{end}}
+    <p>Output must preserve each saved value exactly. If the output format cannot do this, validation stops publication and keeps any previous copy. Player display has not been checked.</p>
+  </div>
+  <div class="table-responsive" role="region" aria-labelledby="credits-title" tabindex="0"><table class="table"><thead><tr><th scope="col">Tag</th><th scope="col">{{if or $.Job.Roles $.Job.Work}}Saved approval — see relationship decisions{{else}}Saved approval — unverified{{end}}</th><th scope="col">Current source — unverified</th></tr></thead><tbody>
+  {{- range .}}<tr><th scope="row">{{.Key}}</th><td>{{if .Saved}}{{range .Saved}}<div>{{.}}</div>{{end}}{{else}}Not saved{{end}}</td><td>{{if .Imported}}{{range .Imported}}<div>{{.}}</div>{{end}}{{else}}Not present{{end}}</td></tr>{{end}}
+  </tbody></table></div>
+</section>
+{{- end}}
+{{template "saved-roles" .Job}}
 <details class="more">
   <summary>Imported tags ({{len .Job.Proposed.Tags}}), not independently verified</summary>
   <dl class="tags">{{range $k, $v := .Job.Proposed.Tags}}<dt>{{$k}}</dt><dd>{{join $v "; "}}</dd>{{end}}</dl>
 </details>
+{{- if and .Job.Title (not .Job.Fresh)}}
+<section class="panel lookup" aria-labelledby="saved-title-heading"><div class="panel-head"><h2 id="saved-title-heading">Saved MusicBrainz title decision</h2><p>{{.Job.Title.Evidence.TrackTitle}}</p><p>Release {{.Job.Title.Evidence.Release}}, release track {{.Job.Title.Evidence.ReleaseTrack}}, recording {{.Job.Title.Evidence.Recording}}.</p><p>Original-title evidence: {{.Job.Title.Note}}</p>{{with .Job.Title.Authority}}<p>Accepted identity reference for the lookup only: <span class="value">{{.}}</span>.</p>{{end}}<p class="hint">Rebuilds and same-identity links keep this historical decision. It is not necessarily the current title after a manual correction. A named MusicBrainz title refresh needs current MusicBrainz field provenance as well as current-source approval; manual titles cannot use it. Identifier verification remains separate.</p></div></section>
+{{- end}}
+{{- if and .Job.ITunesArtist (not .Job.Fresh)}}
+<section class="panel"><h2>Saved iTunes artist decision</h2><p>{{.Job.ITunesArtist.Selection.Artist}} — {{.Job.ITunesArtist.Note}}</p><p>This decision is separate from title evidence. Manual artist corrections stay first.</p></section>
+{{end}}
+{{- if and .Job.ITunesTitle (not .Job.Fresh)}}
+<section class="panel"><h2>Saved iTunes title decision</h2><p>{{.Job.ITunesTitle.Selection.Title}}</p><p>Storefront {{.Job.ITunesTitle.Selection.Store}}, collection {{.Job.ITunesTitle.Selection.CollectionID}}, track {{.Job.ITunesTitle.Selection.TrackID}}.</p><p>Original-title evidence: {{.Job.ITunesTitle.Note}}</p><p>This historical decision is not necessarily the current title after a manual correction. Manual titles cannot be refreshed.</p></section>
+{{- end}}
+{{- with .Job.AcceptedRelease}}<section class="panel"><h2>First-approval release reuse evidence</h2><p>These exact values were selected at first approval. Later manual corrections can differ; this record does not replace current accepted tags.</p>{{template "release-choice" .}}</section>{{end}}
+{{with .Job.ArtistResolution}}<section class="panel"><h2>Historical first-approval artist resolution</h2><p>Later corrections and refresh can supersede these values. This record grants no identity or refresh authority.</p>{{template "artist-resolution" .}}</section>{{end}}
+{{- if and .Job.TitleResolution (not .Job.Fresh)}}<section class="panel"><h2>First-approval title resolution</h2>{{template "title-resolution" .Job.TitleResolution}}</section>{{end}}
+{{- if and (not .Job.CanLookup) .TitleNote}}
+<section class="panel"><h2>Submitted title evidence — not saved</h2><p class="value">{{.TitleNote}}</p></section>
+{{- end}}
+{{- if and .InstrumentalNote (not .Job.CanLookup)}}
+<section class="panel"><h2>Submitted instrumental evidence — not saved</h2><p class="value">{{.InstrumentalNote}}</p></section>
+{{- end}}
+{{template "initial-submitted" .}}
+{{template "edition-reuse-evidence" .Job}}
+{{template "recording-identity-saved" .}}
+{{with .Job.AcceptedRecordingIdentity}}{{template "accepted-recording-identity" .}}{{end}}
+{{- with .RelationshipInputs}}<section class="panel" aria-labelledby="submitted-tag-inputs"><h2 id="submitted-tag-inputs">Submitted tag choices — not restored</h2><p>The review, source or request fields changed. These unsaved inputs were not attached to the current controls or saved as decisions. Check the current source and enter each intended choice again before continuing.</p><dl>{{range $key, $values := .}}<dt class="path">{{if eq $key "relationship_note"}}Submitted relationship evidence — not saved{{else if eq $key "instrumental_note"}}Submitted instrumental evidence — not saved{{else if eq $key "classification_note"}}Submitted classification reasoning — not saved{{else if eq $key "classification_reference"}}Submitted classification reference — not saved{{else}}{{$key}}{{end}}</dt>{{range $values}}<dd class="value">{{if .}}{{.}}{{else}}Empty{{end}}</dd>{{end}}{{end}}</dl></section>{{end}}
+{{- if and (not .Job.CanLookup) (or .ClassificationNote .ClassificationReference)}}<section class="panel"><h2>Submitted classification evidence — not saved</h2><p class="value">{{.ClassificationResult}}</p><p class="value">{{.ClassificationReference}}</p><p class="value">{{.ClassificationNote}}</p></section>{{end}}
+{{- if and .RelationshipNote (not .Job.CanLookup)}}<section class="panel"><h2>Submitted relationship evidence — not saved</h2><p class="value">{{.RelationshipNote}}</p></section>{{end}}
 {{- if eq .Job.State "review"}}
-{{/* One form holds the fields, so a lookup or a candidate choice sends the
-current edits with it. Those buttons use formaction and skip approval checks. */}}
+{{- if .Identity}}<div class="approve">{{template "identity" .}}</div>{{end}}
+{{/* One form holds the fields, so a lookup, a candidate choice or opening the
+lyric files sends the current edits with it. Those buttons use formaction and skip approval checks. */}}
 <form method="post" action="/approve" class="approve">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
-  {{- if .Job.CanLookup}}{{template "lookup" .}}{{end}}
+  {{- if .Job.CanLookup}}<input type="hidden" name="title_order" value="{{join .Settings.Priority "|"}}">{{template "lookup" .}}{{template "recording-search" .}}{{template "musicbrainz" .}}{{template "title-review" .}}{{template "itunes-title-review" .}}{{template "itunes-artist-review" .}}{{template "track-artist-review" .}}{{template "artist-priority" .}}{{template "title-priority" .}}{{template "acoustid" .}}{{end}}
   <section class="panel compare" id="metadata" aria-labelledby="compare-title">
     <div class="panel-head">
       <h2 id="compare-title">Metadata</h2>
-      <p>All six fields are required. Each proposal is labelled with its source: iTunes, the imported tags or your edit. No script is converted and no catalogue identifier is invented.</p>
+      <p>All six fields are required. Each proposal is labelled with its source: iTunes, reviewed MusicBrainz title, imported tags, your edit, an unapproved release-member choice or unapproved classical mapping. No script is converted and no catalogue identifier is invented.</p>
     </div>
     {{- with $sel}}
     <div class="selection">
       <p><strong>Chosen iTunes candidate:</strong> {{.Title}} by {{.Artist}}, from {{.Album}} by {{.AlbumArtist}}.</p>
+{{if .Origin}}<p>Candidate origin: {{.Origin}}, exact storefront {{.Store}}, collection {{.CollectionID}}. This is not title search or trusted-link support.</p>{{end}}
       <p class="selection-meta"><span>{{.Store}} storefront</span><span>track {{.TrackID}}</span><span>release {{.CollectionID}}</span>{{if .Released}}<span>released {{.Released}}</span>{{end}}{{if .TrackURL}}<a href="{{.TrackURL}}" rel="noreferrer">Track in Apple Music</a>{{end}}{{if .AlbumURL}}<a href="{{.AlbumURL}}" rel="noreferrer">Release in Apple Music</a>{{end}}</p>
       {{- with gap .Millis $.Job.Duration}}
       <p class="warn">{{template "icon" "warning"}}<span>Duration {{clock $sel.Millis}} differs from the source ({{clock (seconds $.Job.Duration)}}) by {{.}}. Check that this is the same recording and edit.</span></p>
@@ -245,7 +375,7 @@ current edits with it. Those buttons use formaction and skip approval checks. */
       {{- if lt .Listed .Total}}
       <p class="warn">{{template "icon" "warning"}}<span>The storefront lists {{.Listed}} of the release's {{.Total}} tracks.</span></p>
       {{- end}}
-      <p class="hint">A storefront's digital release does not prove your physical edition.</p>
+      <p class="hint">A storefront's digital release does not establish your imported edition. Disc/track positions and totals stay imported or manually corrected. Album and album artists can also use a separately selected accepted release value. Candidate values below are evidence, not outgoing defaults. Title and track artist need their separate original-credit reviews.</p>
     </div>
     {{- end}}
     <div class="compare-cols" aria-hidden="true"><span>Field</span><span>Current source tags</span><span>Proposed for the listening copy</span></div>
@@ -254,36 +384,231 @@ current edits with it. Those buttons use formaction and skip approval checks. */
       <div class="compare-key"><label for="field-{{.Key}}">{{.Label}}<span class="visually-hidden">, proposed</span></label>{{if .Changed}}<span class="tag tag-changed">Changed</span>{{end}}</div>
       <div class="compare-cell"><span class="compare-caption">Current</span><div class="value{{if not .Current}} is-missing{{end}}">{{if .Current}}{{.Current}}{{else}}Missing{{end}}</div></div>
       <div class="compare-cell"><span class="compare-caption" aria-hidden="true">Proposed</span><div>
-        <textarea class="form-control" id="field-{{.Key}}" name="{{.Key}}" rows="{{.Rows}}" maxlength="4096" aria-describedby="origin-{{.Key}}{{if .Hint}} hint-{{.Key}}{{end}} error-{{.Key}}" {{if fieldError $.Error .Key}}aria-invalid="true"{{end}} required>{{.Proposed}}</textarea>
-        <p class="hint" id="origin-{{.Key}}">{{if .Origin}}<span class="origin origin-{{slug .Origin}}">{{.Origin}}</span>{{end}}{{if and .Catalogue (ne .Catalogue .Proposed)}} Your edit is kept. iTunes value: <span class="catalogue">{{.Catalogue}}</span>{{end}}</p>
+        <textarea class="form-control" id="field-{{.Key}}" name="{{.Key}}" rows="{{.Rows}}" maxlength="{{.MaxLength}}" aria-describedby="origin-{{.Key}}{{if .Hint}} hint-{{.Key}}{{end}} error-{{.Key}}" {{if or (fieldError $.Error .Key) (and (fieldError $.Error "recording search needs") (or (eq .Key "TITLE") (eq .Key "ARTIST")))}}aria-invalid="true"{{end}} required>{{.Proposed}}</textarea>
+        <p class="hint" id="origin-{{.Key}}">{{if .Origin}}<span class="origin origin-{{slug .Origin}}">{{.Origin}}</span>{{end}}{{if .Catalogue}} iTunes storefront evidence: <span class="catalogue">{{.Catalogue}}</span>{{end}}</p>
         {{- if .Hint}}<p class="hint" id="hint-{{.Key}}">{{.Hint}}</p>{{end}}
         <p class="field-error" id="error-{{.Key}}">{{fieldError $.Error .Key}}</p>
       </div></div>
     </div>
     {{- end}}
   </section>
+  <section class="panel lookup" id="lyrics" aria-labelledby="lyrics-title">
+    <div class="panel-head">
+      <h2 id="lyrics-title">Lyrics</h2>
+      <p>{{lyricsNote .Job}}</p>
+    </div>
+    {{- if .Job.CanLookup}}
+    <div class="lookup-body">
+      <p><button class="btn btn-secondary" id="lyrics-link" formaction="/review/lyrics" formnovalidate>Inspect lyric files beside the source</button></p>
+      <p class="hint">A .lrc or .txt file with the source's name in the input folder can replace the imported lyrics after you check its text against the recording. Your edits and note on this page are saved unapproved first.</p>
+    </div>
+    {{- end}}
+  </section>
+  {{if not .Job.Approved}}{{template "release-values" .}}{{end}}
+  {{if and (not .Job.Approved) .Job.Release}}<p><a href="/review/edition?id={{.Job.ID}}">Review separate edition-only reuse</a>. This uses saved review values; unsaved edits are not carried. It grants no recording or field authority.</p>{{end}}
+  {{if .Job.Release}}<section class="panel"><h2>Classical mapping</h2><p>If this release has accepted Classical composer authority, every first approval needs its own mapping. Composer acceptance does not approve this source. First save the separate mapping review. Then save the complete first-approval review unapproved, select it in Reviewed initial library and give separate processing consent. Accepted mappings remain outside initial-library processing.</p><a href="/review/classical?id={{.Job.ID}}">Review individual classical mapping</a>{{with .Job.DraftClassical}}<details><summary>Saved mapping — not processing approval</summary>{{template "classical-snapshot" .}}</details>{{end}}{{with .Job.Classical}}<details><summary>Accepted mapping — protected through same-identity rebuilds and source links</summary>{{template "classical-snapshot" .}}</details>{{end}}</section>{{end}}
+  {{if .Job.CanLookup}}{{template "relationship-draft" .}}{{template "classification-draft" .}}{{end}}
+  {{if .Job.CanLookup}}{{template "instrumental-draft" .}}{{end}}
+  {{template "identifiers" .}}
   <section class="panel approve-panel" aria-labelledby="approve-title">
     <h2 id="approve-title">Approve this track</h2>
     <div>
-      <label for="note" class="form-label">{{if $sel}}Additional identity evidence (optional){{else}}Manual identity evidence{{end}}</label>
-      <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="note-help" {{if not $sel}}required{{end}}>{{.Note}}</textarea>
-      <p id="note-help" class="hint">{{if $sel}}The chosen iTunes candidate is recorded as evidence. Add anything else you checked, such as release material or a listening check.{{else}}Record how you confirmed the recording, exact edition, original credits and track position, such as release material and a listening check. Also confirm the existing optional tags and artwork. Missing catalogue identifiers stay missing.{{end}}</p>
+      <label for="note" class="form-label">{{if $different}}Evidence for the different recording or edition{{else}}Manual identity evidence{{end}}</label>
+      <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="note-help" required>{{.Note}}</textarea>
+      <p id="note-help" class="hint">{{if $different}}Required. Record how you confirmed the new recording or edition, its original credits and track position. A chosen iTunes candidate does not replace this note.{{else}}Record how you confirmed the recording, exact edition, original credits and track position, such as release material and a listening check. An iTunes candidate or a lookup alone does not verify identity. Also confirm the existing optional tags and artwork. Missing catalogue identifiers stay missing.{{end}}</p>
     </div>
-    <dl class="output-fact"><dt>Output</dt><dd><strong>{{profileSummary .Job.Profile}}, stereo</strong> Compatible lossy audio keeps its encoding. The copy mirrors the imported path; later rebuilds keep the saved filename.</dd></dl>
-    {{- if .Job.Approved}}
-    <div class="form-check consent"><input class="form-check-input" id="same-identity" name="same_identity" value="yes" type="checkbox" {{if .SameIdentity}}checked{{end}} required><label class="form-check-label" for="same-identity">The recording and edition are unchanged. Carry the saved metadata, artwork and manual corrections forward.</label></div>
+    <div>
+      <label for="approval-profile" class="form-label">Output profile for this approval</label>
+      <select class="form-select" id="approval-profile" name="profile" aria-describedby="approval-profile-help" required>
+        <option value="">Select an output profile</option>
+        {{- range profileGroups}}<optgroup label="{{.Label}}">{{range .Indexes}}<option value="{{.}}" {{if eq (printf "%d" .) $.ApprovalProfile}}selected{{end}}>{{profileSummary .}}</option>{{end}}</optgroup>{{end}}
+      </select>
+      <p class="hint" id="approval-profile-help">Mono mixdown combines channels and loses stereo separation. Compatible lossy audio keeps its encoding and original channels, even with mono selected. Approval saves this selection, even if Settings changes after this page loads. The copy mirrors the imported path; later rebuilds keep the saved filename.</p>
+      {{if .Job.Approved}}<p class="hint">Saved approval profile: {{profileSummary .Job.Profile}}. It stays unchanged until you approve a selection or explicitly rebuild.</p>{{end}}
+    </div>
+    {{- if .Job.MusicBrainzChecks}}
+    <div class="form-check consent"><input class="form-check-input" id="keep-musicbrainz" name="keep_musicbrainz" value="yes" type="checkbox" aria-describedby="keep-musicbrainz-help" {{if .KeepEvidence}}checked{{end}}><label class="form-check-label" for="keep-musicbrainz">Save the MusicBrainz check with this approval as evidence.</label></div>
+    <p class="hint" id="keep-musicbrainz-help">Optional. It records the identifiers and every agreement and conflict, changes no field and does not replace your written evidence.</p>
     {{- end}}
-    <div class="form-check consent"><input class="form-check-input" id="accept" name="accept" value="yes" type="checkbox" required><label class="form-check-label" for="accept">I approve this identity, metadata and output profile. Process this track into an independent listening copy.</label></div>
+    {{- with .Job.AcoustID}}{{if not .At.IsZero}}
+    <div class="form-check consent"><input class="form-check-input" id="keep-acoustid" name="keep_acoustid" value="yes" type="checkbox" aria-describedby="keep-acoustid-help" {{if $.KeepFingerprint}}checked{{end}}><label class="form-check-label" for="keep-acoustid">Save the AcoustID check with this approval as evidence.</label></div>
+    <p class="hint" id="keep-acoustid-help">Optional. It records the returned identifiers and scores, not the fingerprint. It changes no field and does not replace your written evidence.</p>
+    {{- end}}{{end}}
+    {{- if and .Job.Approved (not .Job.Fresh)}}
+    <div class="form-check consent"><input class="form-check-input" id="same-identity" name="same_identity" value="yes" type="checkbox" aria-describedby="same-identity-help" {{if .SameIdentity}}checked{{end}} required><label class="form-check-label" for="same-identity">The recording and edition are unchanged. Carry the saved metadata, artwork and manual corrections forward.</label></div>
+    {{- if .Identity}}<p class="hint" id="same-identity-help">If this source is a different recording or edition, use <a href="#identity">Same or different identity?</a> instead.</p>{{end}}
+    {{- end}}
+    {{- if and $different .Job.Release}}
+    <p class="warn">{{template "icon" "warning"}}<span>This approval removes the track from release {{.Job.Release.ID}}: a different recording or edition is not assumed to be on the same release. Associate it again afterwards if it is.</span></p>
+    {{- end}}
+    <div class="form-check consent"><input class="form-check-input" id="complete" name="complete" value="yes" type="checkbox" {{if .ImportComplete}}checked{{end}} required><label class="form-check-label" for="complete">This source has completed importing. No downloader is still writing it.</label></div>
+    {{template "initial-prepare" .}}
+    <div class="form-check consent"><input class="form-check-input" id="accept" name="accept" value="yes" type="checkbox" required><label class="form-check-label" for="accept">{{if $different}}I approve this different recording or edition, its metadata and output profile. Replace the published copy once the new copy is validated.{{else}}I approve this identity, metadata and output profile. Process this track into an independent listening copy.{{end}}</label></div>
     <div class="form-actions"><button class="btn btn-primary" id="approve-button">Approve and queue</button><a class="btn btn-secondary" href="/review">Back to review</a></div>
     <details class="more">
       <summary>What this approval does not cover</summary>
-      <p>It approves only this track. Album and album artists must agree with approved tracks in the same source folder. A release-wide correction, or a change to the recording or edition, needs the later release-review workflow.</p>
+      <p>It approves only this track.{{if and .Job.Release (not $different)}} This track is associated with <a href="/releases#release-{{.Job.Release.ID}}">release {{.Job.Release.ID}}</a>: album, album artists, a distinct disc and track position, known totals and verified release identifiers must agree with its approved members.{{else}} Album and album artists must agree with approved tracks in the same source folder that are in no release.{{end}} To change the album or album artists of every member of a release, use Correct album and album artists on the Releases page.</p>
     </details>
   </section>
 </form>
+{{- if $different}}
+<div class="approve">
+<form method="post" action="/review/identity" class="panel approve-panel" aria-labelledby="revert-title">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="decision" value="same">
+  <h2 id="revert-title">Reviewing a different identity</h2>
+  <p class="hint">The metadata above starts from the new source{{if .Job.Draft}} and any saved corrections you chose to carry{{end}}. If this source is the same recording and edition after all, return to the saved approval. The note, lookups, checks and edits of this review are discarded; nothing is approved.</p>
+  <div class="form-actions"><button class="btn btn-secondary" id="same-identity-button">Return to the saved approval</button></div>
+</form>
+</div>
+{{- end}}
+{{- if .Targets}}
+<form method="get" action="/link" class="panel approve-panel" aria-labelledby="link-title">
+  <input type="hidden" name="id" value="{{.Job.ID}}">
+  <h2 id="link-title">Replaces a published track?</h2>
+  <p class="hint">If this file is a new version of a published track, such as a source upgrade with a new filename, compare the two before linking. A link keeps the published filename and saved metadata. Paths and filenames do not prove identity. Nothing changes on this step.</p>
+  <div><label for="target" class="form-label">Published track</label>
+  <select class="form-select" id="target" name="target" required><option value="">Choose a published track</option>{{range .Targets}}<option value="{{.ID}}">{{trackTitle .Title .Source}} · {{.Source}}</option>{{end}}</select></div>
+  <div class="form-actions"><button class="btn btn-secondary" id="link-compare">Compare</button></div>
+</form>
+{{- end}}
 {{- else}}
 <div class="callout callout-end">{{template "icon" "info"}}<p>This track is not waiting for review. <a href="/jobs">Open Jobs</a> for its available actions.</p></div>
 {{- end}}
+{{end}}
+
+{{/* A changed source of an approved track. Choosing a different identity
+starts the review from the new source and carries only the selected saved
+corrections; it approves nothing and changes no file. */}}
+{{define "identity"}}
+<section class="panel compare" id="identity" aria-labelledby="identity-title">
+  <div class="panel-head">
+    <h2 id="identity-title">Same or different identity?</h2>
+    <p>This source version was never approved: the file at this path changed, or it was linked to a published track. Compare the saved approval of the published copy with the new source. If the recording and edition are unchanged, approve with the saved metadata below. If not, record the different recording or edition here.</p>
+  </div>
+  <div class="compare-cols" aria-hidden="true"><span>Field</span><span>Saved approval</span><span>New source</span></div>
+  {{- range .Identity}}
+  <div class="compare-row{{if .Changed}} is-changed{{end}}">
+    <div class="compare-key"><span>{{.Label}}</span>{{if .Changed}}<span class="tag tag-changed">Differs</span>{{end}}</div>
+    <div class="compare-cell"><span class="compare-caption">Saved approval</span><div class="value{{if not .Current}} is-missing{{end}}">{{or .Current "Missing"}}</div></div>
+    <div class="compare-cell"><span class="compare-caption">New source</span><div class="value{{if not .Proposed}} is-missing{{end}}">{{or .Proposed "Missing"}}</div></div>
+  </div>
+  {{- end}}
+  <form method="post" action="/review/identity" class="approve-panel">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="decision" value="different">
+    {{- if .Corrections}}
+    <fieldset aria-describedby="carry-help">
+      <legend class="form-label">Saved manual corrections to carry</legend>
+      <p class="hint" id="carry-help">None is selected by default. Only selected corrections replace the new source's value in the proposal, and you can still edit them before approval.</p>
+      {{- range .Corrections}}
+      <div class="form-check"><input class="form-check-input" id="carry-{{.Key}}" name="carry" value="{{.Key}}" type="checkbox" {{if carried $.Carry .Key}}checked{{end}}><label class="form-check-label" for="carry-{{.Key}}">{{.Label}}: {{.Current}}<span class="hint"> (new source: {{or .Proposed "missing"}})</span></label></div>
+      {{- end}}
+    </fieldset>
+    {{- else}}
+    <p class="hint">The saved approval has no manual corrections to carry.</p>
+    {{- end}}
+    <div>
+      <label for="identity-note" class="form-label">Identity evidence</label>
+      <textarea class="form-control" name="note" id="identity-note" rows="3" maxlength="2000" aria-describedby="identity-note-help" required>{{.IdentityNote}}</textarea>
+      <p id="identity-note-help" class="hint">Record how you established that this source is a different recording or edition, such as release material and a listening check. It becomes the draft note for the approval.</p>
+    </div>
+    <div class="form-check consent"><input class="form-check-input" id="different-identity" name="different" value="yes" type="checkbox" aria-describedby="different-help" required><label class="form-check-label" for="different-identity">This source is a different recording or edition. Start its metadata from the new source.</label></div>
+    <ul class="hint" id="different-help">
+      <li>The saved identifiers, artwork, lyrics, other saved metadata and unselected corrections are not used.</li>
+      <li>Nothing is approved, processed or published on this step. Approve the new identity separately.</li>
+      <li>The published copy and its files stay until the approved replacement is validated; collisions and external changes still hold the track.</li>
+    </ul>
+    <div class="form-actions"><button class="btn btn-secondary" id="different-button">Review as a different identity</button></div>
+  </form>
+</section>
+{{end}}
+
+{{/* One explicit choice per identifier tag. Only verified identifiers reach
+listening copies; omitted ones stay in the saved record. Nothing verifies an
+identifier automatically: carried verifications are preselected only when
+nothing contradicts them, and conflicting tags have no preselected choice. */}}
+{{define "identifiers"}}
+<section class="panel compare" id="identifiers" aria-labelledby="identifiers-title">
+  <div class="panel-head">
+    <h2 id="identifiers-title">Identifiers</h2>
+    <p>Decide each catalogue identifier separately. Only verified identifiers are written to the listening copy; omitted ones stay in the saved record and can be verified later. Approval, a chosen iTunes candidate, a MusicBrainz check or a fingerprint result never verifies an identifier.</p>
+  </div>
+  <div class="lookup-body">
+  {{- range $i, $t := .Job.IdentifierTags}}{{if not .Designated}}{{$choice := index $.Decisions .Key}}{{if not $choice}}{{if and .Verified (not .Conflict)}}{{$choice = "verify"}}{{else if not .Conflict}}{{$choice = "omit"}}{{end}}{{end}}
+  <fieldset class="identifier" aria-describedby="identifier-{{$i}}-help{{if .Conflict}} identifier-{{$i}}-conflict{{end}}">
+    <legend class="form-label">{{.Family}} <span class="path">{{.Key}}</span></legend>
+    <p class="hint" id="identifier-{{$i}}-help"><span class="path">{{join .Values "; "}}</span>{{with .Verified}} · Verified in the saved approval: {{or .Evidence "no evidence recorded"}}{{end}}{{with .Check}} · {{.}}{{end}}</p>
+    {{- if .Conflict}}
+    <p class="warn" id="identifier-{{$i}}-conflict">{{template "icon" "warning"}}<span>Conflicting evidence: {{.Conflict}} Choose explicitly. To verify it, record how you resolved the conflict.</span></p>
+    {{- end}}
+    <div class="form-check form-check-inline"><input class="form-check-input" type="radio" id="identifier-{{$i}}-verify" name="identifier:{{.Key}}" value="verify" {{if eq $choice "verify"}}checked{{end}} required><label class="form-check-label" for="identifier-{{$i}}-verify">Verify and embed</label></div>
+    <div class="form-check form-check-inline"><input class="form-check-input" type="radio" id="identifier-{{$i}}-omit" name="identifier:{{.Key}}" value="omit" {{if eq $choice "omit"}}checked{{end}} required><label class="form-check-label" for="identifier-{{$i}}-omit">Omit from the listening copy</label></div>
+  </fieldset>
+  {{- end}}{{end}}
+  {{template "optional-tags" .}}
+  <div>
+    <label for="identifier-note" class="form-label">Identifier evidence</label>
+    <textarea class="form-control" name="identifier_note" id="identifier-note" rows="3" maxlength="2000" aria-describedby="identifier-note-help">{{.EvidenceNote}}</textarea>
+    <p id="identifier-note-help" class="hint">Required when you verify an identifier without a saved verification, or one with conflicting evidence. Record the release material, catalogue record or other evidence that each verified identifier belongs to this recording, release track and exact edition. It is saved with each identifier you verify now.</p>
+  </div>
+  </div>
+</section>
+{{end}}
+
+{{define "optional-tags"}}
+<div aria-labelledby="optional-tags-title">
+  <h3 id="optional-tags-title">Unrecognized fields: outgoing snapshot</h3>
+  <p class="warn">Unrecognized fields may contain identifiers. Detection is not exhaustive: addresses and free text are not classified automatically. No decision keeps the present behavior; it does not verify the field.</p>
+  <p>The outgoing values below come from {{if and .Job.Approved (not .Job.Fresh)}}the saved approval, not the new source{{else}}the current source{{end}}. Same-identity rebuilds and links keep the saved optional values. Required core fields, selected lyrics and audio fingerprints cannot use these choices. Use Review for core fields and Lyrics for lyric selection. Lyric edits must keep embedded text and the lyric sidecar consistent.</p>
+  <p>Use these choices only for an optional whole tag. Do not use them if omission would remove required rights information or if text mixes lyrics with identifiers. This model cannot split such a field safely; stop and resolve it outside this action. An uncertain tag is always omitted. A verified tag needs evidence for every exact value.</p>
+  {{range $i, $t := .Job.OptionalTags}}
+  <fieldset class="identifier" aria-describedby="optional-{{$i}}-values optional-{{$i}}-help">
+    <legend class="form-label path">{{.Key}}</legend>
+    <div id="optional-{{$i}}-values">
+      <p class="hint">Outgoing snapshot values:</p><ul>{{range .Values}}<li class="path">{{.}}</li>{{else}}<li>No values</li>{{end}}</ul>
+      <p class="hint">Current source values:</p><ul>{{range .Imported}}<li class="path">{{.}}</li>{{else}}<li>Not present</li>{{end}}</ul>
+      {{with .Verified}}<p>Saved verification: {{or .Evidence "no evidence recorded"}}</p>{{end}}
+      {{with .Conflict}}<p class="warn">Conflicting evidence: {{.}} To verify, record how you resolved it.</p>{{end}}
+    </div>
+    {{if .Blocked}}<p id="optional-{{$i}}-help" class="hint">{{.Blocked}}</p>{{else}}
+    {{$choice := index $.Designations .Key}}{{if not $choice}}{{if .Conflict}}{{$choice = "choose"}}{{else if .Verified}}{{$choice = "verify"}}{{else if .Designated}}{{$choice = .Designated}}{{else}}{{$choice = "keep"}}{{end}}{{end}}
+    <label class="form-label" for="optional-{{$i}}-decision">Decision for {{.Key}}</label>
+    <select class="form-select" id="optional-{{$i}}-decision" name="designation:{{.Key}}" aria-describedby="optional-{{$i}}-help" required>
+      {{if eq $choice "choose"}}<option value="" selected>Choose explicitly</option>{{end}}
+      {{if not .Designated}}<option value="keep" {{if eq $choice "keep"}}selected{{end}}>No designation: keep present behavior</option>{{end}}
+      <option value="identifier" {{if eq $choice "identifier"}}selected{{end}}>Identifier: omit the entire optional tag</option>
+      <option value="uncertain" {{if eq $choice "uncertain"}}selected{{end}}>Uncertain: omit the entire optional tag</option>
+      <option value="verify" {{if eq $choice "verify"}}selected{{end}}>Identifier: verify and embed</option>
+    </select>
+    <p id="optional-{{$i}}-help" class="hint">This decision covers this exact raw key only. It never changes imported tags. Verification uses the identifier evidence below. Omission removes all values from later listening copies, not from saved metadata or older copies.</p>
+    {{end}}
+  </fieldset>
+  {{end}}
+</div>
+{{end}}
+
+{{/* Identifier decisions of an approved track outside review, such as one
+approved before identifier verification or a held publication journal. No
+file changes on this page. */}}
+{{define "identifiers-page"}}{{$t := track .Job}}
+<section class="track-head" aria-labelledby="track-title">
+  <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
+  <h1 id="track-title">Identifiers of {{$t.Title}}</h1>
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+</section>
+<div class="approve">
+{{- if .Blocked}}
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}}</p></div>
+{{- else}}
+{{if .Job.LyricPolicyConflict}}<div class="callout callout-warn"><p>A saved lyric content policy needs separate review. <a href="/lyrics/policy?id={{.Job.ID}}">Preview all saved lyric content and decisions</a>. A pending journal must be safely archived first. No file changes here.</p></div>{{end}}
+<div class="callout callout-warn">{{template "icon" "warning"}}<div><p>{{if .Job.Pending}}A publication journal is held. Its staged copy is published with Check and retry only when every identifier in it is verified and it has no fingerprint. To omit a tag, <a href="/journal/archive?id={{.Job.ID}}">check whether the held journal can be archived</a>. That separate action refuses exchanged or uncertain files and changes no file.{{else}}Decisions apply to later listening copies. The published copy is unchanged until you select Rebuild.{{end}}</p><p class="callout-sub">Only the saved tag decisions change. Metadata values and the source do not change; omitted tags stay in the saved record. Older published copies can still contain them.</p></div></div>
+<form method="post" action="/identifiers" class="approve">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  {{template "identifiers" .}}
+  <div class="form-actions"><button class="btn btn-primary" id="identifiers-button">Save identifier decisions</button><a class="btn btn-secondary" href="/jobs#job-{{.Job.ID}}">Back to Jobs</a></div>
+</form>
+{{- end}}
+</div>
 {{end}}
 
 {{/* Lookup is the first step while fields are missing. Results are candidates
@@ -293,26 +618,29 @@ automatically. A failure keeps earlier results beside its message. */}}
 <section class="panel lookup" id="lookup" aria-labelledby="lookup-title">
   <div class="panel-head">
     <h2 id="lookup-title">Find metadata</h2>
-    <p>Search iTunes, the only connected catalogue, with the title and artist or the title and album entered below. Then choose the matching release. A result is a candidate for review, not verified identity.</p>
+    <p>Search iTunes for review candidates with the title and artist or the title and album entered below. Then choose the matching release. A result is a candidate for review, not verified identity.</p>
+    <p><a href="/review/collection?id={{.Job.ID}}">Discover candidates by explicit numeric collection identifier</a>. This separate page does not save unsaved Review fields. It accepts no pasted address.</p>
   </div>
   <div class="lookup-body">
     {{- if and .Missing (not $sel)}}
-    <p class="lookup-missing">{{template "icon" "info"}}{{$it := "them"}}{{if eq (len .Missing) 1}}{{$it = "it"}}{{end}}<span>{{join .Missing ", "}} {{if eq (len .Missing) 1}}is{{else}}are{{end}} missing. {{if and $l $l.Candidates}}Choose a candidate to propose {{$it}}{{else}}Find metadata to propose {{$it}} from iTunes{{end}}, or enter {{$it}} below.</span></p>
+    <p class="lookup-missing">{{template "icon" "info"}}<span>{{join .Missing ", "}} {{if eq (len .Missing) 1}}is{{else}}are{{end}} missing. Compare iTunes candidates or enter values below. A title needs a manual correction or the separate MusicBrainz title review.</span></p>
     {{- end}}
     <div class="lookup-form">
-      <div><label for="store" class="form-label">Storefront</label><select class="form-select" id="store" name="store" aria-describedby="store-help">{{range stores}}<option value="{{.Code}}" {{if eq .Code $.Store}}selected{{end}}>{{.Name}} ({{.Code}})</option>{{end}}</select></div>
+      <div><label for="store" class="form-label">Storefront</label><select class="form-select" id="store" name="store" aria-describedby="store-help">{{range stores}}<option value="{{.Code}}" {{if eq .Code $.Store}}selected{{end}}>{{.Name}} ({{.Code}})</option>{{end}}<option value="simplified-chinese" {{if eq $.Store "simplified-chinese"}}selected{{end}}>Simplified Chinese: mainland China, Hong Kong, Taiwan</option><option value="traditional-chinese" {{if eq $.Store "traditional-chinese"}}selected{{end}}>Traditional Chinese search hint: Taiwan (TW), Hong Kong (HK), mainland China (CN)</option><option value="japanese" {{if eq $.Store "japanese"}}selected{{end}}>Japanese search hint: Japan (JP), United States (US), United Kingdom (GB)</option></select></div>
       <div><label for="by" class="form-label">Search by</label><select class="form-select" id="by" name="by"><option value="artist" {{if eq $.By "artist"}}selected{{end}}>Title and artist</option><option value="album" {{if eq $.By "album"}}selected{{end}}>Title and album</option></select></div>
       <button class="btn {{if or $l $sel}}btn-secondary{{else}}btn-primary{{end}}" id="lookup-button" name="lookup" value="{{if $l}}retry{{else}}find{{end}}" formaction="/review/lookup" formnovalidate data-busy="Searching iTunes…">{{if $l}}Retry lookup{{else}}Find metadata{{end}}</button>
     </div>
-    <p class="hint" id="store-help">The storefront is a search hint{{if not $l}}, suggested from the script of the title and artist{{end}}; it does not establish the language of any field. Mainland China is not offered because its iTunes music search returned no results. {{if $l}}Retry lookup asks iTunes again instead of using results from the last hour.{{end}}</p>
+    <p class="hint" id="store-help">The individual storefront is a search hint{{if not $l}}, suggested from the script of the title and artist{{end}}; it does not establish the language of any field. The Simplified Chinese choice searches mainland China, Hong Kong, then Taiwan. The Traditional Chinese choice searches Taiwan (TW), Hong Kong (HK), then mainland China (CN). Both Chinese choices require your selection. The Japanese search hint requires your selection. It searches Japan (JP), the United States (US), then the United Kingdom (GB). They do not alter search text or establish text, recording or edition language or identity. They continue only after a valid empty response and stop on candidates or failure. Earlier searches in mainland China returned no results; availability is not established. {{if $l}}Retry lookup asks iTunes again instead of using results from the last hour.{{end}}</p>
     {{- with $l}}
+    {{- with .Collection}}{{template "collection-attempt" .}}{{end}}
+    {{- if .Attempts}}<p>Search attempts: {{range $i, $a := .Attempts}}{{if $i}}; {{end}}{{$a.Store}} — {{$a.Status}}{{end}}.</p>{{end}}
     {{- if .Failure}}
     <div class="callout callout-warn" role="status">{{template "icon" "warning"}}<div><p>{{.Failure}}</p><p class="callout-sub">Earlier candidates, any chosen candidate and your edits are kept. Retry lookup, try another storefront, or enter the fields manually.</p></div></div>
     {{- end}}
     {{- if not .At.IsZero}}
-    <p class="lookup-status">{{len .Candidates}} candidate{{if ne (len .Candidates) 1}}s{{end}} · iTunes {{.Store}} storefront · title and {{.By}} · {{.At.UTC.Format "2006-01-02 15:04"}} UTC{{if .Fresh}} · cache bypassed{{end}}{{if .Skipped}} · {{.Skipped}} unreadable results skipped{{end}}</p>
+    <p class="lookup-status">{{len .Candidates}} candidate{{if ne (len .Candidates) 1}}s{{end}} · iTunes {{.Store}} storefront · {{if .CollectionID}}numeric collection {{.CollectionID}}; not title search{{else}}title and {{.By}}{{end}} · {{.At.UTC.Format "2006-01-02 15:04"}} UTC{{if .Fresh}} · cache bypassed{{end}}{{if .Skipped}} · {{.Skipped}} unreadable results skipped{{end}}</p>
     {{- if .Candidates}}
-    <p class="hint">Ranked by matching title, artist{{if eq .By "album"}}, album{{end}} and duration. Search order and rank do not prove identity.{{with releases .Candidates}}{{if gt . 1}} {{.}} releases have a matching title and artist: choose the edition that matches your import.{{end}}{{end}}</p>
+    <p class="hint">{{if .CollectionID}}Numeric collection candidates retain provider order. Observed counts do not prove edition completeness.{{else}}Ranked by matching title, artist{{if eq .By "album"}}, album{{end}} and duration.{{end}} Search order and rank do not prove identity.{{with releases .Candidates}}{{if gt . 1}} {{.}} releases have a matching title and artist: choose the edition that matches your import.{{end}}{{end}}</p>
     <ol class="candidates" role="list">{{range first 8 .Candidates}}{{template "candidate" (dict $ .)}}{{end}}</ol>
     {{- with rest 8 .Candidates}}
     <details class="more">
@@ -329,20 +657,179 @@ automatically. A failure keeps earlier results beside its message. */}}
 </section>
 {{end}}
 
-{{define "candidate"}}{{$c := .C}}{{$sel := .P.Job.Selection}}{{$chosen := $sel.Is $c}}
+{{/* The check reads only identifiers imported with the source. Its result is
+evidence beside the fields: it proposes no value, so MusicBrainz composer
+credits on classical tracks never reach the artist fields. */}}
+{{define "musicbrainz"}}{{$ids := .Job.Proposed.Identifiers}}{{$mb := .Job.MusicBrainz}}{{$checked := .Job.MusicBrainzChecks}}
+<section class="panel lookup" id="musicbrainz" aria-labelledby="musicbrainz-title">
+  <div class="panel-head">
+    <h2 id="musicbrainz-title">MusicBrainz identifiers</h2>
+    <p>Compare the release, release track and recording identifiers in the imported tags with MusicBrainz. The result is evidence for your review, not verified identity. It changes no field: MusicBrainz credits classical tracks to the composer, so its names are shown here and never copied into the artist fields.</p>
+  </div>
+  <div class="lookup-body">
+    {{- if $ids.Problem}}
+    <p class="lookup-none">MusicBrainz was not asked: {{$ids.Problem}}. Identifiers come only from the imported tags; none are created.</p>
+    {{- else}}
+    <dl class="tags"><dt>Release</dt><dd>{{$ids.Release}}</dd><dt>Release track</dt><dd>{{$ids.ReleaseTrack}}</dd><dt>Recording</dt><dd>{{$ids.Recording}}</dd></dl>
+    <div class="lookup-form"><button class="btn btn-secondary" id="musicbrainz-button" name="musicbrainz" value="{{if $checked}}retry{{else}}check{{end}}" formaction="/review/musicbrainz" formnovalidate data-busy="Asking MusicBrainz…">{{if $checked}}Check again{{else}}Check MusicBrainz{{end}}</button></div>
+    <p class="hint">Requests are at least one second apart. Answers are kept for an hour{{if $checked}}; Check again asks MusicBrainz again{{end}}.</p>
+    {{- end}}
+    {{- with $mb}}
+    {{- if .Failure}}
+    <div class="callout callout-warn" role="status">{{template "icon" "warning"}}<div><p>{{.Failure}}</p><p class="callout-sub">{{.Kept}}</p></div></div>
+    {{- end}}
+    {{- if not .At.IsZero}}
+    <p class="lookup-status">MusicBrainz · {{.At.UTC.Format "2006-01-02 15:04"}} UTC{{if .Fresh}} · cache bypassed{{end}}</p>
+    <dl class="tags">
+      <dt>Release</dt><dd>{{.ReleaseTitle}}{{if .ReleaseArtist}}, credited to {{.ReleaseArtist}}{{end}}</dd>
+      {{- if .Listed}}
+      <dt>Release track</dt><dd>{{.TrackTitle}}{{if .TrackArtist}}, credited to {{.TrackArtist}}{{end}}</dd>
+      <dt>Recording</dt><dd>{{.RecordingTitle}}{{if .RecordingArtist}}, credited to {{.RecordingArtist}}{{end}}</dd>
+      {{- end}}
+    </dl>
+    <dl class="tags">{{range $.Job.MusicBrainzChecks}}<dt>{{.Name}}</dt><dd><span class="tag{{if eq .Result "agrees"}} tag-ok{{else if eq .Result "conflicts"}} tag-warn{{end}}">{{if eq .Result "agrees"}}Agrees{{else if eq .Result "conflicts"}}Conflicts{{else}}Unknown{{end}}</span> {{or .Ours "missing"}} · MusicBrainz {{.Theirs}}</dd>{{end}}</dl>
+    {{- end}}
+    {{- end}}
+  </div>
+</section>
+{{end}}
+
+{{define "title-review"}}{{$problem := .Job.TitleProblem}}
+<section class="panel lookup" id="title-review" aria-labelledby="title-review-heading">
+  <div class="panel-head"><h2 id="title-review-heading">Review release-track title</h2><p>This separate action reviews only the exact MusicBrainz release-track title, then resolves reviewed titles with the displayed source order. It changes no artist, album, position, typed credit or identifier. Your manual title stays first. Approval and publication are separate.</p></div>
+  <div class="lookup-body">
+    {{with .Job.DraftTitle}}<p>Reviewed title: <strong>{{.Evidence.TrackTitle}}</strong></p><p class="hint">Saved evidence: {{.Note}}</p>{{end}}
+    {{with $problem}}<p class="lookup-none">Title not offered: {{.}}.</p>{{else}}
+    <p>Exact release-track title: <strong>{{.Job.MusicBrainz.TrackTitle}}</strong></p>{{end}}
+    {{if or (not $problem) .TitleNote (fieldError .Error "title evidence")}}
+    <p class="hint" id="title-help">Check release material and the recording. A lookup or iTunes candidate alone does not verify identity. This decision never verifies outgoing identifier tags. The title does not come from a recording, work or release group.</p>
+    <label class="form-label" for="title-note">Recording, exact-edition, position and original-title evidence (required for this action)</label>
+    <textarea class="form-control" id="title-note" name="title_note" rows="3" maxlength="2000" aria-describedby="title-help error-title-note" {{if $problem}}readonly{{end}} {{if fieldError .Error "title evidence"}}aria-invalid="true"{{end}}>{{.TitleNote}}</textarea>
+    <p class="field-error" id="error-title-note">{{fieldError .Error "title evidence"}}</p>
+    {{end}}
+    {{if not $problem}}
+    <div class="form-check consent"><input class="form-check-input" type="checkbox" id="confirm-title" name="confirm_title" value="yes" aria-describedby="title-help error-confirm-title" {{if .ConfirmTitle}}checked{{end}} {{if fieldError .Error "title confirmation"}}aria-invalid="true"{{end}}><label class="form-check-label" for="confirm-title">I confirm this recording, exact edition, disc and track position, and original release-track title from the written evidence.</label></div>
+    <p class="field-error" id="error-confirm-title">{{fieldError .Error "title confirmation"}}</p>
+    <button class="btn btn-secondary" formaction="/review/title" formnovalidate>Use reviewed release-track title</button>
+    {{end}}
+  </div>
+</section>
+{{end}}
+
+{{define "itunes-title-review"}}{{$problem := .Job.ITunesTitleProblem}}
+<section class="panel lookup" id="itunes-title-review" aria-labelledby="itunes-title-heading">
+  <div class="panel-head"><h2 id="itunes-title-heading">Review iTunes title</h2><p>This separate decision establishes the same recording/performance and original title credit, not an exact storefront edition. It changes no artist, album, position, identifier, artwork or date. It does not require MusicBrainz.</p></div>
+  <div class="lookup-body">
+    {{with .Job.Selection}}<p>Exact title: <strong>{{or .Title "Unavailable"}}</strong></p><p>Storefront {{.Store}}, collection {{.CollectionID}}, track {{.TrackID}}. Duration {{clock .Millis}}; disc {{.Disc}}/{{.Discs}}, track {{.Track}}/{{.Tracks}}.</p>{{end}}
+    {{with .Job.DraftITunesTitle}}<p>Saved title evidence: {{.Note}}</p>{{end}}
+    {{with $problem}}<p class="lookup-none">Title not offered: {{.}}.</p>{{end}}
+    <p id="itunes-title-help" class="hint">Use documented original credits and listening evidence. Confirm this exact storefront, collection, track and title. For an instrumental, the evidence must establish the imported-edition title. Candidate rank and matching text do not establish identity. This action resolves reviewed titles with the displayed order; manual titles stay first. Approval is separate.</p>
+    <label class="form-label" for="itunes-title-note">iTunes recording/performance and original-title evidence (required for this action)</label>
+    <textarea class="form-control" id="itunes-title-note" name="itunes_title_note" rows="3" maxlength="2000" aria-describedby="itunes-title-help error-itunes-title-note" {{if $problem}}readonly{{end}} {{if fieldError .Error "iTunes title evidence"}}aria-invalid="true"{{end}}>{{.ITunesTitleNote}}</textarea>
+    <p class="field-error" id="error-itunes-title-note">{{fieldError .Error "iTunes title evidence"}}</p>
+    {{if not $problem}}
+    <div class="form-check consent"><input class="form-check-input" type="checkbox" id="confirm-itunes-title" name="confirm_itunes_title" value="yes" aria-describedby="itunes-title-help error-confirm-itunes-title" {{if fieldError .Error "iTunes title confirmation"}}aria-invalid="true"{{end}}><label class="form-check-label" for="confirm-itunes-title">I confirm this exact candidate is the same recording/performance and its title agrees with original credits, including the imported-edition title for an instrumental.</label></div>
+    <p class="field-error" id="error-confirm-itunes-title">{{fieldError .Error "iTunes title confirmation"}}</p>
+    <button class="btn btn-secondary" formaction="/review/itunes-title" formnovalidate>Use reviewed iTunes title</button>
+    {{end}}
+  </div>
+</section>
+{{end}}
+
+{{define "itunes-artist-controls"}}
+<label class="form-label" for="itunes-artist-note">iTunes recording/performance and original track-artist evidence</label>
+<textarea class="form-control" id="itunes-artist-note" name="itunes_artist_note" rows="3" maxlength="2000" aria-describedby="itunes-artist-help error-itunes-artist-note" {{if fieldError .Error "iTunes artist evidence"}}aria-invalid="true"{{end}}>{{.ITunesArtistNote}}</textarea>
+<p id="itunes-artist-help" class="hint">Record documented original track-artist credits and evidence of the same recording/performance for this exact storefront, collection, track and artist. Title consent, matching text and identifier checks do not authorize the artist. No roles, composer-as-performer mapping or text conversion are inferred.</p>
+<p class="field-error" id="error-itunes-artist-note">{{fieldError .Error "iTunes artist evidence"}}</p>
+<div class="form-check consent"><input class="form-check-input" type="checkbox" id="confirm-itunes-artist" name="confirm_itunes_artist" value="yes" aria-describedby="itunes-artist-help error-confirm-itunes-artist" {{if fieldError .Error "iTunes artist confirmation"}}aria-invalid="true"{{end}}><label class="form-check-label" for="confirm-itunes-artist">I confirm the same recording/performance and this exact artist agrees with the documented original track-artist credit.</label></div>
+<p class="field-error" id="error-confirm-itunes-artist">{{fieldError .Error "iTunes artist confirmation"}}</p>
+{{end}}
+
+{{define "itunes-artist-review"}}
+<section class="panel lookup" id="itunes-artist-review" aria-labelledby="itunes-artist-heading">
+<div class="panel-head"><h2 id="itunes-artist-heading">Review iTunes track artist</h2><p>A candidate alone supplies no artist value. This separate decision changes only the artist proposal. Manual corrections stay first; approval is separate. No title review or MusicBrainz lookup is required.</p></div>
+<div class="lookup-body">
+{{with .Job.Selection}}<p>Exact artist: <strong>{{.Artist}}</strong></p><p>Storefront {{.Store}}, collection {{.CollectionID}}, track {{.TrackID}}. Duration {{clock .Millis}}; disc {{.Disc}}/{{.Discs}}, track {{.Track}}/{{.Tracks}}.</p>{{end}}
+{{with .Job.DraftITunesArtist}}<p>Unapproved artist evidence: {{.Note}}</p>
+<p>Decision source version: <span class="mono text-break">{{.Selection.SourceHash}}</span>. Consent: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+{{end}}
+{{if .Job.DraftITunesArtist}}
+<input type="hidden" name="itunes_artist_source" value="{{.Job.SourceHash}}">
+<p id="discard-itunes-artist-help">Discard removes only this unapproved artist decision. Current core edits and the identity note are saved against the displayed proposal first. Unchanged iTunes artist text is not saved as a manual correction. For first approval, the previously resolved proposal stays until explicit artist resolution. Different-identity review keeps its earlier fallback behavior. Candidate selection and title decisions stay. Earlier approved evidence and output stay unchanged, including during different-identity review. No provider request, file change or work is queued. Other conflicts still need review; this does not approve classical mapping. Any saved initial-library review must be prepared and selected again.</p>
+<div class="form-check consent"><input class="form-check-input" type="checkbox" id="discard-itunes-artist" name="discard_itunes_artist" value="yes" aria-describedby="discard-itunes-artist-help error-discard-itunes-artist" {{if fieldError .Error "iTunes artist discard consent"}}aria-invalid="true"{{end}}><label class="form-check-label" for="discard-itunes-artist">Discard only the unapproved iTunes artist decision and save current core review edits.</label></div>
+<p class="field-error" id="error-discard-itunes-artist">{{fieldError .Error "iTunes artist discard consent"}}</p>
+<button class="btn btn-secondary" formaction="/review/itunes-artist/discard" formnovalidate>Discard unapproved iTunes artist</button>
+{{end}}
+{{with .Job.ITunesArtistProblem}}<p class="lookup-none">Artist not offered: {{.}}.</p>{{end}}
+{{template "itunes-artist-controls" .}}
+{{if not .Job.ITunesArtistProblem}}<button class="btn btn-secondary" formaction="/review/itunes-artist" formnovalidate>Use reviewed iTunes artist{{if not .Job.Approved}} and resolve with displayed order{{end}}</button>{{end}}
+</div></section>
+{{end}}
+
+{{define "title-resolution"}}
+{{with .Collection}}<h3>Retained latest numeric collection attempt, not field authority</h3>{{template "collection-attempt" .}}{{end}}
+<p>Saved order: {{join .Order " → "}}</p><p>Resolved title: <strong>{{.Value}}</strong> · {{.Provider}}</p>
+<ul>{{range .Outcomes}}<li>{{.Source}}: {{.Attempt}}; {{.Eligibility}}{{with .InspectionStatus}}<p>Saved release inspection: {{.}}.</p>{{end}}{{with .RecordingSearchStatus}}<p>Separate recording search: {{.}}.</p>{{end}}{{with .RecordingSearchFailure}}<p>Recording search failure: {{.}}</p>{{end}}{{with .MusicBrainz}}{{if .Origin}}{{template "conditional-title-evidence" .}}{{end}}{{end}}{{with .Reason}} — {{.}}{{end}}{{with .Failure}}<p>Attempt failure: {{.}}</p>{{end}}{{with .ITunes}}<p>Reviewed storefront {{.Selection.Store}}, collection {{.Selection.CollectionID}}, track {{.Selection.TrackID}}, title {{.Selection.Title}}. Evidence: {{.Note}}</p>{{end}}{{with .MusicBrainz}}<p>Reviewed release {{.Evidence.Release}}, release track {{.Evidence.ReleaseTrack}}, recording {{.Evidence.Recording}}, title {{.Evidence.TrackTitle}}. Evidence: {{.Note}}</p>{{end}}</li>{{end}}</ul>
+{{end}}
+
+{{define "title-priority"}}
+<section class="panel lookup" id="title-priority" aria-labelledby="title-priority-heading"><div class="panel-head">
+<h2 id="title-priority-heading">Resolve reviewed titles</h2>
+<p>Displayed Settings order: {{join .Settings.Priority " → "}}</p>
+<p>Only eligible reviewed iTunes and MusicBrainz titles compete in this panel. Manual corrections stay first, even with equal text. Artist decisions stay separate. No provider request is made.</p>
+{{with .Job.DraftResolution}}{{template "title-resolution" .}}{{else}}<p>No title resolution has been saved.</p>{{end}}
+<p>Settings never changes the saved proposal. If the order or evidence changed, select Resolve, inspect the resulting proposal, then approve separately.</p>
+<button class="btn btn-secondary" formaction="/review/resolve-titles" formnovalidate>Resolve titles with displayed order</button>
+</div></section>
+{{end}}
+
+{{/* The fingerprint lookup is sent only on request, with a warning first. Its
+result lists recording identifiers as evidence; it proposes no value. */}}
+{{define "acoustid"}}{{$f := .Job.AcoustID}}{{$imported := .Job.ImportedRecording}}
+<section class="panel lookup" id="acoustid" aria-labelledby="acoustid-title">
+  <div class="panel-head">
+    <h2 id="acoustid-title">Audio fingerprint</h2>
+    <p>Compare a Chromaprint fingerprint of the first two minutes of the source with AcoustID, which returns linked MusicBrainz recording identifiers. Similar audio is evidence for your review: it does not establish the recording, edition, release track or position, and it changes no field.</p>
+  </div>
+  <div class="lookup-body">
+    {{- if acoustid}}
+    <p class="warn" id="acoustid-warning">{{template "icon" "warning"}}<span>Sending shares the fingerprint, the duration, this server's IP address, the application key and the Music Flow client name with AcoustID. AcoustID's free service is for non-commercial use. Registration, terms, live access and matching coverage are not verified.</span></p>
+    <div class="lookup-form"><button class="btn btn-secondary" id="acoustid-button" name="acoustid" value="send" formaction="/review/acoustid" formnovalidate aria-describedby="acoustid-warning" data-busy="Asking AcoustID…">{{if $f}}Send again{{else}}Send fingerprint to AcoustID{{end}}</button></div>
+    <p class="hint">Requests are at least a third of a second apart. Answers are not kept between checks.</p>
+    {{- else}}
+    <p class="lookup-none">AcoustID is not set up: no application key is mounted, so nothing is sent. See the operations guide.</p>
+    {{- end}}
+    {{- with $f}}
+    {{- if .Failure}}
+    <div class="callout callout-warn" role="status">{{template "icon" "warning"}}<div><p>{{.Failure}}</p><p class="callout-sub">{{.Kept}}</p></div></div>
+    {{- end}}
+    {{- if not .At.IsZero}}
+    <p class="lookup-status">AcoustID · {{.At.UTC.Format "2006-01-02 15:04"}} UTC · {{.Seconds}} seconds sent</p>
+    <p role="status">{{$.Job.FingerprintSummary}}</p>
+    {{- if .Results}}
+    <dl class="tags">{{range .Results}}<dt>AcoustID {{.ID}}</dt><dd>Score {{printf "%.2f" .Score}}{{range .Recordings}} · recording {{.}}{{if eq . $imported}} <span class="tag">Imported identifier</span>{{end}}{{else}} · no linked recording{{end}}</dd>{{end}}</dl>
+    {{- end}}
+    {{- end}}
+    {{- end}}
+  </div>
+</section>
+{{end}}
+
+{{define "candidate"}}{{$c := .C}}{{$sel := .P.Job.Selection}}{{$chosen := .P.Job.CandidateChosen $c}}
 <li class="candidate{{if $chosen}} is-chosen{{end}}">
   <div class="candidate-main">
-    <p class="item-title"><span class="title">{{$c.Title}}</span><span class="artist">{{$c.Artist}}</span></p>
+    <p class="item-title"><span class="title">{{or $c.Title "Title unavailable"}}</span><span class="artist">{{$c.Artist}}</span></p>
     <p class="item-meta"><span>{{$c.Album}}</span>{{with placement $c}}<span>{{.}}</span>{{end}}{{if $c.Millis}}<span>{{clock $c.Millis}}</span>{{end}}{{if $c.Released}}<span>{{slice $c.Released 0 4}}</span>{{end}}</p>
     <p class="evidence">
-      <span class="tag{{if $c.TitleMatch}} tag-ok{{end}}">Title {{if $c.TitleMatch}}matches{{else}}differs{{end}}</span>
+      {{if .P.Job.Lookup.CollectionID}}<span class="tag">Numeric collection observation; text not compared</span>{{else}}
+      <span class="tag{{if $c.TitleMatch}} tag-ok{{end}}">Title {{if not $c.Title}}unavailable{{else if $c.TitleMatch}}matches{{else}}differs{{end}}</span>
       <span class="tag{{if $c.ArtistMatch}} tag-ok{{end}}">Artist {{if $c.ArtistMatch}}matches{{else}}differs{{end}}</span>
-      {{- if eq .P.Job.Lookup.By "album"}}<span class="tag{{if $c.AlbumMatch}} tag-ok{{end}}">Album {{if $c.AlbumMatch}}matches{{else}}differs{{end}}</span>{{end}}
+      {{- if eq .P.Job.Lookup.By "album"}}<span class="tag{{if $c.AlbumMatch}} tag-ok{{end}}">Album {{if $c.AlbumMatch}}matches{{else}}differs{{end}}</span>{{end}}{{end}}
       {{- with gap $c.Millis .P.Job.Duration}}<span class="tag tag-warn">{{template "icon" "warning"}}Duration differs by {{.}}</span>{{end}}
     </p>
     <p class="candidate-links"><span class="path">track {{$c.TrackID}} · release {{$c.CollectionID}}</span>{{if $c.TrackURL}}<a href="{{$c.TrackURL}}" rel="noreferrer">Apple Music<span class="visually-hidden">: {{$c.Title}}, {{$c.Album}}</span></a>{{end}}</p>
   </div>
-  <div class="candidate-action">{{if $chosen}}<span class="tag tag-ok">Chosen</span>{{else}}<button class="btn btn-sm btn-secondary" id="choose-{{$c.TrackID}}" name="candidate" value="{{$c.TrackID}}" formaction="/review/select" formnovalidate data-busy="Checking release…">Use this<span class="visually-hidden">: {{$c.Title}}, {{$c.Album}}</span></button>{{end}}</div>
+  <div class="candidate-action">{{if and $chosen $sel.UniqueTrack}}<span class="tag tag-ok">Chosen</span>{{else}}<button class="btn btn-sm btn-secondary" id="choose-{{$c.TrackID}}" name="candidate" value="{{$c.TrackID}}" formaction="/review/select" formnovalidate data-busy="Checking release…">Use this<span class="visually-hidden">: {{$c.Title}}, {{$c.Album}}; {{$c.Store}} storefront, collection {{$c.CollectionID}}, track {{$c.TrackID}}</span></button>{{end}}</div>
 </li>
 {{end}}
 
@@ -353,7 +840,7 @@ automatically. A failure keeps earlier results beside its message. */}}
     <form method="post" action="/settings" class="panel">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <div class="setting setting-split">
-        <div><label for="profile" class="form-label">Output profile</label><p class="hint" id="profile-help">All profiles are stereo. Applies to new scans and explicit rebuilds; existing approvals and published copies stay unchanged.</p></div>
+        <div><label for="profile" class="form-label">Output profile</label><p class="hint" id="profile-help">Mono mixdown combines channels and loses stereo separation. Compatible lossy audio keeps its encoding and original channels, even with mono selected. Sets the default shown for first approvals and used by explicit rebuilds. Each approval saves the selection submitted from Review; existing approvals and published copies stay unchanged.</p></div>
         <select class="form-select" id="profile" name="profile" aria-describedby="profile-help">
           {{- range profileGroups}}<optgroup label="{{.Label}}">{{range .Indexes}}<option value="{{.}}" {{if eq . $.Settings.Profile}}selected{{end}}>{{profileSummary .}}</option>{{end}}</optgroup>{{end}}
         </select>
@@ -372,7 +859,7 @@ automatically. A failure keeps earlier results beside its message. */}}
 
   <section aria-labelledby="priority-title">
     <h2 id="priority-title">Metadata source priority</h2>
-    <p class="section-note">iTunes is connected for lookups you request from Review. The other sources are not connected yet. With one connected source, this order has no effect; changing it never retags published copies or changes approvals.</p>
+    <p class="section-note">iTunes is connected for lookups you request from Review. MusicBrainz checks imported identifiers on request; a separate review can select its exact release-track title. Tracks awaiting a first approval or a different-identity approval can save unapproved composer, conductor and work choices for that separately reviewed identity. Published tracks can use the separate relationship refresh. Manual titles stay first. Separately reviewed iTunes and MusicBrainz titles and track artists compete independently at first approval. Review saves the displayed order and proposal. After an order change, explicitly resolve titles and artists before first approval. Unchanged submissions do not become manual edits. Published tracks can separately preview title or artist priority, with independent current-source authority and fresh review. Order changes require new previews. Other fields do not use this order; complete provider priority is not implemented. A separate iTunes artist review requires original track-artist evidence and confirmation, with manual corrections first. This order never changes published copies or saved approvals.</p>
     <p class="section-note priority-help" id="priority-help">Drag a source by the handle on its right. With a keyboard, focus a handle and press Space to pick up the source, the up and down arrow keys to move it, then Space to drop it or Escape to cancel.</p>
     {{template "priority" .}}
     <p class="section-note priority-status" id="priority-status" role="status"></p>
@@ -392,15 +879,17 @@ automatically. A failure keeps earlier results beside its message. */}}
   <section aria-labelledby="integrations-title">
     <h2 id="integrations-title">Integrations</h2>
     <ul class="panel facts integrations">
-      <li><div><span class="name">Completed-file scan</span><span class="hint">You start each scan from Jobs.</span></div><span class="tag tag-ok">Available</span></li>
+      <li><div><span class="name">Input discovery</span><span class="hint">Runs at startup and every five minutes, or from Jobs. Discovery does not establish import completion or approve processing.</span></div><span class="tag tag-ok">Available</span></li>
       <li><div><span class="name">iTunes metadata lookup</span><span class="hint">Runs only when you request it in Review. A chosen candidate still needs your approval.</span></div><span class="tag tag-ok">Available</span></li>
+      <li><div><span class="name">MusicBrainz recording discovery</span><span class="hint">Literal title and artist search on request in Review. Unapproved evidence only, with no selection or edition decision.</span></div><span class="tag tag-ok">Available on request</span></li>
+      <li><div><span class="name">MusicBrainz identifier check</span><span class="hint">Runs only when you request it in Review, for imported identifiers. The check is evidence-only; a separate action reviews the release-track title.</span></div><span class="tag tag-ok">Available</span></li>
       <li><div><span class="name">Other providers and metadata refresh</span><span class="hint">Needs provider access and exact-edition checks.</span></div><span class="tag">Not implemented</span></li>
-      <li><div><span class="name">Lidarr notifications and reconciliation</span><span class="hint">Needs live schema and identity evidence checks.</span></div><span class="tag">Not implemented</span></li>
-      <li><div><span class="name">Fingerprint lookup</span><span class="hint">Needs service credentials and match checks.</span></div><span class="tag">Not connected</span></li>
+      <li><div><span class="name">Lidarr review-only notifications</span><span class="hint">{{if .LidarrPrefix}}Configured. Separate notification secret: present. Fixed username: lidarr. Saved prefix for new reports: <span class="mono">{{.LidarrPrefix}}</span> → input root <span class="mono">{{.Input}}</span>.{{else}}Disabled. Separate notification secret: absent. Input prefix: absent.{{end}} Live emitted payload unverified. Reports never establish edition, identity or import completion. Existing reports keep their saved mapping after configuration changes.</span></div><span class="tag">{{if .LidarrPrefix}}Review only{{else}}Disabled{{end}}</span></li>
+      <li><div><span class="name">AcoustID fingerprint lookup</span><span class="hint">{{if acoustid}}Runs only when you request it in Review. Shows recording identifiers as evidence; supplies no field values. Live access, terms and coverage are not verified.{{else}}Mount an application key file to set it up. Nothing is sent without one.{{end}}</span></div>{{if acoustid}}<span class="tag tag-ok">Set up</span>{{else}}<span class="tag">Not set up</span>{{end}}</li>
       <li><div><span class="name">Language conversion and classical catalogue</span><span class="hint">Needs field-level language and typed credit evidence.</span></div><span class="tag">Not implemented</span></li>
       <li><div><span class="name">Plex migration and playback</span><span class="hint">Keep production unchanged until history and playback checks pass.</span></div><span class="tag">Not tested</span></li>
     </ul>
-    <p class="section-note">LRCLIB is a plain and timed lyrics catalogue. Provider credentials are not accepted or stored in this milestone.</p>
+    <p class="section-note">LRCLIB is a plain and timed lyrics catalogue. The AcoustID application key is read from a mounted file and never displayed.</p>
   </section>
 </div>
 {{end}}
@@ -419,7 +908,7 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
     {{- range .Settings.Priority}}
     <li data-source="{{.}}">
       <input type="hidden" name="order" value="{{.}}">
-      <span class="priority-name">{{.}}</span><span class="priority-state">{{if eq . "iTunes"}}Available on request{{else}}Not connected{{end}}</span>
+      <span class="priority-name">{{.}}</span><span class="priority-state">{{if eq . "iTunes"}}Available on request{{else if eq . "MusicBrainz"}}Check and title review{{else}}Not connected{{end}}</span>
       <button type="button" class="drag-handle" id="handle-{{slug .}}" aria-label="Reorder {{.}}" aria-describedby="priority-help">{{template "icon" "grip"}}</button>
     </li>
     {{- end}}
@@ -433,6 +922,10 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
   </div>
 </form>{{end}}
 
+{{define "retry-wait"}}{{if eq .State "queued"}}{{with .Retry}}
+<p class="item-message">Automatic retry {{.Count}} of 3. Not before <time datetime="{{.Due.UTC.Format "2006-01-02T15:04:05.000Z"}}">{{.Due.UTC.Format "2006-01-02 15:04:05"}} UTC (Coordinated Universal Time)</time>. Cause: {{.Cause}}. Pause prevents starts.</p>
+{{end}}{{if and .Retry .Pending}}<p class="item-message">A publication journal is pending. Cancellation is not available; recovery must finish first.</p>{{end}}{{end}}{{end}}
+
 {{define "history"}}{{$t := track .Job}}
 <section class="track-head" aria-labelledby="track-title">
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
@@ -443,6 +936,13 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
   <p class="path">{{.Job.Source}}</p>
   <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a>{{if eq .Job.State "review"}}<a href="/review?id={{.Job.ID}}">Review</a>{{end}}</p>
 </section>
+{{template "retry-wait" .Job}}
+{{with .Job.TitleResolution}}{{with .Collection}}<section class="panel"><h2>Retained numeric collection attempt, not authority</h2>{{template "collection-attempt" .}}</section>{{end}}{{end}}
+{{template "edition-reuse-evidence" .Job}}
+{{template "recording-identity-saved" .}}
+{{with .Job.AcceptedRecordingIdentity}}{{template "accepted-recording-identity" .}}{{end}}
+{{template "saved-roles" .Job}}
+{{with .Job.Title}}{{if .Authority}}<section class="panel" aria-labelledby="saved-published-title"><h2 id="saved-published-title">Separately approved original title</h2>{{if .Origin}}{{template "conditional-title-evidence" .}}{{end}}<p class="value">{{.Evidence.TrackTitle}}</p><p class="value">Original-title evidence: {{.Note}}</p><p>Title consent: {{.At.UTC.Format "2006-01-02 15:04"}} UTC. Evidence source version: <span class="path">{{.Evidence.SourceHash}}</span>.</p><p>Accepted identity reference for the lookup only: <span class="value">{{.Authority}}</span>.</p><p>This retained title decision does not approve other fields or a new source.</p></section>{{end}}{{end}}
 <section class="history" aria-labelledby="history-title">
   <div class="list-head">
     <h2 id="history-title">History</h2>
@@ -475,7 +975,545 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
 </section>
 {{end}}
 
+{{/* The files as found when the page loaded. The form sends that observed
+state back, so a file that changes again before submission is not retained. */}}
+{{define "outputs"}}{{$t := track .Job}}
+<section class="track-head" aria-labelledby="track-title">
+  <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
+  <h1 id="track-title">{{$t.Title}}</h1>
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+</section>
+<div class="approve">
+{{- if eq .Job.State "held"}}
+<div class="callout callout-warn">{{template "icon" "warning"}}<p>{{.Job.Message}}</p></div>
+{{- end}}
+<section aria-labelledby="outputs-title">
+  <div class="list-head">
+    <h2 id="outputs-title">Owned files</h2>
+    <p class="list-summary">Checked when this page loaded. The recorded version is the last one published or retained.</p>
+  </div>
+  {{- if .Outputs}}
+  <dl class="panel facts">
+    {{- range .Outputs}}
+    <div><dt class="path">{{.Path}}</dt><dd>
+      {{- if .Problem}}<span class="tag tag-warn">Cannot be retained</span><span class="hint">{{humanize .Problem}}</span>
+      {{- else if not .Current}}<span class="tag tag-warn">Missing</span><span class="hint">Recorded {{short .Hash}}</span>
+      {{- else if eq .Current .Hash}}<span class="tag tag-ok">Unchanged</span>{{if .External}}<span class="hint">Retained external file</span>{{end}}
+      {{- else}}<span class="tag tag-changed">Changed</span><span class="hint path">Recorded {{short .Hash}}, now {{short .Current}}</span>{{end}}
+    </dd></div>
+    {{- end}}
+  </dl>
+  {{- else}}
+  <div class="empty">{{template "icon" "jobs"}}<h3>No owned files</h3><p>This track has no published files to check.</p></div>
+  {{- end}}
+</section>
+{{- if .Blocked}}
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}}</p></div>
+{{- else}}
+<form method="post" action="/outputs/retain" class="panel approve-panel" aria-labelledby="retain-title">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  {{- range .Outputs}}<input type="hidden" name="seen" value="{{.Current}}">{{end}}
+  <h2 id="retain-title">Retain the current files</h2>
+  <ul class="hint">
+    <li>Changed files stay in the library as they are now. Their current content becomes the recorded version.</li>
+    <li>Missing files are not created again. They are no longer owned by this track.</li>
+    <li>Approved metadata, corrections, the source and other files do not change.</li>
+    {{if .Job.SkippedSourceHash}}<li>This source stays skipped. Nothing is queued. A source change requires a new scan before retention.</li>{{end}}
+    <li>If a file changes again before you submit, nothing is saved. A change after you retain causes a new hold.</li>
+    <li>A later Rebuild replaces the retained files with new copies from the approved source and creates missing files again. It keeps the replaced bytes in private staging and does not delete them.</li>
+  </ul>
+  <div class="form-check consent"><input class="form-check-input" id="accept" name="accept" value="yes" type="checkbox" required><label class="form-check-label" for="accept">Keep the files as listed above and record them as the owned files of this track.</label></div>
+  <div class="form-actions"><button class="btn btn-primary" id="retain-button">Retain current files</button><a class="btn btn-secondary" href="/jobs#job-{{.Job.ID}}">Back to Jobs</a></div>
+</form>
+{{- end}}
+</div>
+{{end}}
+
+{{/* Both sources and the published files as found when the page loaded. The
+form sends both track versions, so a change after loading refuses the link. */}}
+{{define "link"}}{{$t := track .Job}}
+<section class="track-head" aria-labelledby="track-title">
+  <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
+  <h1 id="track-title">Link {{$t.Title}} to a published track</h1>
+  <p class="track-links"><a href="/review?id={{.Job.ID}}">Back to review</a><a href="/history?id={{.Job.ID}}">History</a><a href="/history?id={{.Target.ID}}">History of the published track</a></p>
+</section>
+<div class="approve">
+<div class="callout callout-warn">{{template "icon" "warning"}}<div><p>Link only when both sources are the same recording on the exact same edition, such as a source upgrade with a new filename.</p><p class="callout-sub">Paths, filenames, tags and durations are evidence, not proof. No fingerprint or catalogue check confirms this link.</p></div></div>
+<section aria-labelledby="sources-title">
+  <div class="list-head"><h2 id="sources-title">Sources</h2></div>
+  <dl class="panel facts">
+    <div><dt>New source</dt><dd><span class="path">{{.Job.Source}}</span><span class="hint path">version {{short .Job.SourceHash}}</span>{{if .Job.Duration}}<span class="hint">{{clock (seconds .Job.Duration)}}</span>{{end}}</dd></div>
+    <div><dt>Published source</dt><dd><span class="path">{{.Target.Source}}</span><span class="hint path">approved version {{short .Target.ApprovedSourceHash}}</span>{{if .Target.Duration}}<span class="hint">{{clock (seconds .Target.Duration)}}</span>{{end}}<span class="tag">{{stateLabel .Target.State}}</span></dd></div>
+  </dl>
+</section>
+{{- if .Fields}}
+<section class="panel compare" aria-labelledby="link-compare-title">
+  <div class="panel-head"><h2 id="link-compare-title">Metadata</h2><p>The published track's approved values carry forward to the new source. The new source's own tags are shown for comparison only.</p></div>
+  <div class="compare-cols" aria-hidden="true"><span>Field</span><span>New source tags</span><span>Published metadata</span></div>
+  {{- range .Fields}}
+  <div class="compare-row{{if .Changed}} is-changed{{end}}">
+    <div class="compare-key"><span>{{.Label}}</span>{{if .Changed}}<span class="tag tag-changed">Differs</span>{{end}}</div>
+    <div class="compare-cell"><span class="compare-caption">New source tags</span><div class="value{{if not .Current}} is-missing{{end}}">{{if .Current}}{{.Current}}{{else}}Missing{{end}}</div></div>
+    <div class="compare-cell"><span class="compare-caption">Published metadata</span><div class="value">{{.Proposed}}</div></div>
+  </div>
+  {{- end}}
+</section>
+{{- end}}
+<section aria-labelledby="link-outputs-title">
+  <div class="list-head"><h2 id="link-outputs-title">Published files</h2><p class="list-summary">Checked when this page loaded. Filename stem <span class="path">{{.Target.PublishedStem}}</span></p></div>
+  {{- if .Outputs}}
+  <dl class="panel facts">
+    {{- range .Outputs}}
+    <div><dt class="path">{{.Path}}</dt><dd>{{if and (not .Problem) (eq .Current .Hash)}}<span class="tag tag-ok">Unchanged</span>{{else}}<span class="tag tag-warn">Changed or missing</span><span class="hint">Linking holds the published track instead.</span>{{end}}</dd></div>
+    {{- end}}
+  </dl>
+  {{- else}}
+  <div class="empty">{{template "icon" "jobs"}}<h3>No owned files</h3><p>The published track owns no files now.</p></div>
+  {{- end}}
+</section>
+{{- if .Blocked}}
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} <a href="/review?id={{.Job.ID}}">Back to review</a></p></div>
+{{- else}}
+<form method="post" action="/link" class="panel approve-panel" aria-labelledby="link-form-title">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="target" value="{{.Target.ID}}"><input type="hidden" name="target_revision" value="{{.Target.Revision}}">
+  <h2 id="link-form-title">Link the new source</h2>
+  <ul class="hint">
+    <li>The published track's approved metadata, manual corrections and artwork carry forward to the new source. The new source's prior unapproved review is saved only for cancellation before any later decision.</li>
+    <li>The new source becomes the only owner of the listed files and keeps the filename stem. No file changes now.</li>
+    <li>The published track becomes Replaced. Its source file, approval record and history stay. Scans no longer process its path, so a returning or changed file there creates no other job or copy.</li>
+    <li>Nothing is rebuilt now. The new source returns to Review. Only after you approve it there does normal validated publication replace the listed files.</li>
+    {{- with .Target.Release}}
+    <li>The published track's association with release {{.ID}} moves to the new source.</li>
+    {{- end}}
+    <li>Cancellation is available only while both tracks, sources and owned files remain unchanged, before approval or any later decision. This is not a general unlink or an output rollback.</li>
+  </ul>
+  <div>
+    <label for="note" class="form-label">Identity evidence</label>
+    <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="link-note-help" required>{{.Note}}</textarea>
+    <p id="link-note-help" class="hint">Record how you confirmed the same recording on the exact same edition, such as release material and a listening check. It becomes the draft note for the approval.</p>
+  </div>
+  <div class="form-check consent"><input class="form-check-input" id="same-identity" name="same_identity" value="yes" type="checkbox" required><label class="form-check-label" for="same-identity">Both sources are the same recording on the exact same edition. Move the published copy, saved metadata and corrections to the new source.</label></div>
+  <div class="form-actions"><button class="btn btn-primary" id="link-button">Link and return to review</button><a class="btn btn-secondary" href="/review?id={{.Job.ID}}">Cancel</a></div>
+</form>
+{{- end}}
+</div>
+{{end}}
+
+{{/* The same-stem lyric files beside the source as found when the page loaded.
+Each form sends the observed version of both files and the review version, so
+a change after loading refuses the choice. */}}
+{{define "lyrics"}}{{$t := track .Job}}{{$chosen := .Job.LyricChoice}}{{$fresh := .Job.Fresh}}
+<section class="track-head" aria-labelledby="track-title">
+  <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
+  <h1 id="track-title">Lyric files for {{$t.Title}}</h1>
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links">{{if $fresh}}<a href="/review?id={{.Job.ID}}#lyrics">Back to review</a>{{else}}<a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a></p>
+</section>
+<div class="approve">
+<div class="callout callout-warn">{{template "icon" "warning"}}<div><p>A matching filename is not evidence that the text belongs to this recording. Read each text and check it against the recording before you choose it.</p><p class="callout-sub">Only a file with the source's exact filename stem and a .lrc or .txt extension, in any letter case, in the source's folder of the read-only input, is offered. Conflicting names or an incomplete directory read block both choices. Files are read only and never changed. Permission to use the text is not checked.</p></div></div>
+<p class="track-note">{{lyricsNote .Job}}</p>
+{{- if .Blocked}}
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} {{if $fresh}}<a href="/review?id={{.Job.ID}}">Back to review</a>{{else}}<a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a>{{end}}</p></div>
+{{- else}}
+{{- if not $fresh}}
+<p class="hint">Lyric refresh of a published track: choosing a file only previews it beside the approved lyrics. A separate approval replaces the approved lyrics and queues publication; identity, other metadata and your corrections stay as approved.</p>
+{{- end}}
+{{- range .Lyrics}}{{$k := slice .Ext 1}}{{$competing := $.Job.Competing $.Lyrics .Ext}}
+<section class="panel approve-panel" aria-labelledby="lyrics-{{$k}}-title">
+  <h2 id="lyrics-{{$k}}-title"><span class="path">{{.Path}}</span> · {{if eq .Ext ".lrc"}}timed{{else}}plain{{end}}</h2>
+  {{- if and $chosen (eq $chosen.Path .Path)}}
+  <p><span class="tag tag-ok">Chosen</span>{{if ne $chosen.Hash .Hash}} <span class="hint">The file changed after you chose it. The saved text of version {{short $chosen.Hash}} is kept until you choose again.</span>{{end}}</p>
+  {{- end}}
+  {{- if .Problem}}
+  <p class="warn">{{template "icon" "warning"}}<span>Not offered: {{humanize .Problem}}.</span></p>
+  {{- else if not .Hash}}
+  <p class="hint">No such file.</p>
+  {{- else}}
+  <pre class="lyric-text" tabindex="0" aria-label="Text of {{.Path}}">{{.Text}}</pre>
+  <form method="post" action="/lyrics" class="approve-panel">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="file" value="{{.Ext}}">
+    {{- range $.Lyrics}}<input type="hidden" name="seen" value="{{.Seen}}">{{end}}
+    <div class="form-check consent"><input class="form-check-input" id="matches-{{$k}}" name="matches" value="yes" type="checkbox" required><label class="form-check-label" for="matches-{{$k}}">I checked this text against the recording. It is the lyrics of this recording, not only a file with a matching name.</label></div>
+    {{- if $competing}}
+    <div class="form-check consent"><input class="form-check-input" id="replace-{{$k}}" name="replace" value="yes" type="checkbox" aria-describedby="replace-{{$k}}-help" required><label class="form-check-label" for="replace-{{$k}}">Replace {{join $competing " and "}} with this file.</label></div>
+    <p class="hint" id="replace-{{$k}}-help">{{if eq .Ext ".txt"}}Timed lyrics are preferred over plain lyrics; choose plain text only if you decided against the timed lyrics. {{end}}The published lyric file and the embedded lyrics both come from the file you choose.</p>
+    {{- end}}
+    <div class="form-actions"><button class="btn {{if $fresh}}btn-primary{{else}}btn-secondary{{end}}" id="choose-{{$k}}">{{if $fresh}}Choose{{else}}Preview{{end}} {{.Path}}</button></div>
+  </form>
+  {{- end}}
+</section>
+{{- end}}
+{{- with $chosen}}
+<form method="post" action="/lyrics" class="panel approve-panel" aria-labelledby="discard-lyrics-title">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="file" value="">
+  <h2 id="discard-lyrics-title">Use the imported lyrics</h2>
+  <p class="hint">Discard the chosen file. The lyrics imported with the source apply again; nothing is approved.</p>
+  <div class="form-actions"><button class="btn btn-secondary" id="discard-lyrics">Discard the chosen file</button></div>
+</form>
+{{- end}}
+{{- with .Job.LyricPreview}}{{$old := lyricsOf $.Job.Approved}}{{$new := lyricsOf $.Job.LyricProposal}}
+<form method="post" action="/lyrics/apply" class="panel compare" id="preview" aria-labelledby="preview-title">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}">
+  <div class="panel-head">
+    <h2 id="preview-title">Preview of <span class="path">{{.Path}}</span></h2>
+    <p>Version {{short .Hash}} · {{.At.UTC.Format "2006-01-02 15:04"}} UTC.{{with .Replaced}} It replaces {{join . " and "}}.{{end}} Nothing changes before you approve it.</p>
+  </div>
+  <div class="compare-cols" aria-hidden="true"><span>Lyrics</span><span>Saved approval</span><span>Proposed</span></div>
+  <div class="compare-row is-changed">
+    <div class="compare-key"><span>Lyric file</span></div>
+    <div class="compare-cell"><span class="compare-caption">Saved approval</span><div>{{if $old.Ext}}<p class="hint">{{$old.Ext}} sidecar</p><pre class="lyric-text" tabindex="0" aria-label="Approved lyric file">{{$old.Sidecar}}</pre>{{else}}<div class="value is-missing">None</div>{{end}}</div></div>
+    <div class="compare-cell"><span class="compare-caption">Proposed</span><div><p class="hint">{{$new.Ext}} sidecar</p><pre class="lyric-text" tabindex="0" aria-label="Proposed lyric file">{{$new.Sidecar}}</pre></div></div>
+  </div>
+  <div class="compare-row is-changed">
+    <div class="compare-key"><span>Embedded lyrics</span></div>
+    <div class="compare-cell"><span class="compare-caption">Saved approval</span><div>{{if $old.Ext}}<pre class="lyric-text" tabindex="0" aria-label="Approved embedded lyrics">{{$old.Embedded}}</pre>{{else}}<div class="value is-missing">None</div>{{end}}</div></div>
+    <div class="compare-cell"><span class="compare-caption">Proposed</span><div><pre class="lyric-text" tabindex="0" aria-label="Proposed embedded lyrics">{{$new.Embedded}}</pre></div></div>
+  </div>
+  <section class="approve-panel" aria-labelledby="apply-lyrics-title">
+    <h3 id="apply-lyrics-title">Approve the lyric refresh</h3>
+    <p class="hint">Approval is refused if the track, its source, its published files or either lyric file changed after this preview. The saved text is published, and later changes to the input file do not affect rebuilds.</p>
+    {{- range $.Job.Owned}}{{if .External}}
+    <p class="hint">Retained external file <span class="path">{{.Path}}</span> is replaced at publication, as at a rebuild; its bytes stay in private staging.</p>
+    {{- end}}{{end}}
+    <div class="form-check consent"><input class="form-check-input" id="accept" name="accept" value="yes" type="checkbox" required><label class="form-check-label" for="accept">Replace the approved lyrics with this preview. Keep every other value, and replace the published copy once the new copy is validated.</label></div>
+    <div class="form-actions"><button class="btn btn-primary" id="apply-lyrics">Approve lyrics and queue</button><a class="btn btn-secondary" href="/jobs#job-{{$.Job.ID}}">Back to Jobs</a></div>
+  </section>
+</form>
+{{- end}}
+{{- end}}
+</div>
+{{end}}
+
+{{/* Each named provider uses its own accepted identity. Applying a preview
+requires that same provider, the track revision and the preview number. */}}
+{{define "refresh"}}{{$t := track .Job}}{{$r := .Job.Refresh}}{{$sel := .Job.ITunesRefreshSelection}}{{$offered := false}}{{range .Job.RefreshFields}}{{if and .Offered (ne .Key "ARTIST")}}{{$offered = true}}{{end}}{{end}}
+<section class="track-head" aria-labelledby="track-title">
+  <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
+  <h1 id="track-title">Refresh metadata of {{$t.Title}}</h1>
+  {{- if or $t.Artists $t.Album $t.Position}}
+  <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}</p>
+  {{- end}}
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+</section>
+<div class="approve">
+{{template "published-artist-refresh" .}}
+{{if and .Error (not $offered)}}<section class="panel"><h2>Submitted refresh evidence — not saved</h2><label for="submitted-refresh-note">Original-credit evidence</label><textarea id="submitted-refresh-note" class="form-control" readonly>{{.Note}}</textarea><p class="hint">No current title, role or work choice can use this submission. Request a new preview and give separate consent.</p></section>{{end}}
+{{- if .Blocked}}
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}}</p></div>
+{{- else}}
+<section class="panel approve-panel" aria-labelledby="scope-title">
+  <h2 id="scope-title">What a refresh can change</h2>
+  <ul class="hint">
+    <li>Title priority refresh checks separately reviewed saved title identities in the displayed Settings order. An accepted recording identity for this exact source can also permit the MusicBrainz lookup only. It supplies no original-title evidence or consent. It stops at the first eligible returned title, even when the text is unchanged. Failed requests remain visible beside a fallback. Candidates and drafts give no authority. Manual corrections stay unchanged.</li>
+    <li>MusicBrainz title refresh offers only a changed release-track title with saved approved title provenance. The separate relationship action offers complete direct composer and conductor tags and the exact title of one directly performed work from separately reviewed MusicBrainz identity. Lookup permission can also come from the accepted recording identity for this exact source. Neither identity path grants title authority or field consent. Work needs its own choice; it changes no artist, movement or identifier tags and does not classify music. iTunes offers changed titles and track artists whose saved value came from iTunes. An unchanged historic iTunes artist without a separate artist decision can also be reviewed. Artist evidence and consent are separate from titles.</li>
+    <li>Album, album artists, dates, artwork and lyrics are not refreshed, because release-wide and exact-edition evidence is not implemented. Identifiers, disc and track positions and totals come from the accepted identity and are kept.</li>
+    <li>The named provider actions remain separate. Title priority changes only Title. The separate artist-priority action changes only ARTIST from same-current-source artist authorities. Other providers and complete provider priority are not implemented. A new request replaces the earlier preview, including after failure.</li>
+    <li>Nothing changes until you choose values and approve them. The published copy then stays until its replacement is validated.</li>
+  </ul>
+  <form method="post" action="/refresh" class="form-actions">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+    <input type="hidden" name="title_order" value="{{join .Settings.Priority "|"}}">
+    {{if .Job.PriorityTitleRefreshable}}<button class="btn btn-secondary" name="provider" value="Title priority" data-busy="Checking reviewed title sources…">Preview title with displayed priority</button>{{end}}
+    {{if .Job.RelationshipRefreshable}}<button class="btn btn-secondary" name="provider" value="MusicBrainz relationships" data-busy="Asking MusicBrainz…">Preview MusicBrainz relationships</button>{{end}}
+    {{if .Job.TitleRefreshable}}<button class="btn btn-secondary" id="refresh-title-button" name="provider" value="MusicBrainz" data-busy="Asking MusicBrainz…">Preview MusicBrainz title</button>{{end}}
+    {{if .Job.ITunesRefreshable}}<button class="btn btn-secondary" id="refresh-button" name="provider" value="iTunes" data-busy="Asking iTunes…">Preview iTunes values</button>{{end}}
+  </form>
+  <p class="hint">Current source order: {{join .Settings.Priority " → "}}. A changed order requires a new priority preview. New title text needs fresh original-credit evidence and consent; no historical identity decision is rewritten.</p>
+  {{if not .Job.PriorityTitleRefreshable}}<p class="hint">Title priority refresh is unavailable: {{.Job.CanPriorityTitleRefresh}}</p>{{end}}
+  {{with .Job.RefreshedTitleResolution}}<details><summary>Last approved title priority refresh</summary>{{template "title-resolution" .}}<p>This record is separate from the first-approval identity resolution; later named actions can change the title.</p></details>{{end}}
+  {{if .Job.TitleRefreshable}}{{with .Job.Title.Evidence}}<p class="hint">MusicBrainz: saved release {{.Release}}, release track {{.ReleaseTrack}}, recording {{.Recording}}. The request bypasses the cache and shares the paced client and metadata job limit.</p>{{end}}{{else}}<p class="hint">MusicBrainz title refresh is unavailable: {{.Job.CanTitleRefresh}}</p>{{end}}
+  {{if .Job.RelationshipRefreshable}}{{with .Job.PublishedRelationshipIdentity}}{{with .Legacy}}<details><summary>Saved MusicBrainz relationship identity</summary><p>Reviewed release {{.Evidence.Release}}, release track {{.Evidence.ReleaseTrack}}, recording {{.Evidence.Recording}}.</p><p>Reviewed release-track title: {{.Evidence.TrackTitle}}. Disc {{.Evidence.Disc}} of {{.Evidence.Media}}, track {{.Evidence.Track}} of {{.Evidence.Tracks}}; duration {{.Evidence.Millis}} milliseconds.</p><p>Evidence source version: {{.Evidence.SourceHash}}. Written identity/title evidence: {{.Note}}. Decision time: {{.At.UTC.Format "2006-01-02 15:04"}} UTC.</p><p>This decision establishes the relationship lookup identity only. It does not select the title or approve any returned role or work value. Choose those values with separate evidence and consent below.</p></details>{{end}}{{with .Accepted}}<section aria-label="Accepted identity for published lookups"><h2>Accepted recording identity for this exact source</h2><p>This permits exact published relationship and title-priority lookups only. It grants no title authority or original-credit consent.</p>{{template "recording-identity-evidence" .}}<details><summary>Complete retained identity evidence</summary><pre class="value">{{.EvidenceJSON}}</pre></details><p>Choose returned fields independently with new written credit evidence and unchecked consent below.</p></section>{{end}}{{end}}{{else}}<p class="hint">MusicBrainz relationship refresh is unavailable: {{.Job.CanRelationshipRefresh}}</p>{{end}}
+  {{if .Job.ITunesRefreshable}}<p class="hint">iTunes: track {{$sel.TrackID}} in release {{$sel.CollectionID}}, {{$sel.Store}} storefront. Each preview bypasses the cache, within the shared limit of about 20 requests per minute.</p>{{else}}<p class="hint">iTunes refresh is unavailable: {{.Job.CanRefresh}}</p>{{end}}
+</section>
+{{template "saved-roles" .Job}}
+{{- with $r}}
+{{if .Artist}}{{template "published-artist-preview" $}}{{else}}
+{{with .Resolution}}
+<section class="panel" aria-labelledby="refresh-order-title"><h2 id="refresh-order-title">Title refresh source outcomes</h2>
+<p>Saved preview order: {{join .Order " → "}}. Selected source: {{.Provider}}.</p>
+{{if ne (join .Order "|") (join $.Settings.Priority "|")}}<p class="field-error">Source order changed. Request a new preview before approval.</p>{{end}}
+<ul>{{range .Outcomes}}<li><strong>{{.Source}}</strong>: request {{.Attempt}}; {{.Eligibility}}. {{.Reason}} {{.Failure}}{{with .Authority}}<p>Exact lookup authority reference: <span class="value">{{.}}</span>. Lookup permission is not an original-title decision.</p>{{end}}{{with .ITunes}}<details><summary>Reviewed iTunes identity</summary><p>{{.Selection.Store}} storefront, collection {{.Selection.CollectionID}}, track {{.Selection.TrackID}}; title {{.Selection.Title}}. {{.Note}}</p></details>{{end}}{{with .MusicBrainz}}<details><summary>Reviewed MusicBrainz identity</summary><p>Release {{.Evidence.Release}}, release track {{.Evidence.ReleaseTrack}}, recording {{.Evidence.Recording}}; title {{.Evidence.TrackTitle}}. {{.Note}}</p></details>{{end}}</li>{{end}}</ul>
+</section>
+{{end}}
+{{- if or .Failure .Conflict}}
+<div class="callout callout-warn" role="status" id="preview">{{template "icon" "warning"}}<p>{{or .Failure .Conflict}}</p></div>
+{{- else}}
+<form method="post" action="/refresh/apply" class="panel compare" id="preview" aria-labelledby="preview-title">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="preview" value="{{.Number}}"><input type="hidden" name="provider" value="{{.From}}">
+  <div class="panel-head">
+    <h2 id="preview-title">Preview {{.Number}}</h2>
+    <p class="lookup-status" role="status">Preview {{.Number}}: {{$.Job.RefreshStatus}}.</p>
+    <p>{{.From}}{{with .Fetched}} {{.Store}} storefront{{end}} · {{.At.UTC.Format "2006-01-02 15:04"}} UTC. Choose each value to apply. None is chosen by default.</p>
+  </div>
+  {{with .Relationships}}{{template "relationship-evidence" .}}{{end}}
+  <div class="compare-cols" aria-hidden="true"><span>Field</span><span>Saved approval</span><span>{{.From}} now</span></div>
+  {{- range $.Job.RefreshFields}}
+  <div class="compare-row{{if .Offered}} is-changed{{end}}">
+    <div class="compare-key"><span>{{label .Key}}</span>{{if .Offered}}<span class="tag tag-changed">Offered</span>{{end}}</div>
+    <div class="compare-cell"><span class="compare-caption">Saved approval</span><div class="value">{{.Saved}}</div></div>
+    <div class="compare-cell"><span class="compare-caption">{{$r.From}} now</span><div><div class="value">{{.Fetched}}</div>
+      {{- if and .Offered (ne .Key "ARTIST")}}
+      <div class="form-check"><input class="form-check-input" id="apply-{{.Key}}" name="field" value="{{.Key}}" type="checkbox" {{if carried $.Chosen .Key}}checked{{end}}><label class="form-check-label" for="apply-{{.Key}}">Apply the {{$r.From}} {{label .Key}}</label></div>
+      {{- else}}
+      <p class="hint">{{.Reason}}</p>
+      {{- end}}
+    </div></div>
+  </div>
+  {{- end}}
+  {{- if $offered}}
+  <section class="approve-panel" aria-labelledby="credit-title">
+    <h3 id="credit-title">Original-credit evidence</h3>
+    <dl class="tags">
+      {{if eq .From "Title priority"}}<dt>Selected title source</dt><dd>{{.Resolution.Provider}}. The reviewed identities and separate request outcomes are shown above. This approval changes only the title and its current provenance.</dd>{{else if eq .From "MusicBrainz"}}{{with $.Job.Title}}<dt>Saved MusicBrainz title decision</dt><dd>{{.Evidence.TrackTitle}} — {{.Note}}</dd>{{end}}{{else if eq .From "MusicBrainz relationships"}}
+      <dt>Relationship scope</dt><dd>Each role choice replaces the full role tag with every offered credited name. Work replaces only WORK with the exact offered work title, not its identifier. Missing, unsupported or conflicting values keep their saved text. Work and roles need independent choices. No artist mapping, movement inference, text conversion or player acceptance is implied.</dd>{{else}}
+      <dt>Accepted iTunes candidate</dt><dd>{{$sel.Title}}, by {{$sel.Artist}}{{if $sel.TrackURL}} · <a href="{{$sel.TrackURL}}" rel="noreferrer">Track in Apple Music</a>{{end}}</dd>{{with $.Job.ITunesTitle}}<dt>Saved iTunes title decision</dt><dd>{{.Selection.Title}} — {{.Note}}</dd>{{end}}{{end}}
+      {{- with $.Job.MusicBrainz}}{{if and .Accepted .Listed}}
+      <dt>Saved MusicBrainz check</dt><dd>Release track {{.TrackTitle}}{{if .TrackArtist}}, credited to {{.TrackArtist}}{{end}}; recording {{.RecordingTitle}}{{if .RecordingArtist}}, credited to {{.RecordingArtist}}{{end}}. Classical tracks are credited to the composer there.</dd>
+      {{- end}}{{end}}
+      <dt>Approval evidence</dt><dd>{{or $.Job.ApprovalNote "None recorded"}}</dd>
+      {{- with $.Job.RefreshNote}}
+      <dt>Latest refresh evidence</dt><dd>{{.}}</dd>
+      {{- end}}
+    </dl>
+    <p class="hint">A newer provider value, a storefront or a higher source rank does not establish the original credit. Choose a value only when documented credits for this release and recording, such as release material, agree with it. Chinese script is not converted.</p>
+    <div>
+      <label for="note" class="form-label">Original-credit evidence</label>
+      <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="refresh-note-help{{if fieldError $.Error "record the original-credit"}} error-refresh-note{{end}}" {{if fieldError $.Error "record the original-credit"}}aria-invalid="true"{{end}} required>{{$.Note}}</textarea>
+      {{with fieldError $.Error "record the original-credit"}}<p id="error-refresh-note" class="field-error">{{.}}</p>{{end}}
+      <p id="refresh-note-help" class="hint">Required. Record which documented credits you checked. For an iTunes title, confirm the same recording/performance and the imported-edition title for an instrumental. It is saved with the track, not in its history.</p>
+    </div>
+    {{- range $.Job.Owned}}{{if .External}}
+    <p class="hint">Retained external file <span class="path">{{.Path}}</span> is replaced at publication, as at a rebuild; its bytes stay in private staging.</p>
+    {{- end}}{{end}}
+    <div class="form-check consent"><input class="form-check-input" id="accept" name="accept" value="yes" type="checkbox" {{if fieldError $.Error "confirm that documented"}}aria-invalid="true" aria-describedby="error-refresh-consent"{{end}} required><label class="form-check-label" for="accept">Documented original credits agree with each chosen value. Save them as approved metadata and replace the published copy once the new copy is validated.</label></div>
+    {{with fieldError $.Error "confirm that documented"}}<p id="error-refresh-consent" class="field-error">{{.}}</p>{{end}}
+    <div class="form-actions"><button class="btn btn-primary" id="apply-button">Apply chosen values and queue</button><a class="btn btn-secondary" href="/jobs#job-{{$.Job.ID}}">Back to Jobs</a></div>
+  </section>
+  {{- else}}
+  <p class="hint">No title, role or work value is offered. The saved metadata and the published copy stay unchanged until a separate approval.</p>
+  {{- end}}
+</form>
+{{range $.Job.RefreshFields}}{{if and (eq .Key "ARTIST") .Offered}}
+<form method="post" action="/refresh/artist" class="panel approve-panel" aria-labelledby="artist-refresh-heading">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="preview" value="{{$r.Number}}"><input type="hidden" name="provider" value="iTunes">
+<h2 id="artist-refresh-heading">Review and apply iTunes artist</h2>
+<p>Saved artist: {{.Saved}}. Exact proposed artist: <strong>{{.Fetched}}</strong>.</p>
+{{with $r.Fetched}}<p>Storefront {{.Store}}, collection {{.CollectionID}}, track {{.TrackID}}. Duration {{clock .Millis}}; disc {{.Disc}}/{{.Discs}}, track {{.Track}}/{{.Tracks}}.</p>{{end}}
+{{with $.Job.ITunesArtist}}<p>Saved artist evidence: {{.Note}}</p>{{else}}<p>The historic approval has no separate artist decision. Equal text does not grant consent.</p>{{end}}
+<p>Only this artist decision changes. Title evidence and other metadata stay. The published copy stays until the replacement passes validation.</p>
+{{template "itunes-artist-controls" $}}
+<button class="btn btn-secondary">Apply reviewed artist and queue</button>
+</form>
+{{end}}{{end}}
+{{- end}}
+{{- end}}
+{{- end}}
+{{end}}
+</div>
+{{end}}
+
 {{/* Small line icons. They are decorative: text always states the meaning. */}}
+{{/* Release membership is an explicit choice. Nothing is preselected or
+suggested from folders, filenames, fingerprints, release groups or iTunes
+releases. */}}
+{{define "release-cells"}}{{$t := track .}}{{$r := releaseOf .}}
+  <th scope="row"><span class="title">{{$t.Title}}</span> <span class="hint path">{{.Source}}</span>{{if and .Release (not .CanLeave)}} <a href="/release/leave?id={{.ID}}" id="leave-{{.ID}}">Remove from release<span class="visually-hidden"> {{$t.Title}}</span></a>{{end}}</th>
+  <td>{{stateLabel .State}}{{if not $r.Approved}} <span class="hint">Imported tags, not approved</span>{{end}}</td>
+  <td>{{$r.Album}}</td><td>{{$r.AlbumArtists}}</td><td>{{$r.Disc}}</td><td>{{$r.Track}}</td>
+  <td class="path">{{or $r.Release "None verified"}}</td><td class="path">{{or $r.ReleaseTrack "None verified"}}</td>
+{{- end}}
+
+{{define "release-head"}}<th scope="col">Track and source</th><th scope="col">State</th><th scope="col">Album</th><th scope="col">Album artists</th><th scope="col">Disc</th><th scope="col">Track</th><th scope="col">Verified MusicBrainz release</th><th scope="col">Verified MusicBrainz release track</th>{{end}}
+
+{{define "release-choices"}}
+<div class="table-responsive"><table class="table table-sm">
+  <thead><tr><th scope="col">Choose</th>{{template "release-head"}}</tr></thead>
+  <tbody>
+  {{- range .}}
+  <tr><td><input class="form-check-input" type="checkbox" name="track" value="{{.ID}}" id="choose-{{.ID}}"><label class="visually-hidden" for="choose-{{.ID}}">Choose {{(track .).Title}}, {{.Source}}</label></td>{{template "release-cells" .}}</tr>
+  {{- end}}
+  </tbody>
+</table></div>
+{{- end}}
+
+{{define "releases"}}
+<p class="lede">Associate one or more tracks as one exact release, across folders or discs, by your explicit decision. One local track can be part of a larger edition; membership does not establish a complete tracklist. Folders, filenames, fingerprints, release groups and iTunes releases never establish membership. An association changes no approved metadata, queues nothing and touches no file. Later approvals and identifier decisions of its members must agree with the release.</p>
+<form method="get" action="/release" class="approve">
+{{- range .Releases}}{{$id := (index . 0).Release.ID}}
+<section class="panel" id="release-{{$id}}" aria-labelledby="release-{{$id}}-title">
+  <div class="panel-head"><h2 id="release-{{$id}}-title">Release {{$id}}</h2><p>{{completeness .}} Choose one member with other tracks to add them to this release. <a href="/release/correct?release={{$id}}" id="correct-{{$id}}">Correct album and album artists<span class="visually-hidden"> of release {{$id}}</span></a></p></div>
+  {{template "release-choices" .}}
+  <p>Unapproved layout evidence: {{range .}}<a href="/release/layout?release={{$id}}&amp;track={{.ID}}">Use reviewed identity of {{.Source}}</a> · {{end}}</p>
+</section>
+{{- end}}
+<section class="panel" aria-labelledby="unassociated-title">
+  <div class="panel-head"><h2 id="unassociated-title">Tracks in no release</h2><p>Replaced tracks are not listed. Nothing is chosen for you.</p></div>
+  {{- if .Jobs}}
+  {{template "release-choices" .Jobs}}
+  {{- else}}
+  <p class="hint">No track is outside a release.</p>
+  {{- end}}
+</section>
+<div class="form-actions"><button class="btn btn-secondary" id="release-compare">Compare chosen tracks</button><a class="btn btn-secondary" href="/jobs">Back to Jobs</a></div>
+<p class="hint">Comparing changes nothing.</p>
+</form>
+{{end}}
+
+{{define "release"}}{{$a := .Association}}{{$unapproved := false}}{{range $a.Tracks}}{{if and (not .Release) (not .Approved)}}{{$unapproved = true}}{{end}}{{end}}
+<section class="track-head" aria-labelledby="track-title">
+  <h1 id="track-title">{{if $a.Release}}Add tracks to release {{$a.Release}}{{else}}Associate tracks as one release{{end}}</h1>
+  <p class="track-links"><a href="/releases">Back to releases</a></p>
+</section>
+<div class="approve">
+<div class="callout callout-warn">{{template "icon" "warning"}}<div><p>Associate only tracks that you confirmed are on the same exact edition, each at its listed disc and track position. One local track is enough; this does not establish a complete tracklist.</p><p class="callout-sub">A shared folder or filename, similar audio, a release group or an iTunes release is not proof. The same recording at two positions stays two tracks.</p></div></div>
+<section class="panel" aria-labelledby="compare-release-title">
+  <div class="panel-head"><h2 id="compare-release-title">Comparison</h2><p>{{completeness $a.Tracks}} Approved values are shown. A track without approval shows its imported tags; its first approval is checked against the release.</p></div>
+  <div class="table-responsive"><table class="table table-sm">
+    <thead><tr><th scope="col">Role</th>{{template "release-head"}}</tr></thead>
+    <tbody>
+    {{- range $a.Tracks}}
+    <tr><td>{{if .Release}}Member{{else}}Joining{{end}}</td>{{template "release-cells" .}}</tr>
+    {{- end}}
+    </tbody>
+  </table></div>
+</section>
+{{template "release-arrivals" $a}}
+{{- if .Blocked}}
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} <a href="/releases">Back to releases</a></p></div>
+{{- else}}
+<form method="post" action="/release" class="panel approve-panel" aria-labelledby="release-form-title">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{- range .Chosen}}<input type="hidden" name="track" value="{{.}}">{{end}}
+  {{- range $a.Tracks}}<input type="hidden" name="seen" value="{{.ID}}:{{.Revision}}">{{end}}
+  <h2 id="release-form-title">Associate</h2>
+  <ul class="hint">
+    <li>Only the joining tracks change: they become members of {{if $a.Release}}release {{$a.Release}}{{else}}a new release{{end}}. Approved metadata, states, skips, history and files stay; nothing is queued.</li>
+    <li>Later approvals and identifier decisions of members must agree with the release. Approving a member as a different recording or edition removes it from the release.</li>
+    <li>A link moves a membership to the new source. A source change of a member without approval removes its membership.</li>
+    <li>Each joining track's history records the association. Remove from release on the Releases page ends a membership; the release number is never used again.</li>
+  </ul>
+  <div>
+    <label for="note" class="form-label">Release evidence</label>
+    <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="release-note-help" required>{{.Note}}</textarea>
+    <p id="release-note-help" class="hint">Record how you confirmed the exact edition and each position, such as release material and a catalogue record.</p>
+  </div>
+  <div class="form-check consent"><input class="form-check-input" id="release-accept" name="accept" value="yes" type="checkbox" required><label class="form-check-label" for="release-accept">Every listed track belongs to the same exact release at its listed disc and track position.</label></div>
+  {{- if $unapproved}}
+  <div class="form-check consent"><input class="form-check-input" id="release-identity" name="identity" value="yes" type="checkbox" required {{if .Confirmed}}checked{{end}}><label class="form-check-label" for="release-identity">I confirmed the identity of each joining track without approval: it is this release's recording at its listed position. Its first approval must still agree with the release.</label></div>
+  {{- end}}
+  <div class="form-actions"><button class="btn btn-primary" id="release-button">Associate</button><a class="btn btn-secondary" href="/releases">Cancel</a></div>
+</form>
+{{- end}}
+</div>
+{{end}}
+
+{{/* Removal of one track from its release. Only the membership changes. */}}
+{{define "leave"}}{{$t := track .Job}}
+<section class="track-head" aria-labelledby="track-title">
+  <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
+  <h1 id="track-title">Remove {{$t.Title}} from {{with .Job.Release}}release {{.ID}}{{else}}its release{{end}}</h1>
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/releases">Back to releases</a><a href="/history?id={{.Job.ID}}">History</a></p>
+</section>
+<div class="approve">
+{{- if .Blocked}}
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} <a href="/releases">Back to releases</a></p></div>
+{{- else}}
+<section class="panel" aria-labelledby="leave-members-title">
+  <div class="panel-head"><h2 id="leave-members-title">Members of release {{.Association.Release}}</h2><p>{{completeness .Association.Tracks}}</p></div>
+  <div class="table-responsive"><table class="table table-sm">
+    <thead><tr><th scope="col">Role</th>{{template "release-head"}}</tr></thead>
+    <tbody>
+    {{- range .Association.Tracks}}
+    <tr><td>{{if eq .ID $.Job.ID}}Leaving{{else}}Member{{end}}</td>{{template "release-cells" .}}</tr>
+    {{- end}}
+    </tbody>
+  </table></div>
+</section>
+<form method="post" action="/release/leave" class="panel approve-panel" aria-labelledby="leave-form-title">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  <h2 id="leave-form-title">Remove from the release</h2>
+  <ul class="hint">
+    <li>Only the membership ends. The approval, metadata, state, skip and published files of this track stay, and nothing is queued. Its history records the removal.</li>
+    <li>Its later approvals are no longer checked against this release. While it is in no release, they must agree with approved tracks in its folder that are in no release.</li>
+    <li>The other members stay in the release. The release number is never used again; associate the track again to return it.</li>
+  </ul>
+  <div class="form-check consent"><input class="form-check-input" id="leave-accept" name="accept" value="yes" type="checkbox" required><label class="form-check-label" for="leave-accept">Remove this track from release {{.Job.Release.ID}}.</label></div>
+  <div class="form-actions"><button class="btn btn-primary" id="leave-button">Remove from release</button><a class="btn btn-secondary" href="/releases">Cancel</a></div>
+</form>
+{{- end}}
+</div>
+{{end}}
+
+{{/* Release-wide correction of the shared album and album artists. A preview
+changes nothing; approval applies exactly the previewed values. */}}
+{{define "correction"}}{{$c := .Correction}}{{$p := $c.Preview}}
+<section class="track-head" aria-labelledby="track-title">
+  <h1 id="track-title">Correct album and album artists of release {{$c.Release}}</h1>
+  <p class="track-links"><a href="/releases#release-{{$c.Release}}">Back to releases</a></p>
+</section>
+<div class="approve">
+<div class="callout callout-warn">{{template "icon" "warning"}}<div><p>Only the album and album artists of the approved members change. Positions, totals, identifiers, dates, artwork, lyrics and every other value stay. No provider is asked.</p><p class="callout-sub">Base the values on documented original credits of this exact edition, not on a related release or a storefront.</p></div></div>
+<form method="post" action="/release/correct" class="panel approve-panel" aria-labelledby="correction-form-title">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="release" value="{{$c.Release}}">
+  <h2 id="correction-form-title">Proposed values</h2>
+  {{- range $k := correctable}}
+  <div>
+    <label for="correct-{{$k}}" class="form-label">{{label $k}}</label>
+    <textarea class="form-control" id="correct-{{$k}}" name="{{$k}}" rows="2" maxlength="4096" aria-describedby="correct-{{$k}}-help" required>{{index $.Proposed $k}}</textarea>
+    <p class="hint" id="correct-{{$k}}-help">Approved now: {{with $c.Current}}{{join (index . $k) "; "}}{{else}}no approved member{{end}}.{{if eq $k "ALBUMARTIST"}} One credit per line.{{end}}</p>
+  </div>
+  {{- end}}
+  <div class="form-actions"><button class="btn btn-secondary" id="correction-preview">Preview correction</button></div>
+  <p class="hint">A preview lists the effect on every member. It changes no track or file.</p>
+</form>
+{{- with $p}}
+<section class="panel" id="preview" aria-labelledby="correction-preview-title">
+  <div class="panel-head"><h2 id="correction-preview-title">Preview {{.Number}}</h2><p>Proposed album: {{join (index .Tags "ALBUM") "; "}} · album artists: {{join (index .Tags "ALBUMARTIST") "; "}}</p><p class="correction-scroll-hint" id="correction-scroll-help">Scroll horizontally to compare all columns. With the table focused, use the left and right arrow keys.</p></div>
+  <div class="table-responsive" tabindex="0" role="region" aria-label="Release member comparison" aria-describedby="correction-scroll-help"><table class="table table-sm correction-table" aria-labelledby="correction-preview-title">
+    <thead><tr><th scope="col">Track and source</th><th scope="col">State</th><th scope="col">Album now</th><th scope="col">Album artists now</th><th scope="col">Changes</th><th scope="col">Effect</th></tr></thead>
+    <tbody>
+    {{- range $c.Rows}}{{$t := track .Job}}
+    <tr>
+      <th scope="row"><span class="title">{{$t.Title}}</span> <span class="hint path">{{.Job.Source}}</span></th>
+      <td>{{stateLabel .Job.State}}{{if not .Approved}} <span class="hint">not approved</span>{{end}}</td>
+      <td>{{.Current.ALBUM}} <span class="hint">{{.Sources.ALBUM}}</span></td>
+      <td>{{.Current.ALBUMARTIST}} <span class="hint">{{.Sources.ALBUMARTIST}}</span></td>
+      <td>{{if .Changed}}{{range $i, $k := .Changed}}{{if $i}}, {{end}}{{label $k}}{{end}}{{else}}None{{end}}{{if .Replaces}} <span class="tag tag-warn">Replaces your manual {{range $i, $k := .Replaces}}{{if $i}}, {{end}}{{label $k}}{{end}}</span>{{end}}</td>
+      <td>{{if .Problem}}<span class="tag tag-warn">Blocks the correction</span> {{humanize .Problem}}{{else}}{{.Effect}}{{end}}</td>
+    </tr>
+    {{- end}}
+    </tbody>
+  </table></div>
+</section>
+{{- if $c.Blocked}}
+<div class="callout">{{template "icon" "info"}}<p>{{humanize $c.Blocked.Error}}</p></div>
+{{- else}}
+<form method="post" action="/release/correct/apply" class="panel approve-panel" aria-labelledby="correction-apply-title">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$c.Release}}"><input type="hidden" name="preview" value="{{.Number}}">
+  {{- range $k, $v := .Tags}}{{range $v}}<input type="hidden" name="{{$k}}" value="{{.}}">{{end}}{{end}}
+  <h2 id="correction-apply-title">Approve preview {{.Number}}</h2>
+  <ul class="hint">
+    <li>Every approved member receives the proposed values as your manual corrections, in one step. A replaced manual correction is listed above.</li>
+    <li>Published members are queued; each published copy stays until its own replacement is validated. Skipped and failed members keep their state, and their old copies keep the old values.</li>
+    <li>Members without approval do not change and are not approved; their first approval must agree with the corrected release.</li>
+    <li>Approval is refused if any member changed after this preview.</li>
+  </ul>
+  <div>
+    <label for="note" class="form-label">Original-credit evidence</label>
+    <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="correction-note-help" required>{{$.Note}}</textarea>
+    <p id="correction-note-help" class="hint">Record the documented original credits you checked, such as the release material. It is saved with each corrected member, not in History.</p>
+  </div>
+  <div class="form-check consent"><input class="form-check-input" id="correction-accept" name="accept" value="yes" type="checkbox" required><label class="form-check-label" for="correction-accept">Documented original credits of this exact release support these values for every listed member.</label></div>
+  <div class="form-actions"><button class="btn btn-primary" id="correction-button">Approve correction and queue</button><a class="btn btn-secondary" href="/releases">Cancel</a></div>
+</form>
+{{- end}}
+{{- end}}
+</div>
+{{end}}
+
 {{define "icon"}}
 {{- if eq . "mark"}}<svg class="brand-mark" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><rect width="20" height="20" rx="5"/><path d="M6 8.5v3M8.7 6v8M11.3 7.5v5M14 9v2"/></svg>
 {{- else}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
@@ -501,3 +1539,64 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
 {{- else if eq . "held"}}<circle cx="8" cy="8" r="6"/><path d="M6.6 5.75v4.5M9.4 5.75v4.5"/>
 {{- else}}<circle cx="8" cy="8" r="6"/><path d="M4.75 11.25l6.5-6.5"/>
 {{- end}}</svg>{{end}}
+
+{{define "relationship-row"}}
+<li><strong>{{.Type}}</strong> · type {{.TypeID}} · {{.Direction}} to {{.TargetType}}
+{{with .Artist}}<div>Artist {{.ID}}: {{.Name}}</div>{{end}}
+{{if .Artist}}<div>Exact credited name: {{.CreditedName}}</div>{{end}}
+{{with .Work}}<div>Work {{.ID}}: {{.Title}}</div>{{with .Relations}}<details><summary>Linked work relationships</summary><ul>{{range .}}{{template "relationship-row" .}}{{end}}</ul></details>{{end}}{{end}}
+{{if .SourceCredit}}<div>Source credit: {{.SourceCredit}}</div>{{end}}{{if .TargetCredit}}<div>Target credit: {{.TargetCredit}}</div>{{end}}
+{{if .Attributes}}<div>Qualifiers: {{join .Attributes "; "}}</div>{{end}}
+{{range $k, $v := .AttributeIDs}}<div>Attribute {{$k}}: {{$v}}</div>{{end}}{{range $k, $v := .AttributeValues}}<div>{{$k}}: {{$v}}</div>{{end}}{{range $k, $v := .AttributeCredits}}<div>Attribute credit {{$k}}: {{$v}}</div>{{end}}
+{{if or .Begin .End}}<div>Dates: {{.Begin}} to {{.End}}; ended: {{.Ended}}</div>{{end}}{{if .OrderingKey}}<div>Relationship order: {{.OrderingKey}}</div>{{end}}
+</li>
+{{end}}
+{{define "relationship-evidence"}}
+<section aria-label="MusicBrainz relationship evidence">
+{{with .Conditional}}<p class="value">Origin: {{.Origin}}. Exact observation: {{.Observation}}. Complete identity reference: {{.Identity}}.</p><p>This conditional field provenance grants no title or shared identity authority. Full raw evidence is retained separately.</p>{{end}}
+{{with .Authority}}<p>Exact retained lookup authority reference: <span class="path">{{.}}</span>. Identity evidence and field consent remain separate.</p>{{end}}
+  <p>Accepted release {{.Identity.Release}}, release track {{.Identity.ReleaseTrack}}, recording {{.Identity.Recording}}: {{.RecordingTitle}}.</p>
+{{if eq .Work.Status "available"}}<p>The work identifier is evidence only; choosing Work does not write or verify it.</p>{{end}}
+{{template "relationship-values" .}}
+</section>
+{{end}}
+{{define "relationship-values"}}
+{{with .Work}}<h3>Work — {{.Status}}</h3>{{with .Reason}}<p>{{.}}</p>{{end}}{{if eq .Status "available"}}<p>Exact work title: {{.Title}}. Work identifier: {{.ID}}. This identifier is evidence only; a preview does not write or verify it.</p>{{end}}{{end}}
+<p>Direct work evidence:</p><ul>{{range .Works}}{{template "relationship-row" .}}{{else}}<li>No work relationship supplied.</li>{{end}}</ul>
+{{range .Roles}}<h3>{{label .Key}} — {{.Status}}</h3>{{with .Reason}}<p>{{.}}</p>{{end}}<ul>{{range .Relations}}{{template "relationship-row" .}}{{else}}<li>No direct role evidence.</li>{{end}}</ul>{{end}}
+{{end}}
+{{define "saved-roles"}}
+{{if and .Approved .Fresh (or .Roles .Work)}}<p class="warn">The saved relationship decisions below belong to the earlier approval, source version {{.ApprovedSourceHash}}. They do not authorize this different identity. New choices require a separate review of the current source.</p>{{end}}
+{{with .Work}}<section class="panel" aria-label="Saved work decision"><h2>Saved MusicBrainz work decision</h2>
+<details><summary>Work — approved {{.At.UTC.Format "2006-01-02 15:04"}}</summary><p>Original-credit evidence: {{.Note}}</p><p>Only WORK was selected in this decision. Roles and identifiers below are evidence, not approvals.</p>{{template "relationship-evidence" .Evidence}}</details>
+</section>{{end}}
+{{with .Roles}}<section class="panel" aria-label="Saved relationship decisions"><h2>Saved MusicBrainz role decisions</h2>
+{{range $key, $choice := .}}<details><summary>{{label $key}} — approved {{$choice.At.UTC.Format "2006-01-02 15:04"}}</summary><p>Original-credit evidence: {{$choice.Note}}</p><p>Only {{$key}} was selected in this decision. Other roles and work below are preview context.</p>{{template "relationship-evidence" $choice.Evidence}}</details>{{end}}
+</section>{{end}}
+{{end}}
+
+{{define "collection-attempt"}}
+<p>Latest numeric collection attempt {{.Number}}: {{.Store}} storefront, collection {{.ID}} · {{.At.UTC.Format "2006-01-02 15:04"}} UTC{{if .Fresh}} · cache bypassed{{end}}. {{.Status}}. {{.Failure}} Observed songs {{.Listed}}; reported count {{.Reported}}. Earlier successful evidence stays separate.</p>
+<p>Attempt source: <span class="path">{{.Source}}</span>; source version <span class="path">{{.SourceHash}}</span>. This observation grants no authority.</p>
+{{end}}
+
+{{define "collection-discovery"}}
+{{with .Job.Lookup}}{{with .Collection}}{{template "collection-attempt" .}}{{end}}{{end}}
+<p>Request candidates from the existing Apple collection lookup with one explicit storefront and numeric collection identifier.</p>
+<p>No pasted address is accepted or requested. This is not trusted-link support. Raw Apple links and trusted association remain open.</p>
+<p>This action selects no track and grants no identity, edition, title, artist, identifier, membership, completed-import or processing authority.</p>
+<p>Unsaved Review values stay on the previous page only. Save them separately before leaving Review.</p>
+{{with .Job.ID}}<p><a href="/review?id={{.}}#lookup">Return to Review</a> · <a href="/review/collection?id={{.}}">Reload separate discovery page</a></p>{{end}}
+{{with .CollectionSubmitted}}<section class="panel"><h2>Rejected submitted values, not saved</h2><dl>{{range $key, $entries := .}}<dt>{{$key}}</dt>{{range $entries}}<dd class="value">{{.}}</dd>{{end}}{{end}}</dl></section>{{end}}
+{{if .Blocked}}<p>{{.Blocked}}</p>{{else}}
+<form method="post" action="/review/collection">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="binding" value="{{.Job.CollectionDiscoveryToken}}">
+<div><label for="collection-store">Explicit storefront</label><select id="collection-store" name="store" required><option value="">Choose a storefront</option>{{range stores}}<option value="{{.Code}}">{{.Name}} ({{.Code}})</option>{{end}}</select></div>
+<div><label for="collection-number">Numeric collection identifier</label><input id="collection-number" name="collection" inputmode="numeric" maxlength="19" pattern="[1-9][0-9]*" required aria-describedby="collection-rules"></div>
+<p id="collection-rules">Use a positive decimal number without signs, spaces or leading zeros. Maximum: 9223372036854775807.</p>
+<label class="consent"><input type="checkbox" name="consent" value="yes" required> Request this collection's unapproved candidates only. Candidate selection, all field reviews and final processing consent stay separate.</label>
+<button class="btn btn-secondary" name="action" value="find">Discover collection candidates</button>
+<button class="btn btn-secondary" name="action" value="retry">Retry collection without cache</button>
+</form>
+{{end}}
+{{end}}

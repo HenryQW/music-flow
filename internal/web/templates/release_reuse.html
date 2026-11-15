@@ -1,0 +1,46 @@
+{{define "release-values"}}
+{{if and (not .Job.Pending) (or .Job.Release .Job.DraftRelease)}}
+<section class="panel lookup" id="release-values" aria-labelledby="release-values-heading">
+  <div class="panel-head"><h2 id="release-values-heading">Accepted release values — UNAPPROVED choice</h2>
+    <p>Use only the album and album artists already accepted for this explicitly associated release. No provider is asked. This action does not approve identity, identifiers or import completion, change files or queue work. Final approval is separate.</p>
+    <p>Core edits and the identity note are saved with the choice. Unsaved optional-tag choices and evidence return in this form; only final approval saves those decisions. Leaving or reloading can discard those unsaved inputs.</p>
+  </div>
+  <div class="lookup-body">
+    <input type="hidden" name="release_source" value="{{.Job.SourceHash}}">
+    {{with .ReleaseValues.Problem}}<p class="warn">Release values unavailable: {{.}}</p>{{end}}
+    {{with .Job.Release}}<p>Release {{.ID}}. Membership evidence: <span class="value">{{.Note}}</span></p>{{end}}
+    {{if .ReleaseValues.Token}}
+    <input type="hidden" name="release_token" value="{{.ReleaseValues.Token}}">
+    <p>Current supplying approvals (values agree exactly):</p>
+    <ul>{{range .ReleaseValues.Authority.Suppliers}}<li>Member {{.ID}}, revision {{.Revision}}: <span class="path">{{.Source}}</span>. Album source: {{with index .Sources "ALBUM"}}{{.}}{{else}}unknown{{end}}; album-artist source: {{with index .Sources "ALBUMARTIST"}}{{.}}{{else}}unknown{{end}}.</li>{{end}}</ul>
+    <p>These are current accepted values, not values recovered from an earlier correction. Correction history has no historical tag values. A source label names the saved field provenance, not new provider verification.</p>
+    <fieldset id="release-fields" tabindex="-1" aria-describedby="release-fields-error" {{if fieldError .Error "choose at least one release"}}aria-invalid="true"{{end}}>
+    <legend>Release field choices</legend>
+    <div class="table-responsive" role="region" aria-label="Accepted release value comparison" tabindex="0"><table class="table"><thead><tr><th scope="col">Field</th><th scope="col">Imported — unverified</th><th scope="col">Saved Review value</th><th scope="col">Accepted release value</th><th scope="col">Choose independently</th></tr></thead><tbody>
+      {{range .ReleaseValues.Fields}}<tr><th scope="row">{{label .Key}} <code>{{.Key}}</code></th><td>{{range .Imported}}<div class="value">{{if .}}{{.}}{{else}}Empty{{end}}</div>{{else}}Missing{{end}}</td><td>{{range .Current}}<div class="value">{{if .}}{{.}}{{else}}Empty{{end}}</div>{{else}}Missing{{end}}<p>{{if .Manual}}Your manual draft.{{end}} {{if .Equal}}Exactly equal to the accepted values.{{else}}Different from the accepted values.{{end}}</p></td><td>{{range .Accepted}}<div class="value">{{.}}</div>{{end}}</td><td>{{if not $.Job.DraftRelease}}<input type="checkbox" id="release-{{.Key}}" name="release_field" value="{{.Key}}" {{if carried $.Chosen .Key}}checked{{end}}> <label for="release-{{.Key}}">Select {{label .Key}}</label>{{end}}</td></tr>{{end}}
+    </tbody></table></div>
+    <p class="field-error" id="release-fields-error">{{fieldError .Error "choose at least one release"}}</p>
+    </fieldset>
+    {{end}}
+    {{with .Job.DraftRelease}}
+    <h3>Saved release choices — UNAPPROVED</h3>
+    {{template "release-choice" .}}
+    <p>Final approval rechecks this exact authority. It refuses changed membership, supplying approvals, source bytes or competing edits. Discard before selecting again.</p>
+    {{end}}
+    <p>A different manual draft is never overwritten. In the normal metadata fields above, set the field to the accepted value or back to its imported value before selecting. After selection, discard the choice before using a different manual value. Final release consistency checks still apply.</p>
+    {{if or .ReleaseValues.Token .Job.DraftRelease}}
+    <div class="form-check consent"><input class="form-check-input" type="checkbox" id="release-accept" name="release_accept" value="yes" aria-describedby="release-consent-error" {{if fieldError .Error "release consent"}}aria-invalid="true"{{end}}><label class="form-check-label" for="release-accept">I consent to reuse the selected current accepted release values, or to discard my saved unapproved release choices.</label></div>
+    <p class="field-error" id="release-consent-error">{{fieldError .Error "release consent"}}</p>
+    {{if .Job.DraftRelease}}<button class="btn btn-secondary" name="release_action" value="discard" formaction="/review/release-values" formnovalidate>Discard release choices</button>{{else if .ReleaseValues.Token}}<button class="btn btn-secondary" name="release_action" value="select" formaction="/review/release-values" formnovalidate>Save selected release values unapproved</button>{{end}}
+    {{end}}
+  </div>
+</section>
+{{end}}
+{{end}}
+
+{{define "release-choice"}}
+<p>Source <span class="path">{{.Source}}</span>, version {{.SourceHash}}; Review revision {{.Revision}}. Consent: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+{{$supplier := index .Authority.Suppliers 0}}
+<p>Supplying member {{$supplier.ID}}, revision {{$supplier.Revision}}: <span class="path">{{$supplier.Source}}</span>.</p>
+<ul>{{range .Keys}}<li>{{label .}}: {{range index $supplier.Tags .}}<span class="value">{{.}}</span> {{end}}(supplying field source: {{with index $supplier.Sources .}}{{.}}{{else}}unknown{{end}})</li>{{end}}</ul>
+{{end}}

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
@@ -33,9 +34,11 @@ type Server struct {
 	store     *flow.Store
 	templates *template.Template
 	password  [32]byte
+	lidarr    LidarrConfig
 	origin    string
 	secure    bool
 	mu        sync.Mutex
+	initialMu sync.Mutex // Held through the complete initial-library response.
 	session   session
 	attempts  int
 	window    time.Time
@@ -43,7 +46,7 @@ type Server struct {
 type Field struct {
 	Key, Label, Hint, Current, Proposed string
 	Changed                             bool
-	Rows                                int
+	Rows, MaxLength                     int
 	// Origin says where an unapproved proposal came from; Catalogue is the
 	// chosen candidate's value when a manual edit replaces it.
 	Origin, Catalogue string
@@ -52,15 +55,18 @@ type Field struct {
 // Readable labels and entry hints for the six editable core tags.
 var fieldText = map[string][2]string{
 	"TITLE":       {"Title", ""},
+	"COMPOSER":    {"Composer", ""},
+	"CONDUCTOR":   {"Conductor", ""},
+	"WORK":        {"Work", ""},
 	"ARTIST":      {"Artists", "One credit per line."},
-	"ALBUM":       {"Album", "Must match approved tracks in this folder."},
-	"ALBUMARTIST": {"Album artists", "One credit per line. Must match approved tracks in this folder."},
+	"ALBUM":       {"Album", "Must match approved members of its release, or approved tracks in this folder that are in no release."},
+	"ALBUMARTIST": {"Album artists", "One credit per line. Must match approved members of its release, or approved tracks in this folder that are in no release."},
 	"DISCNUMBER":  {"Disc", "Number or number/total, such as 1/2."},
 	"TRACKNUMBER": {"Track", "Number or number/total, such as 3/12."},
 }
 
 func field(k, current, proposed string) Field {
-	return Field{Key: k, Label: fieldText[k][0], Hint: fieldText[k][1], Current: current, Proposed: proposed, Changed: current != proposed, Rows: strings.Count(proposed, "\n") + 1}
+	return Field{Key: k, Label: fieldText[k][0], Hint: fieldText[k][1], Current: current, Proposed: proposed, Changed: current != proposed, Rows: strings.Count(proposed, "\n") + 1, MaxLength: 4096}
 }
 
 // Errors name core tags by key; show the readable label and a capital letter.
@@ -76,17 +82,17 @@ func humanize(message string) string {
 	return message
 }
 
-var stateLabels = map[string]string{"held": "Held", "failed": "Failed", "review": "Needs review", "active": "Processing", "queued": "Queued", "published": "Published", "skipped": "Skipped"}
-var stateOrder = []string{"held", "failed", "review", "active", "queued", "published", "skipped"}
+var stateLabels = map[string]string{"held": "Held", "failed": "Failed", "review": "Needs review", "active": "Processing", "queued": "Queued", "published": "Published", "skipped": "Skipped", "replaced": "Replaced"}
+var stateOrder = []string{"held", "failed", "review", "active", "queued", "published", "skipped", "replaced"}
 
 type jobGroup struct {
 	State string
-	Jobs  []flow.Job
+	Jobs  []jobRow
 }
 
 // Jobs that need a decision come first. Unknown states still appear, last.
-func groups(jobs []flow.Job) []jobGroup {
-	byState := map[string][]flow.Job{}
+func groups(jobs []jobRow) []jobGroup {
+	byState := map[string][]jobRow{}
 	var order []string
 	for _, j := range jobs {
 		if byState[j.State] == nil && !slices.Contains(stateOrder, j.State) {
@@ -113,9 +119,7 @@ func track(j flow.Job) Track {
 		m = *j.Approved
 	}
 	t := Track{Title: strings.Join(m.Tags["TITLE"], " / "), Artists: strings.Join(m.Tags["ARTIST"], ", "), Album: strings.Join(m.Tags["ALBUM"], " / "), File: path.Base(j.Source)}
-	if t.Title == "" {
-		t.Title = strings.TrimSuffix(t.File, path.Ext(t.File))
-	}
+	t.Title = trackTitle(t.Title, j.Source)
 	if n := m.Value("TRACKNUMBER"); n != "" {
 		t.Position = "Track " + n
 		if d := m.Value("DISCNUMBER"); d != "" {
@@ -123,6 +127,14 @@ func track(j flow.Job) Track {
 		}
 	}
 	return t
+}
+
+func trackTitle(title, source string) string {
+	if title != "" {
+		return title
+	}
+	file := path.Base(source)
+	return strings.TrimSuffix(file, path.Ext(file))
 }
 
 func profileSummary(i int) string { return flow.Profiles[i].Summary() }
@@ -181,7 +193,9 @@ func entries(events []flow.Event) []Entry {
 		if i == 0 || v.SourceHash != last.SourceHash {
 			e.Details = append(e.Details, Detail{"Source version", v.SourceHash[:min(12, len(v.SourceHash))], true})
 		}
-		if !slices.Equal(v.Outputs, last.Outputs) {
+		if len(v.Outputs) == 0 && len(last.Outputs) > 0 {
+			e.Details = append(e.Details, Detail{"Output", "None", false})
+		} else if !slices.Equal(v.Outputs, last.Outputs) {
 			e.Details = append(e.Details, Detail{"Output", strings.Join(v.Outputs, ", "), true})
 		}
 		out = append(out, e)
@@ -190,23 +204,101 @@ func entries(events []flow.Event) []Entry {
 }
 
 type Page struct {
-	Title, CSRF, Error, Notice string
-	Store, By                  string
-	Missing                    []string
-	Jobs                       []flow.Job
-	Job                        flow.Job
-	Fields                     []Field
-	Note                       string
-	SameIdentity               bool
-	Active, Queued             int
-	Polling                    bool
-	Settings                   flow.Settings
-	Input, Output              string
-	History                    []Entry
-	PriorityError              string
+	Title, CSRF, Error, Notice       string
+	Store, By                        string
+	Missing                          []string
+	Jobs                             []flow.Job
+	JobRows                          []jobRow
+	Job                              flow.Job
+	Fields                           []Field
+	Note                             string
+	TitleNote                        string
+	ITunesTitleNote                  string
+	ITunesArtistNote                 string
+	InstrumentalNote                 string
+	ClassificationResult             string
+	ClassificationReference          string
+	ClassificationNote               string
+	RelationshipNote                 string
+	RecordingRelease                 string
+	RecordingTrack                   string
+	RecordingIdentityNote            string
+	RecordingEditionReference        string
+	RecordingInventoryNote           string
+	ReviewNext                       string
+	RelationshipInputs               map[string][]string
+	Initial                          flow.InitialPage
+	InitialInputs                    map[string][]string
+	InitialMember                    *flow.InitialMember
+	InitialIndex, InitialNumber      int64
+	ReleaseValues                    flow.ReleaseReusePage
+	EditionReuse                     flow.EditionReusePage
+	EditionRecovery                  flow.EditionDiscardRecovery
+	ConfirmTitle                     bool
+	SameIdentity, KeepEvidence       bool
+	KeepFingerprint                  bool
+	ImportComplete                   bool
+	ApprovalProfile                  string
+	Discovery                        flow.Discovery
+	Lidarr                           flow.LidarrStatus
+	LidarrPrefix                     string
+	LidarrHints                      []flow.LidarrHint
+	LidarrError                      string
+	HintPage, HintPrevious, HintNext int
+	Active, Queued                   int
+	Polling                          bool
+	Settings                         flow.Settings
+	Input, Output                    string
+	History                          []Entry
+	PriorityError                    string
+	// Outputs are the owned files as observed for the retain decision;
+	// Blocked says why they cannot be retained.
+	Outputs      []flow.OutputCheck
+	Blocked      string
+	RecoveryTags []string
+	LyricPolicy  flow.LyricPolicyPreview
+	// Targets are the published tracks a reviewed track can be linked to;
+	// Target is the one compared on the link page.
+	Targets []flow.LinkTarget
+	Target  flow.Job
+	// Identity compares the saved approval with a changed source; Corrections
+	// are the saved manual corrections that can carry to a different identity,
+	// and Carry the ones selected in a rejected request.
+	Identity, Corrections []Field
+	Carry                 []string
+	IdentityNote          string
+	// Chosen are the refresh values selected in a rejected request, or the
+	// track numbers compared for a release association.
+	Chosen []string
+	// Lyrics are the same-stem lyric files beside the source, as found when
+	// the lyrics page loaded.
+	Lyrics []flow.LyricFile
+	// Decisions are the submitted identifier choices, verify or omit, and
+	// EvidenceNote is their unsaved evidence in the returned form.
+	Decisions    map[string]string
+	Designations map[string]string
+	EvidenceNote string
+	// Releases are the members of each release; Association is the chosen
+	// tracks compared before an association, and Chosen their numbers.
+	Releases    [][]flow.Job
+	Association flow.Association
+	Confirmed   bool
+	// Correction is a release with its latest correction preview; Proposed
+	// holds the values of a rejected preview request.
+	ClassicalMapping       flow.ClassicalMappingPage
+	MappingSubmitted       url.Values
+	ReleaseComposers       flow.ReleaseComposerPage
+	ComposerSubmitted      url.Values
+	ReleaseLayout          flow.ReleaseLayoutPage
+	ReleaseLayoutConsent   string
+	Correction             flow.CorrectionPage
+	Proposed               map[string]string
+	CorrectionInputs       map[string][]string
+	ArtistRefreshSubmitted url.Values
+	CollectionSubmitted    url.Values
 }
 
-func New(store *flow.Store, password, origin string) (http.Handler, error) {
+func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.Handler, error) {
 	u, e := url.Parse(origin)
 	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return nil, fmt.Errorf("origin must be an exact http or https origin without a trailing slash")
@@ -215,18 +307,23 @@ func New(store *flow.Store, password, origin string) (http.Handler, error) {
 		return nil, fmt.Errorf("administrator password must have at least 16 characters")
 	}
 	t, e := template.New("pages").Funcs(template.FuncMap{"join": strings.Join, "fieldError": func(message, key string) string {
-		if strings.HasPrefix(message, key+" ") {
+		if strings.HasPrefix(message, key+" ") ||
+			(key == "DISCNUMBER" && strings.HasPrefix(message, "Proposed disc ")) ||
+			(key == "TRACKNUMBER" && strings.HasPrefix(message, "Proposed track ")) {
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "stateLabel": func(s string) string {
+	}, "humanize": humanize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": func(s string) string {
 		if l, ok := stateLabels[s]; ok {
 			return l
 		}
 		return s
 	},
-		"stores": func() any { return flow.Stores }, "clock": clock, "gap": gap, "placement": placement, "releases": releases,
+		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "clock": clock, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": lyricsNote, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"seconds": func(f float64) int64 { return int64(f * 1000) },
+		"short":   func(h string) string { return h[:min(12, len(h))] },
+		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
+		"label":   func(k string) string { return fieldText[k][0] },
 		"dict":    func(p Page, c flow.Candidate) candidateView { return candidateView{p, c} },
 		"first":   func(n int, c []flow.Candidate) []flow.Candidate { return c[:min(n, len(c))] },
 		"rest":    func(n int, c []flow.Candidate) []flow.Candidate { return c[min(n, len(c)):] },
@@ -234,7 +331,10 @@ func New(store *flow.Store, password, origin string) (http.Handler, error) {
 	if e != nil {
 		return nil, e
 	}
-	s := &Server{store: store, templates: t, password: sha256.Sum256([]byte(password)), origin: origin, secure: u.Scheme == "https"}
+	s := &Server{store: store, templates: t, password: sha256.Sum256([]byte(password)), origin: origin, secure: u.Scheme == "https", lidarr: lidarr}
+	if lidarr.prefix != "" && subtle.ConstantTimeCompare(s.password[:], lidarr.password[:]) == 1 {
+		return nil, errors.New("Lidarr notification password must differ from the administrator password")
+	}
 	static, e := fs.Sub(assets, "static")
 	if e != nil {
 		return nil, e
@@ -247,12 +347,88 @@ func New(store *flow.Store, password, origin string) (http.Handler, error) {
 	mux.HandleFunc("GET /{$}", s.auth(s.jobs))
 	mux.HandleFunc("GET /jobs", s.auth(s.jobs))
 	mux.HandleFunc("GET /review", s.auth(s.review))
+	mux.HandleFunc("GET /review/edition", s.auth(s.editionReuse))
+	mux.HandleFunc("POST /review/edition", s.auth(s.editionReuse))
 	mux.HandleFunc("GET /settings", s.auth(s.settings))
 	mux.HandleFunc("GET /history", s.auth(s.history))
+	mux.HandleFunc("GET /outputs", s.auth(s.outputs))
+	mux.HandleFunc("POST /outputs/retain", s.auth(s.retain))
+	mux.HandleFunc("GET /lyrics/policy", s.auth(s.lyricPolicyPage))
+	mux.HandleFunc("POST /lyrics/policy", s.auth(s.lyricPolicyPage))
+	mux.HandleFunc("POST /lyrics/policy/withdraw-instrumental", s.auth(s.lyricPolicyPage))
+	mux.HandleFunc("GET /journal/archive", s.auth(s.journalRecoveryPage))
+	mux.HandleFunc("POST /journal/archive", s.auth(s.archiveJournal))
+	mux.HandleFunc("GET /link", s.auth(s.linkPage))
+	mux.HandleFunc("POST /link", s.auth(s.link))
+	mux.HandleFunc("GET /link/cancel", s.auth(s.cancelLinkPage))
+	mux.HandleFunc("POST /link/cancel", s.auth(s.cancelLink))
+	mux.HandleFunc("GET /releases", s.auth(s.releases))
+	mux.HandleFunc("GET /release", s.auth(s.releasePage))
+	mux.HandleFunc("GET /release/composers", s.auth(s.releaseComposers))
+	mux.HandleFunc("POST /release/composers", s.auth(s.releaseComposers))
+	mux.HandleFunc("GET /review/classical", s.auth(s.classicalMapping))
+	mux.HandleFunc("POST /review/classical", s.auth(s.classicalMapping))
+	mux.HandleFunc("GET /release/layout", s.auth(s.releaseLayout))
+	mux.HandleFunc("POST /release/layout", s.auth(s.releaseLayout))
+	mux.HandleFunc("POST /release/layout/position", s.auth(s.releaseLayout))
+	mux.HandleFunc("POST /release", s.auth(s.associate))
+	mux.HandleFunc("GET /release/correct", s.auth(s.correctionPage))
+	mux.HandleFunc("POST /release/correct", s.auth(s.previewCorrection))
+	mux.HandleFunc("POST /release/correct/apply", s.auth(s.applyCorrection))
+	mux.HandleFunc("GET /release/leave", s.auth(s.leavePage))
+	mux.HandleFunc("POST /release/leave", s.auth(s.leave))
+	mux.HandleFunc("GET /correct-track", s.auth(s.trackCorrectionPage))
+	mux.HandleFunc("POST /correct-track", s.auth(s.trackCorrectionPage))
+	mux.HandleFunc("GET /correct-genre", s.auth(s.genreCorrectionPage))
+	mux.HandleFunc("POST /correct-genre", s.auth(s.genreCorrectionPage))
+	mux.HandleFunc("GET /instrumental", s.auth(s.instrumentalPage))
+	mux.HandleFunc("POST /instrumental", s.auth(s.instrumentalPage))
+	mux.HandleFunc("GET /lyrics", s.auth(s.lyricsPage))
+	mux.HandleFunc("POST /lyrics", s.auth(s.chooseLyrics))
+	mux.HandleFunc("POST /lyrics/apply", s.auth(s.applyLyrics))
+	mux.HandleFunc("GET /identifiers", s.auth(s.identifiersPage))
+	mux.HandleFunc("POST /identifiers", s.auth(s.verifyIdentifiers))
+	mux.HandleFunc("GET /refresh", s.auth(s.refreshPage))
+	mux.HandleFunc("POST /refresh", s.auth(s.refresh))
+	mux.HandleFunc("POST /refresh/apply", s.auth(s.applyRefresh))
 	mux.HandleFunc("POST /scan", s.auth(s.scan))
+	mux.HandleFunc("POST /notifications/lidarr/action", s.auth(s.lidarrAction))
 	mux.HandleFunc("POST /approve", s.auth(s.approve))
+	mux.HandleFunc("POST /review/initial", s.auth(s.initialRequest(s.prepareInitial)))
+	mux.HandleFunc("GET /initial", s.auth(s.initialRequest(s.initialPage)))
+	mux.HandleFunc("GET /initial/member", s.auth(s.initialRequest(s.initialPage)))
+	mux.HandleFunc("POST /initial/preview", s.auth(s.initialRequest(s.previewInitial)))
+	mux.HandleFunc("POST /initial/apply", s.auth(s.initialRequest(s.applyInitial)))
+	mux.HandleFunc("GET /review/collection", s.auth(s.collectionDiscovery))
+	mux.HandleFunc("POST /review/collection", s.auth(s.collectionDiscovery))
 	mux.HandleFunc("POST /review/lookup", s.auth(s.lookup))
 	mux.HandleFunc("POST /review/select", s.auth(s.choose))
+	mux.HandleFunc("POST /review/musicbrainz", s.auth(s.musicBrainz))
+	mux.HandleFunc("POST /review/recordings", s.auth(s.recordingSearch))
+	mux.HandleFunc("POST /review/recordings/select", s.auth(s.recordingObservation))
+	mux.HandleFunc("POST /review/recordings/release", s.auth(s.recordingObservation))
+	mux.HandleFunc("POST /review/recordings/identity", s.auth(s.recordingObservation))
+	mux.HandleFunc("POST /review/recordings/title", s.auth(s.recordingObservation))
+	mux.HandleFunc("POST /review/recordings/relationships", s.auth(s.recordingObservation))
+	mux.HandleFunc("POST /review/recordings/track-credit", s.auth(s.recordingObservation))
+	mux.HandleFunc("POST /review/recordings/artists", s.auth(s.recordingObservation))
+	mux.HandleFunc("POST /review/artists/resolve", s.auth(s.recordingObservation))
+	mux.HandleFunc("POST /review/recordings/relationship-fields", s.auth(s.recordingObservation))
+	mux.HandleFunc("POST /review/title", s.auth(s.reviewTitle))
+	mux.HandleFunc("POST /review/itunes-title", s.auth(s.reviewITunesTitle))
+	mux.HandleFunc("POST /review/itunes-artist", s.auth(s.reviewITunesArtist))
+	mux.HandleFunc("POST /review/itunes-artist/discard", s.auth(s.discardITunesArtist))
+	mux.HandleFunc("POST /refresh/artist", s.auth(s.applyArtistRefresh))
+	mux.HandleFunc("POST /refresh/artists/preview", s.auth(s.publishedArtistRefresh))
+	mux.HandleFunc("POST /refresh/artists/apply", s.auth(s.publishedArtistRefresh))
+	mux.HandleFunc("POST /review/resolve-titles", s.auth(s.resolveTitles))
+	mux.HandleFunc("POST /review/acoustid", s.auth(s.acoustID))
+	mux.HandleFunc("POST /review/identity", s.auth(s.identity))
+	mux.HandleFunc("POST /review/lyrics", s.auth(s.openLyrics))
+	mux.HandleFunc("POST /review/instrumental", s.auth(s.instrumentalDraft))
+	mux.HandleFunc("POST /review/relationships", s.auth(s.relationshipDraft))
+	mux.HandleFunc("POST /review/classification", s.auth(s.classificationDraft))
+	mux.HandleFunc("POST /review/release-values", s.auth(s.releaseValues))
 	mux.HandleFunc("POST /action", s.auth(s.action))
 	mux.HandleFunc("POST /settings", s.auth(s.saveSettings))
 	mux.HandleFunc("POST /settings/priority", s.auth(s.savePriority))
@@ -262,14 +438,63 @@ func New(store *flow.Store, password, origin string) (http.Handler, error) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Cache-Control", "no-store")
+		// Dispatch before form parsing and ServeMux path cleaning. Only this
+		// exact path uses the separate notification credential.
+		if r.URL.EscapedPath() == "/notifications/lidarr" {
+			s.lidarrNotification(w, r)
+			return
+		}
 		if r.Method == "POST" {
 			if r.Header.Get("Sec-Fetch-Site") == "cross-site" || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != s.origin) {
 				http.Error(w, "Request origin is not allowed.", http.StatusForbidden)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
+			limit := int64(128 << 10)
+			switch r.URL.Path {
+			case "/review/collection":
+				limit = 4096
+			case "/correct-genre":
+				// Percent encoding can triple each genre and rationale byte.
+				// Keep a bounded allowance for the other ordinary controls.
+				limit = 3*(65536+2000) + 4096
+			case "/release/composers":
+				limit = 64 << 10
+			case "/review/classical":
+				// Each decoded principal byte can need three encoded bytes.
+				// The remaining exact fields fit within 4096 encoded bytes.
+				limit = 3*32768 + 4096
+			case "/approve", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
+				"/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles",
+				"/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships",
+				"/review/classification", "/review/instrumental", "/review/initial":
+				// Every button in the main approval form sends all its fields.
+				// Keep the existing allowance for other controls, plus two
+				// 64-name fields with 512-byte names and two-byte line separators.
+				limit = (128 << 10) + 2*3*(64*512+2*63)
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			if recordingObservationRequest(r.URL.Path) && r.URL.RawQuery != "" {
+				// Parse the bounded body separately so a malformed body or
+				// an oversized request keeps its ordinary plain-text refusal.
+				body := *r
+				body.URL = nil
+				if e := body.ParseForm(); e != nil {
+					http.Error(w, "Form is too large or invalid.", http.StatusBadRequest)
+					return
+				}
+				r.PostForm = body.PostForm
+			}
 			if e := r.ParseForm(); e != nil {
-				http.Error(w, "Form is too large or invalid.", http.StatusBadRequest)
+				if recordingObservationRequest(r.URL.Path) && r.URL.RawQuery != "" {
+					// Only query parsing failed. Authenticate with body fields
+					// alone before showing them without editable controls.
+					r.Form = r.PostForm
+					s.auth(func(w http.ResponseWriter, r *http.Request, _ string) {
+						s.recordingObservationRefusal(w, r, "The query string is invalid. Submitted fields remain read-only.", http.StatusBadRequest)
+					})(w, r)
+				} else {
+					http.Error(w, "Form is too large or invalid.", http.StatusBadRequest)
+				}
 				return
 			}
 		}
@@ -369,9 +594,26 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, csrf string) {
 	http.Redirect(w, r, "/login", 303)
 }
 func (s *Server) jobPage(csrf string) (Page, error) {
-	jobs, e := s.store.List()
-	p := Page{Title: "Jobs", CSRF: csrf, Jobs: jobs, Settings: s.store.Settings()}
-	for _, j := range jobs {
+	var rows []jobRow
+	e := s.store.VisitJobs(func(j flow.Job, stage string) {
+		row := compactJob(j)
+		if row.State == "active" && stage != "" {
+			row.Message = stage
+		}
+		rows = append(rows, row)
+	})
+	p := Page{Title: "Jobs", CSRF: csrf, Settings: s.store.Settings(), Discovery: s.store.Discovery()}
+	if e != nil {
+		return p, e
+	}
+	p.JobRows = rows
+	p.HintPage = 1
+	p.Lidarr, e = s.store.LidarrStatus()
+	p.LidarrHints = p.Lidarr.Hints[:min(50, len(p.Lidarr.Hints))]
+	if len(p.Lidarr.Hints) > 50 {
+		p.HintNext = 2
+	}
+	for _, j := range rows {
 		if j.State == "active" {
 			p.Active++
 		}
@@ -379,7 +621,7 @@ func (s *Server) jobPage(csrf string) (Page, error) {
 			p.Queued++
 		}
 	}
-	p.Polling = p.Active > 0 || (p.Queued > 0 && !p.Settings.Paused)
+	p.Polling = p.Discovery.State == "running" || p.Active > 0 || (p.Queued > 0 && !p.Settings.Paused)
 	return p, e
 }
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
@@ -389,6 +631,16 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 		return
 	}
 	p.Notice = r.URL.Query().Get("notice")
+	page, _ := strconv.Atoi(r.URL.Query().Get("reports"))
+	if page > 1 && page <= (len(p.Lidarr.Hints)+49)/50 {
+		p.HintPage = page
+		start := (page - 1) * 50
+		p.LidarrHints = p.Lidarr.Hints[start:min(start+50, len(p.Lidarr.Hints))]
+		p.HintPrevious, p.HintNext = page-1, 0
+		if start+50 < len(p.Lidarr.Hints) {
+			p.HintNext = page + 1
+		}
+	}
 	fragment := ""
 	if partial(r) {
 		fragment = "job-list"
@@ -396,12 +648,6 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 	s.render(w, p, 200, fragment)
 }
 func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
-	if r.FormValue("complete") != "yes" {
-		p, _ := s.jobPage(csrf)
-		p.Error = "Confirm that the input files have completed importing. Scanning does not approve processing."
-		s.render(w, p, 400, "")
-		return
-	}
 	n, e := s.store.Scan(r.Context())
 	if e != nil {
 		p, _ := s.jobPage(csrf)
@@ -409,10 +655,11 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, "/review?notice="+url.QueryEscape(fmt.Sprintf("%d new or changed files need review. Nothing has been approved by this scan.", n)), 303)
+	http.Redirect(w, r, "/review?notice="+url.QueryEscape(fmt.Sprintf("Directory discovery found %d new or changed files. Lidarr path observations are shown in Jobs. Nothing has been approved by this scan.", n)), 303)
 }
-func id(r *http.Request) (int64, error) {
-	v := r.FormValue("id")
+func id(r *http.Request) (int64, error) { return number(r, "id") }
+func number(r *http.Request, key string) (int64, error) {
+	v := r.FormValue(key)
 	n, e := strconv.ParseInt(v, 10, 64)
 	if e != nil || n < 1 {
 		return 0, fmt.Errorf("invalid job number")
@@ -431,24 +678,49 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 			shown = j.Shown(k)
 		}
 		f := field(k, j.Proposed.Value(k), shown)
+		if chosen != nil {
+			f.Catalogue = chosen.Value(k)
+		}
+		var mapping *flow.ClassicalMapping
+		if k == "ARTIST" || k == "ALBUMARTIST" {
+			if !j.Fresh() {
+				mapping = j.Classical
+			} else if d := j.DraftClassical; d != nil && d.Source == j.Source && d.SourceHash == j.SourceHash {
+				mapping = d
+			}
+		}
+		if k == "ARTIST" && j.DraftArtistResolution != nil {
+			f.MaxLength = 64*1024 + 63
+		}
+		if mapping != nil {
+			f.MaxLength = 64*512 + 63 // Names and one textarea line break per separator.
+		}
 		drafted, ok := j.Draft[k]
-		if j.Approved == nil {
+		if j.Fresh() {
 			switch {
 			case ok && shown == drafted:
 				f.Origin = "Your edit"
-				if chosen != nil {
-					f.Catalogue = chosen.Value(k)
-				}
-			case chosen != nil && shown == chosen.Value(k):
+			case mapping != nil && shown == strings.Join(mapping.Tags[k], "\n"):
+				f.Origin = "Classical mapping — unapproved"
+			case j.DraftRelease != nil && slices.Contains(j.DraftRelease.Keys, k) && shown == j.Default(k):
+				f.Origin = "Release member — unapproved"
+			case k == "TITLE" && j.DraftResolution != nil && shown == j.Default(k):
+				f.Origin = j.DraftResolution.Provider
+			case k == "TITLE" && j.DraftTitle != nil && shown == j.Default(k) && shown == j.DraftTitle.Evidence.TrackTitle:
+				f.Origin = "MusicBrainz"
+			case k == "ARTIST" && j.DraftArtistResolution != nil && j.Approved == nil && shown == j.Default(k):
+				f.Origin = j.DraftArtistResolution.Provider
+			case k == "ARTIST" && j.DraftArtistResolution != nil && j.Approved == nil:
+				f.Origin = "Your edit"
+			case k == "ARTIST" && j.DraftITunesArtist != nil && shown == j.DraftITunesArtist.Selection.Artist:
 				f.Origin = "iTunes"
+			case k == "ARTIST" && j.DraftITunesArtist != nil:
+				f.Origin, f.Catalogue = "Your edit", j.DraftITunesArtist.Selection.Artist
 			case shown == "":
 			case shown == j.Proposed.Value(k):
 				f.Origin = "Imported"
 			default:
 				f.Origin = "Your edit"
-				if chosen != nil {
-					f.Catalogue = chosen.Value(k)
-				}
 			}
 		}
 		out = append(out, f)
@@ -474,8 +746,39 @@ func submitted(r *http.Request) map[string]string {
 // reviewPage prepares the review of one job. The search controls show the
 // latest lookup attempt, else a hint from the script of the title and artist;
 // the kept candidates name their own storefront separately.
-func reviewPage(p Page, submitted map[string]string) Page {
+func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 	j := p.Job
+	if selected := j.RecordingObservation(); selected != nil {
+		p.RecordingRelease = selected.Inspection.Release
+	}
+	if j.State == "review" && j.Approved == nil && j.Pending == nil && (j.Release != nil || j.DraftRelease != nil) {
+		var err error
+		p.ReleaseValues, err = s.store.ReleaseValues(j.ID)
+		if err != nil {
+			p.ReleaseValues.Problem = "Cannot read accepted release values. Reload before selecting."
+		}
+	}
+	return s.reviewFields(p, submitted)
+}
+
+// reviewFields uses the supplied job and release view without reloading them.
+func (s *Server) reviewFields(p Page, submitted map[string]string) Page {
+	j := p.Job
+	status, e := s.store.LidarrStatus()
+	if e != nil {
+		p.LidarrError = "Cannot read Lidarr reports. No report evidence is available."
+	}
+	for _, h := range status.Hints {
+		if h.Relative == j.Source {
+			p.LidarrHints = append(p.LidarrHints, h)
+		}
+	}
+	p.Settings = s.store.Settings()
+	profile := j.Profile
+	if j.Approved == nil {
+		profile = s.store.Settings().Profile
+	}
+	p.ApprovalProfile = strconv.Itoa(profile)
 	p.Fields = fields(j, submitted)
 	for _, f := range p.Fields {
 		if f.Proposed == "" {
@@ -486,21 +789,105 @@ func reviewPage(p Page, submitted map[string]string) Page {
 	if j.Query != nil {
 		p.Store, p.By = j.Query.Store, j.Query.By
 	}
-	return p
-}
-func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
-	jobs, e := s.store.List()
-	if e != nil {
-		http.Error(w, "Cannot read review jobs.", 500)
-		return
-	}
-	p := Page{Title: "Review", CSRF: csrf, Notice: r.URL.Query().Get("notice")}
-	for _, j := range jobs {
-		if j.State == "review" {
-			p.Jobs = append(p.Jobs, j)
+	if j.SourceChanged() && !j.Fresh() {
+		p.Identity = identity(*j.Approved, j.Proposed)
+		for _, k := range j.Corrections() {
+			p.Corrections = append(p.Corrections, field(k, j.Approved.Value(k), j.Proposed.Value(k)))
 		}
 	}
-	if r.URL.Query().Get("id") != "" {
+	if submitted == nil {
+		savedInitialInputs(j, &p)
+	}
+	return p
+}
+
+// identity compares the saved approval with a changed source: the core
+// fields, the MusicBrainz identifiers, artwork and lyrics.
+func identity(saved, next flow.Metadata) []Field {
+	var out []Field
+	for _, k := range flow.Core {
+		out = append(out, field(k, saved.Value(k), next.Value(k)))
+	}
+	for _, f := range [][2]string{{"MUSICBRAINZ_ALBUMID", "MusicBrainz release"}, {"MUSICBRAINZ_RELEASETRACKID", "MusicBrainz release track"}, {"MUSICBRAINZ_TRACKID", "MusicBrainz recording"}} {
+		out = append(out, Field{Key: f[0], Label: f[1], Current: saved.Value(f[0]), Proposed: next.Value(f[0]), Changed: saved.Value(f[0]) != next.Value(f[0])})
+	}
+	art := func(m flow.Metadata) string {
+		if len(m.Artwork) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("Embedded, %d KiB", (len(m.Artwork)+1023)/1024)
+	}
+	out = append(out, Field{Key: "artwork", Label: "Artwork", Current: art(saved), Proposed: art(next), Changed: !bytes.Equal(saved.Artwork, next.Artwork)})
+	a, x := saved.LyricSidecar()
+	b, y := next.LyricSidecar()
+	out = append(out, Field{Key: "lyrics", Label: "Lyrics", Current: lyricKind(saved), Proposed: lyricKind(next), Changed: a != b || x != y})
+	return out
+}
+
+func lyricKind(m flow.Metadata) string {
+	switch text, ext := m.LyricSidecar(); {
+	case text == "":
+		return ""
+	case ext == ".lrc":
+		return "Timed"
+	default:
+		return "Plain"
+	}
+}
+
+// lyricText is the lyric sidecar type and text and the embedded lyrics of
+// metadata; Ext is empty when it has no lyrics.
+type lyricText struct{ Ext, Sidecar, Embedded string }
+
+func lyricsOf(m *flow.Metadata) lyricText {
+	if m == nil {
+		return lyricText{}
+	}
+	text, ext := m.LyricSidecar()
+	if text == "" {
+		return lyricText{}
+	}
+	return lyricText{ext, text, m.Value("LYRICS")}
+}
+
+// lyricsNote describes the lyrics that approval of this review would save.
+func lyricsNote(j flow.Job) string {
+	if c := j.LyricChoice(); c != nil {
+		kind := "plain"
+		if c.Ext == ".lrc" {
+			kind = "timed"
+		}
+		return fmt.Sprintf("Chosen lyric file %s, version %s. Approval saves its text as the %s lyrics; the file is not read again.", c.Path, c.Hash[:12], kind)
+	}
+	m, from := j.Proposed, "imported with the source"
+	if !j.Fresh() {
+		m, from = *j.Approved, "of the saved approval"
+	}
+	if kind := lyricKind(m); kind != "" {
+		return kind + " lyrics " + from + "."
+	}
+	return "No lyrics " + from + "."
+}
+func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
+	p := Page{Title: "Review", CSRF: csrf, Notice: r.URL.Query().Get("notice")}
+	if r.URL.Query().Get("id") == "" {
+		jobs, e := s.store.List()
+		if e != nil {
+			http.Error(w, "Cannot read review jobs.", 500)
+			return
+		}
+		for _, j := range jobs {
+			if j.State == "review" {
+				p.Jobs = append(p.Jobs, j)
+			}
+		}
+	} else {
+		// Decode all jobs before parsing the number, as List did.
+		targets, e := s.store.LinkTargets()
+		if e != nil {
+			http.Error(w, "Cannot read review jobs.", 500)
+			return
+		}
 		n, e := id(r)
 		if e != nil {
 			http.Error(w, e.Error(), 400)
@@ -511,8 +898,19 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			http.NotFound(w, r)
 			return
 		}
-		p = reviewPage(p, nil)
-		p.Note = cmp.Or(p.Job.DraftNote, p.Job.ApprovalNote)
+		p = s.reviewPage(p, nil)
+		// A fresh review never offers the note of the approval it replaces.
+		p.Note = p.Job.DraftNote
+		if !p.Job.Fresh() {
+			p.Note = cmp.Or(p.Job.DraftNote, p.Job.ApprovalNote)
+		}
+		if p.Job.CanLinkSource() == nil {
+			for _, target := range targets {
+				if target.ID != p.Job.ID {
+					p.Targets = append(p.Targets, target)
+				}
+			}
+		}
 	}
 	s.render(w, p, 200, "")
 }
@@ -522,37 +920,261 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, e.Error(), 400)
 		return
 	}
-	j, e := s.store.Get(n)
+	j, e := s.store.ApprovalJob(n)
 	if e != nil {
+		if errors.Is(e, flow.ErrEditionRecipientCapacity) {
+			s.recordingObservationRefusal(w, r, e.Error(), http.StatusBadRequest)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
+	// Promotion consumes only an exact protected ordinary approval request.
+	// Keep legacy no-draft manual approval behavior unchanged.
+	_, relationshipAction := r.PostForm["recording_relationship_observe"]
+	_, creditAction := r.PostForm["recording_track_credit_observe"]
+	if len(j.DraftEditionReuse) > 0 || j.RecordingIdentityDraft() != nil || j.RecordingRelationshipChoice() != nil || relationshipAction || creditAction || recordingRelationshipRequestPresent(r) || artistRequestPresent(r) || j.DraftArtistResolution != nil {
+		if err := recordingObservationFields(r, "accept"); err != nil {
+			s.recordingObservationRefusal(w, r, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	values := submitted(r)
-	p := reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.FormValue("note"), SameIdentity: r.FormValue("same_identity") == "yes"}, values)
+	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.FormValue("note"), InstrumentalNote: r.PostForm.Get("instrumental_note"), RelationshipNote: r.PostForm.Get("relationship_note"), SameIdentity: r.FormValue("same_identity") == "yes", ImportComplete: r.FormValue("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
+	p.ApprovalProfile = r.PostForm.Get("profile")
+	p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note")
+	profile, profileErr := strconv.Atoi(p.ApprovalProfile)
 	m := flow.Metadata{Tags: map[string][]string{}}
 	for _, k := range flow.Core {
 		m.Tags[k] = strings.Split(values[k], "\n")
 	}
+	var idErr error
+	m.Verified, m.Designated, idErr = decisions(r, j, &p)
 	rev, revErr := strconv.Atoi(r.FormValue("revision"))
+	s.recordingIdentityInputs(r, j, &p, rev)
+	recordingTitleInputs(r, &p)
+	if releases, ok := r.PostForm["recording_release"]; ok {
+		if len(releases) == 1 && len(r.PostForm["id"]) == 1 && len(r.PostForm["revision"]) == 1 &&
+			revErr == nil && rev == j.Revision && j.RecordingObservation() != nil {
+			p.RecordingRelease = releases[0]
+		} else {
+			if p.RelationshipInputs == nil {
+				p.RelationshipInputs = map[string][]string{}
+			}
+			p.RelationshipInputs["recording_release"] = releases
+		}
+	}
 	if revErr != nil {
 		e = fmt.Errorf("invalid review version")
+	} else if profileErr != nil || len(r.PostForm["profile"]) != 1 {
+		e = fmt.Errorf("select a supported output profile")
+	} else if j.Fresh() && j.DraftResolution != nil && (len(r.PostForm[flow.TitleOrderField]) != 1 || r.PostForm.Get(flow.TitleOrderField) != strings.Join(j.DraftResolution.Order, "|")) {
+		e = errors.New("source order changed or is missing; reload and explicitly resolve titles before approval")
+	} else if j.Approved == nil && j.DraftArtistResolution != nil && (len(r.PostForm[flow.ArtistOrderField]) != 1 || r.PostForm.Get(flow.ArtistOrderField) != strings.Join(j.DraftArtistResolution.Order, "|")) {
+		e = errors.New("artist source order changed or is missing; explicitly resolve artists before approval")
+	} else if idErr != nil {
+		e = idErr
 	} else if r.FormValue("accept") != "yes" {
 		e = fmt.Errorf("confirm the identity, original credits and output profile before processing")
 	} else {
-		e = s.store.Approve(n, rev, m, p.Note, p.SameIdentity)
+		e = s.store.Approve(n, rev, m, p.Note, p.SameIdentity, p.KeepEvidence, p.KeepFingerprint, p.ImportComplete, profile)
 	}
 	if e != nil {
 		p.Error = e.Error()
 		s.render(w, p, 400, "")
 		return
 	}
+	if recordingIdentityPending(r, j) {
+		inputs := map[string][]string{}
+		for _, key := range recordingPendingTextFields() {
+			if values, ok := r.PostForm[key]; ok {
+				inputs[key] = values
+			}
+		}
+		// Approval already committed. Retain text without reloading a review,
+		// restoring consent or suggesting that processing approval failed.
+		s.render(w, Page{RelationshipInputs: inputs}, 200, "recording-identity-approved")
+		return
+	}
 	http.Redirect(w, r, "/jobs", 303)
+}
+
+// decisions reads one explicit choice, verify or omit, for each identifier
+// tag, and the identifier evidence, which every newly verified tag records.
+// The choices are kept on p for a rejected request.
+func decisions(r *http.Request, j flow.Job, p *Page) (map[string]flow.Verification, map[string]string, error) {
+	p.EvidenceNote = strings.ReplaceAll(r.PostForm.Get("identifier_note"), "\r\n", "\n")
+	p.Decisions = map[string]string{}
+	p.Designations = map[string]string{}
+	chosen := map[string]flow.Verification{}
+	designated := map[string]string{}
+	allowed := map[string]bool{}
+	var missing []string
+	for _, t := range j.IdentifierTags() {
+		if t.Designated != "" {
+			continue
+		}
+		allowed["identifier:"+t.Key] = true
+		switch v := r.PostForm.Get("identifier:" + t.Key); v {
+		case "verify":
+			chosen[t.Key] = flow.Verification{Evidence: p.EvidenceNote}
+			p.Decisions[t.Key] = v
+		case "omit":
+			p.Decisions[t.Key] = v
+		default:
+			missing = append(missing, t.Key)
+		}
+	}
+	for _, t := range j.OptionalTags() {
+		if t.Blocked != "" {
+			continue
+		}
+		allowed["designation:"+t.Key] = true
+		v := r.PostForm.Get("designation:" + t.Key)
+		p.Designations[t.Key] = v
+		switch v {
+		case "": // No new decision: retain an applicable saved verification.
+			if t.Verified != nil && t.Designated == "identifier" {
+				chosen[t.Key] = flow.Verification{}
+			}
+		case "keep":
+			if t.Designated != "" {
+				return nil, nil, fmt.Errorf("%s already has an explicit decision; choose verification or whole-tag omission", t.Key)
+			}
+		case "identifier", "uncertain":
+			designated[t.Key] = v
+		case "verify":
+			designated[t.Key] = "identifier"
+			chosen[t.Key] = flow.Verification{Evidence: p.EvidenceNote}
+		default:
+			return nil, nil, fmt.Errorf("invalid optional-tag decision for %s", t.Key)
+		}
+	}
+	for k, values := range r.PostForm {
+		if strings.HasPrefix(k, "identifier:") || strings.HasPrefix(k, "designation:") {
+			if !allowed[k] || len(values) != 1 {
+				return nil, nil, fmt.Errorf("tag decision %s is not offered by this outgoing snapshot or was submitted more than once; required fields, lyrics, fingerprints and rights fields cannot use this whole-tag action", k)
+			}
+		}
+	}
+	if missing != nil {
+		return nil, nil, fmt.Errorf("choose to verify or omit each identifier: %s", strings.Join(missing, ", "))
+	}
+	return chosen, designated, nil
+}
+
+// identifiersView shows the identifier decisions of an approved track, or
+// why they cannot change.
+func (s *Server) identifiersView(csrf string, n int64) (Page, error) {
+	j, e := s.store.Get(n)
+	p := Page{Title: "Identifiers", CSRF: csrf, Job: j}
+	if e == nil {
+		if err := j.CanVerify(); err != nil {
+			p.Blocked = humanize(err.Error())
+		}
+	}
+	return p, e
+}
+func (s *Server) identifiersPage(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	p, e := s.identifiersView(csrf, n)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, p, 200, "")
+}
+
+// verifyIdentifiers saves the identifier decisions of an approved track. A
+// rejected request shows the track as it is now with the submitted choices.
+func (s *Server) verifyIdentifiers(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	p, e := s.identifiersView(csrf, n)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	chosen, designated, e := decisions(r, p.Job, &p)
+	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
+		e = errors.New("invalid track version")
+	} else if e == nil {
+		e = s.store.VerifyIdentifiers(n, rev, chosen, designated)
+	}
+	if e != nil {
+		p.Error = e.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	j, e := s.store.Get(n)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.Redirect(w, r, "/jobs?notice="+url.QueryEscape(j.Message), 303)
+}
+
+// identity records the identity decision for a changed source. A different
+// identity needs explicit consent and written evidence; neither choice
+// approves anything. A rejected request shows the track as it is now.
+func (s *Server) identity(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	different := r.FormValue("decision") == "different"
+	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
+		e = errors.New("invalid review version")
+	} else if different && r.FormValue("different") != "yes" {
+		e = errors.New("confirm that this source is a different recording or edition before reviewing it as one")
+	} else {
+		e = s.store.DecideIdentity(n, rev, different, r.PostForm["carry"], r.FormValue("note"))
+	}
+	if e != nil {
+		j, err := s.store.Get(n)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Error: e.Error(), Carry: r.PostForm["carry"], IdentityNote: r.FormValue("note")}, nil)
+		if !j.Fresh() {
+			p.Note = cmp.Or(j.DraftNote, j.ApprovalNote)
+		}
+		s.render(w, p, 400, "")
+		return
+	}
+	anchor := "identity"
+	if different {
+		anchor = "metadata"
+	}
+	http.Redirect(w, r, fmt.Sprintf("/review?id=%d#%s", n, anchor), 303)
 }
 
 // lookup searches iTunes with the fields as submitted, which are saved first
 // as manual corrections. Retry bypasses cached results.
 func (s *Server) lookup(w http.ResponseWriter, r *http.Request, csrf string) {
-	s.reviewStep(w, r, csrf, "lookup", func(n int64, rev int, draft map[string]string) error {
+	if _, ok := r.URL.Query()["id"]; ok {
+		http.Error(w, "submit the job identifier in the form only", http.StatusBadRequest)
+		return
+	}
+	for _, key := range append([]string{"csrf", "id", "revision", "note", "store", "by", "lookup"}, flow.Core...) {
+		if len(r.PostForm[key]) != 1 {
+			http.Error(w, "lookup fields are missing or repeated; reload the review", http.StatusBadRequest)
+			return
+		}
+	}
+	s.reviewStep(w, r, csrf, "/review?id=%d#lookup", func(n int64, rev int, draft map[string]string) error {
+		if r.PostForm.Get("lookup") != "find" && r.PostForm.Get("lookup") != "retry" {
+			return errors.New("choose one storefront, search field and lookup action")
+		}
 		q := flow.Query{Store: r.PostForm.Get("store"), By: r.PostForm.Get("by"), Fresh: r.PostForm.Get("lookup") == "retry"}
 		return s.store.Lookup(r.Context(), n, rev, draft, q)
 	})
@@ -560,7 +1182,17 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request, csrf string) {
 
 // choose proposes a listed candidate after confirming it with its release.
 func (s *Server) choose(w http.ResponseWriter, r *http.Request, csrf string) {
-	s.reviewStep(w, r, csrf, "metadata", func(n int64, rev int, draft map[string]string) error {
+	if _, ok := r.URL.Query()["id"]; ok {
+		http.Error(w, "submit the job identifier in the form only", http.StatusBadRequest)
+		return
+	}
+	for _, key := range append([]string{"csrf", "id", "revision", "note", "candidate"}, flow.Core...) {
+		if len(r.PostForm[key]) != 1 {
+			http.Error(w, "candidate fields are missing or repeated; reload the review", http.StatusBadRequest)
+			return
+		}
+	}
+	s.reviewStep(w, r, csrf, "/review?id=%d#metadata", func(n int64, rev int, draft map[string]string) error {
 		track, e := strconv.ParseInt(r.PostForm.Get("candidate"), 10, 64)
 		if e != nil || track < 1 {
 			return errors.New("choose one of the listed candidates")
@@ -569,28 +1201,119 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request, csrf string) {
 	})
 }
 
-// reviewStep returns to the review after a lookup step. A provider failure is
-// saved on the job and shown there; a rejected request is shown with the
-// submitted values.
-func (s *Server) reviewStep(w http.ResponseWriter, r *http.Request, csrf, anchor string, step func(int64, int, map[string]string) error) {
+// musicBrainz checks the imported identifiers; Check again bypasses the cache.
+func (s *Server) musicBrainz(w http.ResponseWriter, r *http.Request, csrf string) {
+	s.reviewStep(w, r, csrf, "/review?id=%d#musicbrainz", func(n int64, rev int, draft map[string]string) error {
+		return s.store.CheckMusicBrainz(r.Context(), n, rev, draft, r.PostForm.Get("musicbrainz") == "retry")
+	})
+}
+
+// reviewTitle makes an explicit title decision without a provider request.
+func (s *Server) reviewTitle(w http.ResponseWriter, r *http.Request, csrf string) {
+	s.reviewStep(w, r, csrf, "/review?id=%d#metadata", func(n int64, rev int, draft map[string]string) error {
+		if len(r.PostForm[flow.TitleOrderField]) != 1 {
+			return errors.New("source order is missing or repeated; reload the review")
+		}
+		draft[flow.TitleOrderField] = r.PostForm.Get(flow.TitleOrderField)
+		return s.store.ReviewTitle(n, rev, draft, r.PostForm.Get("title_note"), r.PostForm.Get("confirm_title") == "yes")
+	})
+}
+
+func (s *Server) reviewITunesTitle(w http.ResponseWriter, r *http.Request, csrf string) {
+	s.reviewStep(w, r, csrf, "/review?id=%d#title-priority", func(n int64, rev int, draft map[string]string) error {
+		if len(r.PostForm[flow.TitleOrderField]) != 1 {
+			return errors.New("source order is missing or repeated; reload the review")
+		}
+		return s.store.ReviewITunesTitle(n, rev, draft, r.PostForm.Get(flow.TitleOrderField), r.PostForm.Get("itunes_title_note"), len(r.PostForm["confirm_itunes_title"]) == 1 && r.PostForm.Get("confirm_itunes_title") == "yes")
+	})
+}
+
+func (s *Server) reviewITunesArtist(w http.ResponseWriter, r *http.Request, csrf string) {
+	s.reviewStep(w, r, csrf, "/review?id=%d#itunes-artist-review", func(n int64, rev int, draft map[string]string) error {
+		if len(r.PostForm["itunes_artist_note"]) != 1 {
+			return errors.New("iTunes artist evidence is missing or repeated")
+		}
+		j, err := s.store.Get(n)
+		if err != nil {
+			return err
+		}
+		if j.Approved == nil && len(r.PostForm[flow.ArtistOrderField]) != 1 {
+			return errors.New("artist source order is missing or repeated; reload the review")
+		}
+		draft[flow.ArtistOrderField] = r.PostForm.Get(flow.ArtistOrderField)
+		return s.store.ReviewITunesArtist(n, rev, draft, r.PostForm.Get("itunes_artist_note"), len(r.PostForm["confirm_itunes_artist"]) == 1 && r.PostForm.Get("confirm_itunes_artist") == "yes")
+	})
+}
+
+func (s *Server) resolveTitles(w http.ResponseWriter, r *http.Request, csrf string) {
+	s.reviewStep(w, r, csrf, "/review?id=%d#title-priority", func(n int64, rev int, draft map[string]string) error {
+		if len(r.PostForm[flow.TitleOrderField]) != 1 {
+			return errors.New("source order is missing or repeated; reload the review")
+		}
+		return s.store.ResolveTitles(n, rev, draft, r.PostForm.Get(flow.TitleOrderField))
+	})
+}
+
+// acoustID sends the source's audio fingerprint to AcoustID.
+func (s *Server) acoustID(w http.ResponseWriter, r *http.Request, csrf string) {
+	s.reviewStep(w, r, csrf, "/review?id=%d#acoustid", func(n int64, rev int, draft map[string]string) error {
+		return s.store.CheckFingerprint(r.Context(), n, rev, draft)
+	})
+}
+
+// openLyrics saves the review form as an unapproved draft, then shows the
+// lyric files, so leaving the review keeps its edits and note.
+func (s *Server) openLyrics(w http.ResponseWriter, r *http.Request, csrf string) {
+	s.reviewStep(w, r, csrf, "/lyrics?id=%d", s.store.SaveDraft)
+}
+
+// reviewStep goes to next, formatted with the job number, after a lookup step.
+// A provider failure is saved on the job and shown on the review; a rejected
+// request is shown with the submitted values.
+func (s *Server) reviewStep(w http.ResponseWriter, r *http.Request, csrf, next string, step func(int64, int, map[string]string) error) {
+	s.reviewRevisionStep(w, r, csrf, next, func(n int64, rev int, draft map[string]string) (int, error) {
+		return rev, step(n, rev, draft)
+	})
+}
+
+// reviewRevisionStep also receives the last revision saved by the action, so
+// relationship form inputs cannot move to a concurrent review after a failure.
+func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf, next string, step func(int64, int, map[string]string) (int, error)) {
 	n, e := id(r)
 	if e != nil {
-		http.Error(w, e.Error(), 400)
+		if recordingObservationRequest(r.URL.Path) {
+			s.recordingObservationRefusal(w, r, "Choose one current track. Submitted fields remain read-only.", 400)
+		} else {
+			http.Error(w, e.Error(), 400)
+		}
 		return
 	}
-	if _, e = s.store.Get(n); e != nil {
-		http.NotFound(w, r)
+	before, e := s.store.Get(n)
+	if e != nil {
+		if recordingObservationRequest(r.URL.Path) {
+			s.recordingObservationRefusal(w, r, "The track could not be read. Submitted fields remain read-only.", 404)
+		} else {
+			http.NotFound(w, r)
+		}
 		return
 	}
 	draft := submitted(r)
 	rev, e := strconv.Atoi(r.PostForm.Get("revision"))
+	resultRevision := rev
 	if e != nil {
 		e = errors.New("invalid review version")
-	} else {
-		e = step(n, rev, draft)
+	} else if e = recordingTitleReviewFields(r, before); e == nil {
+		resultRevision, e = step(n, rev, draft)
 	}
-	if e == nil {
-		http.Redirect(w, r, fmt.Sprintf("/review?id=%d#%s", n, anchor), 303)
+	relationship := r.URL.Path == "/review/relationships"
+	release := r.URL.Path == "/review/release-values"
+	instrumental := r.URL.Path == "/review/instrumental"
+	classification := r.URL.Path == "/review/classification"
+	artistDiscard := r.URL.Path == "/review/itunes-artist/discard"
+	recordingSearch := r.URL.Path == "/review/recordings" || recordingObservationRequest(r.URL.Path)
+	retainIdentity := recordingIdentityPending(r, before)
+	if e == nil && !relationship && !release && !instrumental && !classification && !artistDiscard && !recordingSearch && !retainIdentity {
+		http.Redirect(w, r, fmt.Sprintf(next, n), 303)
 		return
 	}
 	j, err := s.store.Get(n)
@@ -598,11 +1321,72 @@ func (s *Server) reviewStep(w http.ResponseWriter, r *http.Request, csrf, anchor
 		http.NotFound(w, r)
 		return
 	}
-	p := reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.PostForm.Get("note"), Error: e.Error()}, draft)
+	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.PostForm.Get("note"), TitleNote: r.PostForm.Get("title_note"), ITunesTitleNote: r.PostForm.Get("itunes_title_note"), ITunesArtistNote: r.PostForm.Get("itunes_artist_note"), InstrumentalNote: r.PostForm.Get("instrumental_note"), RelationshipNote: r.PostForm.Get("relationship_note")}, draft)
+	p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note")
+	p.RecordingRelease = r.PostForm.Get("recording_release")
+	s.recordingIdentityInputs(r, before, &p, resultRevision)
+	status := http.StatusBadRequest
+	if e != nil {
+		p.Error = e.Error()
+	} else {
+		status = http.StatusOK
+		p.Notice = "Relationship action saved. Tag decisions remain unapproved; review the inputs below before final approval."
+		if retainIdentity && !relationship && !release && !instrumental && !classification && !artistDiscard && !recordingSearch {
+			p.Notice = "Review action saved unapproved. Submitted identity draft choices remain unsaved and read-only below. Continuing can lose unsaved fields."
+			p.ReviewNext = fmt.Sprintf(next, n)
+		}
+		if classification {
+			p.Notice = "Manual classification draft action saved UNAPPROVED. No metadata, files or queue changed. Other form edits remain unsaved below."
+		}
+		if instrumental {
+			p.Notice = "Instrumental draft action saved. Nothing was approved or queued; review the inputs below before separate final approval."
+		}
+		if release {
+			p.Notice = "Release action saved UNAPPROVED. Tag decisions remain unsaved; review the inputs below before final approval."
+		}
+		if artistDiscard {
+			p.Notice = "Unapproved iTunes artist decision discarded. Core edits saved unapproved. Other form choices remain unsaved below; review the current proposal before separate approval."
+		}
+		if recordingSearch {
+			p.Notice = "MusicBrainz recording search attempt saved. Results are unapproved discovery evidence only. Other form choices remain unsaved below."
+			if recordingObservationRequest(r.URL.Path) {
+				p.Notice = "Recording observation action saved UNAPPROVED. No identity, metadata, files or queue changed. Other form choices remain unsaved below."
+			}
+			if r.URL.Path == "/review/recordings/artists" || r.URL.Path == "/review/artists/resolve" {
+				p.Notice = "Artist decision saved UNAPPROVED. Review the exact saved proposal and current order before separate final approval. Other pending inputs remain unsaved."
+			}
+			if r.URL.Path == "/review/recordings/relationship-fields" {
+				p.Notice = "Conditional relationship action saved UNAPPROVED. Only separate processing approval can promote valid selected fields. Other form choices remain unsaved."
+			}
+			if r.URL.Path == "/review/recordings/identity" {
+				p.Notice = "Unapproved recording identity draft action saved. Both processing approval paths revalidate and promote a valid saved draft. Review or explicitly discard an invalid draft. Other form choices remain unsaved."
+			}
+		}
+		if release || artistDiscard || recordingSearch {
+			p.Fields = fields(j, nil)
+			p.Missing = nil
+			for _, f := range p.Fields {
+				if f.Proposed == "" {
+					p.Missing = append(p.Missing, f.Label)
+				}
+			}
+		}
+	}
+	if _, submitted := r.PostForm["profile"]; submitted || release || instrumental || classification || artistDiscard || recordingSearch {
+		p.ApprovalProfile = r.PostForm.Get("profile")
+	}
+	if relationship || release || instrumental || classification || artistDiscard || recordingSearch || retainIdentity {
+		s.relationshipInputs(r, before, &p, resultRevision, e == nil)
+	}
+	recordingTitleInputs(r, &p)
+	if r.URL.Path == "/review/title" && strings.HasPrefix(p.Error, "title evidence ") &&
+		rev == j.Revision && j.CanLookup() && j.TitleProblem() == "" {
+		p.ConfirmTitle = r.PostForm.Get("confirm_title") == "yes"
+	}
 	if store := r.PostForm.Get("store"); store != "" {
 		p.Store, p.By = store, r.PostForm.Get("by")
 	}
-	s.render(w, p, 400, "")
+	s.render(w, p, status, "")
 }
 
 // candidateView gives the candidate template its page.
@@ -654,7 +1438,12 @@ func releases(c []flow.Candidate) int {
 func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := id(r)
 	if e == nil {
-		e = s.store.Action(n, r.FormValue("action"))
+		rev, err := strconv.Atoi(r.PostForm.Get("revision"))
+		if err != nil || rev < 1 {
+			e = errors.New("invalid job revision; reload Jobs before choosing an action")
+		} else {
+			e = s.store.Action(n, rev, r.FormValue("action"))
+		}
 	}
 	if e != nil {
 		p, _ := s.jobPage(csrf)
@@ -665,7 +1454,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	http.Redirect(w, r, "/jobs", 303)
 }
 func (s *Server) settingsPage(csrf string) Page {
-	return Page{Title: "Settings", CSRF: csrf, Settings: s.store.Settings(), Input: s.store.InputPath, Output: s.store.OutputPath}
+	return Page{Title: "Settings", CSRF: csrf, Settings: s.store.Settings(), Input: s.store.InputPath, Output: s.store.OutputPath, LidarrPrefix: s.lidarr.prefix}
 }
 func (s *Server) settings(w http.ResponseWriter, r *http.Request, csrf string) {
 	s.render(w, s.settingsPage(csrf), 200, "")
@@ -735,6 +1524,380 @@ func slug(name string) string {
 	}, name)
 }
 
+// outputPage checks each owned file of a job as recorded and as found now.
+func (s *Server) outputPage(csrf string, n int64) (Page, error) {
+	j, checks, e := s.store.Outputs(n)
+	p := Page{Title: "Outputs", CSRF: csrf, Job: j, Outputs: checks}
+	if e == nil {
+		if err := j.CanRetain(checks); err != nil {
+			p.Blocked = humanize(err.Error())
+		}
+	}
+	return p, e
+}
+func (s *Server) outputs(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	p, e := s.outputPage(csrf, n)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, p, 200, "")
+}
+
+// retain keeps the files in the state shown on the page, after explicit
+// consent. A rejected request shows the files as they are now.
+func (s *Server) retain(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
+		e = errors.New("invalid output check version")
+	} else if r.FormValue("accept") != "yes" {
+		e = errors.New("confirm that the current files are kept as listed and that a later rebuild replaces them")
+	} else {
+		e = s.store.Retain(n, rev, r.PostForm["seen"])
+	}
+	if e != nil {
+		p, err := s.outputPage(csrf, n)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		p.Error = e.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, "/jobs?notice="+url.QueryEscape("External output changes retained. Check the track status before taking further action."), 303)
+}
+
+// linkView compares a reviewed track with a published track and observes the
+// published track's owned files. Blocked says why the link is refused.
+func (s *Server) linkView(csrf string, n, target int64) (Page, error) {
+	j, e := s.store.Get(n)
+	if e != nil {
+		return Page{}, e
+	}
+	old, checks, e := s.store.Outputs(target)
+	if e != nil {
+		return Page{}, e
+	}
+	p := Page{Title: "Link", CSRF: csrf, Job: j, Target: old, Outputs: checks}
+	if e = j.CanLink(old); e != nil {
+		p.Blocked = humanize(e.Error())
+		return p, nil
+	}
+	for _, k := range flow.Core {
+		p.Fields = append(p.Fields, field(k, j.Proposed.Value(k), old.Approved.Value(k)))
+	}
+	return p, nil
+}
+func (s *Server) linkPage(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	target, err := number(r, "target")
+	if e != nil || err != nil {
+		http.Error(w, "Choose a published track to compare.", 400)
+		return
+	}
+	p, e := s.linkView(csrf, n, target)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, p, 200, "")
+}
+
+// link saves the link after explicit confirmation of the same recording and
+// exact edition. A rejected request shows both tracks as they are now.
+func (s *Server) link(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	target, err := number(r, "target")
+	if e != nil || err != nil {
+		http.Error(w, "Choose a published track to compare.", 400)
+		return
+	}
+	rev, revErr := strconv.Atoi(r.FormValue("revision"))
+	targetRev, targetErr := strconv.Atoi(r.FormValue("target_revision"))
+	switch {
+	case revErr != nil || targetErr != nil:
+		e = errors.New("invalid track version")
+	case r.FormValue("same_identity") != "yes":
+		e = errors.New("confirm that both sources are the same recording on the exact same edition before linking")
+	default:
+		e = s.store.Link(n, rev, target, targetRev, r.FormValue("note"))
+	}
+	if e != nil {
+		p, err := s.linkView(csrf, n, target)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		p.Error, p.Note = e.Error(), r.FormValue("note")
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/review?id=%d&notice=%s", n, url.QueryEscape("Linked. No file changed. Review the carried metadata and approve this source to rebuild the published copy.")), 303)
+}
+
+func (s *Server) cancelLinkView(csrf string, n int64) (Page, error) {
+	j, old, blocked, e := s.store.LinkCancellation(n)
+	p := Page{Title: "Cancel source link", CSRF: csrf, Job: j, Target: old}
+	if blocked != nil {
+		p.Blocked = humanize(blocked.Error())
+	}
+	return p, e
+}
+
+func (s *Server) cancelLinkPage(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, "Choose a linked track.", 400)
+		return
+	}
+	p, e := s.cancelLinkView(csrf, n)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, p, 200, "")
+}
+
+func (s *Server) cancelLink(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	target, targetErr := number(r, "target")
+	rev, revErr := strconv.Atoi(r.FormValue("revision"))
+	targetRev, targetRevErr := strconv.Atoi(r.FormValue("target_revision"))
+	if e != nil || targetErr != nil || revErr != nil || targetRevErr != nil {
+		http.Error(w, "Invalid track or version. Reload the confirmation page.", 400)
+		return
+	}
+	if e = s.store.CancelLink(n, rev, target, targetRev, r.FormValue("accept") == "yes"); e != nil {
+		p, err := s.cancelLinkView(csrf, n)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		p.Error = e.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/review?id=%d&notice=%s", n, url.QueryEscape("Source link cancelled. Earlier ownership and the prior unapproved review restored. No file changed or work queued.")), 303)
+}
+
+// lyricsView shows the lyric files beside a source as found now, or why none
+// can be chosen.
+func (s *Server) lyricsView(csrf string, n int64) (Page, error) {
+	j, files, e := s.store.LyricFiles(n)
+	p := Page{Title: "Lyrics", CSRF: csrf, Job: j, Lyrics: files}
+	if e == nil {
+		if err := j.CanChooseLyrics(); err != nil {
+			p.Blocked = humanize(err.Error())
+		}
+	}
+	return p, e
+}
+func (s *Server) lyricsPage(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	p, e := s.lyricsView(csrf, n)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, p, 200, "")
+}
+
+// chooseLyrics saves the chosen lyric file, or discards the choice, for the
+// files as shown on the page; for a published track it saves a lyric refresh
+// preview. A rejected request shows the files as they are now.
+func (s *Server) chooseLyrics(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
+		e = errors.New("invalid review version")
+	} else {
+		e = s.store.ChooseLyrics(n, rev, r.FormValue("file"), r.PostForm["seen"], r.FormValue("matches") == "yes", r.FormValue("replace") == "yes")
+	}
+	if e != nil {
+		p, err := s.lyricsView(csrf, n)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		p.Error = e.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	if j, err := s.store.Get(n); err == nil && !j.Fresh() {
+		http.Redirect(w, r, fmt.Sprintf("/lyrics?id=%d#preview", n), 303)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/review?id=%d#lyrics", n), 303)
+}
+
+// applyLyrics approves the lyric refresh preview after explicit consent and
+// queues publication. A rejected request shows the files as they are now.
+func (s *Server) applyLyrics(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
+		e = errors.New("invalid track version")
+	} else if r.FormValue("accept") != "yes" {
+		e = errors.New("confirm that the previewed lyrics replace the approved lyrics before approving them")
+	} else {
+		e = s.store.ApplyLyrics(n, rev)
+	}
+	if e != nil {
+		p, err := s.lyricsView(csrf, n)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		p.Error = e.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, "/jobs?notice="+url.QueryEscape("Lyric refresh approved and queued. The published copy stays until the replacement is validated."), 303)
+}
+
+// refreshView shows a published track's refresh preview, or why it cannot
+// refresh.
+func (s *Server) refreshView(csrf string, n int64) (Page, error) {
+	j, e := s.store.Get(n)
+	p := Page{Title: "Refresh", CSRF: csrf, Job: j, Settings: s.store.Settings()}
+	if e == nil && !j.Refreshable() {
+		p.Blocked = humanize(j.CanPriorityArtistRefresh().Error()) + " " + humanize(j.CanPriorityTitleRefresh().Error()) + " " + humanize(j.CanRefresh().Error()) + " " + humanize(j.CanTitleRefresh().Error()) + " " + humanize(j.CanRelationshipRefresh().Error())
+	}
+	return p, e
+}
+func (s *Server) refreshPage(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	p, e := s.refreshView(csrf, n)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, p, 200, "")
+}
+
+// refresh previews new values from the explicitly named provider. A provider failure is saved on the job
+// and shown on the page; a rejected request shows the track as it is now.
+func (s *Server) refresh(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	if rev, err := strconv.Atoi(r.PostForm.Get("revision")); err != nil || len(r.PostForm["revision"]) != 1 || len(r.PostForm["provider"]) != 1 || len(r.PostForm["id"]) != 1 {
+		e = errors.New("invalid or repeated track version or provider")
+	} else {
+		switch r.PostForm.Get("provider") {
+		case "Title priority":
+			if len(r.PostForm[flow.TitleOrderField]) != 1 {
+				e = errors.New("submit one displayed source order")
+			} else {
+				e = s.store.PreviewPriorityTitleRefresh(r.Context(), n, rev, r.PostForm.Get(flow.TitleOrderField))
+			}
+		case "iTunes":
+			e = s.store.PreviewRefresh(r.Context(), n, rev)
+		case "MusicBrainz":
+			e = s.store.PreviewTitleRefresh(r.Context(), n, rev)
+		case "MusicBrainz relationships":
+			e = s.store.PreviewRelationshipRefresh(r.Context(), n, rev)
+		default:
+			e = errors.New("choose a named iTunes or MusicBrainz refresh action")
+		}
+	}
+	s.refreshDone(w, r, csrf, n, e, fmt.Sprintf("/refresh?id=%d#preview", n))
+}
+
+// applyRefresh saves the chosen values after explicit consent and queues
+// publication.
+func (s *Server) applyRefresh(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	rev, revErr := strconv.Atoi(r.FormValue("revision"))
+	number, numberErr := strconv.Atoi(r.FormValue("preview"))
+	switch {
+	case revErr != nil || numberErr != nil || len(r.PostForm["id"]) != 1 || len(r.PostForm["revision"]) != 1 || len(r.PostForm["preview"]) != 1 || len(r.PostForm["provider"]) != 1:
+		e = errors.New("invalid or repeated track, preview version or provider")
+	case len(r.PostForm["note"]) != 1:
+		e = errors.New("record the original-credit evidence once; it is missing or repeated")
+	case len(r.PostForm["accept"]) != 1 || r.PostForm.Get("accept") != "yes":
+		e = errors.New("confirm that documented original credits agree with each chosen value before applying it")
+	case r.PostForm.Get("provider") == "Title priority":
+		e = s.store.ApplyPriorityTitleRefresh(n, rev, number, r.PostForm["field"], r.PostForm.Get("note"), true)
+	case r.FormValue("provider") == "MusicBrainz relationships":
+		e = s.store.ApplyRelationshipRefresh(n, rev, number, r.PostForm["field"], r.FormValue("note"), true)
+	case r.FormValue("provider") == "MusicBrainz":
+		e = s.store.ApplyTitleRefresh(n, rev, number, r.PostForm["field"], r.FormValue("note"), true)
+	case r.FormValue("provider") == "iTunes":
+		e = s.store.ApplyRefresh(n, rev, number, r.PostForm["field"], r.FormValue("note"))
+	default:
+		e = errors.New("choose a named iTunes or MusicBrainz refresh action")
+	}
+	s.refreshDone(w, r, csrf, n, e, "/jobs?notice="+url.QueryEscape("Metadata refresh approved and queued. The published copy stays until the replacement is validated."))
+}
+func (s *Server) applyArtistRefresh(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	rev, revErr := strconv.Atoi(r.PostForm.Get("revision"))
+	number, numberErr := strconv.Atoi(r.PostForm.Get("preview"))
+	switch {
+	case revErr != nil || numberErr != nil || r.PostForm.Get("provider") != "iTunes":
+		e = errors.New("invalid iTunes artist preview version or provider")
+	case len(r.PostForm["itunes_artist_note"]) != 1:
+		e = errors.New("iTunes artist evidence is missing or repeated")
+	default:
+		e = s.store.ApplyArtistRefresh(n, rev, number, r.PostForm.Get("itunes_artist_note"), len(r.PostForm["confirm_itunes_artist"]) == 1 && r.PostForm.Get("confirm_itunes_artist") == "yes")
+	}
+	s.refreshDone(w, r, csrf, n, e, "/jobs?notice="+url.QueryEscape("iTunes artist refresh approved and queued. Other metadata is unchanged."))
+}
+
+func (s *Server) refreshDone(w http.ResponseWriter, r *http.Request, csrf string, n int64, e error, next string) {
+	if e == nil {
+		http.Redirect(w, r, next, 303)
+		return
+	}
+	p, err := s.refreshView(csrf, n)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	p.Error, p.Note = e.Error(), r.FormValue("note")
+	p.ITunesArtistNote = r.PostForm.Get("itunes_artist_note")
+	// Choices are kept only for the preview they were made on.
+	if f := p.Job.Refresh; f != nil && (f.Fetched != nil || f.Title != nil || f.Relationships != nil || f.Resolution != nil) && r.FormValue("provider") == f.From() && r.FormValue("revision") == strconv.Itoa(p.Job.Revision) && r.FormValue("preview") == strconv.Itoa(f.Number) {
+		p.Chosen = r.PostForm["field"]
+	}
+	s.render(w, p, 400, "")
+}
+
 func (s *Server) history(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := id(r)
 	if e != nil {
@@ -752,4 +1915,261 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request, csrf string) {
 		return
 	}
 	s.render(w, Page{Title: "History", CSRF: csrf, Job: j, History: entries(events)}, 200, "")
+}
+
+// releaseRow is a track as compared for release membership: its approved
+// values with their verified release identifiers, or its imported tags while
+// it has no approval.
+type releaseRow struct {
+	Album, AlbumArtists, Disc, Track, Release, ReleaseTrack string
+	Approved                                                bool
+}
+
+func releaseOf(j flow.Job) releaseRow {
+	m := j.Proposed
+	if j.Approved != nil {
+		m = *j.Approved
+	}
+	return releaseRow{Album: m.Value("ALBUM"), AlbumArtists: strings.Join(m.Tags["ALBUMARTIST"], ", "), Disc: m.Value("DISCNUMBER"), Track: m.Value("TRACKNUMBER"),
+		Release: strings.Join(m.VerifiedIDs("MusicBrainz release"), ", "), ReleaseTrack: strings.Join(m.VerifiedIDs("MusicBrainz release track"), ", "), Approved: j.Approved != nil}
+}
+
+// releases lists every release with its members and the tracks that are in
+// no release, for an explicit choice. Nothing is preselected or suggested.
+func (s *Server) releases(w http.ResponseWriter, r *http.Request, csrf string) {
+	groups, e := s.store.Releases()
+	jobs, err := s.store.List()
+	if e != nil || err != nil {
+		http.Error(w, "Cannot read releases.", 500)
+		return
+	}
+	p := Page{Title: "Releases", CSRF: csrf, Releases: groups, Notice: r.URL.Query().Get("notice")}
+	for _, j := range jobs {
+		if j.Release == nil && j.State != "replaced" {
+			p.Jobs = append(p.Jobs, j)
+		}
+	}
+	slices.SortFunc(p.Jobs, func(a, b flow.Job) int { return strings.Compare(a.Source, b.Source) })
+	s.render(w, p, 200, "")
+}
+
+// releaseView compares the chosen tracks with the current members of the
+// release they join.
+func (s *Server) releaseView(csrf string, chosen []string) (Page, error) {
+	ids, e := trackIDs(chosen)
+	if e != nil {
+		return Page{}, e
+	}
+	a, e := s.store.Associate(ids)
+	p := Page{Title: "Release", CSRF: csrf, Association: a, Chosen: chosen}
+	if e == nil && a.Blocked != nil {
+		p.Blocked = humanize(a.Blocked.Error())
+	}
+	return p, e
+}
+func trackIDs(values []string) ([]int64, error) {
+	var ids []int64
+	for _, v := range values {
+		n, e := strconv.ParseInt(v, 10, 64)
+		if e != nil || n < 1 {
+			return nil, errors.New("invalid track number")
+		}
+		ids = append(ids, n)
+	}
+	return ids, nil
+}
+func (s *Server) releasePage(w http.ResponseWriter, r *http.Request, csrf string) {
+	p, e := s.releaseView(csrf, r.URL.Query()["track"])
+	if e != nil {
+		http.Error(w, humanize(e.Error()), 400)
+		return
+	}
+	s.render(w, p, 200, "")
+}
+
+// associate saves the association after explicit consent, for the tracks as
+// compared. A rejected request shows them as they are now.
+func (s *Server) associate(w http.ResponseWriter, r *http.Request, csrf string) {
+	ids, e := trackIDs(r.PostForm["track"])
+	if e != nil {
+		http.Error(w, humanize(e.Error()), 400)
+		return
+	}
+	seen := map[int64]int{}
+	for _, v := range r.PostForm["seen"] {
+		n, rev, _ := strings.Cut(v, ":")
+		id, err := strconv.ParseInt(n, 10, 64)
+		version, revErr := strconv.Atoi(rev)
+		if _, repeated := seen[id]; err != nil || revErr != nil || repeated {
+			e = errors.New("invalid track version")
+		}
+		seen[id] = version
+	}
+	if e == nil && r.FormValue("accept") != "yes" {
+		e = errors.New("confirm that every listed track belongs to the same exact release at its listed position")
+	}
+	if e == nil {
+		e = s.store.Join(ids, seen, r.FormValue("identity") == "yes", r.FormValue("note"))
+	}
+	if e != nil {
+		p, err := s.releaseView(csrf, r.PostForm["track"])
+		if err != nil {
+			http.Error(w, humanize(err.Error()), 400)
+			return
+		}
+		p.Error, p.Note, p.Confirmed = e.Error(), r.FormValue("note"), r.FormValue("identity") == "yes"
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, "/releases?notice="+url.QueryEscape("Release association saved. No approved metadata, queue or file changed."), 303)
+}
+
+// leaveView shows a member with its release, or why it cannot leave.
+func (s *Server) leaveView(csrf string, n int64) (Page, error) {
+	j, e := s.store.Get(n)
+	if e != nil {
+		return Page{}, e
+	}
+	p := Page{Title: "Leave", CSRF: csrf, Job: j}
+	if err := j.CanLeave(); err != nil {
+		p.Blocked = humanize(err.Error())
+		return p, nil
+	}
+	groups, e := s.store.Releases()
+	for _, g := range groups {
+		if g[0].Release.ID == j.Release.ID {
+			p.Association = flow.Association{Release: j.Release.ID, Tracks: g}
+		}
+	}
+	return p, e
+}
+func (s *Server) leavePage(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	p, e := s.leaveView(csrf, n)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, p, 200, "")
+}
+
+// leave removes a track from its release after explicit consent. A rejected
+// request shows the track as it is now.
+func (s *Server) leave(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
+		e = errors.New("invalid track version")
+	} else if r.FormValue("accept") != "yes" {
+		e = errors.New("confirm that this track is removed from its release")
+	} else {
+		e = s.store.Leave(n, rev)
+	}
+	if e != nil {
+		p, err := s.leaveView(csrf, n)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		p.Error = e.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, "/releases?notice="+url.QueryEscape("Track removed from its release. No approved metadata, state, queue or file changed."), 303)
+}
+
+// correctionView shows a release with its latest correction preview. The form
+// proposes the preview's values, else the approved values.
+func (s *Server) correctionView(csrf string, release int64, proposed map[string]string) (Page, error) {
+	c, e := s.store.Correction(release)
+	p := Page{Title: "Correct release", CSRF: csrf, Correction: c, Proposed: proposed}
+	if p.Proposed == nil {
+		p.Proposed = map[string]string{}
+		values := c.Current
+		if c.Preview != nil {
+			values = c.Preview.Tags
+		}
+		for _, k := range flow.Correctable {
+			p.Proposed[k] = strings.Join(values[k], "\n")
+		}
+	}
+	return p, e
+}
+func (s *Server) correctionPage(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := number(r, "release")
+	if e != nil {
+		http.Error(w, "Choose a release.", 400)
+		return
+	}
+	p, e := s.correctionView(csrf, n, nil)
+	if e != nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, p, 200, "")
+}
+
+// previewCorrection saves the proposed values as the release's preview. It
+// changes no track.
+func (s *Server) previewCorrection(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := number(r, "release")
+	if e != nil {
+		http.Error(w, "Choose a release.", 400)
+		return
+	}
+	proposed, tags := map[string]string{}, map[string][]string{}
+	for _, k := range flow.Correctable {
+		proposed[k] = strings.TrimSpace(strings.ReplaceAll(r.PostForm.Get(k), "\r\n", "\n"))
+		tags[k] = strings.Split(proposed[k], "\n")
+	}
+	if e = s.store.PreviewCorrection(n, tags); e != nil {
+		p, err := s.correctionView(csrf, n, proposed)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		p.Error = e.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/release/correct?release=%d#preview", n), 303)
+}
+
+// applyCorrection approves the preview named in the form after explicit
+// consent. The submitted values must be the preview's own.
+func (s *Server) applyCorrection(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, e := number(r, "release")
+	if e != nil {
+		http.Error(w, "Choose a release.", 400)
+		return
+	}
+	tags := map[string][]string{}
+	for _, k := range flow.Correctable {
+		tags[k] = r.PostForm[k]
+	}
+	if preview, err := number(r, "preview"); err != nil {
+		e = errors.New("invalid preview version")
+	} else if r.FormValue("accept") != "yes" {
+		e = errors.New("confirm that documented original credits support the corrected values for every listed member")
+	} else {
+		e = s.store.ApplyCorrection(n, preview, tags, r.FormValue("note"))
+	}
+	if e != nil {
+		p, err := s.correctionView(csrf, n, nil)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		p.Error, p.Note = e.Error(), r.FormValue("note")
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, "/releases?notice="+url.QueryEscape("Release-wide correction approved. Published members are queued; each published copy stays until its replacement is validated."), 303)
 }

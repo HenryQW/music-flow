@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,15 +28,25 @@ type Metadata struct {
 	Artwork     []byte
 	Lyrics      string
 	TimedLyrics bool
+	// Verified holds the explicit verification of each identifier tag that
+	// listening copies may carry; other identifier tags stay saved but are
+	// omitted from output.
+	Verified map[string]Verification `json:",omitempty"`
+	// Designated records an explicit identifier or uncertain decision for an
+	// otherwise unrecognized exact raw key. It never changes imported tags.
+	Designated map[string]string `json:",omitempty"`
+	// LyricContentProtected records an approval under content-aware tag rules.
+	// Missing on older snapshots: formerly filtered lyric descriptions need review.
+	LyricContentProtected bool `json:",omitempty"`
 }
 type Profile struct {
-	Format        string
-	Bitrate, Rate int
+	Format                  string
+	Bitrate, Rate, Channels int
 }
 
 // Settings and approvals store profile indexes. Append new profiles; never
-// reorder or change an existing entry. Every profile is stereo.
-var Profiles = []Profile{{"m4a", 192, 44100}, {"mp3", 192, 44100}, {"m4a", 256, 48000}, {"m4a", 128, 44100}, {"m4a", 256, 44100}, {"mp3", 256, 44100}, {"mp3", 320, 44100}}
+// reorder or change the encoding settings of an existing entry.
+var Profiles = []Profile{{"m4a", 192, 44100, 2}, {"mp3", 192, 44100, 2}, {"m4a", 256, 48000, 2}, {"m4a", 128, 44100, 2}, {"m4a", 256, 44100, 2}, {"mp3", 256, 44100, 2}, {"mp3", 320, 44100, 2}, {"m4a", 192, 44100, 1}}
 
 // Codec names the encoded audio of a profile's container format.
 func (p Profile) Codec() string {
@@ -47,7 +58,11 @@ func (p Profile) Codec() string {
 
 // Summary is the neutral label shown wherever a profile is chosen or recorded.
 func (p Profile) Summary() string {
-	return fmt.Sprintf("%s · %d kbps · %s kHz", p.Codec(), p.Bitrate, strconv.FormatFloat(float64(p.Rate)/1000, 'f', -1, 64))
+	channels := "stereo"
+	if p.Channels == 1 {
+		channels = "mono"
+	}
+	return fmt.Sprintf("%s · %d kbps · %s kHz · %s", p.Codec(), p.Bitrate, strconv.FormatFloat(float64(p.Rate)/1000, 'f', -1, 64), channels)
 }
 
 // AAC means Advanced Audio Coding. MP3 is the MPEG Layer III audio format.
@@ -104,10 +119,18 @@ func (m Metadata) Warnings() string {
 	if len(m.Artwork) == 0 {
 		missing = append(missing, "artwork")
 	}
-	if len(missing) == 0 {
-		return "No optional fields are missing. Provider and language checks have not run."
+	w := "No optional fields are missing. Provider and language checks have not run."
+	if len(missing) > 0 {
+		w = "Optional fields missing: " + strings.Join(missing, ", ") + ". Provider and language checks have not run."
 	}
-	return "Optional fields missing: " + strings.Join(missing, ", ") + ". Provider and language checks have not run."
+	if u := m.Unverified(); u != nil {
+		w += " Identifiers without verification are omitted from the listening copy: " + strings.Join(u, ", ") + "."
+	}
+	if f := fingerprints(m.Tags); f != nil {
+		w += " Audio fingerprint tags are never written to the listening copy: " + strings.Join(f, ", ") + "."
+	}
+	w += " Unrecognized fields may contain identifiers; detection is not exhaustive. Review the outgoing optional tags before approval."
+	return w
 }
 
 type audioInfo struct {
@@ -188,6 +211,38 @@ func compatible(i audioInfo) bool {
 func encodedHash(ctx context.Context, p string) (string, error) {
 	b, e := tool(ctx, "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", p, "-map", "0:a:0", "-c:a", "copy", "-f", "hash", "-hash", "sha256", "-")
 	return strings.TrimSpace(string(b)), e
+}
+
+var chromaprintText = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// chromaprint computes the fingerprint of the first two minutes of audio,
+// the fpcalc default, with FFmpeg's Chromaprint muxer. The muxer takes at
+// most two channels, so the audio is mixed to mono, which Chromaprint uses,
+// with FFmpeg's default matrix. Input is limited to a
+// local file in the scanned container formats, so a crafted file cannot make
+// FFmpeg open a playlist, another file or the network; fpcalc has no such
+// limit. The fingerprint goes to the private file out, never to arguments or
+// logs.
+func chromaprint(ctx context.Context, src, out string) (string, error) {
+	if _, e := tool(ctx, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp3,flac",
+		"-t", "120", "-i", src, "-map", "0:a:0", "-ac", "1", "-f", "chromaprint", "-fp_format", "base64", "-n", out); e != nil {
+		return "", e
+	}
+	f, e := os.Open(out)
+	if e != nil {
+		return "", e
+	}
+	defer f.Close()
+	b, e := io.ReadAll(io.LimitReader(f, 65537))
+	if e != nil || len(b) > 65536 || !chromaprintText.Match(b) {
+		return "", errors.New("the audio fingerprint could not be computed")
+	}
+	// The compressed form starts with the algorithm and a 24-bit item count.
+	raw, e := base64.RawURLEncoding.DecodeString(string(b))
+	if e != nil || len(raw) < 4 || raw[1]|raw[2]|raw[3] == 0 {
+		return "", errors.New("the audio is too short to fingerprint; nothing was sent")
+	}
+	return string(b), nil
 }
 func readMetadata(p string) (Metadata, error) {
 	tags, e := taglib.ReadTags(p)
@@ -278,7 +333,7 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (s
 		if ext == "mp3" {
 			codec = "libmp3lame"
 		}
-		args = append(args, "-c:a", codec, "-b:a", strconv.Itoa(p.Bitrate)+"k", "-ar", strconv.Itoa(p.Rate), "-ac", "2", "-threads", "1")
+		args = append(args, "-c:a", codec, "-b:a", strconv.Itoa(p.Bitrate)+"k", "-ar", strconv.Itoa(p.Rate), "-ac", strconv.Itoa(p.Channels), "-threads", "1")
 	}
 	args = append(args, "-n", dest)
 	if _, e = tool(ctx, "ffmpeg", args...); e != nil {
@@ -294,10 +349,11 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (s
 			return "", "", e
 		}
 		if before != original {
-			return "", "", errors.New("compatible encoded audio changed")
+			return "", "", safetyHold{errors.New("compatible encoded audio changed")}
 		}
 	}
-	if e = taglib.WriteTags(dest, m.Tags, taglib.Clear); e != nil {
+	tags := m.Published()
+	if e = taglib.WriteTags(dest, tags, taglib.Clear); e != nil {
 		return "", "", e
 	}
 	if len(m.Artwork) > 0 {
@@ -310,16 +366,19 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (s
 		return "", "", e
 	}
 	if before != after {
-		return "", "", errors.New("tag writing changed encoded audio")
+		return "", "", safetyHold{errors.New("tag writing changed encoded audio")}
 	}
 	got, e := readMetadata(dest)
 	if e != nil {
 		return "", "", e
 	}
-	for k, v := range m.Tags {
+	for k, v := range tags {
 		if !reflect.DeepEqual(got.Tags[k], v) {
 			return "", "", fmt.Errorf("tag validation failed for %s", k)
 		}
+	}
+	if u := append(fingerprints(got.Tags), m.unverified(got.Tags)...); u != nil {
+		return "", "", safetyHold{fmt.Errorf("tag validation failed: fingerprint or unverified identifier tags read back: %s", strings.Join(u, ", "))}
 	}
 	if !bytes.Equal(got.Artwork, m.Artwork) {
 		return "", "", errors.New("artwork validation failed")
@@ -332,11 +391,18 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (s
 	if delta < -0.15 || delta > 0.15 || !compatible(output) {
 		return "", "", errors.New("output duration or audio profile validation failed")
 	}
+	channels := p.Channels
+	if compatible(info) {
+		channels = info.Channels
+	}
+	if output.Channels != channels {
+		return "", "", fmt.Errorf("output channel validation failed: expected %d, got %d", channels, output.Channels)
+	}
 	if _, e = tool(ctx, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", dest, "-map", "0:a:0", "-f", "null", "-"); e != nil {
 		return "", "", e
 	}
 	if compatible(info) {
-		return dest, fmt.Sprintf("kept the compatible %s source audio without encoding again", strings.ToUpper(info.Codec)), nil
+		return dest, fmt.Sprintf("kept the compatible %s source audio and its %d channel(s) without encoding again", strings.ToUpper(info.Codec), info.Channels), nil
 	}
-	return dest, fmt.Sprintf("encoded %s source audio as %s, stereo", strings.ToUpper(info.Codec), p.Summary()), nil
+	return dest, fmt.Sprintf("encoded %s source audio as %s", strings.ToUpper(info.Codec), p.Summary()), nil
 }

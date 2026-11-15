@@ -1,0 +1,33 @@
+{{define "recording-search"}}{{$search := .Job.RecordingSearch}}
+<section class="panel lookup" id="recording-search" aria-labelledby="recording-search-title">
+  <div class="panel-head">
+    <h2 id="recording-search-title">Discover MusicBrainz recordings</h2>
+    <p>Search the literal Title and Artists entered in Metadata below. Each field must contain 1 to 300 bytes.</p>
+    <p id="recording-search-help">Results are UNAPPROVED discovery evidence, not an identity, edition or original-credit decision. Search selects and verifies nothing. Selection below permits observation only. Nested release data is ignored. No tags, files or queue change.</p>
+  </div>
+  <div class="lookup-body">
+    <button class="btn btn-secondary" id="recording-search-button" name="recording_search" value="{{.Job.SourceHash}}" formaction="/review/recordings" formnovalidate aria-describedby="recording-search-help recording-search-limits" data-busy="Searching MusicBrainz…">Search MusicBrainz recordings</button>
+    <p class="hint" id="recording-search-limits">This saves core review edits and the identity note unapproved before the request. Other form choices remain unsaved. Each request asks afresh for at most 25 recordings. All MusicBrainz requests share one-second pacing.</p>
+    {{with .Job.RecordingSearch}}
+    <p role="status">Attempt {{.Number}}: {{.Status}}. Title: {{.Title}}. Artist: {{.Artist}}. {{.AttemptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+    {{if eq .Status "incomplete"}}<p class="warn">This attempt has not completed. It can have stopped or become stale. Search again for the current review.</p>{{end}}
+    {{with .Failure}}<p class="warn">Search failed: {{.}}</p>{{end}}
+    {{if eq .Status "empty"}}<p>No recordings returned for this attempt.</p>{{end}}
+    {{if .Results}}
+    {{if ne .Status "results"}}<p><strong>Retained older results, not results of this attempt.</strong></p>{{end}}
+    <p>Unapproved list for Title: {{.ResultTitle}}. Artist: {{.ResultArtist}}. Received {{.ResultAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. Search order proves no identity.</p>
+    <p id="recording-selection-help">Selection sends no request and grants no identity authority. Reselection clears this path's earlier release observation.</p>
+    <ol class="candidates" role="list">
+      {{range .Results}}<li>
+        <p><strong>{{.Title}}</strong>{{if .Artist}}. Recorded artist credit: {{.Artist}}{{else}}. Recorded artist credit not supplied{{end}}.</p>
+        {{with .Duration}}<p>Duration: {{.}}.</p>{{end}}{{with .Disambiguation}}<p>Disambiguation: {{.}}</p>{{end}}
+        <p class="path">Recording identifier: {{.ID}}</p><p><a href="{{.Link}}" rel="noreferrer">Recording in MusicBrainz<span class="visually-hidden">: {{.Title}}</span></a></p>
+        <button class="btn btn-secondary" id="recording-pick-{{.ID}}" name="recording_pick" value="{{$search.ResultToken}}:{{.ID}}" formaction="/review/recordings/select" formnovalidate aria-describedby="recording-selection-help">Select recording for observation<span class="visually-hidden">: {{.Title}}, {{.ID}}</span></button>
+      </li>{{end}}
+    </ol>
+    {{else}}<p>No earlier recording results are retained.</p>{{end}}
+    {{end}}
+  </div>
+</section>
+{{template "recording-observation" .}}
+{{end}}

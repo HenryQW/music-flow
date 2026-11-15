@@ -1,0 +1,15 @@
+{{define "release-arrivals"}}
+{{range .ArrivalComparisons}}
+<section class="panel" aria-labelledby="arrival-{{.ID}}-title">
+  <div class="panel-head"><h2 id="arrival-{{.ID}}-title">Saved arrival observations: {{.Source}}</h2>
+  <p>This read-only comparison uses saved observations. It does not verify current bytes, recording identity, edition membership or completed import.</p>
+  <p>It grants no processing consent, identifier verification or identity evidence. Each row stands alone; there is no overall verdict.</p>
+  <p>{{.Explanation}}</p></div>
+  <div class="table-responsive" role="region" tabindex="0" aria-labelledby="arrival-{{.ID}}-title"><table class="table table-sm">
+    <caption>Chosen unapproved arrival versus accepted edition inventory of current-source approved members</caption>
+    <thead><tr><th scope="col">Observation</th><th scope="col">Saved arrival</th><th scope="col">Saved release evidence</th><th scope="col">Comparison</th><th scope="col">Limit</th></tr></thead>
+    <tbody>{{range .Checks}}<tr><th scope="row">{{.Name}}</th><td class="path">{{.Ours}}</td><td class="path">{{.Theirs}}</td><td>{{if eq .Result "agrees"}}Agrees{{else if eq .Result "conflicts"}}Conflicts{{else}}Unknown{{end}}</td><td>{{.Reason}}</td></tr>{{end}}</tbody>
+  </table></div>
+</section>
+{{end}}
+{{end}}

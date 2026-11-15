@@ -1,0 +1,54 @@
+package web
+
+import "github.com/HenryQW/music-flow/internal/flow"
+
+// jobRow keeps only Jobs display values and action eligibility. Compute it
+// from the complete saved Job; never retain metadata or provider evidence.
+type jobRow struct {
+	ID                           int64
+	Revision                     int
+	Source, State, Message       string
+	Track                        Track
+	HasRelease                   bool
+	ReleaseID                    int64
+	ShowMessage, Instrumental    bool
+	Unverified                   []string
+	Owned                        []string
+	Pending                      bool
+	Retry                        *flow.PublicationRetry
+	Review, Skip, ReturnToReview bool
+	Cancel, CanRetry, Archive    bool
+	CheckOutputs, Rebuild        bool
+	InstrumentalAction, Lyrics   bool
+	CorrectTrack, Verifiable     bool
+	Refreshable, LyricPolicy     bool
+}
+
+func compactJob(j flow.Job) jobRow {
+	r := jobRow{
+		ID: j.ID, Revision: j.Revision, Source: j.Source, State: j.State, Message: j.Message, Track: track(j),
+		ShowMessage:  j.State == "failed" || j.State == "held" || j.State == "active" || j.State == "replaced" || (j.State == "review" && (j.Approved != nil || j.Lookup != nil)),
+		Instrumental: j.Instrumental != nil, Pending: j.Pending != nil,
+		Review: j.State == "review", Skip: (j.State == "review" || j.State == "failed") && j.Pending == nil,
+		ReturnToReview: j.State == "skipped", Cancel: j.State == "queued" && j.Pending == nil,
+		CanRetry: (j.Approved != nil || j.SkippedSourceHash != "") && (j.State == "failed" || j.State == "held"),
+		Archive:  j.State == "held" && j.Pending != nil, CheckOutputs: j.State == "held" && len(j.Owned) > 0 && j.Pending == nil,
+		Rebuild: j.State == "published", InstrumentalAction: j.State == "published" && j.Pending == nil,
+		Lyrics:       j.State == "published" && j.Pending == nil && j.Instrumental == nil,
+		CorrectTrack: j.CanCorrectTrack() == nil, Verifiable: j.Verifiable(), Refreshable: j.Refreshable(), LyricPolicy: j.LyricPolicyConflict() != "",
+	}
+	if j.Release != nil {
+		r.HasRelease, r.ReleaseID = true, j.Release.ID
+	}
+	if j.Approved != nil {
+		r.Unverified = j.Approved.Unverified()
+	}
+	for _, f := range j.Owned {
+		r.Owned = append(r.Owned, f.Path)
+	}
+	if j.Retry != nil {
+		retry := *j.Retry
+		r.Retry = &retry
+	}
+	return r
+}

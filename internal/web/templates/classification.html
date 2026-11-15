@@ -1,0 +1,44 @@
+{{define "classification-draft"}}
+<section class="panel lookup" id="classification-draft" aria-labelledby="classification-heading">
+  <div class="panel-head">
+    <h2 id="classification-heading">Manual classification draft — UNAPPROVED</h2>
+    <p>This is a manual draft only, not automatic classification or complete classical mapping. Imported genre or composer text, matching names, candidate selection and earlier approvals give no classification authority. This draft never authorizes another release member.</p>
+    <p>Save or discard changes only this draft and History. No provider is asked; no tag, artist, approval, file or queue changes. Other form edits and evidence remain unsaved in this response; leaving or reloading can lose those inputs.</p>
+    <p class="warn">Every result, including Non-classical, blocks individual and initial-library final approval until you review the evidence and explicitly discard the draft. This per-track draft grants no accepted edition or mapping authority. A release with accepted composer authority uses the separate individual mapping form.</p>
+  </div>
+  <div class="lookup-body">
+    <input type="hidden" name="classification_source" value="{{.Job.SourceHash}}">
+    {{with .Job.ClassificationDraftProblem}}<p class="warn">Classification save unavailable: {{.}}</p>{{else}}
+    {{with .Job.DraftTitle}}<details><summary>Separately reviewed current-source identity</summary>
+      <p>Release {{.Evidence.Release}}; release track {{.Evidence.ReleaseTrack}}; recording {{.Evidence.Recording}}.</p>
+      <p>{{.Evidence.TrackTitle}}. Disc {{.Evidence.Disc}} of {{.Evidence.Media}}, track {{.Evidence.Track}} of {{.Evidence.Tracks}}; duration {{.Evidence.Millis}} milliseconds.</p>
+      <p>Source version {{.Evidence.SourceHash}}. Identity and original-title evidence: {{.Note}}. Consent: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+    </details>{{end}}{{end}}
+    {{with .Job.DraftClassification}}
+      <h3>Saved classification — UNAPPROVED: {{.Result}}</h3>
+      <p>Source {{.Source}}, version {{.SourceHash}}. Release {{.Identity.Evidence.Release}}; release track {{.Identity.Evidence.ReleaseTrack}}; recording {{.Identity.Evidence.Recording}}.</p>
+      <p class="value">Catalogue reference: {{.Reference}}</p><p class="value">Reasoning: {{.Note}}</p>
+      <p>Separate classification consent: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+    {{end}}
+    {{if .Job.Approved}}<p>The earlier approval is for source version {{.Job.ApprovedSourceHash}}, not this new identity. Its evidence and output stay unchanged.</p>{{end}}
+    <label for="classification-result" class="form-label">Explicit classification result</label>
+    <select class="form-select" id="classification-result" name="classification_result" aria-describedby="classification-result-error" {{if fieldError .Error "classification result"}}aria-invalid="true"{{end}}>
+      <option value="">Choose a result</option>
+      <option value="Classical" {{if eq .ClassificationResult "Classical"}}selected{{end}}>Classical</option>
+      <option value="Non-classical" {{if eq .ClassificationResult "Non-classical"}}selected{{end}}>Non-classical</option>
+      <option value="Uncertain" {{if eq .ClassificationResult "Uncertain"}}selected{{end}}>Uncertain</option>
+    </select>
+    <p class="field-error" id="classification-result-error">{{fieldError .Error "classification result"}}</p>
+    <label for="classification-reference" class="form-label">Written catalogue reference for this exact release</label>
+    <textarea class="form-control" id="classification-reference" name="classification_reference" rows="2" maxlength="2000" aria-describedby="classification-reference-error" {{if fieldError .Error "classification reference"}}aria-invalid="true"{{end}}>{{.ClassificationReference}}</textarea>
+    <p class="field-error" id="classification-reference-error">{{fieldError .Error "classification reference"}}</p>
+    <label for="classification-note" class="form-label">Separate classification reasoning</label>
+    <textarea class="form-control" id="classification-note" name="classification_note" rows="3" maxlength="2000" aria-describedby="classification-note-error" {{if fieldError .Error "classification reasoning"}}aria-invalid="true"{{end}}>{{.ClassificationNote}}</textarea>
+    <p class="field-error" id="classification-note-error">{{fieldError .Error "classification reasoning"}}</p>
+    <div class="form-check consent"><input class="form-check-input" type="checkbox" id="classification-accept" name="classification_accept" value="yes" aria-describedby="classification-consent-error" {{if fieldError .Error "classification consent"}}aria-invalid="true"{{end}}><label class="form-check-label" for="classification-accept">I confirm this separate manual classification draft and its written evidence, or explicitly discard the saved draft. This is not processing consent.</label></div>
+    <p class="field-error" id="classification-consent-error">{{fieldError .Error "classification consent"}}</p>
+    {{if .Job.DraftClassification}}<button class="btn btn-secondary" name="classification_action" value="discard" formaction="/review/classification" formnovalidate>Discard classification draft</button>{{else if not .Job.ClassificationDraftProblem}}<button class="btn btn-secondary" name="classification_action" value="save" formaction="/review/classification" formnovalidate>Save classification draft unapproved</button>{{end}}
+    <p class="hint">A changed source, identity decision, replacement MusicBrainz title consent or Skip clears this draft. Linking saves it only in the prior review; permitted link cancellation restores it exactly. Later decisions close that cancellation window. Earlier metadata and output are not erased. Restart keeps a current draft. Discard before replacing its evidence.</p>
+  </div>
+</section>
+{{end}}

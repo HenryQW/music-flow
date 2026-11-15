@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,9 +16,9 @@ import (
 	"unicode/utf8"
 )
 
-// Stores are the iTunes storefronts offered for lookup. Mainland China is not
-// listed: its public iTunes music search returned no results in checks.
-var Stores = []struct{ Code, Name string }{{"HK", "Hong Kong"}, {"TW", "Taiwan"}, {"JP", "Japan"}, {"US", "United States"}, {"GB", "United Kingdom"}}
+// Stores are the iTunes storefronts offered for lookup. Earlier public music
+// searches in mainland China returned no results; availability is not established.
+var Stores = []struct{ Code, Name string }{{"CN", "Mainland China"}, {"HK", "Hong Kong"}, {"TW", "Taiwan"}, {"JP", "Japan"}, {"US", "United States"}, {"GB", "United Kingdom"}}
 
 // Candidate is one iTunes song from a search, scoped to the storefront that
 // returned it. Positions and totals are the store's digital layout.
@@ -32,21 +33,20 @@ type Candidate struct {
 }
 
 // ITunes reads the public iTunes Search and Lookup endpoints. All requests
-// share one rate limit, one retry policy and a short in-memory cache.
+// share one rate limit, one retry policy and a short cache in the store's
+// database, so cached answers survive a restart.
 type ITunes struct {
-	base   string
+	// Base is the service address; tests point it at a local server.
+	Base   string
+	db     *sql.DB
 	client *http.Client
 	limit  int
 	window time.Duration
 	ttl    time.Duration
 
-	mu    sync.Mutex
-	calls []time.Time
-	cache map[string]cached
-}
-type cached struct {
-	results []itunesResult
-	at      time.Time
+	mu       sync.Mutex
+	calls    []time.Time
+	dispatch chan struct{}
 }
 type itunesResult struct {
 	WrapperType       string `json:"wrapperType"`
@@ -72,29 +72,50 @@ type ProviderError struct{ Message string }
 
 func (e *ProviderError) Error() string { return e.Message }
 
-// NewITunes uses Apple's documented limit of about 20 calls per minute.
-func NewITunes(base string) *ITunes {
-	return &ITunes{base: base, limit: 20, window: time.Minute, ttl: time.Hour, cache: map[string]cached{},
+// newITunes uses Apple's documented limit of about 20 calls per minute.
+func newITunes(db *sql.DB) *ITunes {
+	return &ITunes{Base: "https://itunes.apple.com", db: db, limit: 20, window: time.Minute, ttl: time.Hour, dispatch: make(chan struct{}, 1),
 		client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 // Search returns up to 25 songs for free-text terms in one storefront.
 func (c *ITunes) Search(ctx context.Context, store, term string, fresh bool) ([]Candidate, int, error) {
-	results, e := c.get(ctx, "/search", url.Values{"term": {term}, "country": {store}, "media": {"music"}, "entity": {"song"}, "limit": {"25"}}, fresh)
+	query := url.Values{"term": {term}, "country": {store}, "media": {"music"}, "entity": {"song"}, "limit": {"25"}}
+	results, e := c.get(ctx, "/search", query, fresh)
 	if e != nil {
 		return nil, 0, e
 	}
 	var out []Candidate
 	skipped := 0
+	seen := map[int64]bool{}
 	for _, r := range results {
-		if r.WrapperType != "track" || r.Kind != "song" {
+		switch {
+		case r.WrapperType == "collection" || r.WrapperType == "artist":
+			continue
+		case r.WrapperType == "track" && r.Kind == "music-video":
+			continue
+		case r.WrapperType != "track" || r.Kind != "song":
+			skipped++
 			continue
 		}
-		if c, ok := candidate(r, store); ok {
-			out = append(out, c)
+		if song, ok := candidate(r, store); ok {
+			if seen[song.TrackID] {
+				if _, e := c.db.Exec("DELETE FROM itunes_cache WHERE key=?", "/search?"+query.Encode()); e != nil {
+					return nil, 0, e
+				}
+				return nil, 0, &ProviderError{"iTunes returned a repeated track identifier; candidate selection is ambiguous."}
+			}
+			seen[song.TrackID] = true
+			out = append(out, song)
 		} else {
 			skipped++
 		}
+	}
+	if len(out) == 0 && skipped > 0 {
+		if _, e := c.db.Exec("DELETE FROM itunes_cache WHERE key=?", "/search?"+query.Encode()); e != nil {
+			return nil, 0, e
+		}
+		return nil, skipped, &ProviderError{"iTunes returned unreadable songs; the search did not continue."}
 	}
 	return out, skipped, nil
 }
@@ -109,15 +130,24 @@ type Release struct {
 
 // Album looks up one collection in the storefront that returned it. The album
 // artist comes from the collection wrapper, never from a track. Without a
-// limit the endpoint lists only 50 songs; 200 covers the largest checked release.
-func (c *ITunes) Album(ctx context.Context, store string, id int64) (Release, error) {
+// limit the endpoint lists only 50 songs; 200 covers the largest checked
+// release. fresh bypasses the cache.
+func (c *ITunes) Album(ctx context.Context, store string, id int64, fresh bool) (Release, error) {
 	var out Release
-	results, e := c.get(ctx, "/lookup", albumQuery(store, id), false)
+	results, e := c.get(ctx, "/lookup", albumQuery(store, id), fresh)
 	if e != nil {
 		return out, e
 	}
 	found := false
+	seen := map[int64]bool{}
 	for _, r := range results {
+		// Check raw identity before text or type filtering can hide a duplicate.
+		if r.CollectionID == id && r.TrackID > 0 {
+			if seen[r.TrackID] {
+				return out, &ProviderError{"the iTunes collection repeats a track identifier; its track identity is not unique."}
+			}
+			seen[r.TrackID] = true
+		}
 		switch {
 		case r.WrapperType == "collection" && r.CollectionID == id:
 			if !text(r.ArtistName) || !text(r.CollectionName) {
@@ -141,29 +171,60 @@ func albumQuery(store string, id int64) url.Values {
 
 // ForgetAlbum drops a cached release that could not be used, so the next
 // choice asks iTunes again instead of reusing it for an hour.
-func (c *ITunes) ForgetAlbum(store string, id int64) {
-	c.mu.Lock()
-	delete(c.cache, "/lookup?"+albumQuery(store, id).Encode())
-	c.mu.Unlock()
+func (c *ITunes) ForgetAlbum(store string, id int64) error {
+	key := "/lookup?" + albumQuery(store, id).Encode()
+	_, e := c.db.Exec("DELETE FROM itunes_cache WHERE key=? OR key=?", key, numericCollectionCachePrefix+key)
+	return e
 }
 
+// get answers from an unexpired cached result unless fresh is set. Empty
+// results are cached too; failures never are.
 func (c *ITunes) get(ctx context.Context, path string, query url.Values, fresh bool) ([]itunesResult, error) {
 	key := path + "?" + query.Encode()
-	c.mu.Lock()
-	hit, ok := c.cache[key]
-	c.mu.Unlock()
-	if ok && !fresh && time.Since(hit.at) < c.ttl {
-		return hit.results, nil
+	cacheKey := key
+	collection, strictCollection := ctx.Value(collectionResponseKey{}).(int64)
+	if strictCollection {
+		cacheKey = numericCollectionCachePrefix + key
 	}
 	var results []itunesResult
+	if !fresh {
+		if hit, e := cached(c.db, "itunes_cache", cacheKey, c.ttl, &results); hit || e != nil {
+			if e == nil && strictCollection {
+				e = validateCollectionResults(results, collection)
+			}
+			return results, e
+		}
+	}
+	if err := checkArtistProviderBoundary(ctx); err != nil {
+		return nil, err
+	}
+	done, err := lockProviderRequest(ctx, c.dispatch)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	var e error
 	// One retry for an unreachable or failing service; a refusal is not retried.
 	for try := 0; try < 2; try++ {
-		if e = c.reserve(ctx); e != nil {
+		if e = checkArtistProviderBoundary(ctx); e != nil {
+			return nil, e
+		}
+		if e = c.wait(ctx); e != nil {
+			return nil, e
+		}
+		if e = checkProviderRequest(ctx); e != nil {
 			return nil, e
 		}
 		var retry bool
 		results, retry, e = c.fetch(ctx, key)
+		// Count only requests that passed the final check. Completion time
+		// keeps the rolling window conservative while dispatch is held.
+		c.mu.Lock()
+		c.calls = append(c.calls, time.Now())
+		if len(c.calls) > c.limit {
+			c.calls = c.calls[len(c.calls)-c.limit:]
+		}
+		c.mu.Unlock()
 		if e == nil || !retry {
 			break
 		}
@@ -171,24 +232,54 @@ func (c *ITunes) get(ctx context.Context, path string, query url.Values, fresh b
 	if e != nil {
 		return nil, e
 	}
-	c.mu.Lock()
-	if len(c.cache) >= 256 {
-		clear(c.cache)
+	if ctx.Value(artistITunesWireKey{}) != nil {
+		return results, nil // Artist-only wire evidence never enters the shared cache.
 	}
-	c.cache[key] = cached{results, time.Now()}
-	c.mu.Unlock()
-	return results, nil
+	return results, keep(c.db, "itunes_cache", cacheKey, c.ttl, results)
+}
+
+// cached reads an unexpired entry of a provider cache table into v and
+// reports whether there was one.
+func cached(db *sql.DB, table, key string, ttl time.Duration, v any) (bool, error) {
+	now := time.Now()
+	var body []byte
+	e := db.QueryRow("SELECT body FROM "+table+" WHERE key=? AND at>? AND at<=?", key, now.Add(-ttl).UnixNano(), now.UnixNano()).Scan(&body)
+	if errors.Is(e, sql.ErrNoRows) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	return true, json.Unmarshal(body, v)
+}
+
+// keep saves v in a provider cache table, then keeps at most 256 unexpired
+// entries, the newest first.
+func keep(db *sql.DB, table, key string, ttl time.Duration, v any) error {
+	body, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	now := time.Now()
+	if _, e = db.Exec("INSERT OR REPLACE INTO "+table+" VALUES(?,?,?)", key, now.UnixNano(), body); e != nil {
+		return e
+	}
+	_, e = db.Exec("DELETE FROM "+table+" WHERE at<=? OR key NOT IN (SELECT key FROM "+table+" ORDER BY at DESC LIMIT 256)", now.Add(-ttl).UnixNano())
+	return e
 }
 func (c *ITunes) fetch(ctx context.Context, key string) ([]itunesResult, bool, error) {
-	request, e := http.NewRequestWithContext(ctx, "GET", c.base+key, nil)
+	request, e := http.NewRequestWithContext(ctx, "GET", c.Base+key, nil)
 	if e != nil {
 		return nil, false, &ProviderError{"The iTunes request could not be prepared."}
 	}
 	response, e := c.client.Do(request)
 	if e != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
 		var timeout interface{ Timeout() bool }
-		if ctx.Err() != nil || (errors.As(e, &timeout) && timeout.Timeout()) {
-			return nil, ctx.Err() == nil, &ProviderError{"iTunes did not answer in time."}
+		if errors.As(e, &timeout) && timeout.Timeout() {
+			return nil, true, &ProviderError{"iTunes did not answer in time."}
 		}
 		return nil, true, &ProviderError{"iTunes could not be reached."}
 	}
@@ -202,8 +293,24 @@ func (c *ITunes) fetch(ctx context.Context, key string) ([]itunesResult, bool, e
 		return nil, false, &ProviderError{fmt.Sprintf("iTunes returned an unexpected response (HTTP %d).", response.StatusCode)}
 	}
 	body, e := io.ReadAll(io.LimitReader(response.Body, 4<<20+1))
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	if e != nil {
 		return nil, true, &ProviderError{"The iTunes response was interrupted."}
+	}
+	if wire, ok := ctx.Value(artistITunesWireKey{}).(*artistITunesWire); ok {
+		if len(body) > 4<<20 {
+			return nil, false, &artistResponseError{errors.New("iTunes artist response exceeds the existing byte limit")}
+		}
+		return nil, false, wire.parse(body)
+	}
+	if collection, ok := ctx.Value(collectionResponseKey{}).(int64); ok {
+		if len(body) > 4<<20 {
+			return nil, false, &ProviderError{"iTunes collection response exceeds the existing byte limit."}
+		}
+		results, err := collectionResponse(body, collection)
+		return results, false, err
 	}
 	var data struct {
 		Results *[]itunesResult `json:"results"`
@@ -214,26 +321,22 @@ func (c *ITunes) fetch(ctx context.Context, key string) ([]itunesResult, bool, e
 	return *data.Results, false, nil
 }
 
-// reserve waits for a free slot in the rolling one-minute window, or fails at
-// once when the request deadline would pass first.
-func (c *ITunes) reserve(ctx context.Context) error {
+// wait leaves capacity unchanged until dispatch sends a request. It fails at
+// once when the request deadline would pass before a free slot.
+func (c *ITunes) wait(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	now := time.Now()
 	at := now
-	// After an idle period the window has passed: never reserve in the past.
+	// After an idle period the window has passed: never count from the past.
 	if n := len(c.calls); n >= c.limit && c.calls[n-c.limit].Add(c.window).After(now) {
 		at = c.calls[n-c.limit].Add(c.window)
-	}
-	if n := len(c.calls); n > 0 && c.calls[n-1].After(at) {
-		at = c.calls[n-1]
 	}
 	if d, ok := ctx.Deadline(); ok && at.After(d) {
 		c.mu.Unlock()
 		return &ProviderError{fmt.Sprintf("The lookup limit of about %d per minute is reached. Wait %d seconds, then retry.", c.limit, int(at.Sub(now).Seconds())+1)}
-	}
-	c.calls = append(c.calls, at)
-	if len(c.calls) > c.limit {
-		c.calls = c.calls[len(c.calls)-c.limit:]
 	}
 	c.mu.Unlock()
 	timer := time.NewTimer(time.Until(at))
@@ -242,15 +345,20 @@ func (c *ITunes) reserve(ctx context.Context) error {
 	case <-timer.C:
 		return nil
 	case <-ctx.Done():
-		return &ProviderError{"The lookup was stopped before iTunes was asked."}
+		return ctx.Err()
 	}
 }
 
-// candidate validates provider data at the boundary. Entries with unreadable
-// text are skipped, and only Apple store links are kept.
+// candidate validates provider data at the boundary. An unavailable title
+// does not discard artist evidence. Other required text stays mandatory, and
+// only Apple store links are kept.
 func candidate(r itunesResult, store string) (Candidate, bool) {
-	if r.TrackID < 1 || r.CollectionID < 1 || !text(r.TrackName) || !text(r.ArtistName) || !text(r.CollectionName) {
+	if r.TrackID < 1 || r.CollectionID < 1 || !text(r.ArtistName) || !text(r.CollectionName) {
 		return Candidate{}, false
+	}
+	// Do not trim or repair an invalid title into an eligible provider value.
+	if !text(r.TrackName) || r.TrackName != strings.TrimSpace(r.TrackName) {
+		r.TrackName = ""
 	}
 	c := Candidate{TrackID: r.TrackID, CollectionID: r.CollectionID, Store: store, Title: r.TrackName, Artist: r.ArtistName, Album: r.CollectionName,
 		Disc: max(r.DiscNumber, 0), Discs: max(r.DiscCount, 0), Track: max(r.TrackNumber, 0), Tracks: max(r.TrackCount, 0), Millis: max(r.TrackTimeMillis, 0),

@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +13,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type OwnedFile struct{ Path, Hash string }
+// OwnedFile is a published file and its content hash. External marks bytes
+// written outside this service that the administrator chose to retain; a
+// rebuild keeps them in private staging instead of removing them.
+type OwnedFile struct {
+	Path, Hash string
+	External   bool `json:",omitempty"`
+}
 type NewFile struct{ Path, Hash, Stage string }
 type Journal struct {
 	Old       []OwnedFile
@@ -20,37 +27,151 @@ type Journal struct {
 	Directory string
 }
 
+// safetyHold marks a failure that needs review, not a technical retry.
+// Unwrap keeps the original cause available to errors.Is and errors.As.
+type safetyHold struct{ error }
+
+func (e safetyHold) Unwrap() error { return e.error }
+
+// Use only when the operation reads a file that must still exist. A missing
+// temporary directory or tool is a technical failure, not an integrity hold.
+func holdMissing(e error) error {
+	if errors.Is(e, fs.ErrNotExist) {
+		return safetyHold{e}
+	}
+	return e
+}
+
+// checkHash distinguishes an integrity failure from an unreadable file.
+func checkHash(root *os.Root, p, want, problem string) error {
+	return checkHashContext(context.Background(), root, p, want, problem)
+}
+
+func checkHashContext(ctx context.Context, root *os.Root, p, want, problem string) error {
+	h, e := rootHashContext(ctx, root, p)
+	if e != nil {
+		return holdMissing(fmt.Errorf("check file integrity %s: %w", p, e))
+	}
+	if h != want {
+		return safetyHold{errors.New(problem)}
+	}
+	return nil
+}
+
 // Refuse symbolic links, including links that remain inside a configured root.
-func regularPath(root *os.Root, p string, missing bool) error {
+// A missing path is valid; reads use openRegular, which checks at the open.
+func regularPath(root *os.Root, p string) error {
 	if !filepath.IsLocal(p) {
-		return errors.New("path must remain inside its root")
+		return safetyHold{errors.New("path must remain inside its root")}
 	}
 	parts := strings.Split(filepath.Clean(p), string(filepath.Separator))
 	for i := range parts {
 		info, e := root.Lstat(filepath.Join(parts[:i+1]...))
 		if e != nil {
-			if missing && errors.Is(e, fs.ErrNotExist) {
+			if errors.Is(e, fs.ErrNotExist) {
 				return nil
 			}
 			return e
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("symbolic links are not supported")
+			return safetyHold{errors.New("symbolic links are not supported")}
 		}
 		if i < len(parts)-1 && !info.IsDir() {
-			return errors.New("parent is not a directory")
+			return safetyHold{errors.New("parent is not a directory")}
 		}
 		if i == len(parts)-1 && !info.Mode().IsRegular() {
-			return errors.New("expected a regular file")
+			return safetyHold{errors.New("expected a regular file")}
 		}
 	}
 	return nil
 }
-func rootHash(root *os.Root, p string) (string, error) {
-	if e := regularPath(root, p, false); e != nil {
-		return "", e
+
+// openRegular opens a regular file beneath root for reading. Linux openat2
+// refuses symbolic links in every component, even links inside the root, at
+// the open itself, so a path swapped after an earlier check cannot redirect
+// the read. O_NONBLOCK keeps a FIFO from blocking and O_NOCTTY keeps a terminal
+// from becoming the controlling terminal; both are refused after the open.
+func openRegular(root *os.Root, p string) (*os.File, error) {
+	return openRead(root, p, false)
+}
+
+// openDirectory uses the same confined, no-symbolic-link open for directory reads.
+func openDirectory(root *os.Root, p string) (*os.File, error) {
+	return openRead(root, p, true)
+}
+
+// openRegularMetadata obtains no read access. O_PATH permits f.Stat on an
+// unreadable regular file, but still requires searchable parents. Do not add
+// O_NOFOLLOW: with O_PATH it can return the final symlink itself. The resolve
+// flags below instead reject every symlink during this one atomic lookup.
+func openRegularMetadata(root *os.Root, p string) (*os.File, error) {
+	return openConfined(root, p, unix.O_PATH|unix.O_CLOEXEC, false)
+}
+
+func openRead(root *os.Root, p string, directory bool) (*os.File, error) {
+	flags := uint64(unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NOCTTY | unix.O_NONBLOCK)
+	if directory {
+		flags |= unix.O_DIRECTORY
 	}
-	f, e := root.Open(p)
+	return openConfined(root, p, flags, directory)
+}
+
+func openConfined(root *os.Root, p string, flags uint64, directory bool) (*os.File, error) {
+	if !filepath.IsLocal(p) {
+		return nil, safetyHold{errors.New("path must remain inside its root")}
+	}
+	dir, e := root.Open(".")
+	if e != nil {
+		return nil, e
+	}
+	defer dir.Close()
+	fd, e := unix.Openat2(int(dir.Fd()), filepath.Clean(p), &unix.OpenHow{
+		Flags:   flags,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
+	})
+	switch {
+	case errors.Is(e, unix.ELOOP):
+		return nil, safetyHold{fmt.Errorf("symbolic links are not supported: %w", &fs.PathError{Op: "open", Path: p, Err: e})}
+	case errors.Is(e, unix.ENOTDIR), errors.Is(e, unix.EXDEV):
+		return nil, safetyHold{&fs.PathError{Op: "open", Path: p, Err: e}}
+	case e != nil:
+		return nil, &fs.PathError{Op: "open", Path: p, Err: e}
+	}
+	f := os.NewFile(uintptr(fd), p)
+	info, e := f.Stat()
+	if e == nil && !directory && !info.Mode().IsRegular() {
+		e = safetyHold{errors.New("expected a regular file")}
+	}
+	if e != nil {
+		f.Close()
+		return nil, e
+	}
+	return f, nil
+}
+
+// checkOpenat2 fails fast when the kernel or the container system-call filter
+// does not give the openat2 that openRegular needs. It opens only the root.
+func checkOpenat2(root *os.Root) error {
+	dir, e := root.Open(".")
+	if e != nil {
+		return e
+	}
+	defer dir.Close()
+	fd, e := unix.Openat2(int(dir.Fd()), ".", &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_CLOEXEC | unix.O_DIRECTORY,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
+	})
+	if e != nil {
+		return fmt.Errorf("safe file reads need Linux openat2 with RESOLVE_BENEATH and RESOLVE_NO_SYMLINKS (Linux 5.6 or later, permitted by the container seccomp profile): %w", e)
+	}
+	return unix.Close(fd)
+}
+func rootHash(root *os.Root, p string) (string, error) {
+	return rootHashContext(context.Background(), root, p)
+}
+
+func rootHashContext(ctx context.Context, root *os.Root, p string) (string, error) {
+	f, e := openRegular(root, p)
 	if e != nil {
 		return "", e
 	}
@@ -60,9 +181,9 @@ func rootHash(root *os.Root, p string) (string, error) {
 		return "", e
 	}
 	if info.Size() > 512<<20 {
-		return "", errors.New("audio or sidecar exceeds 512 MiB")
+		return "", safetyHold{errors.New("audio or sidecar exceeds 512 MiB")}
 	}
-	return digest(f)
+	return digest(contextReader{ctx, f})
 }
 func syncDir(root *os.Root, p string) error {
 	f, e := root.Open(p)
@@ -81,12 +202,13 @@ func syncFile(p string) error {
 	return f.Sync()
 }
 func copySource(root *os.Root, rel, dest string) (string, error) {
-	if e := regularPath(root, rel, false); e != nil {
-		return "", e
-	}
-	in, e := root.Open(rel)
+	return copySourceContext(context.Background(), root, rel, dest)
+}
+
+func copySourceContext(ctx context.Context, root *os.Root, rel, dest string) (string, error) {
+	in, e := openRegular(root, rel)
 	if e != nil {
-		return "", e
+		return "", holdMissing(e)
 	}
 	defer in.Close()
 	info, e := in.Stat()
@@ -94,13 +216,13 @@ func copySource(root *os.Root, rel, dest string) (string, error) {
 		return "", e
 	}
 	if info.Size() > 512<<20 {
-		return "", errors.New("source exceeds 512 MiB")
+		return "", safetyHold{errors.New("source exceeds 512 MiB")}
 	}
 	out, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return "", e
 	}
-	_, e = io.Copy(out, io.LimitReader(in, (512<<20)+1))
+	_, e = io.Copy(out, contextReader{ctx, io.LimitReader(in, (512<<20)+1)})
 	closeErr := out.Close()
 	if e != nil {
 		return "", e
@@ -108,27 +230,59 @@ func copySource(root *os.Root, rel, dest string) (string, error) {
 	if closeErr != nil {
 		return "", closeErr
 	}
-	hash, e := fileHash(dest)
+	snapshot, e := os.Open(dest)
 	if e != nil {
 		return "", e
 	}
-	current, e := rootHash(root, rel)
+	hash, e := digest(contextReader{ctx, snapshot})
+	snapshot.Close()
 	if e != nil {
 		return "", e
+	}
+	current, _, e := scanHash(ctx, root, rel)
+	if e != nil {
+		return "", holdMissing(e)
 	}
 	if current != hash {
-		return "", errors.New("source changed during copy; scan completed files again")
+		return "", safetyHold{errors.New("source changed during copy; scan completed files again")}
 	}
 	return hash, nil
 }
 func checkOwned(root *os.Root, files []OwnedFile) error {
+	return checkOwnedContext(context.Background(), root, files)
+}
+
+func checkOwnedContext(ctx context.Context, root *os.Root, files []OwnedFile) error {
 	for _, f := range files {
-		h, e := rootHash(root, f.Path)
-		if e != nil || h != f.Hash {
-			return fmt.Errorf("owned output changed or is missing: %s; restore the saved file or retain the external change outside this workflow", f.Path)
+		if e := checkHashContext(ctx, root, f.Path, f.Hash, fmt.Sprintf("owned output changed or is missing: %s; restore the saved file, or retain the external change with Check outputs while the track is held", f.Path)); e != nil {
+			return e
 		}
 	}
 	return nil
+}
+
+// OutputCheck is the observed state of one owned file. Current is its hash
+// now, empty when it is missing; Problem explains a state that cannot be
+// retained, such as a symbolic link, a directory or an unreadable file.
+type OutputCheck struct {
+	OwnedFile
+	Current, Problem string
+}
+
+func observe(root *os.Root, files []OwnedFile) []OutputCheck {
+	var out []OutputCheck
+	for _, f := range files {
+		c := OutputCheck{OwnedFile: f}
+		h, e := rootHash(root, f.Path)
+		switch {
+		case e == nil:
+			c.Current = h
+		case !errors.Is(e, fs.ErrNotExist):
+			c.Problem = e.Error()
+		}
+		out = append(out, c)
+	}
+	return out
 }
 func preflight(root *os.Root, j Journal) error {
 	if e := checkOwned(root, j.Old); e != nil {
@@ -139,15 +293,18 @@ func preflight(root *os.Root, j Journal) error {
 		old[f.Path] = f.Hash
 	}
 	for _, f := range j.New {
-		if e := regularPath(root, f.Path, true); e != nil {
+		if e := regularPath(root, f.Path); e != nil {
 			return e
 		}
 		if old[f.Path] != "" {
 			continue
 		}
 		_, e := root.Lstat(f.Path)
+		if e == nil {
+			return safetyHold{fmt.Errorf("unrelated output collision: %s", f.Path)}
+		}
 		if !errors.Is(e, fs.ErrNotExist) {
-			return fmt.Errorf("unrelated output collision: %s", f.Path)
+			return e
 		}
 	}
 	return nil
@@ -176,7 +333,7 @@ func publish(root *os.Root, j Journal) error {
 	next := map[string]bool{}
 	for _, f := range j.New {
 		next[f.Path] = true
-		if e := regularPath(root, f.Path, true); e != nil {
+		if e := regularPath(root, f.Path); e != nil {
 			return e
 		}
 		current, e := rootHash(root, f.Path)
@@ -185,43 +342,53 @@ func publish(root *os.Root, j Journal) error {
 		}
 		if current == f.Hash {
 			if old[f.Path] == "" {
-				if _, err := root.Lstat(f.Stage); !errors.Is(err, fs.ErrNotExist) {
-					return fmt.Errorf("unrelated output collision: %s", f.Path)
+				if _, err := root.Lstat(f.Stage); err == nil {
+					return safetyHold{fmt.Errorf("unrelated output collision: %s", f.Path)}
+				} else if !errors.Is(err, fs.ErrNotExist) {
+					return err
 				}
 			}
 			// An interrupted exchange must still have the unchanged previous bytes.
 			if old[f.Path] != "" && old[f.Path] != f.Hash {
-				h, e := rootHash(root, f.Stage)
-				if e != nil || h != old[f.Path] {
-					return fmt.Errorf("replacement backup changed: %s; both files are retained", f.Path)
+				if e := checkHash(root, f.Stage, old[f.Path], fmt.Sprintf("replacement backup changed: %s; both files are retained", f.Path)); e != nil {
+					return e
 				}
+			}
+			// A previous attempt can have moved the file but failed to sync.
+			if e = syncDir(root, filepath.Dir(f.Path)); e != nil {
+				return e
+			}
+			if e = syncDir(root, filepath.Dir(f.Stage)); e != nil {
+				return e
 			}
 			continue
 		}
 		if old[f.Path] != "" && current != old[f.Path] {
-			return fmt.Errorf("owned output changed or is missing: %s", f.Path)
+			return safetyHold{errors.Join(fmt.Errorf("owned output changed or is missing: %s", f.Path), e)}
 		}
 		if old[f.Path] == "" && e == nil {
-			return fmt.Errorf("unrelated output collision: %s", f.Path)
+			return safetyHold{fmt.Errorf("unrelated output collision: %s", f.Path)}
 		}
-		h, e := rootHash(root, f.Stage)
-		if e != nil || h != f.Hash {
-			return fmt.Errorf("validated stage changed or is missing: %s", f.Stage)
+		if e := checkHash(root, f.Stage, f.Hash, fmt.Sprintf("validated stage changed or is missing: %s", f.Stage)); e != nil {
+			return e
 		}
 		if e = root.MkdirAll(filepath.Dir(f.Path), 0755); e != nil {
 			return e
 		}
 		if old[f.Path] != "" {
 			if e = move(root, f.Stage, f.Path, unix.RENAME_EXCHANGE); e != nil {
-				return e
+				return holdMissing(e)
 			}
-			h, e = rootHash(root, f.Stage)
-			if e != nil || h != old[f.Path] {
-				return fmt.Errorf("output changed during replacement: %s; previous bytes remain in staging", f.Path)
+			if e = checkHash(root, f.Stage, old[f.Path], fmt.Sprintf("output changed during replacement: %s; previous bytes remain in staging", f.Path)); e != nil {
+				return e
 			}
 		} else {
 			if e = move(root, f.Stage, f.Path, unix.RENAME_NOREPLACE); e != nil {
-				return fmt.Errorf("publish without overwrite: %w", e)
+				e = fmt.Errorf("publish without overwrite: %w", e)
+				if errors.Is(e, fs.ErrExist) {
+					return safetyHold{e}
+				}
+				return holdMissing(e)
 			}
 		}
 		if e = syncDir(root, filepath.Dir(f.Path)); e != nil {
@@ -233,9 +400,8 @@ func publish(root *os.Root, j Journal) error {
 	}
 	// Confirm the entire new set before removing superseded owned files.
 	for _, f := range j.New {
-		h, e := rootHash(root, f.Path)
-		if e != nil || h != f.Hash {
-			return fmt.Errorf("published file changed: %s", f.Path)
+		if e := checkHash(root, f.Path, f.Hash, fmt.Sprintf("published file changed: %s", f.Path)); e != nil {
+			return e
 		}
 	}
 	for i, f := range j.Old {
@@ -245,20 +411,31 @@ func publish(root *os.Root, j Journal) error {
 		backup := filepath.Join(j.Directory, fmt.Sprintf("obsolete-%d", i))
 		h, e := rootHash(root, f.Path)
 		if errors.Is(e, fs.ErrNotExist) {
-			saved, err := rootHash(root, backup)
-			if err == nil && saved == f.Hash {
-				continue
+			if e = checkHash(root, backup, f.Hash, fmt.Sprintf("superseded output missing: %s", f.Path)); e != nil {
+				return e
 			}
-			return fmt.Errorf("superseded output missing: %s", f.Path)
+			if e = syncDir(root, filepath.Dir(f.Path)); e != nil {
+				return e
+			}
+			if e = syncDir(root, j.Directory); e != nil {
+				return e
+			}
+			continue
 		}
-		if e != nil || h != f.Hash {
-			return fmt.Errorf("superseded output changed: %s", f.Path)
-		}
-		if e = move(root, f.Path, backup, unix.RENAME_NOREPLACE); e != nil {
+		if e != nil {
 			return e
 		}
-		if h, e = rootHash(root, backup); e != nil || h != f.Hash {
-			return fmt.Errorf("superseded output changed during retirement: %s; retained in staging", f.Path)
+		if h != f.Hash {
+			return safetyHold{fmt.Errorf("superseded output changed: %s", f.Path)}
+		}
+		if e = move(root, f.Path, backup, unix.RENAME_NOREPLACE); e != nil {
+			if errors.Is(e, fs.ErrExist) {
+				return safetyHold{fmt.Errorf("retirement backup collision %s: %w", backup, e)}
+			}
+			return holdMissing(e)
+		}
+		if e = checkHash(root, backup, f.Hash, fmt.Sprintf("superseded output changed during retirement: %s; retained in staging", f.Path)); e != nil {
+			return e
 		}
 		if e = syncDir(root, filepath.Dir(f.Path)); e != nil {
 			return e
@@ -272,23 +449,41 @@ func publish(root *os.Root, j Journal) error {
 
 // Delete only known, unchanged private files after the completed job is durable.
 // Unknown files and incomplete stages remain for operator inspection.
-func cleanupStage(root *os.Root, j Journal, source, sourceHash string) {
+func (s *Store) cleanupStage(j Journal, source, sourceHash string) {
+	// An archived directory is permanent evidence, even if a caller supplies
+	// its old journal again. A database failure also leaves all files intact.
+	if filepath.Dir(j.Directory) != ".staging" || filepath.Clean(j.Directory) != j.Directory {
+		return
+	}
+	var archived int
+	if e := s.db.QueryRow("SELECT count(*) FROM journal_archives WHERE directory=?", j.Directory).Scan(&archived); e != nil || archived != 0 {
+		return
+	}
+	root := s.output
 	remove := func(p, h string) {
+		if filepath.Dir(p) != j.Directory || filepath.Clean(p) != p {
+			return
+		}
 		if got, e := rootHash(root, p); e == nil && got == h {
 			_ = root.Remove(p)
 		}
 	}
-	old := map[string]string{}
+	// Retained external bytes stay in staging after they are replaced or retired.
+	old := map[string]OwnedFile{}
 	for i, f := range j.Old {
-		old[f.Path] = f.Hash
-		remove(filepath.Join(j.Directory, fmt.Sprintf("obsolete-%d", i)), f.Hash)
+		old[f.Path] = f
+		if !f.External {
+			remove(filepath.Join(j.Directory, fmt.Sprintf("obsolete-%d", i)), f.Hash)
+		}
 	}
 	for _, f := range j.New {
-		h := old[f.Path]
-		if h == "" {
-			h = f.Hash
+		previous, replaced := old[f.Path]
+		switch {
+		case !replaced:
+			remove(f.Stage, f.Hash)
+		case !previous.External:
+			remove(f.Stage, previous.Hash)
 		}
-		remove(f.Stage, h)
 	}
 	remove(filepath.Join(j.Directory, "source"+strings.ToLower(filepath.Ext(source))), sourceHash)
 	_ = root.Remove(j.Directory)

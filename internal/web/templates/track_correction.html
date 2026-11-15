@@ -1,0 +1,69 @@
+{{define "track-correction-evidence"}}
+{{template "genre-correction-evidence" .}}
+{{with .TrackCorrections}}
+{{$credits := false}}{{range $key, $decision := .}}{{if ne $key "GENRE"}}{{$credits = true}}{{end}}{{end}}
+{{if $credits}}
+<section class="panel" aria-labelledby="track-correction-evidence-title">
+  <h2 id="track-correction-evidence-title">Saved title and artist correction evidence</h2>
+  <p>This is separate from identity approval and provider decisions. Same-identity upgrades and links keep the original evidence source version. A different identity receives no earlier correction evidence, even if you choose to carry a manual value forward.</p>
+  {{range $key, $decision := .}}{{if ne $key "GENRE"}}
+  <h3>{{$key}} — manual correction</h3>
+  <p>Previous values, in order:</p><ol>{{range .Before}}<li class="value">{{.}}</li>{{end}}</ol>
+  <p>Corrected values, in order:</p><ol>{{range .Values}}<li class="value">{{.}}</li>{{end}}</ol>
+  <p class="value">Original-credit evidence: {{.Note}}</p>
+  <p class="path">Evidence source: {{.Source}} · version {{.SourceHash}}</p>
+  <p class="hint">Unchanged recording and exact edition confirmed; correction consent saved {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+  {{end}}{{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}
+
+{{define "track-correction"}}
+<section class="track-head" aria-labelledby="track-title">
+  <h1 id="track-title">Correct title and artists of {{(track .Job).Title}}</h1>
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/review?id={{.Job.ID}}">Review</a><a href="/history?id={{.Job.ID}}">History</a></p>
+</section>
+<div class="approve">
+{{template "track-correction-evidence" .Job}}
+{{with .CorrectionInputs}}
+<section class="panel" id="submitted-correction" aria-labelledby="submitted-correction-title"><h2 id="submitted-correction-title">Submitted correction — not saved</h2><p>These are the exact submitted fields, not approval or consent. If the revision changed, enter your choices again against the current saved values.</p><dl>{{range $key, $values := .}}<dt class="path">{{$key}}</dt>{{range $values}}<dd class="value">{{if .}}{{.}}{{else}}Empty{{end}}</dd>{{end}}{{end}}</dl></section>
+{{end}}
+{{if .Blocked}}<div class="callout callout-warn"><p>{{.Blocked}}</p></div>{{else}}
+{{$titleError := or (fieldError .Error "TITLE") (fieldError .Error "correction field TITLE") (fieldError .Error "correction field title")}}
+{{$artistsError := or (fieldError .Error "ARTIST") (fieldError .Error "correction field ARTIST") (fieldError .Error "correction field artists")}}
+{{$noteError := or (fieldError .Error "correction evidence") (fieldError .Error "correction field note")}}
+{{$identityError := or (fieldError .Error "confirm that the recording") (fieldError .Error "correction field same_identity")}}
+{{$consentError := or (fieldError .Error "correction consent") (fieldError .Error "correction field accept")}}
+<form method="post" action="/correct-track" class="panel approve-panel" aria-labelledby="correction-action-title">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  <h2 id="correction-action-title">Choose only the values to change</h2>
+  <p id="correction-consequences">This changes only the selected title or ordered track artists in a copy of the saved approval. It marks them as manual corrections and saves separate original-credit evidence. Identity approval, album, album artists, positions, identifiers, roles, lyrics, instrumental status, release membership, output profile, ownership and filename stem stay unchanged. No provider is asked and no metadata is inferred.</p>
+  <p>Saved approval values below are the current metadata decision, not a new read of the published tags. Existing output keeps its old values until normal validation and replacement succeed. Any metadata, lyric or relationship refresh preview is retired. Source and owned output must still match; stop other file writers before submitting.</p>
+  <fieldset><legend>Title</legend>
+    <p>Saved/current values:</p><ol>{{range .Job.Approved.Tags.TITLE}}<li class="value">{{.}}</li>{{end}}</ol>
+    <p class="hint">Saved field source: {{with index .Job.FieldSources "TITLE"}}{{.}}{{else}}Unknown{{end}}</p>
+    <label class="form-label" for="correction-title">Proposed title — one value</label><input class="form-control" id="correction-title" name="TITLE" value="{{index .Proposed "TITLE"}}" {{if $titleError}}aria-invalid="true" aria-describedby="correction-title-error"{{end}}>
+    {{with $titleError}}<p class="field-error" id="correction-title-error">{{.}}</p>{{end}}
+    <div class="form-check consent"><input class="form-check-input" id="correction-select-title" type="checkbox" name="title" value="yes" {{if carried .Chosen "TITLE"}}checked{{end}}><label class="form-check-label" for="correction-select-title">Change Title only if selected.</label></div>
+  </fieldset>
+  <fieldset><legend>Artists</legend>
+    <p>Saved/current values, in order:</p><ol>{{range .Job.Approved.Tags.ARTIST}}<li class="value">{{.}}</li>{{end}}</ol>
+    <p class="hint">Saved field source: {{with index .Job.FieldSources "ARTIST"}}{{.}}{{else}}Unknown{{end}}</p>
+    <label class="form-label" for="correction-artists">Proposed track artists — one nonempty name per line, in credit order</label><textarea class="form-control" id="correction-artists" name="ARTIST" rows="4" {{if $artistsError}}aria-invalid="true" aria-describedby="correction-artists-error"{{end}}>{{index .Proposed "ARTIST"}}</textarea>
+    {{with $artistsError}}<p class="field-error" id="correction-artists-error">{{.}}</p>{{end}}
+    <div class="form-check consent"><input class="form-check-input" id="correction-select-artists" type="checkbox" name="artists" value="yes" {{if carried .Chosen "ARTIST"}}checked{{end}}><label class="form-check-label" for="correction-select-artists">Change Artists only if selected. This does not change album artists or typed roles.</label></div>
+  </fieldset>
+  <label class="form-label" for="correction-note">Written original-credit evidence for each selected value</label><textarea class="form-control" id="correction-note" name="note" rows="4" required aria-describedby="correction-note-help{{if $noteError}} correction-note-error{{end}}" {{if $noteError}}aria-invalid="true"{{end}}>{{.Note}}</textarea>
+  {{with $noteError}}<p class="field-error" id="correction-note-error">{{.}}</p>{{end}}
+  <p class="hint" id="correction-note-help">Use 1 to 2000 bytes after surrounding whitespace removal. Name the documented credits checked for this recording and exact edition. For an instrumental title, establish the imported-edition title. Text is not translated or converted. Empty or unchanged selected values are refused. Remove whitespace before or after the whole title, before the first artist and after the last artist; ordinary Review cannot preserve it. Internal whitespace and artist order stay unchanged.</p>
+  <div class="form-check consent"><input class="form-check-input" id="correction-identity" name="same_identity" value="yes" type="checkbox" required {{if $identityError}}aria-invalid="true" aria-describedby="correction-identity-error"{{end}}><label class="form-check-label" for="correction-identity">I checked the written evidence. The recording and exact edition remain unchanged.</label></div>
+  {{with $identityError}}<p class="field-error" id="correction-identity-error">{{.}}</p>{{end}}
+  <div class="form-check consent"><input class="form-check-input" id="correction-accept" name="accept" value="yes" type="checkbox" required aria-describedby="correction-consequences{{if $consentError}} correction-consent-error{{end}}" {{if $consentError}}aria-invalid="true"{{end}}><label class="form-check-label" for="correction-accept">Save only my selected values as manual corrections and queue a validated replacement with the saved output profile.</label></div>
+  {{with $consentError}}<p class="field-error" id="correction-consent-error">{{.}}</p>{{end}}
+  <button class="btn btn-primary" id="correction-save">Save selected corrections and queue</button>
+</form>
+{{end}}
+</div>
+{{end}}

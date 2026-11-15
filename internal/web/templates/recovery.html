@@ -1,0 +1,43 @@
+{{define "journal-recovery"}}
+<section class="track-head" aria-labelledby="track-title">
+  <h1 id="track-title">Archive held journal of {{(track .Job).Title}}</h1>
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/jobs">Back to Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+</section>
+<div class="approve">
+<div class="callout callout-warn">{{template "icon" "warning"}}<div><p>Stop all other processes that write the source, output or staging files. Pause the worker in Settings and wait for active work to finish.</p><p>These checks show the current file arrangement, not historical proof that no exchange ever occurred. This is not a rollback.</p></div></div>
+{{with .Job.Pending}}
+<section aria-labelledby="journal-files-title">
+  <h2 id="journal-files-title">Complete journal file set</h2>
+  <p>Keep this private directory and all its files: <span class="path">{{.Directory}}</span></p>
+  <h3>Old output — must still match</h3>
+  <ul>{{range .Old}}<li><span class="path">{{.Path}}</span> — <span class="hint path">Recorded hash: {{.Hash}}</span>{{if .External}} Retained external bytes.{{end}}</li>{{else}}<li>First publication: no old output.</li>{{end}}</ul>
+  <h3>New stage — must still match</h3>
+  <ul>{{range .New}}<li><span class="path">{{.Stage}}</span> — <span class="hint path">Recorded hash: {{.Hash}}</span> — Destination: <span class="path">{{.Path}}</span></li>{{end}}</ul>
+</section>
+{{end}}
+<section aria-labelledby="archive-effect-title">
+  <h2 id="archive-effect-title">Exact effect and limits</h2>
+  <ul id="archive-consequences">
+    <li>Save the complete pre-action job and journal permanently in the database archive. Clear only the active publication journal. Keep the track Held, with a history event. Queue nothing.</li>
+    <li>Keep every output, stage and archive file in place. Keep approvals, corrections, identifier decisions, skips, ownership and earlier history. Normal cleanup never removes archived staging files.</li>
+    <li>No rollback, tag change, staging deletion or backup restoration. No exchanged output is changed.</li>
+    <li>A separate Check and retry may build a fresh copy from the approved source through normal validation. It checks the source, ownership and saved skip again. Resume the paused worker only when ready.</li>
+    <li>Refuse unless the actual source matches its approval, ownership and external markers match the journal, every old output and new stage matches its recorded hash, and every new-only destination and reserved obsolete backup is absent.</li>
+    <li>Refuse equal old and new hashes at overlapping paths, any partial exchange, missing or changed files, collisions, active work, stale requests and uncertain layouts. There must be a saved lyric policy conflict or a prohibited identifier or fingerprint in the hash-matched staged audio.</li>
+  </ul>
+</section>
+{{if .Blocked}}
+<div class="callout callout-warn">{{template "icon" "warning"}}<p>Refused: {{.Blocked}} No journal was cleared and no file was changed.</p></div>
+{{else}}
+{{if .Job.LyricPolicyConflict}}<p>Checks passed for the current unused arrangement. Reason: the saved approval has a lyric policy conflict. This does not claim that the stage contains a prohibited tag. Archive leaves the approval unchanged: publication stays blocked until separate <a href="/lyrics/policy?id={{.Job.ID}}">lyric policy confirmation</a> and a fresh retry. Never publish this old stage to resolve missing content.</p>{{else}}<p>Checks passed for the current arrangement. Prohibited tags in the staged audio: <strong>{{join .RecoveryTags ", "}}</strong>.</p>{{end}}
+<form method="post" action="/journal/archive" class="panel approve-panel" aria-labelledby="archive-form-title">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  <h2 id="archive-form-title">Archive the journal and keep Held</h2>
+  <p>All checks run again before saving. Keep the archived directory as permanent evidence, including after a later retry.</p>
+  <div class="form-check consent"><input class="form-check-input" id="archive-accept" name="accept" value="yes" type="checkbox" aria-describedby="archive-consequences" required><label class="form-check-label" for="archive-accept">No other process writes these files. Archive this journal and clear its active reference, keep all files and the track Held, and queue nothing. I understand that the checks show the current arrangement, not its history.</label></div>
+  <div class="form-actions"><button class="btn btn-primary" id="archive-button">Archive journal and keep Held</button><a class="btn btn-secondary" href="/jobs">Keep active journal</a></div>
+</form>
+{{end}}
+</div>
+{{end}}

@@ -1,0 +1,34 @@
+{{define "recording-relationship"}}
+{{if or .Job.RecordingRelationshipObservation .Job.RecordingRelationshipToken}}
+<section class="panel" id="recording-relationship" aria-labelledby="recording-relationship-heading">
+ <h2 id="recording-relationship-heading">Relationship observation: UNAPPROVED</h2>
+ <p id="recording-relationship-help">This explicit request observes the fresh complete supported release inventory and exact recording relationships.</p>
+ <p>No field or credit consent, title choice or processing permission is given. No metadata, identifiers, files or queue change.</p>
+ <p>This request alone is not enrichment or field consent. Separate conditional selection can use valid evidence below. Shared layout, classification and classical mapping identity gates remain unchanged.</p>
+ <p>Display reads saved evidence, not current source bytes. Each request retires this path's earlier relationship observation and dependent conditional selections.</p>
+ <p>The unchanged limits are 131,072 encoded observation bytes and 524,288 job bytes. A result must fit in full.</p>
+ {{with .Job.RecordingRelationshipToken}}
+ <button class="btn btn-secondary" name="recording_relationship_observe" value="{{.}}" formaction="/review/recordings/relationships" formnovalidate aria-describedby="recording-relationship-help">Request UNAPPROVED relationship observation only</button>
+ {{else}}<p class="warn">This saved observation cannot authorize a request. Review its separate recording identity draft.</p>{{end}}
+ {{with .Job.RecordingRelationshipObservation}}
+ <p role="status">Attempt {{.Number}}: {{.Status}}. Started {{.AttemptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+ <p class="path">Source {{.Source}}. Source version {{.SourceHash}}.</p>
+ <p class="value">Complete prospective identity reference: {{.Authority}}</p>
+ {{if eq .Status "incomplete"}}<p class="warn">No completed result is saved. This attempt can have stopped or become stale. A new request needs the current identity.</p>{{end}}
+ {{with .Failure}}<p class="warn">Observation failed: {{.}}</p>{{end}}
+ {{with .Inventory}}{{$inventory := .}}
+ <h3 id="recording-relationship-inventory">Fresh supported inventory: UNAPPROVED</h3>
+ <p class="value">{{.Title}}. Release {{.Layout.Release}}.</p>
+ <p>{{.Layout.Media}} observed media; {{len .Layout.Positions}} positions. Received {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+ <div class="table-responsive" role="region" aria-labelledby="recording-relationship-inventory" tabindex="0"><table class="table">
+ <thead><tr><th scope="col">Position</th><th scope="col">Exact title</th><th scope="col">Release-track identifier</th><th scope="col">Recording identifier</th><th scope="col">Supplied milliseconds</th></tr></thead>
+ <tbody>{{range .Layout.Positions}}<tr><th scope="row">Disc {{.Disc}}, track {{.Track}}/{{.Tracks}}</th><td>{{.Title}}</td><td class="path">{{.ReleaseTrack}}</td><td class="path">{{.Recording}}</td><td>{{$inventory.SuppliedMillis .ReleaseTrack}}</td></tr>{{end}}</tbody>
+ </table></div>
+ {{end}}
+ {{with .Recording}}<h3>Exact returned recording: UNAPPROVED</h3><p class="value">{{.Title}}</p><p class="path">Returned recording identifier: {{.ID}}</p>{{end}}
+ <details><summary>Complete supported inventory and recording relationship evidence, never accepted field provenance</summary><pre class="value">{{.EvidenceJSON}}</pre></details>
+ {{end}}
+</section>
+{{end}}
+{{template "conditional-relationships" .}}
+{{end}}

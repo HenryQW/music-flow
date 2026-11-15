@@ -1,0 +1,111 @@
+{{define "recording-identity-saved"}}
+{{with .Job.AcceptedRecordingRelationships}}{{template "accepted-conditional-relationships" .}}{{end}}
+{{with .Job.RecordingTitleChoice}}<section class="panel" aria-label="Saved conditional title choice"><h2>Saved conditional title choice: UNAPPROVED</h2><p>Separate processing approval must revalidate the complete identity reference and exact occurrence, even if another title wins.</p>{{template "conditional-title-evidence" .}}</section>{{end}}
+{{with .ReviewNext}}<p><a href="{{.}}">Continue the separate review action</a>. Submitted identity draft fields below remain unsaved.</p>{{end}}
+{{with .Job.RecordingIdentityDraft}}
+<section class="panel" aria-labelledby="recording-identity-saved-title">
+  <h2 id="recording-identity-saved-title">Recording identity draft: UNAPPROVED</h2>
+  <p class="warn">Ordinary approval or reviewed-initial-library approval revalidates this exact draft before promoting its identity evidence. Invalid or stale drafts block approval until review or explicit discard.</p>
+  <p>No processing, title, artist, credit, outgoing identifier or release membership is approved.</p>
+  {{template "recording-identity-evidence" .}}
+</section>
+{{end}}
+{{end}}
+
+{{define "recording-identity"}}
+<section class="panel" id="recording-identity" aria-labelledby="recording-identity-title">
+  <h2 id="recording-identity-title">Draft one exact recording and edition identity</h2>
+  <p id="recording-identity-help">This separate action saves an UNAPPROVED draft and valid core review edits only. Both processing approval paths revalidate a saved draft before promoting its identity evidence. Other buttons never save these choices.</p>
+  <p>Observed media do not independently prove complete physical-edition inventory. Cite actual edition material and explain every medium and position independently. No evidence address is fetched.</p>
+  <p>No title, artist, original-credit, outgoing identifier, release membership, approval, file or queue changes. Source and output checks remain required. Written evidence has a 2,000-byte limit per field.</p>
+  {{if .Job.RecordingIdentityDraft}}
+  <p>Explicit discard is required before replacement. Reselection, a new inspection attempt, a new accepted search list, source change, identity decision or Skip clears this draft.</p>
+  <div class="consent"><input class="form-check-input" type="checkbox" id="recording-identity-discard-accept" name="recording_identity_discard_accept" value="yes"><label class="form-check-label" for="recording-identity-discard-accept">Discard only this unapproved recording identity draft and save my valid core edits. Nothing is approved.</label></div>
+  <button class="btn btn-secondary" name="recording_identity_discard" value="{{.Job.RecordingIdentityDiscardToken}}" formaction="/review/recordings/identity" formnovalidate aria-describedby="recording-identity-help">Discard unapproved recording identity draft</button>
+  {{else}}
+  {{with .Job.RecordingIdentityProblem}}<p class="warn">{{.}}</p>{{end}}
+  {{if .Job.RecordingIdentityToken}}
+  <p>Source duration: {{.Job.Duration}} seconds. The chosen saved release-track duration must be known and within 3 seconds.</p>
+  <label class="form-label" for="recording-identity-track">Exact saved release-track occurrence</label>
+  <select class="form-select" id="recording-identity-track" name="recording_identity_track" aria-describedby="recording-identity-help">
+    <option value="">Choose one occurrence explicitly</option>
+    {{range .Job.RecordingIdentityPositions}}<option value="{{.ReleaseTrack}}" {{if eq $.RecordingTrack .ReleaseTrack}}selected{{end}}>Disc {{.Disc}}, track {{.Track}}/{{.Tracks}}: {{.Title}}; {{.ReleaseTrack}}; {{if .Millis}}{{.Millis}} milliseconds{{else}}unknown duration{{end}}</option>{{end}}
+  </select>
+  {{with .RecordingTrack}}<p class="value">Submitted release-track choice: {{.}}</p>{{end}}
+  <label class="form-label" for="recording-identity-note">Independent source recording, performance and position evidence</label>
+  <textarea class="form-control" id="recording-identity-note" name="recording_identity_note" maxlength="2000" rows="3">{{.RecordingIdentityNote}}</textarea>
+  <div class="consent"><input class="form-check-input" type="checkbox" id="recording-identity-accept" name="recording_identity_accept" value="yes"><label class="form-check-label" for="recording-identity-accept">My independent evidence establishes this source recording/performance and this exact saved position. This is not original-credit or processing consent.</label></div>
+  <label class="form-label" for="recording-edition-reference">Actual exact-edition material and reference</label>
+  <textarea class="form-control" id="recording-edition-reference" name="recording_edition_reference" maxlength="2000" rows="3">{{.RecordingEditionReference}}</textarea>
+  <label class="form-label" for="recording-inventory-note">Independent evidence of the complete edition inventory</label>
+  <textarea class="form-control" id="recording-inventory-note" name="recording_inventory_note" maxlength="2000" rows="3">{{.RecordingInventoryNote}}</textarea>
+  <div class="consent"><input class="form-check-input" type="checkbox" id="recording-edition-accept" name="recording_edition_accept" value="yes"><label class="form-check-label" for="recording-edition-accept">I checked actual material for this exact edition and independently established its complete inventory. Every observed medium and position agrees. A complete provider array alone is not my evidence.</label></div>
+  <button class="btn btn-secondary" name="recording_identity_save" value="{{.Job.RecordingIdentityToken}}" formaction="/review/recordings/identity" formnovalidate aria-describedby="recording-identity-help">Save recording identity draft unapproved</button>
+  {{end}}
+  {{end}}
+</section>
+{{end}}
+
+{{define "recording-identity-approved"}}<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Processing approval succeeded</title>
+  <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body><main>
+  <h1>Processing approval succeeded</h1>
+  <p role="status">Your processing approval was saved and the job was queued. See Jobs for its current state.</p>
+  <h2>Submitted identity draft inputs: not saved</h2>
+  <p>These exact inputs remain read-only. They were not saved as identity evidence and did not grant identity-draft consent.</p>
+  <dl>{{range $key, $values := .RelationshipInputs}}
+    <dt class="path">{{$key}}</dt>
+    {{range $values}}<dd class="value">{{if .}}{{.}}{{else}}Empty{{end}}</dd>{{end}}
+  {{end}}</dl>
+  <p><a href="/jobs">Open Jobs</a></p>
+</main></body></html>
+{{end}}
+
+{{define "recording-identity-evidence"}}
+  {{with .Binding}}
+  <dl>
+    <dt>Selected source</dt><dd class="path">{{.Source}}</dd><dt>Source version</dt><dd class="path">{{.SourceHash}}</dd>
+    <dt>Recording</dt><dd class="path">{{.Recording}}</dd><dt>Exact edition</dt><dd class="path">{{.Release}}</dd>
+    <dt>Release track</dt><dd class="path">{{.ReleaseTrack}}</dd><dt>Position</dt><dd>Disc {{.Disc}}/{{.Media}}, track {{.Track}}/{{.Tracks}}</dd>
+    <dt>Source duration</dt><dd>{{.SourceSeconds}} seconds</dd><dt>Release-track duration</dt><dd>{{.TrackMillis}} milliseconds</dd>
+    <dt>Saved selected list</dt><dd class="path">{{.ListToken}}</dd><dt>Complete observation binding</dt><dd class="path">{{.Observation}}</dd>
+    <dt>Selection time</dt><dd>{{.SelectedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time</dd>
+    <dt>Successful inspection</dt><dd>Attempt {{.Inspection}}, {{.InspectedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time</dd>
+  </dl>
+  {{end}}
+  <h3>Independent source recording, performance and position evidence</h3><p class="value">{{.RecordingNote}}</p>
+  <p>Separate recording consent: {{.RecordingAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+  <h3>Actual exact-edition material</h3><p class="value">{{.EditionReference}}</p>
+  <h3>Independent complete inventory evidence</h3><p class="value">{{.InventoryNote}}</p>
+  <p>Separate edition and inventory consent: {{.EditionAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+  <p>Provenance: the exact saved MusicBrainz recording and successful release inspection, with independent administrator evidence. Retained search results do not create new consent. Earlier approved evidence stays separate.</p>
+{{end}}
+
+{{define "accepted-recording-identity"}}
+<section class="panel" aria-label="Saved approved recording identity evidence">
+ <h2>Saved approved recording and edition identity</h2>
+ <p>This identity belongs to the saved approval, not necessarily the current source. Its original evidence source and version stay unchanged.</p>
+ <p>Identity evidence approves no title, artist, original credits, relationship values, classical mapping or outgoing identifier tags. A published exact-source relationship lookup needs separate field review. Completed import and processing need separate approval for each source.</p>
+ {{template "recording-identity-evidence" .}}
+ <p>Observed media do not prove physical-edition completeness. The independent edition material and inventory notes supply the administrator's attestation.</p>
+ <details><summary>Complete saved selected recording and successful inspection evidence</summary><pre class="value">{{.EvidenceJSON}}</pre></details>
+</section>
+{{end}}
+
+{{define "prospective-recording-identity"}}
+<section class="panel" aria-label="Proposed recording identity promotion">
+ <h3>Proposed recording and edition identity, not approved for processing</h3>
+ <p>This frozen proposal retains both original identity consents. Final processing consent is separate and unchecked.</p>
+ <p>It grants no title, artist, original-credit, relationship, classical mapping or outgoing identifier permission.</p>
+ {{template "recording-identity-evidence" .}}
+ <p>Provider observations do not independently prove physical-edition completeness.</p>
+ <details><summary>Complete frozen recording identity evidence</summary><pre class="value">{{.EvidenceJSON}}</pre></details>
+</section>
+{{end}}

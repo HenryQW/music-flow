@@ -1,0 +1,62 @@
+{{define "genre-correction-evidence"}}
+{{range $key, $decision := .TrackCorrections}}{{if eq $key "GENRE"}}
+<section class="panel" aria-labelledby="genre-evidence-title">
+  <h2 id="genre-evidence-title">Saved manual genre correction evidence</h2>
+  <p>Genre is descriptive judgement, not an original music credit or classification. This evidence grants no role, artist mapping or provider authority.</p>
+  <p>Complete previous canonical values, in order:</p><ol>{{range .Before}}<li class="value">{{if .}}{{.}}{{else}}Empty value{{end}}</li>{{else}}<li>No canonical genre values</li>{{end}}</ol>
+  <p>Complete corrected canonical set:</p><ol>{{range .Values}}<li class="value">{{.}}</li>{{end}}</ol>
+  <p class="value">Independent genre rationale: {{.Note}}</p>
+  <p class="path">Evidence source: {{.Source}} · version {{.SourceHash}}</p>
+  <p>Unchanged recording and exact edition confirmed. Replacement consent saved {{.At.UTC.Format "2006-01-02 15:04:05.999999999"}} Coordinated Universal Time.</p>
+  <p>Same-identity changes keep this original evidence version. Different-identity approval inherits no genre correction evidence.</p>
+</section>
+{{end}}{{end}}
+{{end}}
+
+{{define "genre-correction-submitted"}}
+{{with .CorrectionInputs}}
+<section class="panel" id="submitted-genre" aria-labelledby="submitted-genre-title"><h2 id="submitted-genre-title">Submitted genre correction: not saved</h2><p>These exact submitted fields are read-only, not saved approval or renewed consent. Enter your choices again against current values.</p><dl>{{range $key, $values := .}}<dt class="path">{{$key}}</dt>{{range $values}}<dd class="value">{{if .}}{{.}}{{else}}Empty{{end}}</dd>{{end}}{{end}}</dl></section>
+{{end}}
+{{end}}
+
+{{define "genre-refusal"}}<!doctype html><html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Genre correction refused</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head><body><main><h1>Genre correction refused</h1><p role="alert">{{.Error}}</p>{{template "genre-correction-submitted" .}}<p><a href="/jobs">Return to Jobs</a></p></main></body></html>{{end}}
+
+{{define "genre-correction"}}
+<section class="track-head" aria-labelledby="genre-track-title">
+  <h1 id="genre-track-title">Correct genre of {{(track .Job).Title}}</h1>
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/review?id={{.Job.ID}}">Review</a><a href="/history?id={{.Job.ID}}">History</a><a href="/correct-track?id={{.Job.ID}}">Correct title and artists separately</a></p>
+</section>
+<div class="approve">
+{{template "genre-correction-evidence" .Job}}
+{{template "genre-correction-submitted" .}}
+{{if .Blocked}}<div class="callout callout-warn"><p>{{.Blocked}}</p></div>{{else}}
+{{$genreError := or (fieldError .Error "GENRE") (fieldError .Error "genre correction field GENRE") (fieldError .Error "select GENRE")}}
+{{$noteError := or (fieldError .Error "genre rationale") (fieldError .Error "genre correction field note")}}
+{{$identityError := or (fieldError .Error "confirm that the recording") (fieldError .Error "genre correction field same_identity")}}
+{{$consentError := or (fieldError .Error "correction consent") (fieldError .Error "genre correction field accept")}}
+<form method="post" action="/correct-genre" class="panel approve-panel" aria-labelledby="genre-action-title">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  <h2 id="genre-action-title">Replace the complete canonical genre set with one exact value</h2>
+  <p id="genre-consequences">Genre is your descriptive judgement or independently usable evidence, not an asserted original music credit. This changes only GENRE. A value of Classical creates no classification, composer or artist mapping, work or role evidence, or provider authority.</p>
+  <p>We do not merge values, split punctuation, translate text or infer a taxonomy. Title and artist evidence cannot authorize this correction. No provider is asked.</p>
+  <p>All other approved tags, artwork, lyrics, identifiers, identity, source-specific evidence, classical mapping, profile, ownership and filename stem stay unchanged. Existing files stay until native tag read-back and normal validated replacement succeed. Metadata, lyric and relationship refresh previews are retired.</p>
+  <p>Saved current canonical values, in exact order:</p><ol>{{range .Job.Approved.Tags.GENRE}}<li class="value">{{if .}}{{.}}{{else}}Empty value{{end}}</li>{{else}}<li>No canonical genre values</li>{{end}}</ol>
+  <p class="hint">These are saved approval values, not a new read of published tags. Saved field source: {{with index .Job.FieldSources "GENRE"}}{{.}}{{else}}Unknown{{end}}</p>
+  <label class="form-label" for="genre-value">Exact new GENRE scalar: one nonempty value</label><input class="form-control" id="genre-value" name="GENRE" value="{{index .Proposed "GENRE"}}" required aria-describedby="genre-value-help{{if $genreError}} genre-value-error{{end}}" {{if $genreError}}aria-invalid="true"{{end}}>
+  <p class="hint" id="genre-value-help">Maximum 65536 bytes. No surrounding whitespace, line breaks, control characters or invalid Unicode. Empty and unchanged exact sets are refused. Punctuation stays literal.</p>
+  {{with $genreError}}<p class="field-error" id="genre-value-error">{{.}}</p>{{end}}
+  <div class="form-check consent"><input class="form-check-input" id="genre-select" type="checkbox" name="genre" value="yes" required><label class="form-check-label" for="genre-select">Select GENRE only. Replace every displayed canonical genre value with the exact scalar above.</label></div>
+  <label class="form-label" for="genre-note">Independent written genre rationale</label><textarea class="form-control" id="genre-note" name="note" rows="4" required aria-describedby="genre-note-help{{if $noteError}} genre-note-error{{end}}" {{if $noteError}}aria-invalid="true"{{end}}></textarea>
+  <p class="hint" id="genre-note-help">Use 1 to 2000 bytes after surrounding whitespace removal. Explain your descriptive judgement or independently usable evidence. This is separate from identity and original-credit evidence.</p>
+  {{with $noteError}}<p class="field-error" id="genre-note-error">{{.}}</p>{{end}}
+  <div class="form-check consent"><input class="form-check-input" id="genre-identity" type="checkbox" name="same_identity" value="yes" required {{if $identityError}}aria-invalid="true" aria-describedby="genre-identity-error"{{end}}><label class="form-check-label" for="genre-identity">I confirm the recording and exact edition remain unchanged.</label></div>
+  {{with $identityError}}<p class="field-error" id="genre-identity-error">{{.}}</p>{{end}}
+  <div class="form-check consent"><input class="form-check-input" id="genre-accept" type="checkbox" name="accept" value="yes" required aria-describedby="genre-consequences{{if $consentError}} genre-accept-error{{end}}" {{if $consentError}}aria-invalid="true"{{end}}><label class="form-check-label" for="genre-accept">Save this exact complete genre replacement and its independent rationale as manual provenance. Queue a validated replacement with the saved profile.</label></div>
+  {{with $consentError}}<p class="field-error" id="genre-accept-error">{{.}}</p>{{end}}
+  <p>Current source and owned output must still match. Stop other file writers before submitting. Native validation currently supports M4A and MP3 listening copies.</p>
+  <button class="btn btn-primary" id="genre-save">Save genre correction and queue</button>
+</form>
+{{end}}
+</div>
+{{end}}

@@ -1,0 +1,37 @@
+{{define "cancel-link"}}
+<section class="track-head" aria-labelledby="track-title">
+  <h1 id="track-title">Cancel source link</h1>
+  <p class="track-links"><a href="/review?id={{.Job.ID}}">Back to review</a><a href="/history?id={{.Job.ID}}">New track history</a>{{if .Target.ID}}<a href="/history?id={{.Target.ID}}">Earlier track history</a>{{end}}</p>
+</section>
+<div class="approve">
+<section aria-labelledby="cancel-sources-title">
+  <h2 id="cancel-sources-title">Affected tracks</h2>
+  <dl class="panel facts">
+    <div><dt>New source — return to its prior review</dt><dd>{{(track .Job).Title}}<span class="path">{{.Job.Source}}</span><span class="hint path">version {{short .Job.SourceHash}}</span></dd></div>
+    {{if .Target.ID}}<div><dt>Earlier source — restore published ownership</dt><dd>{{(track .Target).Title}}<span class="path">{{.Target.Source}}</span><span class="hint path">version {{short .Target.SourceHash}}</span></dd></div>{{end}}
+  </dl>
+</section>
+{{if .Blocked}}
+<div class="callout callout-warn">{{template "icon" "warning"}}<p>{{.Blocked}} Nothing was restored. Cancellation cannot discard later decisions or restore files.</p></div>
+{{else}}
+<section aria-labelledby="cancel-files-title">
+  <h2 id="cancel-files-title">Files that return to the earlier owner</h2>
+  <p>Filename stem: <span class="path">{{.Job.PublishedStem}}</span></p>
+  <ul>{{range .Job.Owned}}<li><span class="path">{{.Path}}</span>{{if .External}} — retained external file{{end}}</li>{{else}}<li>No owned files. Missing files will not be recreated.</li>{{end}}</ul>
+</section>
+<form method="post" action="/link/cancel" class="panel approve-panel" aria-labelledby="cancel-form-title">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="target" value="{{.Target.ID}}"><input type="hidden" name="target_revision" value="{{.Target.Revision}}">
+  <h2 id="cancel-form-title">Restore the state before this link</h2>
+  <ul id="cancel-consequences" class="hint">
+    <li>The earlier track returns to Published with ownership of the listed files and its filename stem. Its approved metadata, manual corrections, saved identifiers and earlier source-link ancestry stay.</li>
+    {{with .Job.Release}}<li>Its original membership of release {{.ID}} returns to the earlier track, with the original evidence and date.</li>{{end}}
+    <li>The new track loses the inherited approval and ownership. Its exact prior unapproved edits, note, lookup, chosen candidate, checks and lyric choice return. The link's identity note is removed from its review.</li>
+    <li>No file is moved, rewritten or deleted. No work is queued. Retained external files stay unchanged; missing files stay missing.</li>
+    <li>Both source versions, owned files, track versions and release consistency are checked again. Any later decision blocks cancellation, even if you return a track to Review. Older links without a saved prior review cannot be cancelled. This is not a general unlink or output rollback.</li>
+  </ul>
+  <div class="form-check consent"><input class="form-check-input" id="cancel-link-accept" name="accept" value="yes" type="checkbox" aria-describedby="cancel-consequences" required><label class="form-check-label" for="cancel-link-accept">This source link was a mistake. Restore the earlier track's ownership and the new track's prior unapproved review, without changing files.</label></div>
+  <div class="form-actions"><button class="btn btn-primary" id="cancel-link-button">Cancel source link and restore review</button><a class="btn btn-secondary" href="/review?id={{.Job.ID}}">Keep source link</a></div>
+</form>
+{{end}}
+</div>
+{{end}}
