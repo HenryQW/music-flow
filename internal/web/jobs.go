@@ -16,7 +16,7 @@ type jobRow struct {
 	HasRelease                   bool
 	ReleaseID                    int64
 	ShowMessage, Instrumental    bool
-	Unverified                   []string
+	Unverified, MissingOptional  []string
 	Owned                        []string
 	Pending                      bool
 	Retry                        *flow.PublicationRetry
@@ -56,6 +56,9 @@ func compactJob(j flow.Job) jobRow {
 	}
 	if j.Approved != nil {
 		r.Unverified = j.Approved.Unverified()
+		if j.State == "published" {
+			r.MissingOptional = j.Approved.MissingOptionalFields()
+		}
 	}
 	for _, f := range j.Owned {
 		r.Owned = append(r.Owned, f.Path)

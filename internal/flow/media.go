@@ -109,16 +109,23 @@ func validateTags(tags map[string][]string) error {
 	}
 	return nil
 }
-func (m Metadata) Warnings() string {
+
+// MissingOptionalFields reports the optional fields absent from this snapshot.
+func (m Metadata) MissingOptionalFields() []string {
 	var missing []string
 	for _, k := range []string{"GENRE", "DATE", "LYRICS"} {
-		if m.Value(k) == "" {
+		if strings.TrimSpace(m.Value(k)) == "" {
 			missing = append(missing, strings.ToLower(k))
 		}
 	}
 	if len(m.Artwork) == 0 {
 		missing = append(missing, "artwork")
 	}
+	return missing
+}
+
+func (m Metadata) Warnings() string {
+	missing := m.MissingOptionalFields()
 	w := "No optional fields are missing. This warning does not establish provider or language eligibility."
 	if len(missing) > 0 {
 		w = "Optional fields missing: " + strings.Join(missing, ", ") + ". This warning does not establish provider or language eligibility."

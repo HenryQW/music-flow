@@ -2,6 +2,8 @@
 
 The current milestone is a **working review-gated milestone with periodic discovery, not the required full first release**. It is a local prototype, not a production-ready release. The full requirements remain in [PROPOSAL.md](PROPOSAL.md). Build, run, review and recovery guidance is in [OPERATIONS.md](OPERATIONS.md).
 
+A later release correction can erase an earlier original-credit note, although both corrected values remain. Concurrent changes can also leave ordinary or bulk approval using stale job or group data. The [correction evidence plan](RELEASE-CORRECTION-EVIDENCE-PLAN.md) records these reproduced gaps and the work to address them.
+
 ## Current discovery and review slices
 
 | Slice | Delivered scope |
@@ -34,14 +36,14 @@ A generated-audio replacement stopped after the atomic exchange with its journal
 
 ## Independent output integrity
 
-VERIFIED: Discovery independently checks saved owners with absent sources or permission-denied regular source files.
-A source absence or error alone changes no job or output. A verified output discrepancy creates a hold, not a repair.
+VERIFIED: Discovery checks saved owners when the source is absent, a regular file denies reads, or an ancestor blocks lookup.
+A source error alone changes no job or output. A verified output discrepancy creates a hold, not a repair.
 The actual permission failure remains a separate `SOURCE` diagnostic, even after an independent output hold.
 Bounded saved progress prevents a large library from starving later owners; malformed ownership evidence produces a diagnostic.
-VERIFIED: The combined candidate passed the full offline suite, static analysis, focused race checks and independent rechecks.
-A focused synthetic browser check passed at two widths after a mobile diagnostic-wrapping correction.
-The browser used a private handler bridge; it did not test the production daemon or record all browser network traffic.
-Other source errors, inaccessible ancestors, live/remote filesystems, players and production acceptance remain open.
+The blocked-ancestor addition passed focused non-root synthetic tests, race detection and scoped static analysis.
+An independent combined review found no actionable issue.
+Hidden source components cannot be inspected while access is denied; their identity, changes and symlinks remain unknown.
+An unsharded flow run times out; grouped offline runs pass after three stale edited-hold tests were corrected. Live filesystems, players and production acceptance remain open.
 See [scope, evidence and limits](DISCOVERY-OUTPUT-INTEGRITY.md).
 
 ## English storefront search hint
@@ -295,7 +297,7 @@ An independent review found no remaining issues. A synthetic browser check cover
 - An editable metadata source order: drag with a mouse, touch or the keyboard, or use a move form without JavaScript. First-approval `TITLE` now resolves only explicitly reviewed eligible iTunes and MusicBrainz titles by that order. The iTunes decision binds exact storefront/collection/track/title to written same-recording/performance and original-credit evidence, including imported-edition instrumental titles. Unique track, exact text, known duration within 3 seconds and no known contradiction are required; MusicBrainz keeps its existing exact-edition gate and is not required for iTunes. Manual titles always win. Review saves order/proposal and separate source decisions/outcomes; stale-order approval refuses until explicit resolution. Restart, rebuild, same-identity upgrades/links and exact link cancellation preserve the applicable snapshot. Separately reviewed first-approval track-artist, album, album-artist, genre and date choices can also use this order. Other provider fields remain unsupported. The separate published title-priority action uses current Settings only after a new preview and consent. See [scope and operation](OPERATIONS.md#first-approval-title-priority).
 - Embedded artwork and only individually verified recognized identifiers, see [Identifier verification](OPERATIONS.md#identifier-verification). Each recognized imported identifier tag needs its own decision with written evidence; other recognized identifiers stay saved but are omitted, and a held publication journal cannot continue with an unverified one. Existing plain lyrics produce one `.txt` sidecar. Recognized timed lyrics produce one `.lrc` sidecar, where LRC is a time-stamped lyric format, and plain embedded text from that same selection. A same-stem `.lrc` or `.txt` file beside the source in the read-only input can replace the imported lyrics of an unapproved or different-identity review, only after you inspect it, confirm that its text matches the recording and expressly replace any imported or valid timed lyrics. The choice saves the exact text with its path and hash and refuses a stale review, source or file; approval saves it as the lyric selection, which rebuilds reuse without reading the file again. A published track can also refresh its lyrics from such a file: choosing a file only previews its normalized sidecar and embedded text beside the approved lyrics, plain text needs the explicit rejection of approved or file timed lyrics, and a separate approval rechecks the track, source, owned output and both files, then replaces only the lyrics and queues normal validated publication. Nothing is imported automatically.
 
-Missing title, track artist, album, album artist or disc/track position blocks approval. Missing artwork, lyrics, genre or date gives a warning. Missing catalogue identifiers stay missing. Filename agreement is never verified identity.
+Missing title, track artist, album, album artist or disc/track position blocks approval. Missing artwork, lyrics, genre or date gives a warning. New warnings treat whitespace-only optional text as missing; saved warnings change when recalculated. Published Jobs rows show missing fields from the saved approval, without claiming to check the output. Synthetic authenticated checks passed `/tmp/music-flow-published-warning-integrated.log`; browser checks at 390 and 1,440 pixels showed the expected rows without horizontal overflow. Missing catalogue identifiers stay missing. Filename agreement is never verified identity.
 
 - A bounded relationship draft for first approval and explicitly different recording/edition review, separate from published refresh. Earlier approvals, historical title outcomes and old field-source labels give no authority for a new source. The current source's separately reviewed MusicBrainz identity can authorize fresh direct composer/conductor/work preview even when iTunes or a manual title wins. Candidate labels and raw tags give no authority. Independent unchecked fields, written original-credit evidence and consent save only source-bound unapproved selections. Final separate approval rechecks source, identity and field eligibility, promotes separate role/work evidence and uses validated publication. Source changes, identity decisions, replacement of title-identity consent and Skip clear relationship previews and choices. Restart keeps valid drafts; permitted link cancellation restores prior review. Same-identity approved rebuilds/upgrades/links retain evidence. Different identities require their own reviewed title identity and independent relationship selection; final approval clears earlier role/work authority and promotes only the new choices. Earlier output stays until validated replacement. Release-value reuse still requires no saved approval. Instrumental drafts use their separate source-bound review. No identifier verification or broader classical mapping is inferred. See [scope and operation](OPERATIONS.md#unapproved-relationships).
 

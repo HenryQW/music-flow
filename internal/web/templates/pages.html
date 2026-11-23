@@ -211,6 +211,9 @@
           {{- end}}
           <p class="item-message">Instrumental status: {{if .Instrumental}}Verified instrumental{{else}}Unknown{{end}}.</p>
           {{template "retry-wait" .}}
+          {{- with .MissingOptional}}
+          <p class="item-message">Missing from saved approval: {{join . ", "}}. This does not verify the published output.</p>
+          {{- end}}
           {{- with .Unverified}}
           <p class="item-message">Identifiers without verification are omitted from new listening copies: {{join . ", "}}. A copy published before identifier verification can still hold them.</p>
           {{- end}}
