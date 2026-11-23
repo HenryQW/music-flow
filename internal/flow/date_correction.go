@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,10 @@ func (s *Store) dateCorrectionRawContext(ctx context.Context, tracks []Job) erro
 }
 
 func (s *Store) dateCorrectionRawContextUsing(q albumReadQuery, ctx context.Context, tracks []Job) error {
+	return s.dateCorrectionRawContextSnapshot(q, ctx, tracks, nil)
+}
+
+func (s *Store) dateCorrectionRawContextSnapshot(q albumReadQuery, ctx context.Context, tracks []Job, bodies map[int64]reviewJobBody) error {
 	for _, j := range tracks {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -65,6 +70,11 @@ func (s *Store) dateCorrectionRawContextUsing(q albumReadQuery, ctx context.Cont
 		}
 		if !raw.Valid {
 			return ErrEditionRecipientCapacity
+		}
+		if bodies != nil {
+			if body, ok := bodies[j.ID]; !ok || body.hash != sha256.Sum256([]byte(raw.String)) {
+				return errors.New("a track changed during review; reload and try again")
+			}
 		}
 		if _, err := checkRawEditionFields(raw.String, true); err != nil {
 			return err
@@ -84,13 +94,13 @@ func (s *Store) dateCorrectionRawContextUsing(q albumReadQuery, ctx context.Cont
 	return ctx.Err()
 }
 
-func (s *Store) dateCorrectionPage(c CorrectionPage, tracks []Job) (CorrectionPage, error) {
+func (s *Store) dateCorrectionPage(c CorrectionPage, tracks []Job, bodies map[int64]reviewJobBody) (CorrectionPage, error) {
 	p := c.Preview
 	if p.Pending || p.Interrupted || p.Conversion != nil || len(p.Tags) != 1 || len(p.Tags["DATE"]) != 1 || validateFirstDate(p.Tags["DATE"][0], "edition evidence") != nil {
 		c.Blocked = errors.New("invalid date correction preview; preview again")
 		return c, nil
 	}
-	if err := s.dateCorrectionRaw(tracks); err != nil {
+	if err := s.dateCorrectionRawContextSnapshot(s.db, context.Background(), tracks, bodies); err != nil {
 		c.Blocked = err
 		return c, nil
 	}
@@ -182,13 +192,20 @@ func (s *Store) ApplyDateCorrection(release, number int64, value, note string, e
 	note = strings.TrimSpace(note)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	jobs, err := s.list()
+	jobs, bodies, err := s.listWithBodies(release, "")
 	if err != nil {
 		return err
 	}
-	c, err := s.correctionPage(jobs, release)
+	observedPreview, previewBody, err := latestPreviewWithBody(s.db, release)
 	if err != nil {
 		return err
+	}
+	c, err := s.correctionPageSnapshot(jobs, release, bodies)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(observedPreview, c.Preview) {
+		return errors.New("this date correction preview changed; preview again")
 	}
 	if c.Preview == nil || c.Preview.Number != number || c.Preview.Mode != "date" || !reflect.DeepEqual(c.Preview.Tags, map[string][]string{"DATE": {value}}) {
 		return errors.New("this date correction preview is no longer current")
@@ -246,6 +263,9 @@ func (s *Store) ApplyDateCorrection(release, number int64, value, note string, e
 		return err
 	}
 	return s.update(func(tx *sql.Tx) error {
+		if err := checkCorrectionSnapshot(tx, bodies, release, number, previewBody); err != nil {
+			return err
+		}
 		_, err := tx.Exec("DELETE FROM release_previews WHERE release=? AND id=?", release, number)
 		return err
 	}, updated...)

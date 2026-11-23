@@ -335,11 +335,23 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	j, e := s.sourceJob(rel)
 	if e == nil && hint != nil {
 		e = s.lidarrCurrent(*hint)
-		if e == nil && scanBusy(j) {
+		if e == nil && (scanBusy(j) || s.lidarrInspections[hint.ID]) {
 			e = errHintBusy
 		}
 		if e == nil {
 			e = s.reserveMissingRetry(ctx, hint)
+		}
+		if e == nil {
+			if s.lidarrInspections == nil {
+				s.lidarrInspections = make(map[int64]bool)
+			}
+			s.lidarrInspections[hint.ID] = true
+			// Later cleanup defers run first, including failure recording.
+			defer func() {
+				s.mu.Lock()
+				delete(s.lidarrInspections, hint.ID)
+				s.mu.Unlock()
+			}()
 		}
 	}
 	s.mu.Unlock()

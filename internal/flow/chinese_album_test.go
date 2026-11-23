@@ -757,7 +757,12 @@ func TestChineseAlbumReservationFailureRetiresPreview(t *testing.T) {
 			case "oversized":
 				first.Approved.Tags = cloneTags(first.Approved.Tags)
 				first.Approved.Tags["ALBUMARTIST"] = []string{strings.Repeat("x", MaxInitialRecordBytes+1)}
-				if err := s.save(&first); err != nil {
+				// Simulate a legacy oversized record. Current typed saves reject it.
+				body, err := json.Marshal(jobForSave(first))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", string(body), first.ID); err != nil {
 					t.Fatal(err)
 				}
 			case "insert":

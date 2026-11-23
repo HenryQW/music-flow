@@ -1,6 +1,40 @@
 # Independent output integrity
 
-## Current combined acceptance
+## Blocked source ancestor addition
+
+Discovery can assess saved owned outputs when a source ancestor denies lookup.
+It also checks a searchable input root that denies directory reads.
+It retains the separate source permission error and never treats that error alone as source absence.
+Only a stable missing output or hash mismatch can create a hold.
+The transaction rechecks the raw job, ownership, queue eligibility, output witness and observable source-directory witnesses.
+Restored ordinary source access, a changed observable directory, a visible symlink, stale output or cancellation discards the observation.
+
+The blocked directory hides all remaining source components.
+The audit cannot detect hidden symlinks, hidden replacements or changes within deeper hidden directories.
+It therefore makes no claim about hidden source identity or path safety and grants no import or processing authority.
+Visible unsafe paths remain errors. Changes after the last filesystem check also remain possible.
+These limits mean hidden-source change and hidden-symlink refusal cannot be verified under the same denied access.
+
+Non-root Linux synthetic regressions reproduced missing output, input-root access and stale directory-witness gaps.
+The corrections passed the selected discovery-output tests, `go vet ./internal/flow`, and the Go race detector.
+A source-reappearance test also passed after the scoped suite started.
+Independent reviewers identified the root and directory-witness gaps; subsequent task and combined reviews found no actionable issue.
+The full offline suite did not pass: three edited-hold tests reported saved-digest mismatches, and the flow package exceeded its 600-second limit.
+The corrected flow tests passed in `/tmp/music-flow-combined-final-check.log`. A fourth known web test now checks refusal of edited held evidence and separately checks history rendering; it passed in `/tmp/music-flow-held-profile-history.log`.
+The combined candidate before the review-snapshot digest change passed six offline, nonroot flow test groups covering an inventory of 1,381 top-level tests. The full web package and `go vet -p=1 ./...` also passed. The command package compiled with no test files. A combined independent review found no actionable issue. See `/tmp/music-flow-isolation-final-shards-20261123/`, `/tmp/music-flow-isolation-final-web-20261123/web.log`, `/tmp/music-flow-isolation-final-cmd.log` and `/tmp/music-flow-isolation-final-vet.log`.
+
+An earlier complete offline rerun reached the flow package's 1,200-second timeout without a reported test failure before the timeout. The active test had run for six seconds; this does not establish that it hung. The web package passed in 333.188 seconds, and the overall command exited 1. See `/tmp/music-flow-full-suite-recheck-20261123/full-suite.log`. The captured original output is in `/tmp/music-flow-source-audit.qmYKpb/full-suite-recovered.log`.
+
+| Check | Command or evidence |
+| --- | --- |
+| Discovery-output tests and static analysis | `go test ./internal/flow -run '^TestDiscovery(AbsentSourceOutput|Output)' -count=1 && go vet ./internal/flow`; exit 0, `/tmp/music-flow-source-audit.qmYKpb/final-after-parent.log`. |
+| Focused race detector | `sh /tmp/music-flow-race-probe-20261123/run.sh`; exit 0, `/tmp/music-flow-race-probe-20261123/race.log`. |
+| Missing parent reappears | `go test ./internal/flow -run '^TestDiscoveryOutputSearchOnlyRootMissingParentReturns$' -count=1`; exit 0, `/tmp/music-flow-source-audit.qmYKpb/transition.log`. |
+
+The commands ran without network access as a non-root Linux user against generated media.
+The checkout and module cache were read-only in the containers.
+
+## Earlier combined acceptance (before blocked ancestor addition)
 
 | Check | Result and scope |
 | --- | --- |

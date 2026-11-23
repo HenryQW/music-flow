@@ -3,6 +3,7 @@ package flow
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -241,10 +242,20 @@ func checkReviewedDateMembers(jobs []Job) error {
 // Validate saved group evidence before typed decoding can hide a reviewed date.
 // Legacy groups without reviewed dates keep their existing behavior.
 func (s *Store) checkReviewedDateEvidence(jobs []Job, ignoreSavedDate int64) error {
+	return s.checkReviewedDateEvidenceSnapshot(jobs, ignoreSavedDate, nil)
+}
+
+func (s *Store) checkReviewedDateEvidenceSnapshot(jobs []Job, ignoreSavedDate int64, bodies map[int64]reviewJobBody) error {
+	return s.checkReviewedDateEvidenceBounded(jobs, ignoreSavedDate, bodies, 0)
+}
+
+// A positive limit applies only to callers with bounded admission.
+func (s *Store) checkReviewedDateEvidenceBounded(jobs []Job, ignoreSavedDate int64, bodies map[int64]reviewJobBody, limit int) error {
 	if len(jobs) < 2 {
 		return nil
 	}
-	raws := make([][]byte, 0, len(jobs))
+	count := 0
+	var evidenceErr error
 	reviewed := false
 	for _, j := range jobs {
 		if j.Approved == nil || j.State == "replaced" {
@@ -252,10 +263,27 @@ func (s *Store) checkReviewedDateEvidence(jobs []Job, ignoreSavedDate int64) err
 		}
 		reviewed = reviewed || j.hasReviewedDate()
 		var raw string
-		if err := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&raw); err != nil {
+		if limit > 0 {
+			var bounded sql.NullString
+			if err := s.db.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", limit, j.ID).Scan(&bounded); err != nil {
+				return err
+			}
+			if !bounded.Valid {
+				return ErrInitialCapacity
+			}
+			raw = bounded.String
+		} else if err := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&raw); err != nil {
 			return err
 		}
-		raws = append(raws, []byte(raw))
+		if bodies != nil {
+			if body, ok := bodies[j.ID]; !ok || body.hash != sha256.Sum256([]byte(raw)) {
+				return errors.New("a track changed during review; reload and try again")
+			}
+		}
+		count++
+		if evidenceErr == nil {
+			evidenceErr = checkEditionRawEvidence([]byte(raw), reflect.TypeOf(Job{}), 0)
+		}
 		d := json.NewDecoder(strings.NewReader(raw))
 		if _, err := d.Token(); err != nil {
 			return err
@@ -335,12 +363,8 @@ func (s *Store) checkReviewedDateEvidence(jobs []Job, ignoreSavedDate int64) err
 			}
 		}
 	}
-	if reviewed && len(raws) > 1 {
-		for _, raw := range raws {
-			if err := checkEditionRawEvidence(raw, reflect.TypeOf(Job{}), 0); err != nil {
-				return err
-			}
-		}
+	if reviewed && count > 1 {
+		return evidenceErr
 	}
 	return nil
 }
@@ -360,6 +384,10 @@ func dateGroupKey(j Job) reviewedDateGroupKey {
 
 // Check an approval against its resulting group when either side carries a reviewed date.
 func (s *Store) checkReviewedDateGroup(jobs []Job, j Job, base Metadata) error {
+	return s.checkReviewedDateGroupSnapshot(jobs, j, base, nil)
+}
+
+func (s *Store) checkReviewedDateGroupSnapshot(jobs []Job, j Job, base Metadata, bodies map[int64]reviewJobBody) error {
 	if strings.TrimSpace(base.Value("DATE")) == "" {
 		return nil
 	}
@@ -382,7 +410,7 @@ func (s *Store) checkReviewedDateGroup(jobs []Job, j Job, base Metadata) error {
 		delete(prospective.TrackCorrections, "DATE")
 		ignoreSavedDate = j.ID
 	}
-	if err := s.checkReviewedDateEvidence(append(group, prospective), ignoreSavedDate); err != nil {
+	if err := s.checkReviewedDateEvidenceSnapshot(append(group, prospective), ignoreSavedDate, bodies); err != nil {
 		return err
 	}
 	return checkReviewedDateValues(group, j, base)

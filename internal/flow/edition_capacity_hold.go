@@ -29,10 +29,15 @@ type holdQuery interface {
 
 // A matching hold blocks both ordinary saves and native field-only recovery.
 func checkNoEditionHold(q holdQuery, id int64) error {
+	return checkNoEditionHoldWithSourceLimit(q, id, 0)
+}
+
+// A positive limit bounds source transfer while retaining hold and journal errors.
+func checkNoEditionHoldWithSourceLimit(q holdQuery, id int64, sourceLimit int) error {
 	var hash, raw, cause string
 	err := q.QueryRow(`SELECT h.body_hash, j.body, h.cause FROM edition_capacity_holds h JOIN jobs j ON j.id=h.job WHERE h.job=?`, id).Scan(&hash, &raw, &cause)
 	if errors.Is(err, sql.ErrNoRows) {
-		return checkUnheldSavedProfile(q, id)
+		return checkUnheldSavedProfile(q, id, sourceLimit)
 	}
 	if err != nil {
 		return err
@@ -46,27 +51,37 @@ func checkNoEditionHold(q holdQuery, id int64) error {
 	if hash == editionBodyDigest(raw) {
 		return errors.New(editionHoldMessage(cause))
 	}
-	return checkUnheldSavedProfile(q, id)
+	return checkUnheldSavedProfile(q, id, sourceLimit)
 }
 
 // Check the original profile before any ordinary save or field-only action.
 // When another field cannot decode, report that error instead of hiding it.
-func checkUnheldSavedProfile(q holdQuery, id int64) error {
+func checkUnheldSavedProfile(q holdQuery, id int64, sourceLimit int) error {
 	if err := guardDuplicateJournal(q, &Job{ID: id}); err != nil {
 		return err
 	}
-	var raw, source string
-	err := q.QueryRow("SELECT body, source FROM jobs WHERE id=?", id).Scan(&raw, &source)
+	var raw string
+	var source sql.NullString
+	query := "SELECT body, source FROM jobs WHERE id=?"
+	args := []any{id}
+	if sourceLimit > 0 {
+		query = "SELECT body, CASE WHEN length(CAST(source AS BLOB)) <= ? THEN source END FROM jobs WHERE id=?"
+		args = []any{sourceLimit, id}
+	}
+	err := q.QueryRow(query, args...).Scan(&raw, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if _, err = checkRawPendingJournal(q, id, raw); err != nil {
+	if _, err = checkRawPendingJournalWithSourceLimit(q, id, raw, sourceLimit); err != nil {
 		return err
 	}
-	if err = checkSavedProfileRecord([]byte(raw), source); err != nil {
+	if !source.Valid {
+		return errors.New("saved job source exceeds the safe size or is missing; no changes were saved")
+	}
+	if err = checkSavedProfileRecord([]byte(raw), source.String); err != nil {
 		if _, decodeErr := decodeJob(id, raw); decodeErr != nil {
 			return decodeErr
 		}
@@ -322,7 +337,7 @@ func checkOtherPublications(q interface {
 	return rows.Err()
 }
 
-var errSearchVariantCapacity = errors.New("search or recording evidence would exceed 524288 encoded job bytes; earlier state was kept")
+var errSearchVariantCapacity = errors.New("saved review evidence would make the job exceed 524288 encoded bytes; earlier state was kept")
 
 func requiresEditionHold(err error) bool {
 	return errors.Is(err, ErrEditionRecipientCapacity) || errors.Is(err, ErrEditionUnsupported) || errors.Is(err, errSearchVariantCapacity) || errors.Is(err, errAmbiguousJournal) || errors.Is(err, errAmbiguousClassical) || errors.Is(err, errUnsafeJSONKey)

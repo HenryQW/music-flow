@@ -1,7 +1,9 @@
 package flow
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -129,9 +131,17 @@ func TestReleaseReuseDecodeErrorsPrecedeAuthority(t *testing.T) {
 			// A late decode error must precede membership and source checks.
 			// When both ends are corrupt, the newest row's error must win.
 			for _, corrupt := range []struct {
-				id   int64
-				body string
-			}{{older.ID, `{"Release":{"ID":2},"Proposed":{"Artwork":"invalid"}}`}, {newer.ID, `{"Release":{"ID":2},"Attempt":"invalid"}`}} {
+				id              int64
+				source          string
+				body            string
+				cause           string
+				newerMembership string
+			}{{older.ID, older.Source, `{"Release":{"ID":2},"Proposed":{"Artwork":"invalid"}}`, "illegal base64 data at input byte 4", ""}, {newer.ID, newer.Source, `{"Release":{"ID":2},"Attempt":"invalid"}`, "cannot unmarshal string into Go struct field Job.Attempt", ""}, {older.ID, older.Source, `{"Release":{"ID":2},"Proposed":{"Artwork":"invalid"}}`, "illegal base64 data at input byte 4", `{"Source":"newer unrelated","Release":{"ID":2,"id":3}}`}} {
+				if corrupt.newerMembership != "" {
+					if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", corrupt.newerMembership, newer.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", corrupt.body, corrupt.id); err != nil {
 					t.Fatal(err)
 				}
@@ -139,9 +149,10 @@ func TestReleaseReuseDecodeErrorsPrecedeAuthority(t *testing.T) {
 				for i, job := range jobs {
 					before[i] = recoveryBody(t, s, job.ID)
 				}
+				queue, files := maps.Clone(s.queued), recoveryFiles(t, s)
 				_, want := s.List()
-				if want == nil {
-					t.Fatal("invalid job was accepted")
+				if want == nil || !strings.Contains(want.Error(), corrupt.cause) {
+					t.Fatal("wrong List decode error or precedence", want)
 				}
 				page, err := s.ReleaseValues(j.ID)
 				if err == nil || err.Error() != want.Error() || !reflect.DeepEqual(page, ReleaseReusePage{}) {
@@ -151,9 +162,14 @@ func TestReleaseReuseDecodeErrorsPrecedeAuthority(t *testing.T) {
 					t.Fatal("selection lost the List decode error", err, want)
 				}
 				for _, complete := range []bool{false, true} {
-					if err := s.Approve(j.ID, j.Revision, metadata(), "Identity", false, false, false, complete, j.Profile); err == nil || err.Error() != want.Error() {
-						t.Fatal("approval lost the List decode error", err, want)
+					err := s.Approve(j.ID, j.Revision, metadata(), "Identity", false, false, false, complete, j.Profile)
+					cause := errors.Unwrap(err)
+					if err == nil || err.Error() != fmt.Sprintf("job %d source %q: %s", corrupt.id, corrupt.source, want) || cause == nil || cause.Error() != want.Error() || reflect.TypeOf(cause) != reflect.TypeOf(want) {
+						t.Fatal("approval lost the List decode error, source or precedence", err, want)
 					}
+				}
+				if !reflect.DeepEqual(queue, s.queued) || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
+					t.Fatal("decode error changed queue or files")
 				}
 				for i, job := range jobs {
 					if events, err := s.History(job.ID); err != nil || !reflect.DeepEqual(events, histories[i]) || recoveryBody(t, s, job.ID) != before[i] {

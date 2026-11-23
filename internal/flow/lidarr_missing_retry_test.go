@@ -646,7 +646,7 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("cleanup permission check requires a non-root user")
 	}
-	for _, mode := range []string{"dismissed", "database", "scheduled-dismissed"} {
+	for _, mode := range []string{"database", "scheduled-database"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _ := testStore(t)
 			defer s.Close()
@@ -666,14 +666,14 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 			if err := s.saveDiscovery(d); err != nil {
 				t.Fatal(err)
 			}
-			if mode == "scheduled-dismissed" {
+			if mode == "scheduled-database" {
 				go func() { done <- s.discover(ctx, time.Hour) }()
 			} else {
 				go func() { _, err := s.Scan(ctx); done <- err }()
 			}
 			waitFor(t, entered)
 			var scheduledDone chan error
-			if mode == "dismissed" {
+			if mode == "database" {
 				scheduledDone = make(chan error, 1)
 				go func() { scheduledDone <- s.discover(ctx, time.Hour) }()
 			}
@@ -684,14 +684,7 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer os.Chmod(staging, 0700)
-			if mode == "dismissed" || mode == "scheduled-dismissed" {
-				h := hintStatus(t, s).Hints[0]
-				if err := s.LidarrAction(h.ID, h.Revision, "dismiss"); err != nil {
-					release()
-					<-done
-					t.Fatal(err)
-				}
-			} else if _, err := s.db.Exec(`CREATE TRIGGER reject_lidarr_cleanup BEFORE UPDATE ON lidarr_hints WHEN json_extract(NEW.body,'$.InspectionFailure') IS NOT NULL BEGIN SELECT RAISE(ABORT,'synthetic cleanup persistence failure'); END`); err != nil {
+			if _, err := s.db.Exec(`CREATE TRIGGER reject_lidarr_cleanup BEFORE UPDATE ON lidarr_hints WHEN json_extract(NEW.body,'$.InspectionFailure') IS NOT NULL BEGIN SELECT RAISE(ABORT,'synthetic cleanup persistence failure'); END`); err != nil {
 				release()
 				<-done
 				t.Fatal(err)
@@ -714,12 +707,8 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 			if err := os.Chmod(staging, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if mode == "database" {
-				if _, err := s.db.Exec(`DROP TRIGGER reject_lidarr_cleanup`); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				recordReport(t, s, "/reported/"+rel)
+			if _, err := s.db.Exec(`DROP TRIGGER reject_lidarr_cleanup`); err != nil {
+				t.Fatal(err)
 			}
 			before := hintStatus(t, s).Hints[0]
 			beforeDiscovery := s.Discovery()
@@ -729,7 +718,7 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 			if !errors.Is(firstErr, os.ErrPermission) || !strings.Contains(firstErr.Error(), "remove private scan directory") {
 				t.Fatalf("original cleanup failure was lost: %v", firstErr)
 			}
-			if mode == "database" && !strings.Contains(firstErr.Error(), "synthetic cleanup persistence failure") {
+			if !strings.Contains(firstErr.Error(), "synthetic cleanup persistence failure") {
 				t.Fatalf("database failure was lost: %v", firstErr)
 			}
 			if got := s.Discovery(); got != beforeDiscovery {
@@ -745,6 +734,9 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 			defer scheduledCancel()
 			if err := s.discover(scheduledCtx, time.Hour); !errors.Is(err, errLidarrCleanupPersistence) || !errors.Is(err, os.ErrPermission) {
 				t.Fatalf("scheduled discovery did not surface prior cleanup failure: %v", err)
+			}
+			if err := s.LidarrAction(before.ID, before.Revision, "dismiss"); err != nil {
+				t.Fatalf("inspection remained active after persistence failed: %v", err)
 			}
 		})
 	}

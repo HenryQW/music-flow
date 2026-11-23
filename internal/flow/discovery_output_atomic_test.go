@@ -180,6 +180,10 @@ func TestDiscoveryOutputAtomicSourceMetadataBoundaries(t *testing.T) {
 				if source.state != outputSourceDenied || !errors.Is(err, fs.ErrPermission) {
 					t.Error("lost real denial observation", source.state, err)
 				}
+			case "permission-parent":
+				if source.state != outputSourceBlocked || source.witness == nil || !errors.Is(err, fs.ErrPermission) {
+					t.Error("blocked ancestor observation lost", source.state, err)
+				}
 			case "cancel":
 				if !errors.Is(err, context.Canceled) || source.state != outputSourceUnknown {
 					t.Error("cancelled observation supplied evidence", source.state, err)

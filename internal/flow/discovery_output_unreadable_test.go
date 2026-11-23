@@ -493,7 +493,7 @@ func TestDiscoveryOutputUnreadableSourceOwnershipGuards(t *testing.T) {
 	}
 }
 
-func TestDiscoveryOutputUnreadableSourceInaccessibleParentIsNotEvidence(t *testing.T) {
+func TestDiscoveryOutputUnreadableSourceInaccessibleParentRemainsUnknown(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
 	j := outputAuditPublication(t, s, false)
@@ -513,6 +513,9 @@ func TestDiscoveryOutputUnreadableSourceInaccessibleParentIsNotEvidence(t *testi
 	if _, err := os.Lstat(filepath.Join(s.InputPath, j.Source)); !errors.Is(err, fs.ErrPermission) {
 		t.Fatal("source parent is not genuinely inaccessible", err)
 	}
+	if source, err := s.outputSourceCheck(t.Context(), j.Source); source.state != outputSourceBlocked || source.witness == nil || !errors.Is(err, fs.ErrPermission) {
+		t.Fatal("source state should remain blocked and unknown", source.state, err)
+	}
 	if err := s.output.Remove(j.Owned[1].Path); err != nil {
 		t.Fatal(err)
 	}
@@ -520,11 +523,9 @@ func TestDiscoveryOutputUnreadableSourceInaccessibleParentIsNotEvidence(t *testi
 	before := snapshotOutputReview(t, s, j.ID)
 	_, err = s.Scan(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "SOURCE") || !strings.Contains(err.Error(), "permission denied") {
-		t.Fatal("unsupported source error not visible", err)
+		t.Fatal("source error not visible", err)
 	}
-	if got := snapshotOutputReview(t, s, j.ID); !reflect.DeepEqual(got, before) {
-		t.Fatal("unproven regular source authorized output audit")
-	}
+	assertAuditHold(t, s, j, before, j.Owned[1].Path)
 	assertAuditOutputBytes(t, s, j, bytes)
 	if err := os.Chmod(parent, 0700); err != nil {
 		t.Fatal(err)
@@ -561,6 +562,199 @@ func TestDiscoveryOutputReadableSourceStaysWithOrdinaryDiscovery(t *testing.T) {
 	}
 	if err := os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)
+	}
+	assertAuditOutputBytes(t, s, j, bytes)
+}
+
+func TestDiscoveryOutputDeniedAncestorIntegrity(t *testing.T) {
+	for _, state := range []string{"published", "skipped"} {
+		for _, change := range []string{"missing", "changed", "intact"} {
+			t.Run(state+"/"+change, func(t *testing.T) {
+				if os.Geteuid() == 0 {
+					t.Fatal("non-root required")
+				}
+				s, _ := testStore(t)
+				defer s.Close()
+				j := outputAuditPublication(t, s, state == "skipped")
+				sourcePath := filepath.Join(s.InputPath, j.Source)
+				sourceBytes, err := os.ReadFile(sourcePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				parent := filepath.Dir(sourcePath)
+				if err := os.Chmod(parent, 0000); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(parent, 0700) })
+				if f, err := openRegular(s.input, j.Source); !errors.Is(err, fs.ErrPermission) {
+					if f != nil {
+						f.Close()
+					}
+					t.Fatal("need real permission error", err)
+				}
+				bytes := outputBytes(t, s, j)
+				path := j.Owned[0].Path
+				switch change {
+				case "missing":
+					if err := s.output.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					delete(bytes, path)
+				case "changed":
+					bytes[path] = "synthetic external edit"
+					if err := s.output.WriteFile(path, []byte(bytes[path]), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body,'$.FutureDecision',json('{"large":9007199254740993}')) WHERE id=?`, j.ID); err != nil {
+					t.Fatal(err)
+				}
+				before := snapshotOutputReview(t, s, j.ID)
+				_, err = s.Scan(t.Context())
+				assertUnreadableSourceDiagnostic(t, s, err)
+				if change == "intact" {
+					if got := snapshotOutputReview(t, s, j.ID); !reflect.DeepEqual(got, before) {
+						t.Fatal("intact output changed job")
+					}
+				} else {
+					assertAuditHold(t, s, j, before, path)
+				}
+				assertAuditOutputBytes(t, s, j, bytes)
+				if err := os.Chmod(parent, 0700); err != nil {
+					t.Fatal(err)
+				}
+				after, err := os.ReadFile(sourcePath)
+				if err != nil || string(after) != string(sourceBytes) {
+					t.Fatal("source bytes changed", err)
+				}
+			})
+		}
+	}
+}
+
+func TestDiscoveryOutputDeniedAncestorInterleavings(t *testing.T) {
+	for _, change := range []string{"source-readable", "ancestor-replaced", "ancestor-symlink", "upper-parent-changed", "output", "raw", "queued", "ownership", "cancel"} {
+		t.Run(change, func(t *testing.T) {
+			if os.Geteuid() == 0 {
+				t.Fatal("non-root required")
+			}
+			s, _ := testStore(t)
+			defer s.Close()
+			j := outputAuditPublication(t, s, false)
+			sourcePath := filepath.Join(s.InputPath, j.Source)
+			parent := filepath.Dir(sourcePath)
+			sourceBytes, err := os.ReadFile(sourcePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(parent, 0000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(parent, 0700); _ = os.Chmod(parent+".original", 0700) })
+			bytes := outputBytes(t, s, j)
+			bytes[j.Owned[0].Path] = "synthetic external edit"
+			if err := s.output.WriteFile(j.Owned[0].Path, []byte(bytes[j.Owned[0].Path]), 0600); err != nil {
+				t.Fatal(err)
+			}
+			base, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			want := snapshotOutputReview(t, s, j.ID)
+			entered := false
+			ctx := &outputPassContext{Context: base, target: filepath.Join(s.OutputPath, j.Owned[1].Path), action: func() {
+				entered = true
+				switch change {
+				case "source-readable":
+					if err := os.Chmod(parent, 0700); err != nil {
+						t.Error(err)
+					}
+				case "ancestor-replaced", "ancestor-symlink":
+					if err := os.Rename(parent, parent+".original"); err != nil {
+						t.Error(err)
+					}
+					if change == "ancestor-replaced" {
+						if err := os.Mkdir(parent, 0000); err != nil {
+							t.Error(err)
+						}
+					} else if err := os.Symlink("Album.original", parent); err != nil {
+						t.Error(err)
+					}
+				case "upper-parent-changed":
+					if err := os.Chmod(filepath.Dir(parent), 0711); err != nil {
+						t.Error(err)
+					}
+				case "output":
+					bytes[j.Owned[0].Path] = "a later synthetic edit"
+					if err := s.output.WriteFile(j.Owned[0].Path, []byte(bytes[j.Owned[0].Path]), 0600); err != nil {
+						t.Error(err)
+					}
+				case "raw", "queued", "ownership":
+					query := `UPDATE jobs SET body=json_set(body,'$.FutureDecision','concurrent') WHERE id=?`
+					if change == "queued" {
+						query = `UPDATE jobs SET body=json_set(body,'$.State','queued') WHERE id=?`
+					}
+					if change == "ownership" {
+						query = `UPDATE jobs SET body=json_set(body,'$.Owned[0].External',json('true')) WHERE id=?`
+					}
+					s.mu.Lock()
+					_, err := s.db.Exec(query, j.ID)
+					s.mu.Unlock()
+					if err != nil {
+						t.Error(err)
+					}
+				case "cancel":
+					cancel()
+				}
+				want = snapshotOutputReview(t, s, j.ID)
+			}}
+			err = s.scanAbsentOutputPass(ctx)
+			if !entered || err == nil || !strings.Contains(err.Error(), "SOURCE") {
+				t.Fatal("stale evidence or source diagnostic lost", entered, err)
+			}
+			if change == "cancel" && !errors.Is(err, context.Canceled) {
+				t.Fatal("cancellation lost", err)
+			}
+			if got := snapshotOutputReview(t, s, j.ID); !reflect.DeepEqual(got, want) {
+				t.Fatal("stale hold changed protected records")
+			}
+			assertAuditOutputBytes(t, s, j, bytes)
+			if change == "ancestor-replaced" || change == "ancestor-symlink" {
+				parent += ".original"
+			}
+			if err := os.Chmod(parent, 0700); err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.ReadFile(filepath.Join(parent, filepath.Base(sourcePath)))
+			if err != nil || string(after) != string(sourceBytes) {
+				t.Fatal("source bytes changed", err)
+			}
+		})
+	}
+}
+
+func TestDiscoveryOutputDeniedAncestorMalformedOwnership(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := outputAuditPublication(t, s, false)
+	parent := filepath.Dir(filepath.Join(s.InputPath, j.Source))
+	if err := os.Chmod(parent, 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0700) })
+	bytes := outputBytes(t, s, j)
+	if err := s.output.Remove(j.Owned[0].Path); err != nil {
+		t.Fatal(err)
+	}
+	delete(bytes, j.Owned[0].Path)
+	if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body,'$.Owned[0].Hash','bad') WHERE id=?`, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotOutputReview(t, s, j.ID)
+	_, err := s.Scan(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "SOURCE") || !strings.Contains(err.Error(), "OUTPUT") {
+		t.Fatal("missing source or ownership diagnostic", err)
+	}
+	if got := snapshotOutputReview(t, s, j.ID); !reflect.DeepEqual(got, before) {
+		t.Fatal("malformed ownership changed protected records")
 	}
 	assertAuditOutputBytes(t, s, j, bytes)
 }

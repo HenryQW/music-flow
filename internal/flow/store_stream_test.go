@@ -80,7 +80,7 @@ func TestApprovalKeepsConflictingRowsAndOrder(t *testing.T) {
 				defer s.Close()
 				j := Job{Source: "Album/target", State: "review", Proposed: metadata()}
 				if release {
-					j.Release = &Membership{ID: 0}
+					j.Release = &Membership{ID: 1}
 				}
 				if err := s.save(&j); err != nil {
 					t.Fatal(err)
@@ -90,14 +90,15 @@ func TestApprovalKeepsConflictingRowsAndOrder(t *testing.T) {
 				if newestConflict {
 					latest.Tags["ALBUM"] = []string{"Newer conflicting album"}
 				}
-				// Duplicate zero body identifiers and an unknown state must not
-				// remove saved approvals. Current different-identity reviews keep
-				// the earlier approval's authority until replacement.
+				// Unknown states do not remove saved approvals. Current
+				// different-identity reviews keep the earlier approval's authority
+				// until replacement.
 				peers := []Job{
 					{Source: "Album/z-older", State: "unknown", Approved: &old, Release: j.Release, SourceHash: "new", NewIdentity: "new", ApprovedSourceHash: "old"},
 					{Source: "Album/./a-newer", State: "skipped", Approved: &latest, Release: j.Release},
 				}
 				for i, peer := range peers {
+					peer.ID = j.ID + int64(i) + 1
 					body, err := json.Marshal(peer)
 					if err != nil {
 						t.Fatal(err)
@@ -120,7 +121,7 @@ func TestApprovalKeepsConflictingRowsAndOrder(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := s.constructApproval(&candidate, j.Revision, metadata(), "Identity", false, false, false, true, j.Profile, jobs, nil, false)
+				want := s.constructApproval(&candidate, j.Revision, metadata(), "Identity", false, false, false, true, j.Profile, jobs, nil, false, nil)
 				if want == nil || !strings.Contains(want.Error(), "ALBUM") {
 					t.Fatal("full List did not refuse the conflicting approval", want)
 				}

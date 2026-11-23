@@ -165,17 +165,21 @@ func TestGenreCorrectionRefusalsAndAtomicRollback(t *testing.T) {
 				j.Approved.Verified[key] = Verification{Values: []string{"Keep"}, Evidence: "Independent identifier"}
 			case "field-source-alias":
 				j.FieldSources["Genre"] = "manual"
-			case "job-limit":
-				j.DraftNote = strings.Repeat("x", MaxInitialRecordBytes)
 			case "edition-unknown", "edition-nested-unknown":
 				j.AcceptedEditionReuse = &AcceptedEditionReuse{}
 			}
 			j.Refresh, j.LyricRefresh = &Refresh{Number: 3}, &LyricChoice{}
-			if reason == "current-preview-limit" {
-				j.Refresh.Failure = strings.Repeat("x", MaxInitialRecordBytes)
-			}
 			if err := s.save(&j); err != nil {
 				t.Fatal(err)
+			}
+			if reason == "job-limit" || reason == "current-preview-limit" {
+				path := "$.DraftNote"
+				if reason == "current-preview-limit" {
+					path = "$.Refresh.Failure"
+				}
+				if _, err := s.db.Exec("UPDATE jobs SET body=json_set(body,?,?) WHERE id=?", path, strings.Repeat("x", MaxInitialRecordBytes), j.ID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if reason == "edition-unknown" || reason == "edition-nested-unknown" {
 				path := "$.FutureEvidence"
@@ -203,6 +207,9 @@ func TestGenreCorrectionRefusalsAndAtomicRollback(t *testing.T) {
 			err := s.CorrectTrack(j.ID, rev, tags, note, identity, consent)
 			if err == nil {
 				t.Fatal("unsafe genre correction accepted")
+			}
+			if (reason == "job-limit" || reason == "current-preview-limit") && !strings.Contains(err.Error(), "current track artist-credit observation job exceeds 524288 encoded bytes") {
+				t.Fatal("did not reach current record capacity refusal", err)
 			}
 			if strings.HasSuffix(reason, "-save") && !strings.Contains(err.Error(), "synthetic genre failure") {
 				t.Fatal("did not reach failed write", err)

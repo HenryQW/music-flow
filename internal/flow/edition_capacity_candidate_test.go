@@ -27,7 +27,7 @@ func TestEditionJournalCapacityDoesNotPersist(t *testing.T) {
 		t.Fatal(err)
 	}
 	projected := j
-	if err := s.constructApproval(&projected, j.Revision, j.Proposed, "Separate processing identity review", false, false, false, true, j.Profile, jobs, nil, false); err != nil {
+	if err := s.constructApproval(&projected, j.Revision, j.Proposed, "Separate processing identity review", false, false, false, true, j.Profile, jobs, nil, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, err := json.Marshal(jobForSave(projected))

@@ -84,17 +84,61 @@ func (s *Store) composerRecord(release int64) (ReleaseComposerRecord, error) {
 }
 
 func composerRecordFrom(q interface{ QueryRow(string, ...any) *sql.Row }, release int64) (ReleaseComposerRecord, error) {
+	return composerRecordObserved(q, release, nil)
+}
+
+// The observation binds the exact bounded bytes, including absence, to the
+// first read. Repeated conditional reads must see the same record.
+type composerObservation struct {
+	present bool
+	length  int
+	hash    [32]byte
+}
+
+type composerObservations map[int64]composerObservation
+
+var errInitialComposerChanged = errors.New("release composer record changed; preview again")
+
+func (observations composerObservations) record(release int64, raw sql.NullString) error {
+	if observations == nil {
+		return nil
+	}
+	next := composerObservation{present: raw.Valid, length: len(raw.String)}
+	if raw.Valid {
+		next.hash = sha256.Sum256([]byte(raw.String))
+	}
+	if before, ok := observations[release]; ok {
+		if before != next {
+			return errInitialComposerChanged
+		}
+		return nil
+	}
+	var total int
+	for _, item := range observations {
+		total += item.length
+	}
+	if total+next.length > MaxInitialComposerBytes {
+		return fmt.Errorf("%w; relevant composer records must fit within 8,388,608 encoded bytes in total and 1,048,576 bytes per release, including unaccepted drafts", ErrInitialCapacity)
+	}
+	observations[release] = next
+	return nil
+}
+
+func composerRecordObserved(q interface{ QueryRow(string, ...any) *sql.Row }, release int64, observations composerObservations) (ReleaseComposerRecord, error) {
 	var p ReleaseComposerRecord
 	var raw sql.NullString
 	err := q.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_composers WHERE release=?", maxComposerBytes, release).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return p, nil
+		return p, observations.record(release, sql.NullString{})
 	}
 	if err != nil {
 		return p, err
 	}
 	if !raw.Valid {
 		return p, errors.New("saved composer record exceeds 1048576 bytes")
+	}
+	if err = observations.record(release, raw); err != nil {
+		return p, err
 	}
 	if err = reviewJSONBounds([]byte(raw.String)); err != nil {
 		return p, err

@@ -420,6 +420,28 @@ func projectLinkedGenreUnknown(raw []byte) ([]byte, bool, error) {
 // Check the raw journal before any typed rewrite. A diagnostic masks only the
 // journal and independently unsupported evidence in memory.
 func checkRawPendingJournal(q holdQuery, id int64, raw string) (Job, error) {
+	return checkRawPendingJournalWithSourceLimit(q, id, raw, 0)
+}
+
+func checkRawPendingJournalWithSourceLimit(q holdQuery, id int64, raw string, sourceLimit int) (Job, error) {
+	readSource := func() (string, error) {
+		var source string
+		if sourceLimit == 0 {
+			err := q.QueryRow("SELECT source FROM jobs WHERE id=?", id).Scan(&source)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				err = rawJournalReadError{err}
+			}
+			return source, err
+		}
+		var bounded sql.NullString
+		if err := q.QueryRow("SELECT CASE WHEN length(CAST(source AS BLOB)) <= ? THEN source END FROM jobs WHERE id=?", sourceLimit, id).Scan(&bounded); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return "", err
+			}
+			return "", rawJournalReadError{err}
+		}
+		return bounded.String, nil
+	}
 	var heldHash string
 	err := q.QueryRow("SELECT body_hash FROM edition_capacity_holds WHERE job=?", id).Scan(&heldHash)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -445,12 +467,9 @@ func checkRawPendingJournal(q holdQuery, id int64, raw string) (Job, error) {
 		if err := json.Unmarshal([]byte(raw), &identity); err != nil {
 			return Job{}, err
 		}
-		var source string
-		if err := q.QueryRow("SELECT source FROM jobs WHERE id=?", id).Scan(&source); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return Job{}, err
-			}
-			return Job{}, rawJournalReadError{err}
+		source, err := readSource()
+		if err != nil {
+			return Job{}, err
 		}
 		if identity.ID != id || source == "" || identity.Source != source {
 			return Job{}, errors.New("saved job identifier or source does not match its row key")
@@ -613,12 +632,9 @@ func checkRawPendingJournal(q holdQuery, id int64, raw string) (Job, error) {
 	if err = strict.Decode(new(Job)); err != nil {
 		return Job{}, err
 	}
-	var source string
-	if err = q.QueryRow("SELECT source FROM jobs WHERE id=?", id).Scan(&source); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return Job{}, err
-		}
-		return Job{}, rawJournalReadError{err}
+	source, err := readSource()
+	if err != nil {
+		return Job{}, err
 	}
 	if source == "" || j.Source != source {
 		return Job{}, errors.New("saved job source does not match its row key")

@@ -2,10 +2,12 @@ package flow
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -74,6 +76,7 @@ const (
 var ErrInitialCapacity = errors.New("initial-library capacity exceeded: at most 1,000 saved jobs, 8,388,608 encoded job bytes in total and 524,288 bytes per job, including unselected jobs; use individual approvals")
 var errInitialSaveSize = fmt.Errorf("%w; proposed saved jobs do not fit; select fewer reviews or use individual approvals", ErrInitialCapacity)
 var errInitialRecord = errors.New("initial-library save refused: a selected job has unsupported saved data; use a service version that supports it; no changes were saved")
+var errInitialSourceSize = errors.New("initial-library source exceeds the safe size; no changes were saved")
 var errInitialPreviewSize = fmt.Errorf("%w; a saved preview must contain 1 to 1,000 members and fit within 25,165,824 bytes; select fewer reviews and preview again", ErrInitialCapacity)
 
 // CheckInitialCapacity only supplies an early refusal. Initial read methods
@@ -89,23 +92,27 @@ func (s *Store) checkInitialCapacity() error { return checkInitialReplacement(s.
 // Admit distinct relevant records, including unaccepted drafts, before decoding
 // any composer record. Many jobs in one release count its stored bytes once.
 func (s *Store) checkInitialComposers(jobs []Job) error {
+	return checkInitialComposersFrom(s.db, jobs)
+}
+
+func checkInitialComposersFrom(q interface{ QueryRow(string, ...any) *sql.Row }, jobs []Job) error {
 	seen := map[int64]bool{}
 	var total int64
 	for _, j := range jobs {
-		var release, draft int64
+		var releases []int64
 		if j.Release != nil {
-			release = j.Release.ID
+			releases = append(releases, j.Release.ID)
 		}
 		if j.DraftClassical != nil {
-			draft = j.DraftClassical.Release
+			releases = append(releases, j.DraftClassical.Release)
 		}
-		for _, id := range []int64{release, draft} {
-			if id == 0 || seen[id] {
+		for _, id := range releases {
+			if seen[id] {
 				continue
 			}
 			seen[id] = true
 			var size int64
-			if err := s.db.QueryRow("SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM release_composers WHERE release=?", id).Scan(&size); err != nil {
+			if err := q.QueryRow("SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM release_composers WHERE release=?", id).Scan(&size); err != nil {
 				return err
 			}
 			total += size
@@ -120,6 +127,10 @@ func (s *Store) checkInitialComposers(jobs []Job) error {
 // Admit only the prepared/selected jobs' distinct records before any composer
 // decode. Group checks need other jobs' metadata, not their composer records.
 func (s *Store) initialComposers(jobs []Job, selected map[int64]int) (map[int64]mappingAuthority, error) {
+	return s.initialComposersObserved(jobs, selected, nil)
+}
+
+func (s *Store) initialComposersObserved(jobs []Job, selected map[int64]int, observations composerObservations) (map[int64]mappingAuthority, error) {
 	var relevant []Job
 	for _, j := range jobs {
 		if _, ok := selected[j.ID]; ok {
@@ -137,7 +148,7 @@ func (s *Store) initialComposers(jobs []Job, selected map[int64]int) (map[int64]
 		if _, ok := out[j.Release.ID]; ok {
 			continue
 		}
-		p, err := s.composerRecord(j.Release.ID)
+		p, err := composerRecordObserved(s.db, j.Release.ID, observations)
 		if err != nil {
 			return nil, err
 		}
@@ -159,19 +170,19 @@ func initialAuthority(composers map[int64]mappingAuthority) map[int64]InitialAut
 func checkInitialReplacement(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, jobs ...*Job) error {
-	// Preview retirement can add imported evidence during save. Project that
-	// transaction-local history before admitting any initial-library update.
-	if tx, ok := q.(*sql.Tx); ok && len(jobs) != 0 {
-		if err := guardImportedAlbumArtistSaves(tx, jobs...); err != nil {
-			return err
-		}
-	}
 	var count, size, largest int64
 	if err := q.QueryRow("SELECT count(*), coalesce(sum(length(CAST(body AS BLOB))),0), coalesce(max(length(CAST(body AS BLOB))),0) FROM jobs").Scan(&count, &size, &largest); err != nil {
 		return err
 	}
 	if count > MaxInitialJobs || size > MaxInitialJobBytes || largest > MaxInitialRecordBytes {
 		return ErrInitialCapacity
+	}
+	// Preview retirement can add imported evidence during save. Project that
+	// transaction-local history after admitting the bodies that it reads.
+	if tx, ok := q.(*sql.Tx); ok && len(jobs) != 0 {
+		if err := guardImportedAlbumArtistSaves(tx, jobs...); err != nil {
+			return err
+		}
 	}
 	for _, j := range jobs {
 		if err := checkPreviewRetirement(*j); err != nil {
@@ -257,25 +268,54 @@ func (s *Store) InitialReviewView(id int64, rev int, sourceHash string) (Initial
 	return p, nil
 }
 
+// These snapshots compare observed values. They cannot detect a change that is
+// restored between reads or a replacement with identical body and source bytes.
+type initialRecipientSnapshot struct {
+	body, source, folder [32]byte
+	length               int
+}
+
 func (s *Store) initialJobs() ([]Job, error) {
+	return s.initialJobsObserved(nil)
+}
+
+func (s *Store) initialJobsObserved(snapshots map[int64]initialRecipientSnapshot) ([]Job, error) {
 	if err := checkInitialReplacement(s.db); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query("SELECT id, body FROM jobs ORDER BY id DESC")
+	return initialJobsRead(s.db, snapshots)
+}
+
+// Each read admits the whole set before returning it, including under the writer lock.
+func initialJobsRead(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, snapshots map[int64]initialRecipientSnapshot) ([]Job, error) {
+	rows, err := q.Query("SELECT id, CASE WHEN length(CAST(source AS BLOB)) <= ? THEN source END, CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs ORDER BY id DESC", MaxInitialRecordBytes, MaxInitialRecordBytes)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var jobs []Job
+	var total int
+	var oversizedSource bool
 	for rows.Next() {
 		var id int64
-		var raw string
-		if err = rows.Scan(&id, &raw); err != nil {
+		var source, raw sql.NullString
+		if err = rows.Scan(&id, &source, &raw); err != nil {
 			return nil, err
 		}
-		j, err := decodeJob(id, raw)
+		if !raw.Valid || len(jobs) >= MaxInitialJobs || len(raw.String) > MaxInitialJobBytes-total {
+			return nil, ErrInitialCapacity
+		}
+		total += len(raw.String)
+		j, err := decodeJob(id, raw.String)
 		if err != nil {
 			return nil, err
+		}
+		if !source.Valid {
+			oversizedSource = true
+		} else if snapshots != nil {
+			snapshots[id] = initialRecipientSnapshot{body: sha256.Sum256([]byte(raw.String)), source: sha256.Sum256([]byte(source.String)), folder: sha256.Sum256([]byte(filepath.Dir(source.String))), length: len(raw.String)}
 		}
 		jobs = append(jobs, j)
 	}
@@ -285,7 +325,35 @@ func (s *Store) initialJobs() ([]Job, error) {
 	if err = rows.Close(); err != nil {
 		return nil, err
 	}
+	if oversizedSource {
+		return nil, errInitialSourceSize
+	}
 	return jobs, nil
+}
+
+// initialRecipientRead binds the SQL source and exact body before decoding.
+// The length condition prevents a concurrent enlargement from being transferred.
+func initialRecipientRead(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, id int64, snapshot initialRecipientSnapshot) (string, error) {
+	var source, raw sql.NullString
+	err := q.QueryRow("SELECT CASE WHEN length(CAST(source AS BLOB)) <= ? THEN source END, CASE WHEN length(CAST(body AS BLOB)) = ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, snapshot.length, id).Scan(&source, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errors.New("selected review changed or is missing; save the complete review and preview again")
+	}
+	if err != nil {
+		return "", err
+	}
+	if !raw.Valid {
+		return "", errors.New("selected review changed or is missing; save the complete review and preview again")
+	}
+	if !source.Valid {
+		return "", errInitialSourceSize
+	}
+	if sha256.Sum256([]byte(source.String)) != snapshot.source || sha256.Sum256([]byte(raw.String)) != snapshot.body {
+		return "", errors.New("selected review changed or is missing; save the complete review and preview again")
+	}
+	return raw.String, nil
 }
 
 // The caller holds Store.mu and has checked initial capacity.
@@ -337,7 +405,7 @@ func (s *Store) PrepareInitial(id int64, rev int, source string, order []string,
 	if err != nil {
 		return err
 	}
-	if err = s.constructInitial(&candidate, input, jobs, composers, false); err != nil {
+	if err = s.constructInitial(&candidate, input, jobs, composers, false, nil); err != nil {
 		return err
 	}
 	if j.FirstChineseGenre != nil {
@@ -364,11 +432,11 @@ func (s *Store) PrepareInitial(id int64, rev int, source string, order []string,
 	}, &j)
 }
 
-func (s *Store) constructInitial(j *Job, input ApprovalInput, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool) error {
+func (s *Store) constructInitial(j *Job, input ApprovalInput, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool, observations composerObservations) error {
 	if !j.CanPrepareInitial() {
 		return errors.New("this track is not eligible for first-approval processing")
 	}
-	if err := s.constructApproval(j, j.Revision, input.Metadata, input.Note, input.SameIdentity, input.KeepEvidence, input.KeepFingerprint, input.ImportComplete, input.Profile, jobs, composers, deferDateGroupCheck); err != nil {
+	if err := s.constructApprovalObserved(j, j.Revision, input.Metadata, input.Note, input.SameIdentity, input.KeepEvidence, input.KeepFingerprint, input.ImportComplete, input.Profile, jobs, composers, deferDateGroupCheck, nil, observations); err != nil {
 		return err
 	}
 	// This is only a proposal. Normalize only the new processing acceptance;
@@ -403,6 +471,10 @@ func initialReleases(jobs []Job, selected []InitialMember) map[int64]map[int64]M
 // then validates the complete proposed set. Proposed members must never supply
 // accepted release values to another member.
 func (s *Store) initialCandidates(jobs []Job, seen map[int64]int, composers map[int64]mappingAuthority) ([]InitialMember, error) {
+	return s.initialCandidatesObserved(jobs, seen, composers, nil, nil)
+}
+
+func (s *Store) initialCandidatesObserved(jobs []Job, seen map[int64]int, composers map[int64]mappingAuthority, snapshots map[int64]initialRecipientSnapshot, observations composerObservations) ([]InitialMember, error) {
 	if len(seen) == 0 || len(seen) > MaxInitialTracks {
 		return nil, fmt.Errorf("select 1 to %d saved reviews", MaxInitialTracks)
 	}
@@ -422,12 +494,25 @@ func (s *Store) initialCandidates(jobs []Job, seen map[int64]int, composers map[
 		if !slices.Equal(d.Order, s.settings.Priority) {
 			return nil, errors.New("source order changed; save the complete reviews and preview again")
 		}
-		candidate, err := s.initialJob(j.ID)
+		if snapshots != nil && sha256.Sum256([]byte(j.Source)) != snapshots[j.ID].source {
+			return nil, errors.New("selected review source does not match the saved job; preview again")
+		}
+		var candidate Job
+		var err error
+		if snapshots == nil {
+			candidate, err = s.initialJob(j.ID)
+		} else {
+			var raw string
+			raw, err = initialRecipientRead(s.db, j.ID, snapshots[j.ID])
+			if err == nil {
+				candidate, err = decodeJob(j.ID, raw)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 		// Check dates once against the complete combined selection below.
-		if err = s.constructInitial(&candidate, d.Input, jobs, composers, true); err != nil {
+		if err = s.constructInitial(&candidate, d.Input, jobs, composers, true, observations); err != nil {
 			return nil, fmt.Errorf("%s: %w", j.Source, err)
 		}
 		rows = append(rows, InitialMember{Before: j, After: candidate})
@@ -484,7 +569,7 @@ func (s *Store) checkInitialReviewedDates(combined []Job, rows []InitialMember) 
 		group := groups[key]
 		if !checked[key] {
 			// Include every saved marker, even an unexpected one on a fresh job.
-			if err := s.checkReviewedDateEvidence(group, 0); err != nil {
+			if err := s.checkReviewedDateEvidenceBounded(group, 0, nil, MaxInitialRecordBytes); err != nil {
 				return err
 			}
 			checked[key] = true
@@ -496,7 +581,18 @@ func (s *Store) checkInitialReviewedDates(combined []Job, rows []InitialMember) 
 	return nil
 }
 
+// The snapshot compares observed bytes; an edit restored before the writer read,
+// or recreation of the same ID with identical bytes, cannot be detected.
+type initialPreviewSnapshot struct {
+	body   [32]byte
+	length int
+}
+
 func (s *Store) initialPreview() (*InitialPreview, error) {
+	return s.initialPreviewObserved(nil)
+}
+
+func (s *Store) initialPreviewObserved(snapshot *initialPreviewSnapshot) (*InitialPreview, error) {
 	p := &InitialPreview{}
 	var raw sql.NullString
 	err := s.db.QueryRow("SELECT id, CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM initial_previews ORDER BY id DESC LIMIT 1", MaxInitialPreviewBytes).Scan(&p.Number, &raw)
@@ -553,6 +649,9 @@ func (s *Store) initialPreview() (*InitialPreview, error) {
 			return nil, errors.New("saved initial-library preview has repeated or mismatched job identifiers; preview again")
 		}
 		seen[row.Before.ID] = true
+	}
+	if snapshot != nil {
+		*snapshot = initialPreviewSnapshot{body: sha256.Sum256([]byte(raw.String)), length: len(raw.String)}
 	}
 	return p, nil
 }
@@ -720,19 +819,19 @@ func initialEqual(a, b any) bool {
 	return ex == nil && ey == nil && bytes.Equal(x, y)
 }
 
-func (s *Store) checkInitial(p *InitialPreview, jobs []Job) ([]InitialMember, error) {
+func (s *Store) checkInitial(p *InitialPreview, jobs []Job, snapshots map[int64]initialRecipientSnapshot, observations composerObservations) ([]InitialMember, error) {
 	seen := map[int64]int{}
 	for _, row := range p.Members {
 		seen[row.Before.ID] = row.Before.Revision
 	}
-	composers, err := s.initialComposers(jobs, seen)
+	composers, err := s.initialComposersObserved(jobs, seen, observations)
 	if err != nil {
 		return nil, err
 	}
 	if err = s.checkInitialState(p, jobs, composers); err != nil {
 		return nil, err
 	}
-	rows, err := s.initialCandidates(jobs, seen, composers)
+	rows, err := s.initialCandidatesObserved(jobs, seen, composers, snapshots, observations)
 	if err != nil {
 		return nil, err
 	}
@@ -781,6 +880,44 @@ func (s *Store) Initial() (InitialPage, error) {
 	return p, nil
 }
 
+// checkInitialGroups compares the exact bodies and sources of all observed and
+// current peers in the selected releases and unassociated folders. SQL and body
+// paths both count, so a mismatched source cannot conceal an entering peer.
+func checkInitialGroups(before, current []Job, old, now map[int64]initialRecipientSnapshot, rows []InitialMember) error {
+	releases := make(map[int64]bool)
+	folders := make(map[[32]byte]bool)
+	for _, row := range rows {
+		if row.Before.Release != nil {
+			releases[row.Before.Release.ID] = true
+		} else {
+			folders[sha256.Sum256([]byte(filepath.Dir(row.Before.Source)))] = true
+		}
+	}
+	relevant := func(j Job, snapshot initialRecipientSnapshot) bool {
+		if j.Release != nil {
+			return releases[j.Release.ID]
+		}
+		return folders[sha256.Sum256([]byte(filepath.Dir(j.Source)))] || folders[snapshot.folder]
+	}
+	changed := errors.New("a track changed during review; preview again")
+	check := func(jobs []Job, own, other map[int64]initialRecipientSnapshot) error {
+		for _, j := range jobs {
+			snapshot := own[j.ID]
+			if !relevant(j, snapshot) {
+				continue
+			}
+			if sha256.Sum256([]byte(j.Source)) != snapshot.source || snapshot != other[j.ID] {
+				return changed
+			}
+		}
+		return nil
+	}
+	if err := check(before, old, now); err != nil {
+		return err
+	}
+	return check(current, now, old)
+}
+
 // ApplyInitial commits selected approvals, queue states, History and preview
 // consumption together. The normal worker independently validates each output.
 func (s *Store) ApplyInitial(number int64, consent bool) error {
@@ -789,23 +926,29 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	jobs, err := s.initialJobs()
+	snapshots := make(map[int64]initialRecipientSnapshot)
+	jobs, err := s.initialJobsObserved(snapshots)
 	if err != nil {
 		return err
 	}
-	p, err := s.initialPreview()
+	var previewSnapshot initialPreviewSnapshot
+	p, err := s.initialPreviewObserved(&previewSnapshot)
 	if err != nil {
 		return err
 	}
 	if p == nil || p.Number != number {
 		return errors.New("this initial-library preview is no longer current; preview again")
 	}
-	rows, err := s.checkInitial(p, jobs)
+	observations := make(composerObservations)
+	rows, err := s.checkInitial(p, jobs, snapshots, observations)
 	if err != nil {
 		return err
 	}
 	updated := initialApprovals(rows, number)
 	return s.update(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
+			return err
+		}
 		for _, row := range p.Members {
 			if err := s.checkEditionSupplierSnapshot(tx, row.Before); err != nil {
 				return err
@@ -814,8 +957,70 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 		if err := checkInitialReplacement(tx, updated...); err != nil {
 			return err
 		}
-		_, err := tx.Exec("DELETE FROM initial_previews WHERE id=?", number)
-		return err
+		for _, row := range p.Members {
+			if err := checkNoEditionHoldWithSourceLimit(tx, row.Before.ID, MaxInitialRecordBytes); err != nil {
+				return err
+			}
+			if _, err := initialRecipientRead(tx, row.Before.ID, snapshots[row.Before.ID]); err != nil {
+				return err
+			}
+		}
+		currentSnapshots := make(map[int64]initialRecipientSnapshot)
+		currentJobs, err := initialJobsRead(tx, currentSnapshots)
+		if err != nil {
+			return err
+		}
+		if err := checkInitialGroups(jobs, currentJobs, snapshots, currentSnapshots, rows); err != nil {
+			return err
+		}
+		var latest int64
+		var raw sql.NullString
+		err = tx.QueryRow("SELECT id, CASE WHEN length(CAST(body AS BLOB)) = ? THEN body END FROM initial_previews ORDER BY id DESC LIMIT 1", previewSnapshot.length).Scan(&latest, &raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("this initial-library preview is no longer current; preview again")
+		}
+		if err != nil {
+			return err
+		}
+		if latest != number || !raw.Valid || sha256.Sum256([]byte(raw.String)) != previewSnapshot.body {
+			return errors.New("this initial-library preview is no longer current; preview again")
+		}
+		for release, observed := range observations {
+			var raw sql.NullString
+			err := tx.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) = ? THEN body END FROM release_composers WHERE release=?", observed.length, release).Scan(&raw)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			present := !errors.Is(err, sql.ErrNoRows)
+			if present != observed.present || (present && (!raw.Valid || sha256.Sum256([]byte(raw.String)) != observed.hash)) {
+				// The diagnostic guard reads distinct old and new releases. Admit
+				// their current sizes under the writer lock before it decodes them.
+				var relevant []Job
+				for i, row := range p.Members {
+					relevant = append(relevant, Job{Release: row.Before.Release}, Job{Release: updated[i].Release})
+				}
+				if err := checkInitialComposersFrom(tx, relevant); err != nil {
+					return err
+				}
+				// Preserve accepted-mapping diagnostics when the reads fit.
+				if err := guardClassicalSave(tx, updated...); err != nil {
+					return err
+				}
+				return errInitialComposerChanged
+			}
+		}
+		result, err := tx.Exec("DELETE FROM initial_previews WHERE id=?", latest)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return errors.New("this initial-library preview is no longer current; preview again")
+		}
+		return nil
 	}, updated...)
 }
 

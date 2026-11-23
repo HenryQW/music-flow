@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // OutputDiscovery is independent of the source WalkDir cursor and counts.
@@ -221,16 +224,22 @@ const (
 	outputSourceReadable
 	outputSourceAbsent
 	outputSourceDenied
+	outputSourceBlocked              // A search-denied ancestor; the source itself is unknown.
+	outputSourceRootUnreadable       // The input root cannot be read, but the source can be witnessed.
+	outputSourceRootUnreadableAbsent // The same root state with a confirmed missing source.
 )
 
 type outputSource struct {
-	state   outputSourceState
-	witness fs.FileInfo // Only a present, permission-denied regular source.
+	state    outputSourceState
+	witness  fs.FileInfo // Denied regular file or last observable directory.
+	ancestor string
+	parents  []fs.FileInfo // Observable prefix directories, in path order.
 }
 
 // outputSourceCheck never interprets an arbitrary source error as deletion.
-// Permission denial qualifies only with an atomic no-symlink metadata open:
-// inaccessible parents, unsafe paths and other errors remain diagnostics only.
+// Permission denial qualifies only with either a no-symlink regular-file
+// witness or a confined witness of the last observable directory. A blocked
+// ancestor says nothing about the hidden source. Other errors remain diagnostics.
 // The source diagnostic is returned even when independent output checks qualify.
 func (s *Store) outputSourceCheck(ctx context.Context, rel string) (outputSource, error) {
 	if err := ctx.Err(); err != nil {
@@ -253,6 +262,14 @@ func (s *Store) outputSourceCheck(ctx context.Context, rel string) (outputSource
 			return outputSource{}, outputDiagnostic("SOURCE", errors.Join(diagnostic, cancelled))
 		}
 		f, metadataErr := openRegularMetadata(s.input, rel)
+		if errors.Is(metadataErr, fs.ErrPermission) {
+			rootSource, handled, rootErr := s.unreadableRootOutputSource(ctx, rel)
+			if handled {
+				return rootSource, outputDiagnostic("SOURCE", errors.Join(diagnostic, rootErr))
+			}
+			blocked, blockErr := s.blockedOutputSource(ctx, rel)
+			return blocked, outputDiagnostic("SOURCE", errors.Join(diagnostic, rootErr, blockErr))
+		}
 		if metadataErr != nil {
 			return outputSource{}, outputDiagnostic("SOURCE", errors.Join(diagnostic, metadataErr))
 		}
@@ -264,6 +281,237 @@ func (s *Store) outputSourceCheck(ctx context.Context, rel string) (outputSource
 		return outputSource{state: outputSourceDenied, witness: info}, outputDiagnostic("SOURCE", diagnostic)
 	}
 	return outputSource{}, outputDiagnostic("SOURCE", fmt.Errorf("cannot establish source absence: %w", err))
+}
+
+// unreadableRootOutputSource handles a searchable input root that cannot be
+// opened for directory reads. A source witness never grants source authority.
+func (s *Store) unreadableRootOutputSource(ctx context.Context, rel string) (outputSource, bool, error) {
+	if s.inputAnchor == nil {
+		return outputSource{}, true, errors.New("cannot establish confined input root")
+	}
+	rootInfo, err := s.inputAnchor.Stat()
+	if err != nil {
+		return outputSource{}, true, err
+	}
+	if err := s.checkInputRootPath(rootInfo); err != nil {
+		return outputSource{}, true, err
+	}
+	root, err := openConfinedAt(s.inputAnchor, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NONBLOCK, true)
+	if err == nil {
+		if err := root.Close(); err != nil {
+			return outputSource{}, true, err
+		}
+		return outputSource{}, false, nil
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		return outputSource{}, true, err
+	}
+	if !filepath.IsLocal(rel) {
+		return outputSource{}, true, errors.New("source path must remain inside its root")
+	}
+	parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
+	parents := []fs.FileInfo{rootInfo}
+	for i := 1; i < len(parts); i++ {
+		if err := ctx.Err(); err != nil {
+			return outputSource{}, true, err
+		}
+		f, err := openConfinedAt(s.inputAnchor, filepath.Join(parts[:i]...), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, true)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if errors.Is(err, fs.ErrPermission) {
+			return outputSource{}, false, nil
+		}
+		if err != nil {
+			return outputSource{}, true, err
+		}
+		info, statErr := f.Stat()
+		closeErr := f.Close()
+		if err := errors.Join(statErr, closeErr); err != nil {
+			return outputSource{}, true, err
+		}
+		parents = append(parents, info)
+	}
+	f, err := openConfinedAt(s.inputAnchor, rel, unix.O_PATH|unix.O_CLOEXEC, false)
+	if errors.Is(err, fs.ErrPermission) {
+		// A source ancestor also blocks search; the blocked-ancestor check
+		// binds that denial to its own directory witness.
+		return outputSource{}, false, nil
+	}
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
+		return outputSource{}, true, err
+	}
+	var info fs.FileInfo
+	if !missing {
+		var statErr error
+		info, statErr = f.Stat()
+		closeErr := f.Close()
+		if err := errors.Join(statErr, closeErr); err != nil {
+			return outputSource{}, true, err
+		}
+	}
+	// Bind the source result to the same visible path components.
+	for i := 1; i < len(parents); i++ {
+		if err := ctx.Err(); err != nil {
+			return outputSource{}, true, err
+		}
+		f, err := openConfinedAt(s.inputAnchor, filepath.Join(parts[:i]...), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, true)
+		if err != nil {
+			return outputSource{}, true, err
+		}
+		info, statErr := f.Stat()
+		closeErr := f.Close()
+		if err := errors.Join(statErr, closeErr); err != nil {
+			return outputSource{}, true, err
+		}
+		if !sameSource(parents[i], info) {
+			return outputSource{}, true, errors.New("source ancestor changed during source check")
+		}
+	}
+	nowRoot, rootErr := s.inputAnchor.Stat()
+	if err := errors.Join(rootErr, ctx.Err()); err != nil {
+		return outputSource{}, true, err
+	}
+	if !sameSource(rootInfo, nowRoot) {
+		return outputSource{}, true, errors.New("input root changed during source check")
+	}
+	if err := s.checkInputRootPath(rootInfo); err != nil {
+		return outputSource{}, true, err
+	}
+	state := outputSourceRootUnreadable
+	if missing {
+		state = outputSourceRootUnreadableAbsent
+	}
+	return outputSource{state: state, witness: info, parents: parents}, true, nil
+}
+
+// blockedOutputSource binds the denial to the open last observable directory.
+// It establishes no type or identity for the hidden source.
+func (s *Store) blockedOutputSource(ctx context.Context, rel string) (result outputSource, resultErr error) {
+	if !filepath.IsLocal(rel) || s.inputAnchor == nil {
+		return outputSource{}, errors.New("cannot establish confined input root")
+	}
+	rootInfo, err := s.inputAnchor.Stat()
+	if err != nil {
+		return outputSource{}, err
+	}
+	if err := s.checkInputRootPath(rootInfo); err != nil {
+		return outputSource{}, err
+	}
+	parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
+	last := outputSource{state: outputSourceBlocked, witness: rootInfo, ancestor: ".", parents: []fs.FileInfo{rootInfo}}
+	dir := s.inputAnchor
+	var opened []*os.File
+	defer func() {
+		for _, f := range opened {
+			if err := f.Close(); err != nil {
+				result = outputSource{}
+				resultErr = errors.Join(resultErr, err)
+			}
+		}
+	}()
+	depth := 0
+	for i := 1; i < len(parts); i++ {
+		if err := ctx.Err(); err != nil {
+			return outputSource{}, err
+		}
+		path := filepath.Join(parts[:i]...)
+		f, err := openConfinedAt(s.inputAnchor, path, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, true)
+		if errors.Is(err, fs.ErrPermission) {
+			break
+		}
+		if err != nil {
+			return outputSource{}, err
+		}
+		opened = append(opened, f)
+		info, err := f.Stat()
+		if err = errors.Join(err, ctx.Err()); err != nil {
+			return outputSource{}, err
+		}
+		last.witness, last.ancestor = info, path
+		last.parents = append(last.parents, info)
+		dir, depth = f, i
+	}
+	f, err := blockedSourceDeniedLookup(ctx, dir, filepath.Join(parts[depth:]...))
+	if err == nil {
+		return outputSource{}, errors.Join(errors.New("source became accessible during check"), f.Close())
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		return outputSource{}, err
+	}
+	// Reopen every observable prefix from the anchor after the denied lookup.
+	// A replaced, inaccessible or unsafe prefix cannot validate the witness.
+	for i := 1; i < len(last.parents); i++ {
+		if err := ctx.Err(); err != nil {
+			return outputSource{}, err
+		}
+		f, err := openConfinedAt(s.inputAnchor, filepath.Join(parts[:i]...), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, true)
+		if err != nil {
+			return outputSource{}, err
+		}
+		info, statErr := f.Stat()
+		closeErr := f.Close()
+		if err := errors.Join(statErr, closeErr); err != nil {
+			return outputSource{}, err
+		}
+		if !sameSource(last.parents[i], info) {
+			return outputSource{}, errors.New("source ancestor changed during denied lookup")
+		}
+	}
+	nowRoot, statErr := s.inputAnchor.Stat()
+	pathErr := s.checkInputRootPath(rootInfo)
+	if err := errors.Join(statErr, pathErr, ctx.Err()); err != nil {
+		return outputSource{}, err
+	}
+	if !sameSource(rootInfo, nowRoot) {
+		return outputSource{}, errors.New("input root changed during denied lookup")
+	}
+	return last, nil
+}
+
+// Reopen the configured absolute path without following any symlink. O_PATH
+// requires search permission on its parents, but not on the root itself.
+func (s *Store) checkInputRootPath(witness fs.FileInfo) error {
+	if !filepath.IsAbs(s.InputPath) {
+		return errors.New("input root path is not absolute")
+	}
+	fd, err := unix.Openat2(unix.AT_FDCWD, s.InputPath, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS,
+	})
+	if err != nil {
+		return fmt.Errorf("cannot verify input root path: %w", err)
+	}
+	f := os.NewFile(uintptr(fd), s.InputPath)
+	info, statErr := f.Stat()
+	closeErr := f.Close()
+	if err := errors.Join(statErr, closeErr); err != nil {
+		return err
+	}
+	if !sameSource(witness, info) {
+		return errors.New("input root path changed during denied lookup")
+	}
+	return nil
+}
+
+func blockedSourceDeniedLookup(ctx context.Context, dir *os.File, rel string) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return openConfinedAt(dir, rel, unix.O_PATH|unix.O_CLOEXEC, false)
+}
+
+func sameOutputSourceParents(a, b []fs.FileInfo) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !sameSource(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // absentOutputEvidence records only a stable mismatch or a missing owned file.
@@ -280,7 +528,7 @@ func (s *Store) scanAbsentOutput(ctx context.Context, j Job, raw string) error {
 		return nil
 	}
 	source, sourceErr := s.outputSourceCheck(ctx, j.Source)
-	if source.state != outputSourceAbsent && source.state != outputSourceDenied {
+	if source.state != outputSourceAbsent && source.state != outputSourceDenied && source.state != outputSourceBlocked && source.state != outputSourceRootUnreadable && source.state != outputSourceRootUnreadableAbsent {
 		return sourceErr
 	}
 	if ownershipErr != nil {
@@ -455,10 +703,10 @@ func (s *Store) holdAbsentOutput(ctx context.Context, j Job, raw string, source 
 		return errors.New("track changed during owned output check; result discarded")
 	}
 	nowSource, sourceErr := s.outputSourceCheck(ctx, current.Source)
-	if nowSource.state != outputSourceAbsent && nowSource.state != outputSourceDenied {
+	if nowSource.state != outputSourceAbsent && nowSource.state != outputSourceDenied && nowSource.state != outputSourceBlocked && nowSource.state != outputSourceRootUnreadable && nowSource.state != outputSourceRootUnreadableAbsent {
 		return errors.Join(sourceErr, errors.New("source became readable or uncertain during owned output check; result discarded for ordinary discovery"))
 	}
-	if nowSource.state != source.state || (source.state == outputSourceDenied && !sameSource(source.witness, nowSource.witness)) {
+	if nowSource.state != source.state || nowSource.ancestor != source.ancestor || (source.witness != nil && (nowSource.witness == nil || !sameSource(source.witness, nowSource.witness))) || !sameOutputSourceParents(source.parents, nowSource.parents) {
 		return errors.Join(sourceErr, errors.New("source changed during owned output check; result discarded"))
 	}
 	f, err := openRegular(s.output, evidence.file.Path)

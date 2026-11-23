@@ -181,20 +181,41 @@ func checkCorrection(tags map[string][]string) error {
 func latestPreview(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, release int64) (*CorrectionPreview, error) {
+	p, _, err := latestPreviewWithBody(q, release)
+	return p, err
+}
+
+func latestPreviewWithBody(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, release int64) (*CorrectionPreview, string, error) {
 	var p CorrectionPreview
 	var body string
 	e := q.QueryRow("SELECT id, body FROM release_previews WHERE release=? ORDER BY id DESC LIMIT 1", release).Scan(&p.Number, &body)
 	if errors.Is(e, sql.ErrNoRows) {
-		return nil, nil
+		return nil, "", nil
 	}
 	if e != nil {
-		return nil, e
+		return nil, "", e
 	}
 	if e = json.Unmarshal([]byte(body), &p); e != nil {
-		return nil, e
+		return nil, "", e
 	}
 	p.Release = release
-	return &p, nil
+	return &p, body, nil
+}
+
+func checkCorrectionSnapshot(tx *sql.Tx, bodies map[int64]reviewJobBody, release, number int64, previewBody string) error {
+	if err := checkJobBodies(tx, bodies, release, ""); err != nil {
+		return err
+	}
+	current, body, err := latestPreviewWithBody(tx, release)
+	if err != nil {
+		return err
+	}
+	if current == nil || current.Number != number || body != previewBody {
+		return errors.New("this correction preview changed; preview the correction again")
+	}
+	return nil
 }
 
 // ErrReleaseNoMembers distinguishes an absent release from an unreadable one.
@@ -202,6 +223,10 @@ var ErrReleaseNoMembers = errors.New("this release has no members")
 
 // correctionPage builds the page of a release. The store lock must be held.
 func (s *Store) correctionPage(jobs []Job, release int64) (CorrectionPage, error) {
+	return s.correctionPageSnapshot(jobs, release, nil)
+}
+
+func (s *Store) correctionPageSnapshot(jobs []Job, release int64, bodies map[int64]reviewJobBody) (CorrectionPage, error) {
 	c := CorrectionPage{Release: release}
 	tracks := members(jobs, release)
 	if tracks == nil {
@@ -214,7 +239,7 @@ func (s *Store) correctionPage(jobs []Job, release int64) (CorrectionPage, error
 		return c, e
 	}
 	if c.Preview.Mode == "date" {
-		return s.dateCorrectionPage(c, tracks)
+		return s.dateCorrectionPage(c, tracks, bodies)
 	}
 	if c.Preview.Mode != "" {
 		c.Blocked = errors.New("unsupported correction preview mode; preview again")
@@ -357,13 +382,20 @@ func (s *Store) applyCorrection(release, number int64, tags map[string][]string,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	jobs, e := s.list()
+	jobs, bodies, e := s.listWithBodies(release, "")
+	if e != nil {
+		return e
+	}
+	observedPreview, previewBody, e := latestPreviewWithBody(s.db, release)
 	if e != nil {
 		return e
 	}
 	c, e := s.correctionPage(jobs, release)
 	if e != nil {
 		return e
+	}
+	if !reflect.DeepEqual(observedPreview, c.Preview) {
+		return errors.New("this correction preview changed; preview the correction again")
 	}
 	if c.Preview == nil || c.Preview.Number != number {
 		return errors.New("this correction preview is no longer current; preview the correction again")
@@ -415,7 +447,7 @@ func (s *Store) applyCorrection(release, number int64, tags map[string][]string,
 			}
 		}
 		if held != nil && !conversion {
-			if e = s.save(held...); e != nil {
+			if e = s.update(func(tx *sql.Tx) error { return checkCorrectionSnapshot(tx, bodies, release, number, previewBody) }, held...); e != nil {
 				return e
 			}
 		}
@@ -490,6 +522,9 @@ func (s *Store) applyCorrection(release, number int64, tags map[string][]string,
 		return e
 	}
 	return s.update(func(tx *sql.Tx) error {
+		if err := checkCorrectionSnapshot(tx, bodies, release, number, previewBody); err != nil {
+			return err
+		}
 		if conversion {
 			body, err := json.Marshal(c.Preview.Conversion)
 			if err != nil {
@@ -499,7 +534,7 @@ func (s *Store) applyCorrection(release, number int64, tags map[string][]string,
 				return err
 			}
 		}
-		_, e := tx.Exec("DELETE FROM release_previews WHERE release=?", release)
+		_, e := tx.Exec("DELETE FROM release_previews WHERE release=? AND id=?", release, number)
 		return e
 	}, updated...)
 }

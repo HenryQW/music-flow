@@ -335,8 +335,8 @@ func TestLidarrBusyStaleAndObservationRollback(t *testing.T) {
 			case "delivery":
 				recordReport(t, s, "/reported/"+j.Source)
 			case "dismiss":
-				if e := s.LidarrAction(h.ID, h.Revision, "dismiss"); e != nil {
-					t.Fatal(e)
+				if e := s.LidarrAction(h.ID, h.Revision, "dismiss"); e == nil {
+					t.Fatal("active report dismissal succeeded")
 				}
 			case "skip":
 				if e := s.Action(j.ID, j.Revision, "skip"); e != nil {
@@ -352,6 +352,16 @@ func TestLidarrBusyStaleAndObservationRollback(t *testing.T) {
 				t.Fatal(e)
 			}
 			done <- nil // keep the deferred join safe
+			if decision == "dismiss" {
+				observed := hintStatus(t, s).Hints[0]
+				if observed.State != "observed" {
+					t.Fatal("inspection did not finish", observed)
+				}
+				if e := s.LidarrAction(observed.ID, observed.Revision, "dismiss"); e != nil {
+					t.Fatal(e)
+				}
+				return
+			}
 			after := mustJob(t, s)
 			if after.SourceHash != j.SourceHash || after.Approved != nil || after.State == "queued" {
 				t.Fatal("stale observation saved", after)

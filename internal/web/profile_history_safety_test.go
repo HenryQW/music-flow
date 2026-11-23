@@ -12,7 +12,7 @@ import (
 	"github.com/HenryQW/music-flow/internal/flow"
 )
 
-func TestHeldInvalidProfileHistoryAfterOfflineRepair(t *testing.T) {
+func TestHeldInvalidProfileHistoryAndOfflineRepairRefusal(t *testing.T) {
 	for _, bad := range []int{-1, len(flow.Profiles)} {
 		t.Run(fmt.Sprint(bad), func(t *testing.T) {
 			f := recordingIdentityWebFixture(t)
@@ -34,7 +34,19 @@ func TestHeldInvalidProfileHistoryAfterOfflineRepair(t *testing.T) {
 			if _, err := f.db.Exec("UPDATE jobs SET body=json_set(body, '$.Profile', ?) WHERE id=?", f.job.Profile, f.job.ID); err != nil {
 				t.Fatal(err)
 			}
-			s, err := flow.Open(filepath.Join(filepath.Dir(input), "data"), input, output)
+			data := filepath.Join(filepath.Dir(input), "data")
+			if reopened, err := flow.Open(data, input, output); err == nil {
+				reopened.Close()
+				t.Fatal("offline edit of held body was accepted")
+			} else if !strings.Contains(err.Error(), "held job body does not match its saved digest") {
+				t.Fatalf("unexpected offline edit error: %v", err)
+			}
+			// Fabricate an ordinary held row only for the history test. Deleting a
+			// real capacity hold is unsafe and is not a recovery procedure.
+			if _, err := f.db.Exec("DELETE FROM edition_capacity_holds WHERE job=?", f.job.ID); err != nil {
+				t.Fatal(err)
+			}
+			s, err := flow.Open(data, input, output)
 			if err != nil {
 				t.Fatal(err)
 			}

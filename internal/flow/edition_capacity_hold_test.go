@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -71,48 +72,66 @@ func TestEditionCapacityHoldRestartAndEditedRow(t *testing.T) {
 		t.Fatal("hold did not preserve original bytes")
 	}
 
-	// An external edit changes the exact body. A still-oversized active record
-	// must be held anew, rather than trusting the old digest.
-	edited := strings.Replace(raw, `"k":2`, `"k":3`, 1)
-	if _, err = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", edited, j.ID); err != nil {
+	var digest, cause string
+	if err = s.db.QueryRow("SELECT body_hash, cause FROM edition_capacity_holds WHERE job=?", j.ID).Scan(&digest, &cause); err != nil {
 		t.Fatal(err)
 	}
-	assertCapacityHold(t, s, j.ID, false)
-	if _, err = s.ProcessOne(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	assertCapacityHold(t, s, j.ID, true)
-	if recoveryBody(t, s, j.ID) != edited {
-		t.Fatal("re-evaluation rewrote edited evidence")
-	}
-
-	// A supported smaller edit is re-evaluated as interrupted active work.
 	j.Approved = nil
 	j.ApprovedSourceHash = ""
 	b, err = json.Marshal(j)
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, edited := range []string{strings.Replace(raw, `"k":2`, `"k":3`, 1), string(b)} {
+		if _, err = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", edited, j.ID); err != nil {
+			t.Fatal(err)
+		}
+		if ran, err := s.ProcessOne(t.Context()); ran || err == nil || !strings.Contains(err.Error(), "held job body does not match its saved digest") {
+			t.Fatalf("edited hold was not refused: ran=%v err=%v", ran, err)
+		}
+		assertHeldEvidence(t, s, j.ID, edited, digest, cause)
+	}
+}
+
+func assertHeldEvidence(t *testing.T, s *Store, id int64, body, digest, cause string) {
+	t.Helper()
+	var gotBody, gotDigest, gotCause string
+	if err := s.db.QueryRow(`SELECT j.body, h.body_hash, h.cause FROM jobs j JOIN edition_capacity_holds h ON h.job=j.id WHERE j.id=?`, id).Scan(&gotBody, &gotDigest, &gotCause); err != nil {
+		t.Fatal(err)
+	}
+	if gotBody != body || gotDigest != digest || gotCause != cause {
+		t.Fatal("refusal changed the body, saved digest or cause")
+	}
+}
+
+func TestEditionInterruptedActiveWithoutHoldRecoversJournal(t *testing.T) {
+	s, reopen := testStore(t)
+	defer func() { s.Close() }()
+	_, j := editionFixture(t, s)
+	j = chooseEdition(t, s, j)
+	j.State = "active"
+	j.Approved = nil
+	j.ApprovedSourceHash = ""
+	j.Pending = &Journal{Directory: ".staging/synthetic", New: []NewFile{{Path: "library/synthetic.m4a", Hash: strings.Repeat("a", 64), Stage: ".staging/synthetic/audio.m4a"}}}
+	b, err := json.Marshal(j)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", string(b), j.ID); err != nil {
 		t.Fatal(err)
 	}
-	if ran, err := s.ProcessOne(t.Context()); !ran || err != nil {
-		t.Fatalf("recovery: ran=%v err=%v", ran, err)
-	}
-	var oldHolds int
-	if err = s.db.QueryRow("SELECT count(*) FROM edition_capacity_holds WHERE job=?", j.ID).Scan(&oldHolds); err != nil || oldHolds != 0 {
-		t.Fatalf("superseded hold remained after recovery: %d %v", oldHolds, err)
-	}
+	s.Close()
+	s = reopen()
 	got, err := s.Get(j.ID)
-	if err != nil || got.State != "queued" || got.Pending == nil {
-		t.Fatalf("edited active recovery lost journal: %+v %v", got, err)
+	if err != nil || got.State != "queued" || !reflect.DeepEqual(got.Pending, j.Pending) {
+		t.Fatalf("active recovery changed journal: %+v %v", got, err)
 	}
 	if ran, err := s.ProcessOne(t.Context()); !ran || err != nil {
 		t.Fatalf("approval recheck: ran=%v err=%v", ran, err)
 	}
 	got, err = s.Get(j.ID)
-	if err != nil || got.State != "held" || got.Pending == nil {
-		t.Fatalf("missing approval did not hold journal: %+v %v", got, err)
+	if err != nil || got.State != "held" || !reflect.DeepEqual(got.Pending, j.Pending) {
+		t.Fatalf("missing approval changed journal or did not hold it: %+v %v", got, err)
 	}
 	assertCapacityHold(t, s, j.ID, false)
 }
@@ -363,33 +382,61 @@ func TestEditionWorkerJournalCapacityCreatesHold(t *testing.T) {
 	}
 }
 
-func TestEditedHoldWithLiveAttemptDoesNotBlockQueue(t *testing.T) {
-	s, _ := testStore(t)
-	defer s.Close()
-	_, j := editionFixture(t, s)
-	j = chooseEdition(t, s, j)
-	j.State = "active"
-	if err := s.save(&j); err != nil {
-		t.Fatal(err)
-	}
-	raw := recoveryBody(t, s, j.ID)
-	if err := s.holdCurrentEditionCapacity(j, raw, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec("UPDATE jobs SET body=json_set(body,'$.Message','edited') WHERE id=?", j.ID); err != nil {
-		t.Fatal(err)
-	}
-	s.processing = map[int64]processingStage{j.ID: {attempt: j.Attempt}}
-	other := Job{Source: "other-synthetic.flac", State: "queued"}
-	if err := s.save(&other); err != nil {
-		t.Fatal(err)
-	}
-	if ran, err := s.ProcessOne(t.Context()); !ran || err != nil {
-		t.Fatalf("busy held row blocked unrelated job: %v", err)
-	}
-	got, err := s.Get(other.ID)
-	if err != nil || got.State != "review" {
-		t.Fatalf("unrelated job was not processed: %v", err)
+func TestHoldWithLiveAttemptQueue(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		name := "unchanged"
+		if edited {
+			name = "edited"
+		}
+		t.Run(name, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			_, j := editionFixture(t, s)
+			j = chooseEdition(t, s, j)
+			j.State = "active"
+			if err := s.save(&j); err != nil {
+				t.Fatal(err)
+			}
+			raw := recoveryBody(t, s, j.ID)
+			if err := s.holdCurrentEditionCapacity(j, raw, nil); err != nil {
+				t.Fatal(err)
+			}
+			var digest, cause string
+			if err := s.db.QueryRow("SELECT body_hash, cause FROM edition_capacity_holds WHERE job=?", j.ID).Scan(&digest, &cause); err != nil {
+				t.Fatal(err)
+			}
+			if edited {
+				if _, err := s.db.Exec("UPDATE jobs SET body=json_set(body,'$.Message','edited') WHERE id=?", j.ID); err != nil {
+					t.Fatal(err)
+				}
+				raw = recoveryBody(t, s, j.ID)
+			}
+			s.processing = map[int64]processingStage{j.ID: {attempt: j.Attempt}}
+			other := Job{Source: "other-synthetic.flac", State: "queued"}
+			if err := s.save(&other); err != nil {
+				t.Fatal(err)
+			}
+			otherBefore := recoveryBody(t, s, other.ID)
+			ran, err := s.ProcessOne(t.Context())
+			if edited {
+				if ran || err == nil || !strings.Contains(err.Error(), "held job body does not match its saved digest") {
+					t.Fatalf("edited live hold was not refused: ran=%v err=%v", ran, err)
+				}
+				assertHeldEvidence(t, s, j.ID, raw, digest, cause)
+				if recoveryBody(t, s, other.ID) != otherBefore {
+					t.Fatal("refusal changed unrelated queued job")
+				}
+				return
+			}
+			if !ran || err != nil {
+				t.Fatalf("unchanged live hold blocked unrelated job: ran=%v err=%v", ran, err)
+			}
+			assertHeldEvidence(t, s, j.ID, raw, digest, cause)
+			got, err := s.Get(other.ID)
+			if err != nil || got.State != "review" {
+				t.Fatalf("unrelated job was not processed: %+v %v", got, err)
+			}
+		})
 	}
 }
 
@@ -866,17 +913,43 @@ func TestIncompatibleEditionEvidenceDoesNotBlockRestartOrQueue(t *testing.T) {
 	if displayed.ID != j.ID || !displayed.CapacityHold || !strings.Contains(displayed.Message, "edition") {
 		t.Fatalf("missing actionable hold: %+v", displayed)
 	}
-	var mismatched string
+	var digest, cause, mismatched string
+	if err = s.db.QueryRow("SELECT body_hash, cause FROM edition_capacity_holds WHERE job=?", j.ID).Scan(&digest, &cause); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.db.QueryRow(`SELECT json_set(?, '$.ID', ?)`, raw, j.ID+100).Scan(&mismatched); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", mismatched, j.ID); err != nil {
 		t.Fatal(err)
 	}
+	if ran, err := s.ProcessOne(t.Context()); ran || err == nil || !strings.Contains(err.Error(), "held job body does not match its saved digest") {
+		t.Fatalf("edited hold was not refused: ran=%v err=%v", ran, err)
+	}
+	assertHeldEvidence(t, s, j.ID, mismatched, digest, cause)
+}
+
+func TestIncompatibleEditionEvidenceRejectsMismatchedIdentity(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	_, j := editionFixture(t, s)
+	j = chooseEdition(t, s, j)
+	j.State = "active"
+	b, err := json.Marshal(j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err = s.db.QueryRow(`SELECT json_set(?, '$.AcceptedEditionReuse', 'future-format', '$.ID', ?)`, string(b), j.ID+100).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", raw, j.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = s.ProcessOne(t.Context()); err == nil || !strings.Contains(err.Error(), "does not match row key") {
 		t.Fatalf("mismatched row identity was not refused: %v", err)
 	}
-	if recoveryBody(t, s, j.ID) != mismatched {
+	if recoveryBody(t, s, j.ID) != raw {
 		t.Fatal("identity mismatch changed the saved job")
 	}
 }

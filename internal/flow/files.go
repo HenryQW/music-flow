@@ -128,6 +128,14 @@ func openConfined(root *os.Root, p string, flags uint64, directory bool) (*os.Fi
 		return nil, e
 	}
 	defer dir.Close()
+	return openConfinedAt(dir, p, flags, directory)
+}
+
+// openConfinedAt resolves beneath an already-open directory without following links.
+func openConfinedAt(dir *os.File, p string, flags uint64, directory bool) (*os.File, error) {
+	if !filepath.IsLocal(p) {
+		return nil, safetyHold{errors.New("path must remain inside its root")}
+	}
 	fd, e := unix.Openat2(int(dir.Fd()), filepath.Clean(p), &unix.OpenHow{
 		Flags:   flags,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,

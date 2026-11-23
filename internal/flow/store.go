@@ -3,6 +3,7 @@ package flow
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -496,9 +497,11 @@ type Store struct {
 	scanMu                sync.Mutex
 	lidarrCleanupFailure  error // Unpersisted evidence held only for this Store, protected by mu.
 	lidarrCleanupFailed   chan struct{}
+	lidarrInspections     map[int64]bool // Active report IDs, protected by mu.
 	discovery             Discovery
 	db                    *sql.DB
 	input, output         *os.Root
+	inputAnchor           *os.File // Retained before access loss for confined source audit witnesses.
 	InputPath, OutputPath string
 	locks                 []*os.File
 	settings              Settings
@@ -571,6 +574,10 @@ func Open(data, input, output string) (_ *Store, err error) {
 	}
 	if e = checkOpenat2(s.input); e != nil {
 		return fail(e)
+	}
+	s.inputAnchor, e = openConfined(s.input, ".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, true)
+	if e != nil {
+		return fail(fmt.Errorf("anchor input root: %w", e))
 	}
 	s.output, e = os.OpenRoot(paths[2])
 	if e != nil {
@@ -783,6 +790,9 @@ func (s *Store) Close() {
 	if s.db != nil {
 		s.db.Close()
 	}
+	if s.inputAnchor != nil {
+		s.inputAnchor.Close()
+	}
 	if s.input != nil {
 		s.input.Close()
 	}
@@ -800,7 +810,7 @@ func (s *Store) Close() {
 func (s *Store) save(jobs ...*Job) error { return s.update(nil, jobs...) }
 
 // saveIfBody acquires SQLite's writer lock and refuses to replace a job if
-// another writer changed any saved bytes since the review check.
+// its source or saved bytes changed since the review check.
 func (s *Store) saveIfBody(j *Job, body string) error {
 	return s.update(func(tx *sql.Tx) error {
 		// Match the store's existing writer-lock convention without firing a
@@ -808,10 +818,10 @@ func (s *Store) saveIfBody(j *Job, body string) error {
 		if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
 			return err
 		}
-		var current string
-		err := tx.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&current)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && current != body {
-			return errors.New("the review changed during the lookup; reload and try again")
+		var source, current string
+		err := tx.QueryRow("SELECT source, body FROM jobs WHERE id=?", j.ID).Scan(&source, &current)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (source != j.Source || current != body) {
+			return errors.New("the review changed; reload and try again")
 		}
 		return err
 	}, j)
@@ -1093,6 +1103,159 @@ func (s *Store) list() ([]Job, error) {
 		jobs = append(jobs, j)
 	}
 	return jobs, rows.Err()
+}
+
+// reviewJob reads unambiguous membership before using a job in a review.
+func reviewJob(id int64, source, body string, j Job, release int64, affected bool) (Job, error) {
+	raw := []byte(body)
+	if !validJSONUnicode(raw) {
+		return Job{}, fmt.Errorf("%w: cannot determine job membership from invalid Unicode", ErrEditionUnsupported)
+	}
+	if err := rejectRepeatedLayoutFields(raw, "ID", "Source"); err != nil {
+		return Job{}, err
+	}
+	if err := rejectRepeatedLayoutFields(raw, "Release"); err != nil {
+		return Job{}, fmt.Errorf("%w: %v", errAmbiguousClassical, err)
+	}
+	if j.ID != id {
+		return Job{}, fmt.Errorf("stored job identifier %d does not match row key %d", j.ID, id)
+	}
+	if j.Source == "" || j.Source != source || j.Release != nil && j.Release.ID <= 0 {
+		return Job{}, errors.New("cannot determine job membership")
+	}
+	var fields struct{ Release json.RawMessage }
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return Job{}, err
+	}
+	if len(fields.Release) != 0 && string(fields.Release) != "null" {
+		if err := rejectRepeatedLayoutFields(fields.Release, "ID", "Note", "At"); err != nil {
+			return Job{}, fmt.Errorf("%w: %v", errAmbiguousClassical, err)
+		}
+		var membership map[string]json.RawMessage
+		if err := json.Unmarshal(fields.Release, &membership); err != nil {
+			return Job{}, err
+		}
+		for name := range membership {
+			if !strings.EqualFold(name, "ID") && !strings.EqualFold(name, "Note") && !strings.EqualFold(name, "At") && (affected || j.Release.ID == release) {
+				return Job{}, errors.New("unknown release membership field")
+			}
+		}
+	}
+	return j, nil
+}
+
+func reviewGroup(j Job, release int64, folder string) bool {
+	return release != 0 && j.Release != nil && j.Release.ID == release ||
+		release == 0 && folder != "" && j.Release == nil && filepath.Dir(j.Source) == folder
+}
+
+type reviewJobBody struct {
+	hash   [sha256.Size]byte
+	source string
+}
+
+// listWithBodies retains only the jobs and body hashes used by the review.
+func (s *Store) listWithBodies(release int64, folder string, affected ...int64) ([]Job, map[int64]reviewJobBody, error) {
+	return s.listWithGroupBodies(release, folder, false, affected...)
+}
+
+func (s *Store) listWithGroupBodies(release int64, folder string, includeFolder bool, affected ...int64) ([]Job, map[int64]reviewJobBody, error) {
+	rows, e := s.db.Query("SELECT id, source, body FROM jobs ORDER BY id DESC")
+	if e != nil {
+		return nil, nil, e
+	}
+	defer rows.Close()
+	var jobs []Job
+	var membershipErr error
+	bodies := make(map[int64]reviewJobBody)
+	for rows.Next() {
+		var id int64
+		var source, b string
+		if e = rows.Scan(&id, &source, &b); e != nil {
+			return nil, nil, e
+		}
+		var j Job
+		if err := unmarshalJob([]byte(b), &j); err != nil {
+			return nil, nil, fmt.Errorf("job %d source %q: %w", id, source, err)
+		}
+		// Keep scanning this same snapshot for List decode errors before returning
+		// the first membership error, without retaining unrelated raw bodies.
+		j, err := reviewJob(id, source, b, j, release, slices.Contains(affected, id))
+		if err != nil {
+			if membershipErr == nil {
+				membershipErr = fmt.Errorf("job %d source %q: %w", id, source, err)
+			}
+			continue
+		}
+		if reviewGroup(j, release, folder) || includeFolder && reviewGroup(j, 0, folder) || slices.Contains(affected, id) {
+			bodies[id] = reviewJobBody{hash: sha256.Sum256([]byte(b)), source: source}
+			jobs = append(jobs, j)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if membershipErr != nil {
+		return nil, nil, membershipErr
+	}
+	return jobs, bodies, nil
+}
+
+// checkJobBodies locks the writer and checks affected jobs and group membership.
+// Unrelated changes are safe only when their current membership can be decoded.
+func checkJobBodies(tx *sql.Tx, expected map[int64]reviewJobBody, release int64, folder string, affected ...int64) error {
+	return checkGroupBodies(tx, expected, release, folder, false, affected...)
+}
+
+func checkGroupBodies(tx *sql.Tx, expected map[int64]reviewJobBody, release int64, folder string, includeFolder bool, affected ...int64) error {
+	if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
+		return err
+	}
+	protected := make(map[int64]bool, len(expected)+len(affected))
+	for id := range expected {
+		protected[id] = true
+	}
+	for _, id := range affected {
+		protected[id] = true
+	}
+	rows, err := tx.Query("SELECT id, source, body FROM jobs")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var source, body string
+		if err = rows.Scan(&id, &source, &body); err != nil {
+			return err
+		}
+		if protected[id] {
+			previous, existed := expected[id]
+			if !existed || previous.hash != sha256.Sum256([]byte(body)) || previous.source != source {
+				return errors.New("a track changed during review; reload and try again")
+			}
+			delete(protected, id)
+			continue
+		}
+		var j Job
+		if err := unmarshalJob([]byte(body), &j); err != nil {
+			return fmt.Errorf("job %d source %q: %w", id, source, err)
+		}
+		j, err = reviewJob(id, source, body, j, release, false)
+		if err != nil {
+			return fmt.Errorf("job %d source %q: %w", id, source, err)
+		}
+		if reviewGroup(j, release, folder) || includeFolder && reviewGroup(j, 0, folder) {
+			return errors.New("a track changed during review; reload and try again")
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if len(protected) != 0 {
+		return errors.New("a track changed during review; reload and try again")
+	}
+	return nil
 }
 
 // LinkTarget contains only the saved values needed by the Review select.
@@ -1458,9 +1621,13 @@ func (s *Store) DecideIdentity(id int64, rev int, different bool, carry []string
 func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity, keepEvidence, keepFingerprint, importComplete bool, profile int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, e := s.editionRecipientJob(id, false)
+	var recipient approvalRecipientSnapshot
+	j, e := s.editionRecipientJobObserved(id, false, &recipient)
 	if e != nil {
 		return e
+	}
+	if j.ID != id || j.Source != recipient.source {
+		return errors.New("the review changed; reload and try again")
 	}
 	editionBefore := j
 	if len(j.DraftEditionReuse) > 0 {
@@ -1469,40 +1636,70 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 			return e
 		}
 	}
-	rows, e := s.db.Query("SELECT body FROM jobs ORDER BY id DESC")
+	release, folder := int64(0), filepath.Dir(j.Source)
+	if j.Release != nil {
+		release = j.Release.ID
+	}
+	includeFolder := release != 0 && j.Approved != nil && j.Fresh()
+	groupJobs, bodies, e := s.listWithGroupBodies(release, folder, includeFolder, id)
 	if e != nil {
 		return e
 	}
-	defer rows.Close()
+	if body, ok := bodies[id]; !ok || body.source != recipient.source || body.hash != recipient.body {
+		return errors.New("the review changed; reload and try again")
+	}
 	var jobs []Job
-	for rows.Next() {
-		var body string
-		if e = rows.Scan(&body); e != nil {
-			return e
-		}
-		var other Job
-		if e = unmarshalJob([]byte(body), &other); e != nil {
-			return e
-		}
-		// Keep current membership, even for a different-identity review.
-		// Decode every complete job before any approval check.
-		if j.Release != nil && other.Release != nil && j.Release.ID == other.Release.ID ||
-			j.Release == nil && other.Release == nil && filepath.Dir(j.Source) == filepath.Dir(other.Source) {
+	for _, other := range groupJobs {
+		if reviewGroup(other, release, folder) {
 			jobs = append(jobs, other)
 		}
 	}
-	if e = rows.Err(); e != nil {
+	group := &approvalGroupSnapshot{jobs: groupJobs, bodies: bodies}
+	if e = s.constructApproval(&j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, nil, false, group); e != nil {
 		return e
 	}
-	if e = s.constructApproval(&j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, nil, false); e != nil {
-		return e
-	}
-	return s.update(func(tx *sql.Tx) error { return s.checkEditionSupplierSnapshot(tx, editionBefore) }, &j)
+	return s.update(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
+			return err
+		}
+		var sourceMatches bool
+		var body sql.NullString
+		// The writer lock keeps this bound valid for the diagnostic reads below.
+		limit := max(recipient.length, MaxInitialRecordBytes)
+		err := tx.QueryRow("SELECT CAST(source AS BLOB) = CAST(? AS BLOB), CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", recipient.source, limit, recipient.id).Scan(&sourceMatches, &body)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("the review changed; reload and try again")
+		}
+		if err != nil {
+			return err
+		}
+		if !sourceMatches || !body.Valid || sha256.Sum256([]byte(body.String)) != recipient.body {
+			if body.Valid {
+				if err = checkNoEditionHoldWithSourceLimit(tx, recipient.id, max(len(recipient.source), MaxInitialRecordBytes)); err != nil {
+					return err
+				}
+			}
+			return errors.New("the review changed; reload and try again")
+		}
+		if err = checkGroupBodies(tx, bodies, release, folder, includeFolder, id); err != nil {
+			return err
+		}
+		return s.checkEditionSupplierSnapshot(tx, editionBefore)
+	}, &j)
+}
+
+type approvalGroupSnapshot struct {
+	jobs   []Job
+	bodies map[int64]reviewJobBody
 }
 
 // constructApproval changes only a private job copy. Both approval paths use
 // these checks and provenance rules before their own single transaction.
-func (s *Store) constructApproval(j *Job, rev int, m Metadata, note string, sameIdentity, keepEvidence, keepFingerprint, importComplete bool, profile int, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool) error {
+func (s *Store) constructApproval(j *Job, rev int, m Metadata, note string, sameIdentity, keepEvidence, keepFingerprint, importComplete bool, profile int, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool, group *approvalGroupSnapshot) error {
+	return s.constructApprovalObserved(j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, composers, deferDateGroupCheck, group, nil)
+}
+
+func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note string, sameIdentity, keepEvidence, keepFingerprint, importComplete bool, profile int, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool, group *approvalGroupSnapshot, observations composerObservations) error {
 	var e error
 	if !importComplete {
 		return errors.New("confirm that this source has completed importing and no downloader is still writing it")
@@ -1554,7 +1751,7 @@ func (s *Store) constructApproval(j *Job, rev int, m Metadata, note string, same
 		if !slices.Equal(d.Imported.Order, s.settings.Priority) || d.Imported.PriorityEpoch != s.settings.PriorityEpoch {
 			return errors.New("album artist priority changed; discard and review again")
 		}
-		if e = s.checkTrackArtistClassical(*j); e != nil {
+		if e = s.checkTrackArtistClassicalObserved(*j, observations); e != nil {
 			return e
 		}
 	}
@@ -1562,7 +1759,7 @@ func (s *Store) constructApproval(j *Job, rev int, m Metadata, note string, same
 		if e = checkTrackCreditSize(*j); e != nil {
 			return e
 		}
-		if e = s.checkTrackArtistClassical(*j); e != nil {
+		if e = s.checkTrackArtistClassicalObserved(*j, observations); e != nil {
 			return e
 		}
 	}
@@ -1594,7 +1791,7 @@ func (s *Store) constructApproval(j *Job, rev int, m Metadata, note string, same
 	}
 	artistMetadataForResolution := m
 	if d := j.FirstChineseArtist; d != nil {
-		if e = s.checkTrackArtistClassical(*j); e != nil {
+		if e = s.checkTrackArtistClassicalObserved(*j, observations); e != nil {
 			return e
 		}
 		artistMetadataForResolution.Tags = maps.Clone(m.Tags)
@@ -1736,7 +1933,7 @@ func (s *Store) constructApproval(j *Job, rev int, m Metadata, note string, same
 		return e
 	}
 	if j.ITunesAlbumArtistReview() != nil {
-		if e = s.checkTrackArtistClassical(*j); e != nil {
+		if e = s.checkTrackArtistClassicalObserved(*j, observations); e != nil {
 			return e
 		}
 	}
@@ -1754,13 +1951,21 @@ func (s *Store) constructApproval(j *Job, rev int, m Metadata, note string, same
 	if different && j.Release != nil {
 		// A different identity leaves its release and joins its unassociated folder.
 		dateJob.Release = nil
-		dateJobs, e = s.list()
-		if e != nil {
-			return e
+		if group != nil {
+			dateJobs = group.jobs
+		} else {
+			dateJobs, e = s.list()
+			if e != nil {
+				return e
+			}
 		}
 	}
 	if !deferDateGroupCheck {
-		if e = s.checkReviewedDateGroup(dateJobs, dateJob, base); e != nil {
+		var bodies map[int64]reviewJobBody
+		if group != nil {
+			bodies = group.bodies
+		}
+		if e = s.checkReviewedDateGroupSnapshot(dateJobs, dateJob, base, bodies); e != nil {
 			return e
 		}
 	}
@@ -2323,11 +2528,13 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, e := s.get(id)
+	j, jBody, e := s.getWithBody(id)
 	if e != nil {
 		return e
 	}
-	old, e := s.get(target)
+	jHash := sha256.Sum256([]byte(jBody))
+	jBody = ""
+	old, oldBody, e := s.getWithBody(target)
 	if e != nil {
 		return e
 	}
@@ -2345,11 +2552,13 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	}
 	if e = checkOwned(s.output, old.Owned); e != nil {
 		old.State, old.Message = "held", e.Error()
-		if saveErr := s.save(&old); saveErr != nil {
+		if saveErr := s.saveIfBody(&old, oldBody); saveErr != nil {
 			return saveErr
 		}
 		return e
 	}
+	oldHash := sha256.Sum256([]byte(oldBody))
+	oldBody = ""
 	h, e := rootHash(s.input, j.Source)
 	if e != nil {
 		return e
@@ -2553,9 +2762,16 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 		old.Message += fmt.Sprintf(" Its association with release %d moved there too.", old.Release.ID)
 		j.Release, old.Release = old.Release, nil
 	}
-	jobs, e := s.list()
+	release, folder := int64(0), filepath.Dir(j.Source)
+	if j.Release != nil {
+		release = j.Release.ID
+	}
+	jobs, bodies, e := s.listWithBodies(release, folder, j.ID, old.ID)
 	if e != nil {
 		return e
+	}
+	if bodies[j.ID].hash != jHash || bodies[old.ID].hash != oldHash {
+		return errors.New("a track changed during review; reload and try again")
 	}
 	// Remove the earlier owner from the proposed membership, as Link does.
 	for i := range jobs {
@@ -2564,7 +2780,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 			jobs[i].State = "replaced"
 		}
 	}
-	if e = s.checkReviewedDateGroup(jobs, j, *j.Approved); e != nil {
+	if e = s.checkReviewedDateGroupSnapshot(jobs, j, *j.Approved, bodies); e != nil {
 		return e
 	}
 	if e = checkRelease(jobs, j, *j.Approved); e != nil {
@@ -2584,7 +2800,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 			return e
 		}
 	}
-	return s.save(&j, &old)
+	return s.update(func(tx *sql.Tx) error { return checkJobBodies(tx, bodies, release, folder, j.ID, old.ID) }, &j, &old)
 }
 
 // CanRetain explains why these observed outputs cannot be retained, or returns

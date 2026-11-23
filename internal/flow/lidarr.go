@@ -215,6 +215,9 @@ func (s *Store) LidarrAction(id int64, revision int, action string) error {
 		return e
 	}
 	if action == "dismiss" {
+		if s.lidarrInspections[id] {
+			return errors.New("path report inspection is in progress; try dismissing after it finishes")
+		}
 		_, e = s.db.Exec("DELETE FROM lidarr_hints WHERE id=?", id)
 		return e
 	}

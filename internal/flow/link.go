@@ -1,9 +1,13 @@
 package flow
 
 import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 )
 
 // LinkReview holds only the unapproved fields that Link replaces. Source
@@ -93,7 +97,7 @@ func (j Job) canCancelLink(old Job) error {
 
 // cancelLinkCheck also checks both source versions, owned files and the
 // release as it would be after restoration. Call with the store lock held.
-func (s *Store) cancelLinkCheck(j, old Job) error {
+func (s *Store) cancelLinkCheck(j, old Job, jobs []Job, bodies map[int64]reviewJobBody) error {
 	if e := j.canCancelLink(old); e != nil {
 		return e
 	}
@@ -109,10 +113,6 @@ func (s *Store) cancelLinkCheck(j, old Job) error {
 			return e
 		}
 	}
-	jobs, e := s.list()
-	if e != nil {
-		return e
-	}
 	// Cancellation restores the old approval and removes the linked owner.
 	old.Release, old.State = j.Release, "published"
 	for i := range jobs {
@@ -121,7 +121,7 @@ func (s *Store) cancelLinkCheck(j, old Job) error {
 		}
 	}
 	if old.Approved != nil {
-		if e = s.checkReviewedDateGroup(jobs, old, *old.Approved); e != nil {
+		if e := s.checkReviewedDateGroupSnapshot(jobs, old, *old.Approved, bodies); e != nil {
 			return fmt.Errorf("restored release conflicts: %w", e)
 		}
 	}
@@ -134,7 +134,7 @@ func (s *Store) cancelLinkCheck(j, old Job) error {
 				restored = append(restored, member)
 			}
 		}
-		if e = releaseConflict(append(restored, old)); e != nil {
+		if e := releaseConflict(append(restored, old)); e != nil {
 			return fmt.Errorf("restored release conflicts: %w", e)
 		}
 	}
@@ -156,7 +156,30 @@ func (s *Store) LinkCancellation(id int64) (j, old Job, blocked error, err error
 	}
 	old, err = s.get(j.Replaces)
 	if err == nil {
-		blocked = s.cancelLinkCheck(j, old)
+		var jobs []Job
+		jobs, err = s.list()
+		if err == nil {
+			blocked = s.cancelLinkCheck(j, old, jobs, nil)
+			if blocked == nil {
+				// Reload separate values because restoration adjusts nested previews.
+				var restored, target Job
+				restored, err = s.get(j.ID)
+				if err == nil {
+					target, err = s.get(old.ID)
+				}
+				if err == nil {
+					restored, target, blocked = restoreLink(restored, target)
+					if blocked == nil {
+						var tx *sql.Tx
+						tx, err = s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+						if err == nil {
+							blocked = guardEditionSaves(tx, &restored, &target)
+							err = tx.Rollback()
+						}
+					}
+				}
+			}
+		}
 	}
 	return
 }
@@ -170,20 +193,44 @@ func (s *Store) CancelLink(id int64, rev int, target int64, targetRev int, confi
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, e := s.get(id)
+	j, jBody, e := s.getWithBody(id)
 	if e != nil {
 		return e
 	}
-	old, e := s.get(target)
+	jHash := sha256.Sum256([]byte(jBody))
+	jBody = ""
+	old, oldBody, e := s.getWithBody(target)
 	if e != nil {
 		return e
+	}
+	oldHash := sha256.Sum256([]byte(oldBody))
+	oldBody = ""
+	release, folder := int64(0), filepath.Dir(old.Source)
+	if j.Release != nil {
+		release = j.Release.ID
+	}
+	jobs, bodies, e := s.listWithBodies(release, folder, j.ID, old.ID)
+	if e != nil {
+		return e
+	}
+	if bodies[j.ID].hash != jHash || bodies[old.ID].hash != oldHash {
+		return errors.New("a track changed during review; reload and try again")
 	}
 	if j.Revision != rev || old.Revision != targetRev {
 		return errors.New("a track changed; reload before cancelling the link")
 	}
-	if e = s.cancelLinkCheck(j, old); e != nil {
+	if e = s.cancelLinkCheck(j, old, jobs, bodies); e != nil {
 		return e
 	}
+	j, old, e = restoreLink(j, old)
+	if e != nil {
+		return e
+	}
+	return s.update(func(tx *sql.Tx) error { return checkJobBodies(tx, bodies, release, folder, j.ID, old.ID) }, &j, &old)
+}
+
+// restoreLink prepares the same pair for cancellation and its read-only preview.
+func restoreLink(j, old Job) (Job, Job, error) {
 	prior := j.LinkPrior.Review
 	old.Owned, old.PublishedStem, old.Release = j.Owned, j.PublishedStem, j.Release
 	old.State, old.ReplacedBy = "published", 0
@@ -270,13 +317,13 @@ func (s *Store) CancelLink(id int64, rev int, target int64, targetRev int, confi
 	j.decision = fmt.Sprintf("Source link to job %d cancelled before approval. Prior unapproved review restored; no file changed or work queued.", old.ID)
 	if j.FirstChineseGenre != nil || len(j.HistoricalITunesEditions) != 0 || j.ITunesEditionDraft() != nil || len(j.HistoricalReleaseDates) != 0 || len(j.HistoricalAlbumTitles) != 0 || j.FirstChineseAlbumTitle != nil || j.FirstChineseAlbumTitlePreview != nil || len(j.HistoricalAlbumArtists) != 0 || j.SearchAttempt != nil || j.SearchVariantPreview != nil || (j.Lookup != nil && j.Lookup.Variant != nil) || j.FirstChinesePreview != nil || j.FirstChineseTitle != nil || j.FirstChineseArtistPreview != nil || j.FirstChineseArtist != nil || j.FirstChineseAlbumArtistPreview != nil || j.FirstChineseAlbumArtist != nil {
 		if err := checkRecordingObservationSize(j); err != nil {
-			return err
+			return j, old, err
 		}
 	}
 	if old.RefreshedArtist != nil {
 		if err := checkPublishedArtistSize(old); err != nil {
-			return err
+			return j, old, err
 		}
 	}
-	return s.save(&j, &old)
+	return j, old, nil
 }

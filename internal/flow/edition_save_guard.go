@@ -15,7 +15,7 @@ import (
 var ErrEditionUnsupported = errors.New("typed save refuses unsupported structured recipient data; no record was rewritten")
 
 func hasEditionRecord(j Job) bool {
-	return j.AcceptedITunesEdition != nil || len(j.HistoricalITunesEditions) > 0 || j.LinkPrior != nil && len(j.LinkPrior.Review.HistoricalITunesEditions) > 0 || len(j.DateCorrectionHistory) > 0 || len(j.DraftEditionReuse) > 0 || j.AcceptedEditionReuse != nil || j.RetiredEditionReuse != nil || j.DraftGenre != nil || j.DraftDate != nil || len(j.TrackCorrections) > 0 || j.LinkPrior != nil && (len(j.LinkPrior.Review.DateCorrectionHistory) > 0 || j.LinkPrior.Review.DateCorrection != nil || len(j.LinkPrior.Review.DraftEditionReuse) > 0 || j.LinkPrior.Review.DraftGenre != nil || j.LinkPrior.Review.DraftDate != nil)
+	return j.Correction != nil || len(j.ChineseAlbumHistory) > 0 || j.LinkPrior != nil && len(j.LinkPrior.Review.ChineseAlbumHistory) > 0 || j.AcceptedITunesEdition != nil || len(j.HistoricalITunesEditions) > 0 || j.LinkPrior != nil && len(j.LinkPrior.Review.HistoricalITunesEditions) > 0 || len(j.DateCorrectionHistory) > 0 || len(j.DraftEditionReuse) > 0 || j.AcceptedEditionReuse != nil || j.RetiredEditionReuse != nil || j.DraftGenre != nil || j.DraftDate != nil || len(j.TrackCorrections) > 0 || j.LinkPrior != nil && (len(j.LinkPrior.Review.DateCorrectionHistory) > 0 || j.LinkPrior.Review.DateCorrection != nil || len(j.LinkPrior.Review.DraftEditionReuse) > 0 || j.LinkPrior.Review.DraftGenre != nil || j.LinkPrior.Review.DraftDate != nil)
 }
 
 func publishedGenreField(name string) bool {
@@ -31,11 +31,13 @@ func recordingGenreField(name string) bool {
 	return false
 }
 
+// These fields contain saved correction evidence. A typed save must not
+// discard evidence that the current job format does not understand.
 func editionField(name string) bool {
 	if recordingGenreField(name) {
 		return true
 	}
-	for _, field := range []string{"AcceptedITunesEdition", "HistoricalITunesEditions", "DraftEditionReuse", "AcceptedEditionReuse", "RetiredEditionReuse", "DraftGenre", "DraftDate", "TrackCorrections", "DateCorrectionHistory"} {
+	for _, field := range []string{"AcceptedITunesEdition", "HistoricalITunesEditions", "DraftEditionReuse", "AcceptedEditionReuse", "RetiredEditionReuse", "DraftGenre", "DraftDate", "TrackCorrections", "DateCorrectionHistory", "CorrectionHistory", "Correction", "ChineseAlbumHistory"} {
 		if strings.EqualFold(name, field) {
 			return true
 		}
@@ -83,7 +85,7 @@ func checkRawEditionFields(raw string, proposed bool) (bool, error) {
 			if err = d.Decode(&value); err != nil {
 				return err
 			}
-			if scope == 0 && editionField(name) || scope == 2 && (recordingGenreField(name) || strings.EqualFold(name, "HistoricalITunesEditions") || strings.EqualFold(name, "DraftEditionReuse") || strings.EqualFold(name, "DraftGenre") || strings.EqualFold(name, "DraftDate") || strings.EqualFold(name, "DateCorrection") || strings.EqualFold(name, "DateCorrectionHistory")) {
+			if scope == 0 && editionField(name) || scope == 2 && (recordingGenreField(name) || strings.EqualFold(name, "HistoricalITunesEditions") || strings.EqualFold(name, "DraftEditionReuse") || strings.EqualFold(name, "DraftGenre") || strings.EqualFold(name, "DraftDate") || strings.EqualFold(name, "DateCorrection") || strings.EqualFold(name, "DateCorrectionHistory") || strings.EqualFold(name, "Correction") || strings.EqualFold(name, "CorrectionHistory") || strings.EqualFold(name, "ChineseAlbumHistory")) {
 				relevant = true
 			}
 			if scope == 0 && strings.EqualFold(name, "LinkPrior") || scope == 1 && strings.EqualFold(name, "Review") {
@@ -132,7 +134,7 @@ func storedEditionMarkerExceptPublishedGenre(q interface {
 		if err = rows.Scan(&key, &parent, &grand, &root); err != nil {
 			return false, err
 		}
-		if (!excludePublishedGenre || !publishedGenreField(key.String)) && (root && editionField(key.String) || !root && strings.EqualFold(grand.String, "LinkPrior") && strings.EqualFold(parent.String, "Review") && (recordingGenreField(key.String) || strings.EqualFold(key.String, "HistoricalITunesEditions") || strings.EqualFold(key.String, "DraftEditionReuse") || strings.EqualFold(key.String, "DraftGenre") || strings.EqualFold(key.String, "DraftDate") || strings.EqualFold(key.String, "DateCorrection") || strings.EqualFold(key.String, "DateCorrectionHistory"))) {
+		if (!excludePublishedGenre || !publishedGenreField(key.String)) && (root && editionField(key.String) || !root && strings.EqualFold(grand.String, "LinkPrior") && strings.EqualFold(parent.String, "Review") && (recordingGenreField(key.String) || strings.EqualFold(key.String, "HistoricalITunesEditions") || strings.EqualFold(key.String, "DraftEditionReuse") || strings.EqualFold(key.String, "DraftGenre") || strings.EqualFold(key.String, "DraftDate") || strings.EqualFold(key.String, "DateCorrection") || strings.EqualFold(key.String, "DateCorrectionHistory") || strings.EqualFold(key.String, "Correction") || strings.EqualFold(key.String, "CorrectionHistory") || strings.EqualFold(key.String, "ChineseAlbumHistory"))) {
 			return true, rows.Close()
 		}
 	}
@@ -512,6 +514,9 @@ func guardEditionSaves(tx *sql.Tx, jobs ...*Job) error {
 			return fmt.Errorf("%w: invalid Unicode in saved job", ErrEditionUnsupported)
 		}
 		if err = checkEditionRawEvidence([]byte(raw.String), reflect.TypeOf(Job{}), 0); err != nil {
+			return err
+		}
+		if err = checkCorrectionWire([]byte(raw.String)); err != nil {
 			return err
 		}
 		if err = checkEligibilityMarkerValues([]byte(raw.String)); err != nil {

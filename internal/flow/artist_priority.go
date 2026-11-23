@@ -262,8 +262,12 @@ func (s *Store) ReviewTrackArtists(id int64, rev int, token string, draft map[st
 var errComposerRecordRead = errors.New("cannot read saved composer record")
 
 func (s *Store) checkTrackArtistClassical(j Job) error {
+	return s.checkTrackArtistClassicalObserved(j, nil)
+}
+
+func (s *Store) checkTrackArtistClassicalObserved(j Job, observations composerObservations) error {
 	if j.Release != nil {
-		p, err := s.composerRecord(j.Release.ID)
+		p, err := composerRecordObserved(s.db, j.Release.ID, observations)
 		if err != nil {
 			return errors.Join(errComposerRecordRead, err)
 		}
