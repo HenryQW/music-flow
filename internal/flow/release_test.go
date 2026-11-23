@@ -769,3 +769,39 @@ func TestReleaseFolderGuardScope(t *testing.T) {
 		t.Fatalf("%s: %s", a1.State, a1.Message)
 	}
 }
+
+func TestAmbiguousPeerMembershipRefusesApproval(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	putSource(t, s, "Album/01.m4a", releaseTags("1/1", "1/3", "One"))
+	putSource(t, s, "Album/02.m4a", releaseTags("1/1", "2/3", "Two"))
+	if _, err := s.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a := approveAndPublish(t, s, "Album/01.m4a")
+	b := approveAndPublish(t, s, "Album/02.m4a")
+	if err := s.Join([]int64{a.ID, b.ID}, revisions(a, b), false, "Synthetic booklet"); err != nil {
+		t.Fatal(err)
+	}
+	a, b = jobAt(t, s, a.Source), jobAt(t, s, b.Source)
+	putSource(t, s, "Bonus/03.m4a", releaseTags("1/1", "2/3", "Three"))
+	if _, err := s.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c := jobAt(t, s, "Bonus/03.m4a")
+	if err := s.Join([]int64{a.ID, c.ID}, revisions(a, b, c), true, "Synthetic booklet"); err != nil {
+		t.Fatal(err)
+	}
+	c = jobAt(t, s, c.Source)
+	before := recoveryBody(t, s, c.ID)
+	ambiguous := strings.TrimSuffix(recoveryBody(t, s, b.ID), "}") + `,"Release":null}`
+	if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", ambiguous, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Approve(c.ID, c.Revision, c.Proposed, "Separate synthetic review", false, false, false, true, c.Profile); err == nil {
+		t.Fatal("approved a duplicate release position while a peer membership was ambiguous")
+	}
+	if recoveryBody(t, s, b.ID) != ambiguous || recoveryBody(t, s, c.ID) != before {
+		t.Fatal("refused approval changed saved evidence")
+	}
+}

@@ -278,7 +278,7 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 		t.Fatal("ordinary correction replacement tags differ", err)
 	}
 	w = request("GET", "/review?id=1", nil, "")
-	if !strings.Contains(w.Body.String(), "Saved title and artist correction evidence") || !strings.Contains(w.Body.String(), "Written &lt;script&gt;original credit&lt;/script&gt;") || !strings.Contains(w.Body.String(), decision.SourceHash) || !strings.Contains(w.Body.String(), "Separate artist evidence") {
+	if !strings.Contains(w.Body.String(), "Saved track correction evidence") || !strings.Contains(w.Body.String(), "Written &lt;script&gt;original credit&lt;/script&gt;") || !strings.Contains(w.Body.String(), decision.SourceHash) || !strings.Contains(w.Body.String(), "Separate artist evidence") {
 		t.Fatal("saved independent evidence missing or unescaped")
 	}
 

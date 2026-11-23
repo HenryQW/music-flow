@@ -10,6 +10,10 @@ import (
 	"github.com/HenryQW/music-flow/internal/flow"
 )
 
+func collectionInput(raw, store string) (string, error) {
+	return flow.ParseAppleAlbumInput(raw, store)
+}
+
 // collectionDiscovery uses a separate small form. It consumes no main-review
 // fields, candidate selection, title/artist evidence or processing consent.
 func (s *Server) collectionDiscovery(w http.ResponseWriter, r *http.Request, csrf string) {
@@ -18,6 +22,9 @@ func (s *Server) collectionDiscovery(w http.ResponseWriter, r *http.Request, csr
 	if r.Method == "POST" {
 		values = r.PostForm
 		allowed = []string{"csrf", "id", "revision", "binding", "store", "collection", "action", "consent"}
+		if _, fallback := values["plan"]; fallback {
+			allowed = append(allowed, "plan", "fallback_consent")
+		}
 		if r.URL.RawQuery != "" {
 			err = errors.New("collection submissions require body fields only")
 		}
@@ -38,7 +45,7 @@ func (s *Server) collectionDiscovery(w http.ResponseWriter, r *http.Request, csr
 	if idErr != nil {
 		err = errors.New("choose one canonical job identifier")
 	}
-	p := Page{Title: "Numeric collection discovery", CSRF: csrf}
+	p := Page{Title: "Collection discovery", CSRF: csrf}
 	if err == nil && r.Method == "POST" {
 		rev, revErr := strconv.Atoi(values.Get("revision"))
 		switch {
@@ -48,8 +55,16 @@ func (s *Server) collectionDiscovery(w http.ResponseWriter, r *http.Request, csr
 			err = errors.New("choose one collection discovery action")
 		case values.Get("consent") != "yes":
 			err = errors.New("separate collection lookup consent is required")
+		case values.Has("plan") && values.Get("fallback_consent") != "yes":
+			err = errors.New("confirm the separate storefront fallback plan")
 		default:
-			err = s.store.DiscoverCollection(r.Context(), n, rev, values.Get("binding"), values.Get("store"), values.Get("collection"), values.Get("action") == "retry")
+			var collection string
+			collection, err = collectionInput(values.Get("collection"), values.Get("store"))
+			if err == nil && values.Has("plan") {
+				err = s.store.DiscoverCollectionFallbackInput(r.Context(), n, rev, values.Get("binding"), values.Get("plan"), values.Get("collection"), values.Get("store"), values.Get("action") == "retry")
+			} else if err == nil {
+				err = s.store.DiscoverCollection(r.Context(), n, rev, values.Get("binding"), values.Get("store"), collection, values.Get("action") == "retry")
+			}
 		}
 		if err == nil {
 			http.Redirect(w, r, fmt.Sprintf("/review?id=%d#lookup", n), http.StatusSeeOther)
@@ -58,11 +73,12 @@ func (s *Server) collectionDiscovery(w http.ResponseWriter, r *http.Request, csr
 	}
 	if idErr == nil {
 		p.Job, idErr = s.store.Get(n)
-		if idErr != nil && err == nil {
-			err = idErr
+		if idErr != nil {
+			jobReadError(w, r, idErr)
+			return
 		}
 		if err == nil && !p.Job.CanLookup() {
-			err = errors.New("numeric collection discovery requires an unapproved Review")
+			err = errors.New("collection discovery requires an unapproved Review")
 		}
 	}
 	status := http.StatusOK

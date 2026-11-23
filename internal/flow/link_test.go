@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -56,6 +57,45 @@ func linkPair(t *testing.T, s *Store) (Job, Job) {
 	return jobAt(t, s, j.Source), jobAt(t, s, old.Source)
 }
 
+func TestLinkRefusesOversizedSavedFirstChineseTitle(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j, old := linkPair(t, s)
+	j.FirstChineseTitle = &FirstChineseTitle{
+		Preview:    ChineseTitlePreview{Source: j.Source, SourceHash: j.SourceHash, Original: "繁體中文", Converted: "繁体中文", LanguageEvidence: "Synthetic Chinese booklet", At: time.Now().UTC()},
+		AcceptedAt: time.Now().UTC(),
+	}
+	encoded, err := json.Marshal(jobForSave(j))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fingerprint responses can contain many recording identifiers. Keep the
+	// saved incoming job under the limit, but leave no room for a link snapshot.
+	count := (MaxInitialRecordBytes - len(encoded) - 250) / (len(idRecording) + 3)
+	if count <= 0 {
+		t.Fatal("unexpected fixture size")
+	}
+	j.AcoustID.Results[0].Recordings = make([]string, count)
+	for i := range j.AcoustID.Results[0].Recordings {
+		j.AcoustID.Results[0].Recordings[i] = idRecording
+	}
+	if err := checkRecordingObservationSize(j); err != nil {
+		t.Fatal("incoming job exceeds its bound", err)
+	}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	j = jobAt(t, s, j.Source)
+	before := j
+	err = s.Link(j.ID, j.Revision, old.ID, old.Revision, "Synthetic same recording and edition")
+	if err == nil || !strings.Contains(err.Error(), "524288") {
+		t.Fatalf("link did not reject an oversized saved conversion snapshot: %v", err)
+	}
+	if got := jobAt(t, s, j.Source); !reflect.DeepEqual(got, before) {
+		t.Fatal("refused link changed the incoming review")
+	}
+}
+
 func TestCancelLinkExactReviewAndOwnership(t *testing.T) {
 	s, reopen := testStore(t)
 	defer func() { s.Close() }()
@@ -77,6 +117,14 @@ func TestCancelLinkExactReviewAndOwnership(t *testing.T) {
 		t.Fatal(e)
 	}
 	old = jobAt(t, s, old.Source)
+	j.FirstChinesePreview = &FirstChineseTitle{
+		Preview:    ChineseTitlePreview{Revision: j.Revision + 1, Source: j.Source, SourceHash: j.SourceHash, Original: "繁體中文", Converted: "繁体中文", LanguageEvidence: "Exact synthetic language evidence", At: time.Now().UTC()},
+		Resolution: *j.DraftResolution, Choice: *j.DraftITunesTitle,
+	}
+	if e := s.save(&j); e != nil {
+		t.Fatal(e)
+	}
+	j = jobAt(t, s, j.Source)
 	// An earlier link remains ancestry, and an unrelated skip stays a skip.
 	ancestor := Job{Source: "ancestor.flac", State: "replaced", ReplacedBy: old.ID}
 	peer := metadata()
@@ -154,6 +202,12 @@ func TestCancelLinkExactReviewAndOwnership(t *testing.T) {
 				t.Fatal("revision did not advance")
 			}
 			got.Revision = before.Revision
+			if got.ID == j.ID && got.FirstChinesePreview != nil {
+				if got.FirstChinesePreview.Preview.Revision != before.Revision+2 {
+					t.Fatal("restored conversion preview has the wrong revision")
+				}
+				got.FirstChinesePreview.Preview.Revision = before.Revision
+			}
 		}
 		if got.ID == old.ID {
 			got.Message = before.Message
@@ -173,7 +227,7 @@ func TestCancelLinkExactReviewAndOwnership(t *testing.T) {
 	}
 	s.Close()
 	s = reopen()
-	if got := jobAt(t, s, j.Source); got.LinkPrior != nil || !reflect.DeepEqual(got.Draft, j.Draft) || got.Approved != nil {
+	if got := jobAt(t, s, j.Source); got.LinkPrior != nil || !reflect.DeepEqual(got.Draft, j.Draft) || got.Approved != nil || got.FirstChinesePreview == nil || got.FirstChinesePreview.Preview.Revision != j.Revision+2 || got.FirstChinesePreview.Preview.LanguageEvidence != j.FirstChinesePreview.Preview.LanguageEvidence {
 		t.Fatal("restoration lost after restart")
 	}
 	for _, id := range []int64{j.ID, old.ID} {

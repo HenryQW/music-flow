@@ -1,0 +1,19 @@
+{{define "lrclib-search"}}{{if not .Job.Approved}}
+<section class="panel lookup" id="lrclib" aria-labelledby="lrclib-title">
+<div class="panel-head"><h2 id="lrclib-title">Search LRCLIB summaries</h2>
+<p>Send the current title and artist to LRCLIB. Results contain track details and availability flags only. The search does not fetch lyrics.</p>
+<p>Results are unapproved clues. They do not establish identity or authorize metadata, processing or content use. Provider and third-party content rights remain unverified.</p></div>
+<div class="lookup-body">
+<label><input type="checkbox" name="lrclib_consent" value="yes"> I agree to send this title and artist to LRCLIB for this search.</label>
+<button class="btn btn-secondary" name="lrclib_search" value="{{.Job.SourceHash}}" formaction="/review/lrclib" formnovalidate>Search LRCLIB</button>
+<p>This saves core review edits as unapproved. Other form choices remain unsaved. Each search returns at most 20 summaries.</p>
+{{with .Job.LRCLIBSearch}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash)}}
+<p role="status">Attempt {{.Number}}: {{.Status}}. Title: {{.Title}}. Artist: {{.Artist}}.</p>
+{{if eq .Status "incomplete"}}<p>The attempt did not complete. Search again for the current review.</p>{{end}}
+{{with .Failure}}<p class="warn">{{.}}</p>{{end}}
+{{if eq .Status "empty"}}<p>No summaries returned for this attempt.</p>{{end}}
+{{if .Results}}{{if ne .Status "results"}}<p>Earlier results retained:</p>{{end}}
+<p>Results for {{.ResultTitle}} by {{.ResultArtist}}.</p>
+<ol>{{range .Results}}<li><strong>{{.Title}}</strong> by {{.Artist}}{{with .Album}}, {{.}}{{end}}. Duration: {{.Duration}} seconds. LRCLIB identifier: {{.ID}}.
+Plain lyrics available: {{.HasPlainLyrics}}. Timed lyrics available: {{.HasSyncedLyrics}}. Word timing available: {{.HasWordSync}}. Lyricsfile available: {{.HasLyricsfile}}. Instrumental: {{.Instrumental}}.</li>{{end}}</ol>{{end}}
+{{else}}<p>Saved LRCLIB evidence belongs to a different source and is not displayed.</p>{{end}}{{end}}</div></section>{{end}}{{end}}

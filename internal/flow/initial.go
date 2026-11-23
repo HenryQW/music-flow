@@ -159,6 +159,13 @@ func initialAuthority(composers map[int64]mappingAuthority) map[int64]InitialAut
 func checkInitialReplacement(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, jobs ...*Job) error {
+	// Preview retirement can add imported evidence during save. Project that
+	// transaction-local history before admitting any initial-library update.
+	if tx, ok := q.(*sql.Tx); ok && len(jobs) != 0 {
+		if err := guardImportedAlbumArtistSaves(tx, jobs...); err != nil {
+			return err
+		}
+	}
 	var count, size, largest int64
 	if err := q.QueryRow("SELECT count(*), coalesce(sum(length(CAST(body AS BLOB))),0), coalesce(max(length(CAST(body AS BLOB))),0) FROM jobs").Scan(&count, &size, &largest); err != nil {
 		return err
@@ -167,6 +174,9 @@ func checkInitialReplacement(q interface {
 		return ErrInitialCapacity
 	}
 	for _, j := range jobs {
+		if err := checkPreviewRetirement(*j); err != nil {
+			return err
+		}
 		var raw string
 		if err := q.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&raw); err != nil {
 			return err
@@ -327,8 +337,15 @@ func (s *Store) PrepareInitial(id int64, rev int, source string, order []string,
 	if err != nil {
 		return err
 	}
-	if err = s.constructInitial(&candidate, input, jobs, composers); err != nil {
+	if err = s.constructInitial(&candidate, input, jobs, composers, false); err != nil {
 		return err
+	}
+	if j.FirstChineseGenre != nil {
+		next, e := s.advanceFirstChineseGenre(j, *j.FirstChineseGenre, genreConversionInitial, nil, true)
+		if e != nil {
+			return e
+		}
+		j.FirstChineseGenre, j.genreConversionTransition = &next, true
 	}
 	values := map[string]string{NoteField: input.Note}
 	for _, key := range Core {
@@ -347,11 +364,11 @@ func (s *Store) PrepareInitial(id int64, rev int, source string, order []string,
 	}, &j)
 }
 
-func (s *Store) constructInitial(j *Job, input ApprovalInput, jobs []Job, composers map[int64]mappingAuthority) error {
+func (s *Store) constructInitial(j *Job, input ApprovalInput, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool) error {
 	if !j.CanPrepareInitial() {
 		return errors.New("this track is not eligible for first-approval processing")
 	}
-	if err := s.constructApproval(j, j.Revision, input.Metadata, input.Note, input.SameIdentity, input.KeepEvidence, input.KeepFingerprint, input.ImportComplete, input.Profile, jobs, composers); err != nil {
+	if err := s.constructApproval(j, j.Revision, input.Metadata, input.Note, input.SameIdentity, input.KeepEvidence, input.KeepFingerprint, input.ImportComplete, input.Profile, jobs, composers, deferDateGroupCheck); err != nil {
 		return err
 	}
 	// This is only a proposal. Normalize only the new processing acceptance;
@@ -409,7 +426,8 @@ func (s *Store) initialCandidates(jobs []Job, seen map[int64]int, composers map[
 		if err != nil {
 			return nil, err
 		}
-		if err = s.constructInitial(&candidate, d.Input, jobs, composers); err != nil {
+		// Check dates once against the complete combined selection below.
+		if err = s.constructInitial(&candidate, d.Input, jobs, composers, true); err != nil {
 			return nil, fmt.Errorf("%s: %w", j.Source, err)
 		}
 		rows = append(rows, InitialMember{Before: j, After: candidate})
@@ -424,6 +442,9 @@ func (s *Store) initialCandidates(jobs []Job, seen map[int64]int, composers map[
 				combined[i] = row.After
 			}
 		}
+	}
+	if err := s.checkInitialReviewedDates(combined, rows); err != nil {
+		return nil, err
 	}
 	checkedReleases := map[int64]bool{}
 	for _, row := range rows {
@@ -444,6 +465,35 @@ func (s *Store) initialCandidates(jobs []Job, seen map[int64]int, composers map[
 		}
 	}
 	return rows, nil
+}
+
+func (s *Store) checkInitialReviewedDates(combined []Job, rows []InitialMember) error {
+	groups := make(map[reviewedDateGroupKey][]Job)
+	for _, j := range combined {
+		if j.Approved != nil && j.State != "replaced" {
+			key := dateGroupKey(j)
+			groups[key] = append(groups[key], j)
+		}
+	}
+	checked := make(map[reviewedDateGroupKey]bool)
+	for _, row := range rows {
+		if strings.TrimSpace(row.After.Approved.Value("DATE")) == "" {
+			continue
+		}
+		key := dateGroupKey(row.Before)
+		group := groups[key]
+		if !checked[key] {
+			// Include every saved marker, even an unexpected one on a fresh job.
+			if err := s.checkReviewedDateEvidence(group, 0); err != nil {
+				return err
+			}
+			checked[key] = true
+		}
+		if err := checkReviewedDateValues(group, row.Before, *row.After.Approved); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) initialPreview() (*InitialPreview, error) {
@@ -491,6 +541,9 @@ func (s *Store) initialPreview() (*InitialPreview, error) {
 	if members == 0 {
 		return nil, errInitialPreviewSize
 	}
+	if err = checkInitialInspectionWires([]byte(raw.String)); err != nil {
+		return nil, err
+	}
 	if err = json.Unmarshal([]byte(raw.String), p); err != nil {
 		return nil, err
 	}
@@ -530,6 +583,9 @@ func (s *Store) PreviewInitial(seen map[int64]int) (int64, error) {
 		return 0, err
 	}
 	err = s.update(func(tx *sql.Tx) error {
+		if err := checkFrozenInitialRecords(tx); err != nil {
+			return err
+		}
 		for _, row := range p.Members {
 			if err := s.checkEditionSupplierSnapshot(tx, row.Before); err != nil {
 				return err
@@ -552,6 +608,28 @@ func (s *Store) PreviewInitial(seen map[int64]int) (int64, error) {
 		return 0, err
 	}
 	return p.Number, nil
+}
+
+// A new preview must not erase unsupported frozen evidence.
+func checkFrozenInitialRecords(tx *sql.Tx) error {
+	rows, err := tx.Query("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM initial_previews", MaxInitialPreviewBytes)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw sql.NullString
+		if err := rows.Scan(&raw); err != nil {
+			return err
+		}
+		if !raw.Valid {
+			return errInitialPreviewSize
+		}
+		if err := checkInitialInspectionWires([]byte(raw.String)); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 // initialJSON retains at most the admitted preview bytes. Encode one member at
@@ -781,36 +859,66 @@ func (p InitialPage) Selected(id int64, rev int) bool {
 func (m InitialMember) Evidence() string {
 	j := m.Before
 	b, _ := json.MarshalIndent(map[string]any{
-		"complete unapproved review":                          j.InitialReview,
-		"manual core drafts":                                  j.Draft,
-		"identifier values and checks at review":              j.IdentifierTags(),
-		"optional values at review":                           j.OptionalTags(),
-		"MusicBrainz check at review":                         j.MusicBrainz,
-		"unapproved recording observation":                    j.RecordingSearch,
-		"proposed accepted recording identity":                m.After.AcceptedRecordingIdentity,
-		"AcoustID check at review":                            j.AcoustID,
-		"iTunes discovery and numeric attempt":                j.Lookup,
-		"chosen candidate":                                    j.Selected,
-		"title decision":                                      j.DraftTitle,
-		"iTunes title decision":                               j.DraftITunesTitle,
-		"iTunes artist decision":                              j.DraftITunesArtist,
-		"conditional MusicBrainz artist choice":               j.TrackArtistChoice(),
-		"artist resolution and complete retained observation": m.After.ArtistResolution,
-		"title resolution":                                    m.After.TitleResolution,
-		"relationship decisions":                              j.DraftRelationships,
-		"conditional relationship selections":                 j.RecordingRelationshipChoice(),
-		"proposed accepted conditional relationships":         m.After.AcceptedRecordingRelationships,
-		"release membership":                                  j.Release,
-		"release value decision":                              j.DraftRelease,
-		"unapproved edition-only reuse":                       j.DraftEditionReuse,
-		"proposed accepted edition-only reuse":                m.After.AcceptedEditionReuse,
-		"chosen lyrics":                                       j.ChosenLyrics,
-		"instrumental decision":                               j.DraftInstrumental,
-		"classical mapping proposal":                          j.DraftClassical,
-		"retained MusicBrainz check":                          m.After.MusicBrainz,
-		"retained AcoustID check":                             m.After.AcoustID,
-		"effective identifier verification":                   m.After.Approved.Verified,
-		"effective optional decisions":                        m.After.Approved.Designated,
+		"complete unapproved review":                                           j.InitialReview,
+		"manual core drafts":                                                   j.Draft,
+		"identifier values and checks at review":                               j.IdentifierTags(),
+		"optional values at review":                                            j.OptionalTags(),
+		"MusicBrainz check at review":                                          j.MusicBrainz,
+		"unapproved recording observation":                                     j.RecordingSearch,
+		"proposed accepted recording identity":                                 m.After.AcceptedRecordingIdentity,
+		"proposed independent iTunes edition eligibility, not field authority": m.After.AcceptedITunesEdition,
+		"historical iTunes edition evidence, not authority":                    m.After.HistoricalITunesEditions,
+		"proposed accepted MusicBrainz album title":                            m.After.AcceptedAlbumTitle,
+		"proposed accepted MusicBrainz album artist":                           m.After.AcceptedAlbumArtist,
+		"AcoustID check at review":                                             j.AcoustID,
+		"iTunes discovery and numeric attempt":                                 j.Lookup,
+		"iTunes text search attempt":                                           j.SearchAttempt,
+		"chosen candidate":                                                     j.Selected,
+		"iTunes collection observation, not edition authority":                 j.CollectionObservation,
+		"title decision":                                                       j.DraftTitle,
+		"iTunes title decision":                                                j.DraftITunesTitle,
+		"unapproved Chinese title conversion":                                  j.FirstChineseTitle,
+		"unapproved Chinese genre conversion":                                  j.FirstChineseGenre,
+		"approved Chinese genre conversion history":                            j.ChineseGenreHistory,
+		"published Chinese genre conversion history":                           j.PublishedChineseGenreHistory,
+		"unapproved Chinese artist conversion":                                 j.FirstChineseArtist,
+		"unapproved Chinese album artist conversion":                           j.FirstChineseAlbumArtist,
+		"unapproved Chinese album title conversion":                            j.FirstChineseAlbumTitle,
+		"historical album title evidence, not authority":                       m.After.HistoricalAlbumTitles,
+		"proposed accepted Chinese album title conversion":                     m.After.AcceptedChineseAlbumTitle,
+		"historical album artist evidence, not authority":                      m.After.HistoricalAlbumArtists,
+		"proposed accepted Chinese album artist conversion":                    m.After.AcceptedChineseAlbumArtist,
+		"proposed protected artist correction":                                 m.After.TrackCorrections["ARTIST"],
+		"proposed Chinese artist history":                                      m.After.ChineseArtistHistory,
+		"proposed protected title correction":                                  m.After.TrackCorrections["TITLE"],
+		"proposed Chinese title history":                                       m.After.ChineseTitleHistory,
+		"iTunes artist decision":                                               j.DraftITunesArtist,
+		"conditional MusicBrainz artist choice":                                j.TrackArtistChoice(),
+		"artist resolution and complete retained observation":                  m.After.ArtistResolution,
+		"title resolution":                                                     m.After.TitleResolution,
+		"relationship decisions":                                               j.DraftRelationships,
+		"conditional relationship selections":                                  j.RecordingRelationshipChoice(),
+		"proposed accepted conditional relationships":                          m.After.AcceptedRecordingRelationships,
+		"release membership":                                                   j.Release,
+		"release value decision":                                               j.DraftRelease,
+		"unapproved edition-only reuse":                                        j.DraftEditionReuse,
+		"proposed accepted edition-only reuse":                                 m.After.AcceptedEditionReuse,
+		"chosen lyrics":                                                        j.ChosenLyrics,
+		"instrumental decision":                                                j.DraftInstrumental,
+		"unapproved DATE decision":                                             j.DraftDate,
+		"proposed protected DATE correction":                                   m.After.TrackCorrections["DATE"],
+		"historical DATE correction evidence, not authority":                   m.After.DateCorrectionHistory,
+		"unapproved GENRE decision":                                            j.DraftGenre,
+		"unapproved MusicBrainz recording genre decision":                      j.DraftRecordingGenre,
+		"unapproved genre source priority resolution":                          j.DraftGenreResolution,
+		"proposed retained MusicBrainz genre evidence":                         m.After.AcceptedRecordingGenre,
+		"historical MusicBrainz genre evidence, not authority":                 m.After.HistoricalRecordingGenres,
+		"proposed protected GENRE correction":                                  m.After.TrackCorrections["GENRE"],
+		"classical mapping proposal":                                           j.DraftClassical,
+		"retained MusicBrainz check":                                           m.After.MusicBrainz,
+		"retained AcoustID check":                                              m.After.AcoustID,
+		"effective identifier verification":                                    m.After.Approved.Verified,
+		"effective optional decisions":                                         m.After.Approved.Designated,
 	}, "", "  ")
 	return string(b)
 }

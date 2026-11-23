@@ -2,6 +2,7 @@ package flow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -256,15 +257,36 @@ func TestEditionReuseRawSupplierValidControls(t *testing.T) {
 }
 
 func TestEditionReuseSupplierValidationDoesNotWidenLegacy(t *testing.T) {
-	s, _ := testStore(t)
-	defer s.Close()
-	peer, j := editionFixture(t, s)
-	alterEditionSupplier(t, s, peer, "unknown")
-	if _, err := s.ReleaseValues(j.ID); err != nil {
-		t.Fatal("unrelated release-value behavior changed", err)
-	}
-	if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Independent ordinary manual approval without edition reuse", false, false, false, true, j.Profile); err != nil {
-		t.Fatal("no-edition approval acquired a supplier gate", err)
+	for _, kind := range []string{"source", "unknown"} {
+		t.Run(kind, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			peer, j := editionFixture(t, s)
+			alterEditionSupplier(t, s, peer, kind)
+			before, queue, files := editionReviewState(t, s), maps.Clone(s.queued), recoveryFiles(t, s)
+			if kind == "unknown" {
+				if _, err := s.ReleaseValues(j.ID); !errors.Is(err, ErrEditionUnsupported) {
+					t.Fatal("release values accepted unsupported peer evidence", err)
+				}
+				if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Independent ordinary manual approval without edition reuse", false, false, false, true, j.Profile); !errors.Is(err, ErrEditionUnsupported) {
+					t.Fatal("ordinary approval accepted unsupported peer evidence", err)
+				}
+				if !reflect.DeepEqual(before, editionReviewState(t, s)) || !reflect.DeepEqual(queue, s.queued) || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
+					t.Fatal("refusal changed saved evidence, history, queue or files")
+				}
+				return
+			}
+			page, err := s.EditionReuse(j.ID)
+			if err == nil && page.Problem == "" {
+				t.Fatal("edition reuse accepted contradictory supplier source")
+			}
+			if _, err := s.ReleaseValues(j.ID); err != nil {
+				t.Fatal("unrelated release-value behavior changed", err)
+			}
+			if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Independent ordinary manual approval without edition reuse", false, false, false, true, j.Profile); err != nil {
+				t.Fatal("no-edition approval acquired a supplier gate", err)
+			}
+		})
 	}
 }
 
@@ -326,8 +348,32 @@ func TestEditionReuseRawSupplierUnrelated(t *testing.T) {
 			}
 			raw = "{" + field + raw[1:]
 			storeEditionSupplierRaw(t, s, other, raw)
-			j = chooseEdition(t, s, j)
-			identityApprove(t, s, j, false)
+			page, err := s.EditionReuse(j.ID)
+			if err != nil || page.Problem != "" || len(page.Positions) < 2 {
+				t.Fatal("unrelated evidence blocked edition preview", page.Problem, err)
+			}
+			if err := s.SaveEditionReuse(j.ID, j.Revision, j.SourceHash, page.Token, page.Positions[1].ReleaseTrack, "Independent actual-edition source evidence <recipient>", true); err != nil {
+				t.Fatal("unrelated evidence blocked edition draft", err)
+			}
+			j, err = s.Get(j.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind == "unknown-membership-field" {
+				identityApprove(t, s, j, false)
+			} else {
+				before, queue, files := editionReviewState(t, s), maps.Clone(s.queued), recoveryFiles(t, s)
+				want := ErrEditionUnsupported
+				if kind == "duplicate-other-membership" {
+					want = errAmbiguousClassical
+				}
+				if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Separate processing identity review", false, false, false, true, j.Profile); !errors.Is(err, want) {
+					t.Fatal("approval did not refuse unsafe unrelated saved evidence", err)
+				}
+				if !reflect.DeepEqual(before, editionReviewState(t, s)) || !reflect.DeepEqual(queue, s.queued) || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
+					t.Fatal("refusal changed saved evidence, history, queue or files")
+				}
+			}
 			if editionReviewRaw(t, s, other.ID) != raw {
 				t.Fatal("unrelated evidence was changed")
 			}

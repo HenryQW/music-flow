@@ -189,13 +189,23 @@ func (s *Store) CheckMusicBrainz(ctx context.Context, id int64, rev int, draft m
 		if ids.Problem != "" {
 			return errors.New("MusicBrainz was not asked: " + ids.Problem)
 		}
-		return nil
+		return s.checkTitleSource(*j)
 	})
 	if e != nil {
 		return e
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
+	check := func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		current, err := s.current(id, j)
+		if err != nil {
+			return err
+		}
+		return s.checkTitleSource(current)
+	}
+	ctx = context.WithValue(ctx, providerRequestCheckKey{}, check)
 	done, e := s.metadataJob(ctx)
 	if e != nil {
 		return e
@@ -212,6 +222,9 @@ func (s *Store) CheckMusicBrainz(ctx context.Context, id int64, rev int, draft m
 	defer s.mu.Unlock()
 	j, e = s.current(id, j)
 	if e != nil {
+		return e
+	}
+	if e = s.checkTitleSource(j); e != nil {
 		return e
 	}
 	j.Duration = seconds
@@ -403,7 +416,7 @@ func (c *MusicBrainz) fetch(ctx context.Context, key string) ([]byte, bool, erro
 		if strings.HasPrefix(key, "/ws/2/release/") {
 			return r, false, &ProviderError{"MusicBrainz has no release with the imported release identifier."}
 		}
-		return r, false, &ProviderError{"MusicBrainz has no recording with the accepted recording identifier."}
+		return r, false, &ProviderError{"MusicBrainz has no recording with the requested recording identifier."}
 	case response.StatusCode == 429 || response.StatusCode == 503:
 		// MusicBrainz refuses with 503 when requests arrive too fast.
 		wait := c.pause(response.Header)

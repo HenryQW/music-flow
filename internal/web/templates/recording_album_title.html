@@ -1,0 +1,59 @@
+{{define "recording-album-title"}}
+{{if and (not .Job.Approved) .Job.CanLookup .Job.RecordingIdentityDraft}}
+<section class="panel" id="recording-album-title" aria-labelledby="recording-album-title-heading">
+ <h2 id="recording-album-title-heading">Conditional original album title: UNAPPROVED</h2>
+ <p>Use the saved exact edition title only when independent evidence establishes the original title and the release is not mixed-language. Mixed-language releases retain the imported album title.</p>
+ {{if .Job.RecordingAlbumTitleChoice}}
+ <p>Saved. Discard the identity draft to remove this choice. Processing approval is separate.</p><p>Opening the conversion page does not save unsaved Review edits or other form choices. <a href="/review/convert-album-title?id={{.Job.ID}}">Convert this reviewed Chinese album title</a></p>
+ {{else if .Job.RecordingAlbumTitleToken}}
+ <p class="value">Exact edition title: {{.Job.RecordingObservation.Inspection.Preview.Title}}</p>
+ <label class="form-label" for="recording-album-title-note">Independent written original album title evidence</label>
+ <textarea class="form-control" name="recording_album_title_note" id="recording-album-title-note" maxlength="2000" rows="3"></textarea>
+ <label class="form-label" for="recording-album-language-note">Independent evidence that this release is not mixed-language</label>
+ <textarea class="form-control" name="recording_album_language_note" id="recording-album-language-note" maxlength="2000" rows="3"></textarea>
+ <p>Each evidence field requires 1 to 2,000 bytes without surrounding whitespace.</p>
+ <div class="consent"><input class="form-check-input" type="checkbox" id="recording-album-title-accept" name="recording_album_title_accept" value="yes"><label class="form-check-label" for="recording-album-title-accept">My separate evidence establishes this exact original album title.</label></div>
+ <div class="consent"><input class="form-check-input" type="checkbox" id="recording-album-nonmixed-accept" name="recording_album_nonmixed_accept" value="yes"><label class="form-check-label" for="recording-album-nonmixed-accept">My separate evidence establishes that this release is not mixed-language.</label></div>
+ <button class="btn btn-secondary" name="recording_album_title_save" value="{{.Job.RecordingAlbumTitleToken}}" formaction="/review/recordings/album-title" formnovalidate>Save conditional album title unapproved</button>
+ {{else}}<p class="warn">The saved identity cannot currently offer an album title.</p>{{end}}
+</section>
+{{end}}
+{{end}}
+{{define "album-title-evidence"}}
+ <p class="value">Exact edition album title: {{.Title}}</p>
+ <p class="value">Independent original-title evidence: {{.Note}}</p>
+ <p class="value">Independent non-mixed release evidence: {{.LanguageNote}}</p>
+ <p>Title consent: {{.TitleAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. Non-mixed consent: {{.NonMixedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+ <p class="value">Exact identity reference: {{.Identity}}</p>
+{{end}}
+
+{{define "recording-album-artist"}}
+{{if and (not .Job.Approved) .Job.CanLookup .Job.RecordingIdentityDraft}}
+<section class="panel" id="recording-album-artist">
+ <h2>Conditional original album artist: UNAPPROVED</h2>
+ <p>Use the complete ordered release credit only with separate evidence for the original credit, a non-mixed-language release and the non-classical rule.</p>
+ {{with .Job.RecordingObservation.AlbumArtistObservation}}<p>Credit status: {{.Status}} {{.Failure}}</p><pre>{{.Raw}}</pre>{{end}}
+ {{if .Job.RecordingAlbumArtistChoice}}
+ <p>Saved. Discard the identity draft to remove this choice. Processing approval is separate.</p>
+ {{else if .Job.RecordingAlbumArtistToken}}
+ <p>Exact names in order: {{range .Job.RecordingAlbumArtistValues}}<span class="value">{{.}}</span> {{end}}</p>
+ <label for="recording-album-artist-note">Independent written original album artist credit evidence</label>
+ <textarea class="form-control" name="recording_album_artist_note" id="recording-album-artist-note" maxlength="2000" rows="3"></textarea>
+ <label for="recording-album-artist-language-note">Independent evidence that the release is not mixed-language</label>
+ <textarea class="form-control" name="recording_album_artist_language_note" id="recording-album-artist-language-note" maxlength="2000" rows="3"></textarea>
+ <label for="recording-album-artist-applicability-note">Independent evidence that the non-classical album artist rule applies</label>
+    <textarea class="form-control" name="recording_album_artist_applicability_note" id="recording-album-artist-applicability-note" maxlength="2000" rows="3"></textarea>
+    <div class="consent"><input type="checkbox" id="recording-album-artist-applicability" name="recording_album_artist_applicability_accept" value="yes"><label for="recording-album-artist-applicability">My independent evidence establishes that the non-classical album artist rule applies.</label></div>
+    <div class="consent"><input type="checkbox" id="recording-album-artist-accept" name="recording_album_artist_accept" value="yes"><label for="recording-album-artist-accept">My independent evidence establishes this exact original album artist credit.</label></div>
+ <div class="consent"><input type="checkbox" id="recording-album-artist-nonmixed" name="recording_album_artist_nonmixed_accept" value="yes"><label for="recording-album-artist-nonmixed">My independent evidence establishes that this release is not mixed-language.</label></div>
+ <button class="btn btn-secondary" name="recording_album_artist_save" value="{{.Job.RecordingAlbumArtistToken}}" formaction="/review/recordings/album-artist" formnovalidate>Save conditional album artist unapproved</button>
+ {{else}}<p class="warn">The saved inspection cannot currently offer an album artist credit.</p>{{end}}
+</section>
+{{end}}
+{{end}}
+{{define "album-artist-evidence"}}
+ <p>Ordered exact names: {{range .Values}}<span class="value">{{.}}</span> {{end}}</p>
+ <p>Original-credit evidence: {{.Note}}</p><p>Non-mixed evidence: {{.LanguageNote}}</p><p>Non-classical applicability evidence: {{.ApplicabilityNote}}</p>
+ <p>Credit consent: {{.CreditAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. Non-mixed consent: {{.NonMixedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. Non-classical applicability consent: {{.ApplicabilityAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+ <p>Exact identity reference: {{.Identity}}</p><pre>{{.Observation.Raw}}</pre>
+{{end}}

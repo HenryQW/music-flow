@@ -1,0 +1,46 @@
+{{define "recording-genres"}}<!doctype html><html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MusicBrainz recording genre observation</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head><body><main class="container">
+<h1>MusicBrainz recording genre observation: UNAPPROVED</h1>
+{{if .Error}}<p role="alert">{{.Error}}</p><p>Reload before another request. No consent is retained in this form.</p>{{end}}
+<p>Attribution: MusicBrainz. Genre associations are supplementary data under Creative Commons Attribution-NonCommercial-ShareAlike 3.0. See the <a href="https://musicbrainz.org/doc/About/Data_License" rel="noreferrer">MusicBrainz data licence</a>.</p>
+{{with .Job.RecordingObservation}}
+<p>Selected recording: {{.Result.Title}}. Recording identifier: <span class="path">{{.Result.ID}}</span>.</p>
+<p>Source: <span class="path">{{.Source}}</span>. Source version: <span class="path">{{.SourceHash}}</span>.</p>
+<p>MusicBrainz genre associations are community tags, not a genre decision. This observation grants no identity, field, classification, edition or processing authority. It changes no metadata or files.</p>
+<p>Each request sends the reviewed recording identifier and your network address to MusicBrainz. Save unsaved Review edits before leaving Review.</p>
+<p>A failed or empty retry keeps the last nonempty observation separately. A later attempt replaces the latest empty or failure status. Reselection, a successful nonempty recording search, identity discard, a new release inspection, source change, Skip or approval retires this unapproved observation. Linking keeps it only in the prior-review cancellation snapshot, not as authority for the linked source.</p>
+{{if and (not $.Error) $.Job.RecordingGenreToken}}
+<form method="post" action="/review/recordings/genres">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="binding" value="{{$.Job.RecordingGenreToken}}"><input type="hidden" name="action" value="observe">
+<label><input type="checkbox" name="consent" value="yes" required> I separately consent to request community genre tags for this reviewed recording from MusicBrainz.</label>
+<button class="btn btn-secondary" type="submit">Request recording genre observation</button></form>{{end}}
+{{with .GenreObservation}}{{$attempt := .}}
+{{if not $.Job.RecordingGenreToken}}<p role="status">The current review does not permit a new request for this recording. This observation grants no current identity or field authority.</p>{{end}}
+<h2>Latest attempt</h2><p role="status">Attempt {{.Number}}: {{.Status}}. Started {{.AttemptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+{{if eq .Status "incomplete"}}<p>The request did not finish. A prior observation, if any, stays below.</p>{{end}}
+{{with .Failure}}<p>Request failed: {{.}}</p>{{end}}
+{{with .Empty}}<p>MusicBrainz returned an empty genre array. This does not prove that the recording has no genre.</p><details><summary>Exact response for this empty attempt</summary><pre>{{.NativeText}}</pre></details>{{end}}
+{{with .Preview}}<h2>Last nonempty observation</h2>{{if ne $attempt.Status "observed"}}<p><strong>This observation predates the latest attempt.</strong></p>{{end}}<p>Attempt {{.Attempt}}, received {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. The provider order does not establish priority.</p><ul>{{range .Genres}}<li>{{.Name}} <span class="path">{{.ID}}</span></li>{{end}}</ul><details><summary>Exact response for this observation</summary><pre>{{.NativeText}}</pre></details>
+{{if and (not $.Error) $.Job.RecordingGenreToken (not $.Job.DraftRecordingGenre) $.Job.CanReviewFirstGenre}}
+<h3>Choose one observed genre</h3><p>This is an independent, unapproved field decision. It grants no identity, classification, import or processing authority.</p>
+<form method="post" action="/review/recordings/genres">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="binding" value="{{$.Job.RecordingGenreToken}}"><input type="hidden" name="action" value="choose">
+<label for="recording-genre-index">Observed genre</label><select id="recording-genre-index" name="index" required><option value="">Choose one</option>{{range $index, $genre := .Genres}}<option value="{{$index}}">{{$genre.Name}} ({{$genre.ID}})</option>{{end}}</select>
+<label for="recording-genre-note">Independent written genre evidence</label><textarea id="recording-genre-note" name="note" maxlength="2000" required></textarea>
+<label><input type="checkbox" name="consent" value="yes" required> I separately consent to this exact MusicBrainz genre choice. It is not processing or import approval.</label>
+<button class="btn btn-secondary" type="submit">Save unapproved genre choice</button></form>{{end}}
+{{else}}<p>No earlier nonempty observation is retained.</p>{{end}}
+{{else}}<p>No recording genre observation has been requested.</p>{{end}}
+{{end}}
+{{with .Job.DraftRecordingGenre}}
+<h2>Separately reviewed recording genre: UNAPPROVED</h2><p>{{.Genre.Name}} <span class="path">{{.Genre.ID}}</span>. Independent written evidence: {{.Note}}</p>
+<p>The saved choice retains the exact observed response and identity evidence. A new request does not replace it. Discard it before choosing another genre.</p>
+{{with $.Job.ITunesGenreReview}}<p>Separately reviewed iTunes genre: {{.Genre}}. Evidence: {{.Note}}</p>{{else}}<p>No iTunes genre decision is saved.</p>{{end}}
+{{with $.Job.DraftGenre}}<p>Separately reviewed manual genre: {{range .Correction.Values}}{{.}}{{end}}. Evidence: {{.Correction.Note}}. Manual genre takes precedence over provider values.</p>{{end}}
+<p>Current source priority: {{join $.Settings.Priority " → "}}. The first eligible reviewed provider wins when there is no manual choice.</p>
+{{with $.Job.DraftGenreResolution}}<p>Last reviewed genre winner: {{.Winner}}. Changed decisions or order require a new priority review.</p>{{end}}
+{{if and (not $.Error) $.Job.RecordingGenreToken $.Job.CanReviewFirstGenre}}
+<form method="post" action="/review/recordings/genres"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="order" value="{{join $.Settings.Priority "|"}}"><input type="hidden" name="action" value="resolve"><label><input type="checkbox" name="consent" value="yes" required> I separately confirm the displayed genre decisions and source order. This is not processing or import approval.</label><button class="btn btn-secondary" type="submit">Review genre priority</button></form>{{end}}
+{{if and (not $.Error) $.Job.CanReviewFirstGenre}}<form method="post" action="/review/recordings/genres"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="discard"><label><input type="checkbox" name="consent" value="yes" required> I separately consent to discard this unapproved genre choice.</label><button class="btn btn-secondary" type="submit">Discard genre choice</button></form>{{end}}
+{{end}}
+<p><a href="/review/convert-genre?id={{.Job.ID}}">Review Chinese provider genre conversion</a>. Save unsaved choices before leaving this page. Conversion can make earlier review decisions stale.</p><p><a href="/review?id={{.Job.ID}}#recording-observation">Return to Review</a></p>
+</main></body></html>{{end}}

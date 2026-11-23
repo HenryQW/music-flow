@@ -18,6 +18,56 @@ import (
 	"github.com/HenryQW/music-flow/internal/flow"
 )
 
+func TestLyricPolicyReadErrors(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	page := f.request("GET", "/outputs?id=1", "", "")
+	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(page.Body.String())
+	if page.Code != http.StatusOK || len(csrf) != 2 {
+		t.Fatal("cannot read output form", page.Code)
+	}
+	for _, path := range []string{"/lyrics/policy?id=999", "/outputs?id=999", "/lyrics?id=999", "/link/cancel?id=999", "/journal/archive?id=999", "/review/itunes-album?id=999", "/review/itunes-album-artist?id=999"} {
+		if w := f.request("GET", path, "", ""); w.Code != http.StatusNotFound {
+			t.Fatalf("missing job at %s returned %d", path, w.Code)
+		}
+	}
+	if w := f.request("GET", "/release/correct?release=999", "", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("missing release returned %d", w.Code)
+	}
+	f.store.Close()
+	for _, request := range []struct{ method, path, body string }{
+		{"GET", "/lyrics/policy?id=1", ""},
+		{"GET", "/outputs?id=1", ""},
+		{"POST", "/outputs/retain?id=1", url.Values{"csrf": {csrf[1]}, "revision": {"invalid"}}.Encode()},
+		{"GET", "/lyrics?id=1", ""},
+		{"POST", "/lyrics?id=1", url.Values{"csrf": {csrf[1]}, "revision": {"invalid"}}.Encode()},
+		{"POST", "/lyrics/apply?id=1", url.Values{"csrf": {csrf[1]}, "revision": {"invalid"}}.Encode()},
+		{"GET", "/link/cancel?id=1", ""},
+		{"POST", "/link/cancel?id=1", url.Values{"csrf": {csrf[1]}, "target": {"2"}, "revision": {"1"}, "target_revision": {"1"}}.Encode()},
+		{"GET", "/journal/archive?id=1", ""},
+		{"POST", "/journal/archive?id=1", url.Values{"csrf": {csrf[1]}, "revision": {"1"}}.Encode()},
+		{"GET", "/review/itunes-album?id=1", ""},
+		{"GET", "/review/itunes-album-artist?id=1", ""},
+		{"POST", "/review/itunes-album", url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"1"}, "action": {"discard"}, "discard_consent": {"yes"}}.Encode()},
+		{"POST", "/review/itunes-album-artist", url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"1"}, "action": {"discard"}, "discard_consent": {"yes"}}.Encode()},
+	} {
+		w := f.request(request.method, request.path, request.body, "")
+		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read job") {
+			t.Fatalf("unreadable %s %s returned %d: %s", request.method, request.path, w.Code, w.Body.String())
+		}
+	}
+	for _, request := range []struct{ method, path, body string }{
+		{"GET", "/release/correct?release=1", ""},
+		{"POST", "/release/correct/apply", url.Values{"csrf": {csrf[1]}, "release": {"1"}}.Encode()},
+		{"POST", "/release/convert-album/apply", url.Values{"csrf": {csrf[1]}, "release": {"1"}}.Encode()},
+		{"POST", "/release/convert-album-artist/apply", url.Values{"csrf": {csrf[1]}, "release": {"1"}}.Encode()},
+	} {
+		w := f.request(request.method, request.path, request.body, "")
+		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read the release") {
+			t.Fatalf("unreadable %s %s returned %d: %s", request.method, request.path, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestLyricPolicySourceReviewForms(t *testing.T) {
 	for _, kind := range []string{"changed", "linked", "different", "withdraw-changed", "withdraw-linked", "withdraw-different"} {
 		t.Run(kind, func(t *testing.T) {
@@ -144,6 +194,47 @@ func TestLyricPolicySourceReviewForms(t *testing.T) {
 			b, e := os.ReadFile(owned)
 			if e != nil || string(b) != "owned external output" {
 				t.Fatal("form changed owned bytes", e)
+			}
+		})
+	}
+}
+
+func TestITunesAlbumReviewEvidenceReadErrors(t *testing.T) {
+	t.Run("album artist composer record", func(t *testing.T) {
+		f := recordingIdentityWebFixture(t)
+		if _, err := f.db.Exec("INSERT INTO releases(id) VALUES(1)"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.db.Exec("INSERT INTO release_composers(release,body) VALUES(1,?)", "{"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.db.Exec(`UPDATE jobs SET body=json_set(body,'$.Release',json(?)) WHERE id=1`, `{"ID":1,"Note":"synthetic","At":"2026-01-01T00:00:00Z"}`); err != nil {
+			t.Fatal(err)
+		}
+		w := f.request("GET", "/review/itunes-album-artist?id=1", "", "")
+		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read") {
+			t.Fatalf("unreadable composer record returned %d: %s", w.Code, w.Body.String())
+		}
+	})
+	for _, path := range []string{"/review/itunes-album?id=1", "/review/itunes-album-artist?id=1"} {
+		t.Run(path+"/peer", func(t *testing.T) {
+			f := recordingIdentityWebFixture(t)
+			if _, err := f.db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", 2, "other.flac", "{"); err != nil {
+				t.Fatal(err)
+			}
+			w := f.request("GET", path, "", "")
+			if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read") {
+				t.Fatalf("unreadable peer returned %d: %s", w.Code, w.Body.String())
+			}
+		})
+		t.Run(path+"/source", func(t *testing.T) {
+			f := recordingIdentityWebFixture(t)
+			if err := os.WriteFile(filepath.Join(f.store.InputPath, f.job.Source), []byte("changed synthetic source"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			w := f.request("GET", path, "", "")
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Cannot verify the current source") {
+				t.Fatalf("changed source returned %d: %s", w.Code, w.Body.String())
 			}
 		})
 	}

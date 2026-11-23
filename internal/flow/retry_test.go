@@ -97,7 +97,7 @@ func TestPublicationRetryWaitRestartAndFairness(t *testing.T) {
 	if !reflect.DeepEqual(mustJob(t, s), j) {
 		t.Fatal("shutdown changed the saved wait")
 	}
-	// A newer ready job can run while the oldest job waits.
+	// A fresh job waits until the saved journal has recovered.
 	other := Job{Source: "other.m4a", SourceHash: before.SourceHash, ApprovedSourceHash: before.SourceHash, Approved: before.Approved, Profile: 2}
 	b, e := s.input.ReadFile(before.Source)
 	if e != nil {
@@ -120,19 +120,20 @@ func TestPublicationRetryWaitRestartAndFairness(t *testing.T) {
 	if e = s.SetSettings(0, false); e != nil {
 		t.Fatal(e)
 	}
-	if ran, e := s.ProcessOne(t.Context()); !ran || e != nil {
-		t.Fatal("ready job was starved", e)
+	otherBefore := recoveryBody(t, s, other.ID)
+	if ran, e := s.ProcessOne(t.Context()); ran || e != nil {
+		t.Fatal("fresh job ran before the journal retry", e)
 	}
-	ready, e := s.Get(other.ID)
-	if e != nil || ready.State != "published" {
-		t.Fatal("ready job did not publish", e, ready.Message)
+	if recoveryBody(t, s, other.ID) != otherBefore {
+		t.Fatal("deferral changed the fresh job")
 	}
 	got, e = s.Get(j.ID)
 	if e != nil || !reflect.DeepEqual(got, j) {
-		t.Fatal("ready job changed delayed work", e)
+		t.Fatal("deferral changed delayed work", e)
 	}
 	// Exercise the real first wait, then recover without any encoding tools.
 	time.Sleep(time.Until(j.Retry.Due))
+	path := os.Getenv("PATH")
 	t.Setenv("PATH", "/no-audio-tools")
 	if ran, e := s.ProcessOne(t.Context()); !ran || e != nil {
 		t.Fatal("due retry did not run", e)
@@ -157,6 +158,14 @@ func TestPublicationRetryWaitRestartAndFairness(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("history lost retry count, due time or cause")
+	}
+	t.Setenv("PATH", path)
+	if ran, e := s.ProcessOne(t.Context()); !ran || e != nil {
+		t.Fatal("fresh job did not run after recovery", e)
+	}
+	ready, e := s.Get(other.ID)
+	if e != nil || ready.State != "published" {
+		t.Fatal("fresh job did not publish", e, ready.Message)
 	}
 }
 

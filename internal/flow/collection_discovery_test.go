@@ -165,6 +165,7 @@ func TestCollectionDiscoveryOutcomesRetainEarlierEvidence(t *testing.T) {
 		{"refusal", "", "failed", 403, true, 1},
 		{"unavailable", "", "failed", 503, true, 2},
 		{"empty", `{"results":[{"wrapperType":"collection","collectionId":20,"collectionName":"Empty","artistName":"Credit","trackCount":0}]}`, "empty: earlier candidates retained", 200, false, 1},
+		{"not listed", `{"resultCount":0,"results":[]}`, "not listed: earlier candidates retained", 200, false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := mustJob(t, s)
@@ -177,6 +178,22 @@ func TestCollectionDiscoveryOutcomesRetainEarlierEvidence(t *testing.T) {
 			got := mustJob(t, s)
 			if got.Lookup.Collection.Status != tc.statusText || calls.Load()-start != int32(tc.calls) || !reflect.DeepEqual(before.Lookup.Candidates, got.Lookup.Candidates) || !reflect.DeepEqual(before.Selected, got.Selected) || !reflect.DeepEqual(before.DraftITunesTitle, got.DraftITunesTitle) || !reflect.DeepEqual(before.DraftITunesArtist, got.DraftITunesArtist) {
 				t.Fatal("failure replaced evidence", got.Lookup.Collection)
+			}
+			if tc.name == "not listed" {
+				body = collectionBody
+				if err := discover(t, s, got, false); err != nil {
+					t.Fatal(err)
+				}
+				cached := mustJob(t, s)
+				if calls.Load()-start != 1 || cached.Lookup.Collection.Status != tc.statusText || !reflect.DeepEqual(cached.Selected, before.Selected) || !reflect.DeepEqual(cached.Lookup.Candidates, before.Lookup.Candidates) {
+					t.Fatal("empty cached response changed retained evidence or dispatched another request")
+				}
+				if err := s.Select(t.Context(), cached.ID, cached.Revision, nil, 30); err == nil {
+					t.Fatal("selected a song when the collection was not returned")
+				}
+				if !reflect.DeepEqual(mustJob(t, s).Selected, before.Selected) {
+					t.Fatal("failed selection changed the earlier selection")
+				}
 			}
 		})
 	}

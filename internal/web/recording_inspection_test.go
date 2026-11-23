@@ -102,7 +102,7 @@ func TestRecordingInspectionProtectedOrdinaryForms(t *testing.T) {
 					w.WriteHeader(403)
 					return
 				}
-				fmt.Fprintf(w, `{"id":"%s","title":"Observed <release>","media":[{"position":1,"track-count":3,"track-offset":0,"tracks":[{"id":"11111111-0000-4000-8000-000000000000","position":1,"title":"First <position>","recording":{"id":"%s","title":"Recording"}},{"id":"22222222-0000-4000-8000-000000000000","position":2,"title":"Another position","recording":{"id":"88888888-8888-4888-8888-888888888888","title":"Other"}},{"id":"33333333-0000-4000-8000-000000000000","position":3,"title":"Repeated recording position","recording":{"id":"%s","title":"Recording"}}]},{"position":2,"track-count":1,"track-offset":0,"tracks":[{"id":"44444444-0000-4000-8000-000000000000","position":1,"title":"Second disc repeated recording","recording":{"id":"%s","title":"Recording"}}]}]}`, mbRelease, mbRecording, mbRecording, mbRecording)
+				fmt.Fprintf(w, `{"id":"%s","title":"Observed <release>","media":[{"position":1,"track-count":3,"track-offset":0,"tracks":[{"id":"11111111-0000-4000-8000-000000000000","position":1,"title":"First <position>","length":0,"recording":{"id":"%s","title":"Recording"}},{"id":"22222222-0000-4000-8000-000000000000","position":2,"title":"Another position","recording":{"id":"88888888-8888-4888-8888-888888888888","title":"Other"}},{"id":"33333333-0000-4000-8000-000000000000","position":3,"title":"Repeated recording position","recording":{"id":"%s","title":"Recording"}}]},{"position":2,"track-count":1,"track-offset":0,"tracks":[{"id":"44444444-0000-4000-8000-000000000000","position":1,"title":"Second disc repeated recording","recording":{"id":"%s","title":"Recording"}}]}]}`, mbRelease, mbRecording, mbRecording, mbRecording)
 			}))
 			defer provider.Close()
 			s.MusicBrainz.Base = provider.URL
@@ -253,6 +253,32 @@ func TestRecordingInspectionProtectedOrdinaryForms(t *testing.T) {
 			for _, text := range []string{"Observed &lt;release&gt;", "First &lt;position&gt;", "Repeated recording position", "3 positions reference the selected recording", "Second disc repeated recording", "Disc 2, track 1/1", `role="region" aria-labelledby="recording-layout-title" tabindex="0"`} {
 				if !strings.Contains(body, text) {
 					t.Fatal("incomplete or unsafe layout display", text)
+				}
+			}
+			for _, row := range []struct{ id, duration string }{
+				{"11111111-0000-4000-8000-000000000000", ">0 milliseconds</td>"},
+				{"33333333-0000-4000-8000-000000000000", ">Unknown</td>"},
+			} {
+				start := strings.Index(body, `<td class="path">`+row.id+`</td>`)
+				if start < 0 {
+					t.Fatal("release track missing", row.id)
+				}
+				end := strings.Index(body[start:], "</tr>")
+				if end < 0 || !strings.Contains(body[start:start+end], row.duration) {
+					t.Fatal("supplied and absent durations were not distinguished", row.id)
+				}
+			}
+			for _, option := range []struct{ id, duration string }{
+				{"11111111-0000-4000-8000-000000000000", "; 0 milliseconds</option>"},
+				{"33333333-0000-4000-8000-000000000000", "; unknown duration</option>"},
+			} {
+				start := strings.Index(body, `<option value="`+option.id+`"`)
+				if start < 0 {
+					t.Fatal("identity position missing", option.id)
+				}
+				end := strings.Index(body[start:], "</option>")
+				if end < 0 || !strings.Contains(body[start:start+end+len("</option>")], option.duration) {
+					t.Fatal("identity position duration was not distinguished", option.id)
 				}
 			}
 			if strings.Count(body, "References selected recording</strong>") != 3 {

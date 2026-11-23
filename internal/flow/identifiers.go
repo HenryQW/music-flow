@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -451,7 +452,12 @@ func (s *Store) stagedMetadata(j Journal, m Metadata, mapping *ClassicalMapping)
 	if e != nil {
 		return nil, e
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		// Remove only an empty directory. Unexpected entries remain for inspection.
+		if err := os.Remove(dir); err != nil {
+			logPrivateStagingRemoval("check", dir, err)
+		}
+	}()
 	var out []string
 	for _, f := range j.New {
 		if ext := filepath.Ext(f.Path); ext == ".lrc" || ext == ".txt" {
@@ -461,12 +467,16 @@ func (s *Store) stagedMetadata(j Journal, m Metadata, mapping *ClassicalMapping)
 		var integrity, technical error
 		for _, p := range []string{f.Stage, f.Path} {
 			snapshot := filepath.Join(dir, "audio"+filepath.Ext(p))
-			h, e := copySource(s.output, p, snapshot)
+			h, created, e := copySourceTracked(context.Background(), s.output, p, snapshot)
 			var got Metadata
 			if checked = e == nil && h == f.Hash; checked {
 				got, e = inspectStaged(snapshot)
 			}
-			_ = os.Remove(snapshot)
+			if created {
+				if err := os.Remove(snapshot); err != nil {
+					logPrivateStagingRemoval("check", dir, err)
+				}
+			}
 			if !checked {
 				var hold safetyHold
 				if e != nil && !errors.As(e, &hold) {

@@ -1,0 +1,26 @@
+{{define "tracklist-evidence"}}
+<section class="panel">
+  <h1>Tracklist evidence: unapproved observations</h1>
+  <p>These independent lists are not paired. A comparison cannot establish a complete real-world inventory, an edition match, identity, field authority or processing permission. The dated observations do not establish current provider data.</p>
+  {{if not .Error}}{{with .TracklistEvidence}}
+  <p>Source: <span class="path">{{.Source}}</span>. Source version: <span class="path">{{.SourceHash}}</span>. Source bytes were checked when this page was generated.</p>
+  <div class="row">
+    <section class="col-lg-6" aria-labelledby="tracklist-mb">
+      <h2 id="tracklist-mb">MusicBrainz release layout</h2>
+      <p>Selected recording {{.Recording}}, selected {{.RecordingSelectedAt}} from the list observed {{.RecordingListAt}}. Latest search status: {{if .RecordingSearchStatus}}{{.RecordingSearchStatus}}{{else}}Unknown{{end}}{{if not .RecordingSearchAttemptAt.IsZero}}, attempted {{.RecordingSearchAttemptAt}}{{end}}. Manually requested release {{.Release}}, title {{if .ReleaseTitle}}{{.ReleaseTitle}}{{else}}Unknown{{end}}. Successful inspection {{.ReleaseAttempt}}, observed {{.ReleaseObservedAt}}. This page does not establish a relationship to the selected recording.</p>
+      <p>Original response order is unavailable. Retained order is sorted by disc and track position.</p>
+      <div class="table-responsive"><table class="table"><thead><tr><th scope="col">Retained order</th><th scope="col">Disc</th><th scope="col">Track</th><th scope="col">Title</th><th scope="col">Duration (milliseconds)</th></tr></thead><tbody>
+      {{range .MusicBrainz}}<tr><td>{{.Order}}</td><td>{{.Disc}}</td><td>{{.Track}}</td><td>{{.Title}}</td><td>{{.Duration}}</td></tr>{{end}}
+      </tbody></table></div>
+    </section>
+    <section class="col-lg-6" aria-labelledby="tracklist-itunes">
+      <h2 id="tracklist-itunes">iTunes collection song rows</h2>
+      <p>Storefront {{.Store}}, collection {{.CollectionID}}, title {{if .CollectionTitle}}{{.CollectionTitle}}{{else}}Unknown{{end}}, selected song {{.SongID}}. Submitted revision {{.CollectionRevision}}, observed {{.CollectionObservedAt}}.</p>
+      <div class="table-responsive"><table class="table"><thead><tr><th scope="col">Song order in response</th><th scope="col">Disc</th><th scope="col">Track</th><th scope="col">Title</th><th scope="col">Duration (milliseconds)</th></tr></thead><tbody>
+      {{range .ITunes}}<tr><td>{{.Order}}</td><td>{{.Disc}}</td><td>{{.Track}}</td><td>{{.Title}}</td><td>{{.Duration}}</td></tr>{{end}}
+      </tbody></table></div>
+    </section>
+  </div>
+  {{end}}<p><a href="/review/itunes-edition?id={{.Job.ID}}">Review separate iTunes digital-edition eligibility</a>.</p><p><a href="/review?id={{.Job.ID}}">Return to Review</a></p>{{else}}<p>No comparison is displayed. Check the current source, selections and latest successful observations in Review.</p><p><a href="/review">Return to Review</a></p>{{end}}
+</section>
+{{end}}

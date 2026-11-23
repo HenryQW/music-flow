@@ -55,6 +55,7 @@ func (s *Server) initialRefusal(w http.ResponseWriter, r *http.Request, err erro
 func initialReviewFields(r *http.Request) error {
 	required := append([]string{"csrf", "id", "revision", "initial_source", "title_order", "note", "profile", "identifier_note"}, flow.Core...)
 	optional := []string{"recording_release", "initial_accept", "accept", "complete", "same_identity", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "confirm_title", "itunes_title_note", "confirm_itunes_title", "itunes_artist_note", "confirm_itunes_artist", "itunes_artist_source", "discard_itunes_artist", "instrumental_source", "instrumental_note", "instrumental_accept", "relationship_source", "relationship_preview", "relationship_note", "relationship_accept", "relationship_field", "release_source", "release_token", "release_field", "release_accept", "classification_source", "classification_result", "classification_reference", "classification_note", "classification_accept"}
+	optional = append(optional, searchVariantOrdinaryFields...)
 	optional = append(optional, recordingIdentityOrdinaryFields...)
 	optional = append(optional, recordingTitleOrdinaryFields...)
 	optional = append(optional, artistOrdinaryFields...)

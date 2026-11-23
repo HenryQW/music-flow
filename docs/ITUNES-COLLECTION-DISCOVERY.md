@@ -1,10 +1,31 @@
-# Numeric iTunes collection discovery
+# iTunes collection discovery
 
-VERIFIED: Authenticated unapproved Review can request candidates by explicit storefront and numeric collection identifier.
-This delivers a prerequisite for collection-link intake, not trusted-link support.
-Raw Apple link grammar and trusted source association remain unverified and open.
-No address is accepted, fetched or requested from the user.
-No live provider, provider rights or full first-release acceptance is claimed.
+Authenticated unapproved Review can request candidates with a numeric collection identifier or a supported Apple Music album link.
+The supplied link is parsed locally and never fetched. It does not establish a trusted association with an imported edition.
+The existing explicit storefront, consent, source binding and separate approval checks still apply.
+The public link example below does not establish provider rights, identity or full first-release acceptance.
+
+## Album-link intake
+
+| Input or operation | Contract |
+| --- | --- |
+| Album link | `https://music.apple.com/<store>/album/<title>/<collection>` or `https://music.apple.com/<store>/album/<collection>`, with optional `?i=<song>` and `uo=4` in the observed order; at most 2048 bytes. The selected storefront must match. |
+| Title | Unescaped letters, numbers, marks and hyphens, or percent-encoded non-ASCII letters, numbers and marks. Other characters and encoded ASCII are rejected. |
+| Song parameter | A positive canonical identifier is accepted for link parsing only. It selects and verifies no song. |
+| Scope | Only the collection number reaches the existing native lookup. Links confer no identity, edition, membership, metadata or processing authority. |
+| Validation | All 90 synthetic web tests passed in 16 existing batches plus the two new share-link tests. `go vet ./...` passed. Handler cases cover Western and Chinese/Japanese titles, rejected addresses, consent and stale review bindings. Independent review led to rejecting Unicode separators and fullwidth slashes. In a live synthetic browser check, storefront and consent were required. A submission without consent returned 400 without changing the job or contacting the provider. After consent, the local fake provider received one numeric lookup; the job stayed in review without approval or a selected candidate. |
+
+Apple publishes an [example album path with a song parameter](https://developer.apple.com/documentation/applemusicapi/get-v1-me-recent-played-tracks.md).
+Apple also serves [Traditional Chinese](https://music.apple.com/tw/album/%E5%A4%AA%E9%99%BD%E4%B9%8B%E5%AD%90/1887246588) and [Japanese](https://music.apple.com/jp/album/%E6%96%B0%E3%81%97%E3%81%8D%E6%97%A5%E6%9C%AC%E8%AA%9E%E3%83%AD%E3%83%83%E3%82%AF%E3%81%AE%E9%81%93%E3%81%A8%E5%85%89/1537380516) examples.
+These examples do not define every valid link shape.
+A [MusicBrainz release response](https://musicbrainz.org/ws/2/release/5e288ebe-259c-42fe-9717-8e4eeab07419?inc=url-rels&fmt=json) returned an Apple Music link without a title segment. Separate public iTunes lookups for that number returned one collection and one track in the [GB storefront](https://itunes.apple.com/lookup?country=gb&entity=song&id=1636365498&limit=200) and the [US storefront](https://itunes.apple.com/lookup?country=us&entity=song&id=1636365498&limit=200). Both returned track identifier `1636365500`; this single observation does not establish cross-store coverage or identity. The collection links used `?uo=4`; the song links used `?i=<song>&uo=4`. The parser ignores the observed `uo=4` value and never fetches the link. MusicBrainz called the release `I'm Fantastic`; iTunes called it `I'm Fantastic - Single`. These observations do not prove edition identity. The separate [release URL observation](RECORDING-INSPECTION.md#release-url-observation) can show supported links for an inspected MusicBrainz release; it does not send them to iTunes. Focused synthetic handler tests passed `/tmp/music-flow-album-link-native-query.log`.
+The checks used the offline Linux container, non-root execution and read-only source and dependency mounts.
+The 16 existing web batches and new tests used `go test -vet=off -count=1 -timeout=15m -v ./internal/web -run <batch>`.
+Static analysis used `go vet ./...`.
+
+## Earlier numeric boundary
+
+The following records the earlier numeric-only implementation. The album-link input above extends its form.
 VERIFIED: The D167 size-bound correction passed focused flow/web tests, scoped static analysis, formatting and focused flow race checks.
 D167 identifies the independent review finding for oversized numeric-backed text-search start and result saves.
 NOT CHECKED: Independent D167 re-review, full-suite and browser validation for this candidate.
@@ -117,7 +138,8 @@ A refused Album is forgotten through the existing cache invalidation path.
 | Start | Save an incomplete latest attempt with exact storefront, numeric identifier, time, request number and cache choice before waiting. |
 | Supported nonempty response | Replace the candidate list with explicitly labelled numeric observations. Do not change the selected candidate or separate field decisions. |
 | Supported empty collection | Retain earlier successful candidates and selection. Save the empty latest attempt separately. |
-| Missing collection, refusal or provider failure | Retain earlier successful evidence and save a bounded failed attempt when the source and saved review remain current. |
+| Valid response with no collection | Save a separate not-listed attempt and retain earlier evidence. Cache the response; selection still requires a returned collection. A [public lookup for 9223372036854775807](https://itunes.apple.com/lookup?country=gb&entity=song&id=9223372036854775807&limit=200) returned `resultCount: 0` and an empty results array. |
+| Refusal, malformed response or provider failure | Retain earlier successful evidence and save a bounded failed attempt when the source and saved review remain current. |
 | Local cancellation | Accept no candidates. Save failure when the same review/source remains current; otherwise leave the durable incomplete warning. |
 | Changed source, revision or saved evidence | Refuse dispatch or acceptance. Never overwrite the changed review with a late success or failure. |
 | Interrupted process or failed result transaction | Keep the durable incomplete attempt and earlier evidence across restart. Do not claim that a new failure was saved. |

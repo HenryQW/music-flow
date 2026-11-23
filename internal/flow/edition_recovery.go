@@ -204,6 +204,9 @@ func (r EditionDiscardRecovery) replacement() (string, []any) {
 func (s *Store) EditionDiscardRecovery(id int64) (EditionDiscardRecovery, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := checkNoEditionHold(s.db, id); err != nil {
+		return EditionDiscardRecovery{}, err
+	}
 	r, err := editionRecoveryFrom(s.db, id)
 	if err != nil {
 		return r, err

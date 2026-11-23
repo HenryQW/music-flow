@@ -214,13 +214,16 @@ var ErrEditionRecipientCapacity = errors.New("edition recipient exceeds 524288 s
 // Admit actual stored bytes before transferring or decoding a recipient body.
 // Ordinary approvals without edition evidence keep their existing behavior.
 func (s *Store) editionRecipientJob(id int64, editionAction bool) (Job, error) {
+	if err := checkNoEditionHold(s.db, id); err != nil {
+		return Job{}, err
+	}
 	var raw sql.NullString
 	if err := s.db.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, id).Scan(&raw); err != nil {
 		return Job{}, err
 	}
 	if raw.Valid {
 		var j Job
-		err := json.Unmarshal([]byte(raw.String), &j)
+		err := unmarshalJob([]byte(raw.String), &j)
 		return j, err
 	}
 	if !editionAction {
@@ -603,6 +606,9 @@ func (s *Store) DiscardEditionReuse(id int64, rev int, source, token string, con
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.update(func(tx *sql.Tx) error {
+		if err := checkNoEditionHold(tx, id); err != nil {
+			return err
+		}
 		r, err := editionRecoveryFrom(tx, id)
 		if err != nil {
 			return err
@@ -631,7 +637,7 @@ func (s *Store) DiscardEditionReuse(id int64, rev int, source, token string, con
 			return errors.New("remaining recovery record has invalid Unicode; no field was changed")
 		}
 		var j Job
-		if err = json.Unmarshal([]byte(raw.String), &j); err != nil {
+		if err = unmarshalJob([]byte(raw.String), &j); err != nil {
 			return err
 		}
 		// Only the bounded post-removal record is decoded. Unknown fields stay

@@ -1,5 +1,19 @@
 # MusicBrainz recording discovery
 
+An eligible imported MusicBrainz recording tag can supply one recording identifier for an explicit search.
+The form shows the identifier before sending it and sends no title or artist.
+The action binds consent to that identifier and the source hash.
+The review check rejects the action if the saved identifier differs from the displayed identifier.
+The initial and result saves compare the exact saved job bytes under the SQLite writer lock.
+The latest attempt and any retained result each show their own imported identifier.
+The tag remains untrusted; the returned list is unapproved discovery evidence.
+The search does not approve identity, metadata, completed import or processing.
+The form labels imported-identifier results separately from fingerprint results.
+If identifier tags change during the request, submitted verification choices remain read-only.
+Offline flow and web tests passed in `/tmp/music-flow-imported-integrated.log`; scoped vet passed in `/tmp/music-flow-imported-vet.log`.
+A synthetic browser check showed the identifier, sent no request before the send action, returned an unapproved candidate, and refused a stale identifier. See `/tmp/music-flow-imported-recording-check.W799TQ/evidence.md`.
+The action uses a send button, with no separate consent checkbox. Live provider and production acceptance remain open.
+
 ## Bounded delivery plan
 
 1. Reuse metadata admission, MusicBrainz transport and source-bound Review checks.
@@ -12,7 +26,7 @@
 | Item | Rule |
 | --- | --- |
 | Entry | First approval or an explicitly different recording or edition in Review, without pending work. |
-| Request | Search only on request, using the current Title and Artists fields as literal text. |
+| Request | Search on request using literal Title and Artists, eligible saved fingerprint identifiers, or one eligible imported recording identifier. |
 | Authority | Results supply discovery evidence only, never identity, edition, original-credit or identifier verification. |
 | Changes | Save core review edits, the identity note and search evidence unapproved. Change no imported tags, approval, files or queue. |
 | Retention | Keep the latest attempt separate from the last nonempty list. Show empty, failed and incomplete attempts explicitly. |
@@ -28,6 +42,12 @@ flowchart LR
   F --> G[Unapproved compact evidence or visible failure]
 ```
 
+## Partial imported identifiers
+
+Review can request a fresh, complete MusicBrainz release layout when the imported tags contain a release identifier and a release-track or recording identifier. The form shows the identifiers and requires separate consent. Duplicate aliases, non-ASCII or ambiguous identifier aliases, invalid identifiers and incomplete layouts stop the request or result. The page lists each matching position, including repeated recordings. It compares imported position and saved duration without granting authority. It keeps no observation or selection and changes no field, identity or processing approval. The result is bound to the source hash and review revision during the request. Return to recording search to continue the separate review. Candidates cannot be selected directly from this temporary page.
+
+Offline synthetic validation used `go test ./internal/flow ./internal/web -run '^Test(PartialIdentifier|RecordingSearch|RecordingInspection)' -count=1 -timeout=40s` and `go vet ./internal/flow ./internal/web`. Both passed in a network-isolated container. A later focused web test also passed after adding authentication and Review-link assertions. A synthetic browser check at 390 and 1440 pixels confirmed visible identifiers, unchecked consent, and two repeated recording positions from a fake provider response. A later synthetic browser check confirmed different track and duration comparisons for the two positions; see `/tmp/music-flow-identifier-browser.OJRPAn/mobile-dom.txt`. The job stayed unchanged and unapproved. A Unicode case-fold alias was accepted before its regression fix; the focused flow and web checks passed in `/tmp/music-flow-unicode-alias-green.log`. A release-track-only browser case, full-suite and live-provider checks were not run.
+
 ## Request and response contract
 
 The public [MusicBrainz search documentation](https://musicbrainz.org/doc/MusicBrainz_API/Search) defines recording search and Lucene query escaping.
@@ -38,6 +58,17 @@ The server constructs quoted `recording` and `artist` clauses after Lucene escap
 It applies URL encoding, where URL means Uniform Resource Locator.
 Each normalized input has 1 to 300 bytes.
 Search accepts no provider address or user query syntax.
+A separate explicit action searches 1 to 25 validated recording identifiers from saved fingerprint evidence for the scanned source version.
+It sends quoted `rid` clauses joined by `OR`, then rejects any returned identifier outside that set.
+The server rechecks source bytes before the request and before accepting results.
+The fingerprint suggests candidates; it does not establish recording identity.
+A first public provider probe returned HTTP 503. A later direct request with two public recording identifiers returned HTTP 200 and exactly those two identifiers. A subsequent application test used saved fingerprint search to request those same public identifiers; both returned and the job stayed unapproved in Review. This tests one request from the local Linux container, not the deployed network or provider coverage. The temporary probe and log are `/tmp/music-flow-live-fingerprint-probe_test.go` and `/tmp/music-flow-live-fingerprint-probe.log`.
+
+```text
+rid:"b1a9c0e9-d987-4042-ae91-78d6a3267d69" OR rid:"421760e5-dfb9-47cb-84b4-149490828560"
+```
+
+The identifiers came from public MusicBrainz pages for [Bohemian Rhapsody](https://musicbrainz.org/release/552a92e0-7f80-43b1-936c-185d09acc4bb) and [I'm in Love With My Car](https://musicbrainz.org/work/f48c69a0-cf14-3546-8829-f3bc31b0ac39).
 
 The existing client supplies one-second shared pacing, serialized dispatch, a ten-second transport timeout and one transient retry.
 The 25-second operation deadline includes admission to the shared two-job metadata limit.
@@ -119,6 +150,15 @@ Both passed with exit status 0.
 VERIFIED: The combined checkout passed `go test -count=1 -timeout=420s ./...` and `go vet ./...` with exit status 0.
 The check used the offline audio image, a read-only checkout and dependency cache, and a three-gibibyte limit.
 An independent source review reported no findings.
+
+VERIFIED: The fingerprint-discovery candidate passed all 674 inventoried top-level tests and `go vet -p=1 ./...` in offline, non-root Linux containers with a read-only checkout. Two nested archive-policy cases skipped because that policy does not inspect staged tags. Package concurrency was limited to one.
+
+VERIFIED: A synthetic browser check used a generated source and local fake providers for the fingerprint search.
+The action appeared after fingerprint evidence was saved, disappeared when its source hash was stale, and returned after the evidence was restored.
+An explicit click sent two saved recording identifiers to the fake MusicBrainz provider and displayed an unapproved candidate.
+The saved job retained no approval, selected result, accepted recording identity or pending processing.
+The source and output inventories matched around a second search; service startup had initialized the synthetic output root.
+This browser check used fake providers. A separate application test requested two public recording identifiers from MusicBrainz and kept the job unapproved in Review.
 
 VERIFIED: A private browser session checked a synthetic source and an in-process fake provider.
 At 390 and 1,440 pixels, the search returned an unapproved result and kept markup in the provider title as text.

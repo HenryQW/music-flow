@@ -1,0 +1,48 @@
+{{define "provider-album-artist"}}
+{{$page := .ProviderAlbumArtist}}
+<section class="panel">
+  <h1>Review the MusicBrainz release album artist</h1>
+  <p>Review uses the retained release observation. It does not establish identity, approve import or authorize processing.</p>
+  <p><a href="/release/album-refresh?release={{$page.Release}}">View or request release evidence</a></p>
+  <p>Changed published members are queued for validated replacement. Skipped and failed members keep their current state.</p>
+  {{if $page.RequestBlocked}}<p role="alert">Review is blocked: {{$page.RequestBlocked}}</p>{{end}}
+</section>
+<section class="panel">
+  <h2>Latest release observation</h2>
+  {{with $page.Latest}}<p>Request {{.Number}} · {{.Status}}{{if .Failure}} · {{.Failure}}{{end}}.</p>
+    {{if .Response}}<details><summary>Retained native response</summary><pre>{{.NativeResponse}}</pre></details>{{end}}
+  {{else}}<p>No release observation is available.</p>{{end}}
+  {{if $page.CreditError}}<p role="alert">The native artist credit cannot be reviewed: {{$page.CreditError}}</p>{{end}}
+  {{if $page.Credit}}
+  <h3>Complete ordered credit</h3>
+  <ol>{{range $page.Credit}}<li><span class="value">{{.Name}}</span> · artist identifier <span class="value">{{.Artist.ID}}</span> · join phrase <span class="value">{{printf "%q" .Joinphrase}}</span></li>{{end}}</ol>
+  <p>Each name becomes one ordered ALBUMARTIST value. Join phrases remain in the evidence.</p>
+  {{if not $page.RequestBlocked}}
+  <form method="post" action="/release/album-artist-refresh/preview">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="attempt" value="{{$page.Latest.Number}}">
+    <label for="credit-note">Written evidence of the original release artist credit</label><textarea class="form-control" id="credit-note" name="credit_note" maxlength="2000" required></textarea>
+    <div class="form-check"><input class="form-check-input" type="checkbox" id="credit-consent" name="credit_consent" value="yes" required><label class="form-check-label" for="credit-consent">I confirm the original release artist credit.</label></div>
+    <label for="nonmixed-note">Written evidence that this is not a mixed-language release</label><textarea class="form-control" id="nonmixed-note" name="nonmixed_note" maxlength="2000" required></textarea>
+    <div class="form-check"><input class="form-check-input" type="checkbox" id="nonmixed-consent" name="nonmixed_consent" value="yes" required><label class="form-check-label" for="nonmixed-consent">I confirm this is not a mixed-language release.</label></div>
+    <label for="nonclassical-note">Written evidence that the release is not classical</label><textarea class="form-control" id="nonclassical-note" name="nonclassical_note" maxlength="2000" required></textarea>
+    <div class="form-check"><input class="form-check-input" type="checkbox" id="nonclassical-consent" name="nonclassical_consent" value="yes" required><label class="form-check-label" for="nonclassical-consent">I confirm this non-classical credit applies.</label></div>
+    <button class="btn btn-secondary" type="submit">Preview ALBUMARTIST changes</button>
+  </form>{{end}}{{end}}
+</section>
+{{with $page.Preview}}
+<section class="panel" id="artist-preview">
+  <h2>ALBUMARTIST application preview</h2>
+  <p>Request {{.AttemptID}} · preview {{.Number}} · {{.At}}.</p>
+  <ol>{{range $page.PreviewCredit}}<li><span class="value">{{.Name}}</span> · artist identifier <span class="value">{{.Artist.ID}}</span> · join phrase <span class="value">{{printf "%q" .Joinphrase}}</span></li>{{end}}</ol>
+  <p>Original credit evidence: {{.CreditNote}} · consent {{.CreditAt}}.</p><p>Non-mixed evidence: {{.NonMixedNote}} · consent {{.NonMixedAt}}.</p><p>Non-classical evidence: {{.ApplicabilityNote}} · consent {{.ApplicabilityAt}}.</p>
+  {{if $page.Blocked}}<p role="alert">This preview cannot be applied: {{$page.Blocked}}</p>{{else}}
+  <table class="table"><caption>Current values and effect for every member</caption><thead><tr><th scope="col">Member</th><th scope="col">Ordered current ALBUMARTIST</th><th scope="col">Source</th><th scope="col">Effect</th></tr></thead><tbody>
+  {{range $page.Rows}}<tr><th scope="row">{{.Job.Source}}</th><td>{{if .Job.Approved}}{{range index .Job.Approved.Tags "ALBUMARTIST"}}<span class="value">{{.}}</span> {{end}}{{else}}not approved{{end}}</td><td>{{index .Sources "ALBUMARTIST"}}</td><td>{{.Effect}}</td></tr>{{end}}
+  </tbody></table>
+  <form method="post" action="/release/album-artist-refresh/apply"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="preview" value="{{.Number}}"><div class="form-check"><input class="form-check-input" type="checkbox" id="artist-apply" name="consent" value="yes" required><label class="form-check-label" for="artist-apply">I consent to apply these album artists to the eligible approved members.</label></div><button class="btn btn-primary" type="submit">Apply ALBUMARTIST</button></form>
+  {{end}}
+</section>{{end}}
+<section class="panel"><h2>Saved ALBUMARTIST decisions</h2>
+{{range $page.Decisions}}<article><p>Request {{.Review.AttemptID}} · preview {{.Preview}} · application consent {{.ConsentedAt}}.</p><p>Original credit: {{.Review.CreditNote}} · {{.Review.CreditAt}}.</p><p>Non-mixed: {{.Review.NonMixedNote}} · {{.Review.NonMixedAt}}.</p><p>Non-classical: {{.Review.ApplicabilityNote}} · {{.Review.ApplicabilityAt}}.</p><ul>{{range .Members}}<li>Member {{.ID}} · previous values {{range .Before}}<span class="value">{{.}}</span> {{end}}· {{if .Applied}}applied{{else}}unchanged{{end}}</li>{{end}}</ul><details><summary>Retained native response</summary><pre>{{.Review.Attempt.NativeResponse}}</pre></details></article>{{else}}<p>No ALBUMARTIST application is saved.</p>{{end}}
+</section>
+{{end}}

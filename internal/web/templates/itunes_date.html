@@ -1,0 +1,42 @@
+{{define "itunes-date-review"}}
+<section class="panel">
+<h1>Review iTunes collection date</h1>
+<p>Apple does not define the Search API releaseDate semantics in its documentation. The calendar day below is the day in Coordinated Universal Time (UTC), not a proven local release date. A collection or song timestamp alone does not establish this edition's date.</p>
+<p>This review grants no recording identity, edition identity, completed-import or processing authority. The separate edition eligibility, source-priority resolution and processing approval remain required.</p>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+{{if .Job.ID}}
+<p>Source: <span class="value">{{.Job.Source}}</span>. Source hash: <span class="value">{{.Job.SourceHash}}</span>.</p>
+<p>Imported DATE: {{range index .Job.Proposed.Tags "DATE"}}<span class="value">{{.}}</span> {{else}}Missing or empty{{end}}. Imported YEAR: {{range index .Job.Proposed.Tags "YEAR"}}<span class="value">{{.}}</span> {{else}}Missing or empty{{end}}.</p>
+{{with .Job.RecordingDateChoice}}<p>Separate MusicBrainz date: <span class="value">{{.Date}}</span>. Evidence: {{.Note}}.</p>{{end}}
+{{with .Job.DraftDate}}<p>Separate manual DATE: {{range .Correction.Values}}<span class="value">{{.}}</span>{{end}}. Rationale: {{.Correction.Note}}. Manual decisions take priority even if values match.</p>{{end}}
+{{with .Job.CollectionObservation}}{{with .Retained}}<details><summary>Exact retained collection response</summary><pre>{{.Raw}}</pre></details>{{end}}{{end}}
+{{with .Job.ITunesDateReview}}
+<h2>Saved independent date decision: UNAPPROVED</h2>{{template "itunes-date-evidence" .}}
+<form method="post" action="/review/itunes-date">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="discard">
+<label><input type="checkbox" name="consent" value="yes" required> Discard only this unapproved iTunes date decision and its resolution.</label><button class="btn btn-secondary" type="submit">Discard iTunes date</button>
+</form>
+{{if not $.Error}}<h2>Resolve reviewed date sources</h2>
+<p>Current Settings order: {{range $.Settings.Priority}}{{.}} {{end}}. Manual DATE wins. All reviewed source evidence remains separate.</p>
+<form method="post" action="/review/itunes-date">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="order" value="{{$.ITunesDateOrder}}"><input type="hidden" name="action" value="resolve">
+<label><input type="checkbox" name="consent" value="yes" required> I reviewed the displayed independent date decisions and this exact source order. Resolve only the proposed DATE.</label><button class="btn btn-secondary" type="submit">Resolve dates with this order</button>
+</form>{{end}}
+{{else}}{{if not .Error}}
+<p>Exact collection wrapper timestamp: <span class="value">{{.ITunesDateTimestamp}}</span>. Proposed UTC calendar day: <span class="value">{{.ITunesDateDay}}</span>.</p>
+<form method="post" action="/review/itunes-date">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="binding" value="{{.ITunesEditionToken}}"><input type="hidden" name="action" value="save">
+<label for="itunes-date-note">Independent written evidence that this exact UTC calendar day is this exact edition's release date. Include the displayed day.</label><textarea class="form-control" id="itunes-date-note" name="note" maxlength="2000" required>{{.ITunesDateNote}}</textarea>
+<label><input type="checkbox" name="consent" value="yes" required> I independently confirmed that this exact day is the release date of this exact edition. I consent to this date decision only.</label><button class="btn btn-primary" type="submit">Save unapproved iTunes date</button>
+</form>{{end}}{{end}}
+<p><a href="/review?id={{.Job.ID}}">Return to Review</a>. Save other Review edits before opening this page.</p>
+{{end}}
+</section>
+{{end}}
+
+{{define "itunes-date-evidence"}}
+<p>Exact collection timestamp: <span class="value">{{.Timestamp}}</span>. Independently reviewed UTC calendar day: <span class="value">{{.Date}}</span>.</p>
+<p>Independent exact-edition date evidence: {{.Note}}. Consent: {{.ConsentAt}}. Source: {{.Source}}. Source hash: {{.SourceHash}}. Edition binding: {{.Edition}}.</p>
+<p>Original DATE present: {{.DatePresent}}. Values: {{range .DateBefore}}<span class="value">{{.}}</span> {{end}}. Original YEAR present: {{.YearPresent}}. Values: {{range .YearBefore}}<span class="value">{{.}}</span> {{end}}.</p>
+{{with .Resolution}}<p>Separately consented priority: {{range .Order}}{{.}} {{end}}. Winner: {{.Winner}}. Consent: {{.ConsentAt}}.</p>{{with .MusicBrainz}}<p>MusicBrainz date: {{.Date}}. Evidence: {{.Note}}.</p>{{end}}{{with .Manual}}<p>Manual DATE: {{range .Correction.Values}}{{.}} {{end}}. Evidence: {{.Correction.Note}}.</p>{{end}}{{else}}<p>No source-priority resolution is saved. Approval is blocked until separate resolution.</p>{{end}}
+{{end}}

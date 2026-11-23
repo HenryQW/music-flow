@@ -233,7 +233,8 @@ func (j Job) RecordingIdentityDiscardToken() string {
 
 type RecordingIdentityPosition struct {
 	LayoutPosition
-	Millis int64
+	Millis   int64
+	Supplied bool
 }
 
 // RecordingIdentityPositions offers actual saved positions, never a guessed
@@ -246,7 +247,8 @@ func (j Job) RecordingIdentityPositions() []RecordingIdentityPosition {
 	var out []RecordingIdentityPosition
 	for _, pos := range p.Inspection.Preview.Layout.Positions {
 		if pos.Recording == p.Result.ID {
-			out = append(out, RecordingIdentityPosition{pos, p.Inspection.Preview.Millis[pos.ReleaseTrack]})
+			millis, supplied := p.Inspection.Preview.Millis[pos.ReleaseTrack]
+			out = append(out, RecordingIdentityPosition{LayoutPosition: pos, Millis: millis, Supplied: supplied})
 		}
 	}
 	return out
@@ -358,6 +360,9 @@ func (s *Store) SetRecordingIdentityDraft(id int64, rev int, token, track string
 		if err := s.checkTitleSource(*j); err != nil {
 			return err
 		}
+		if err := j.requireManualDateDiscard(); err != nil {
+			return err
+		}
 		if err := checkOwned(s.output, j.Owned); err != nil {
 			return err
 		}
@@ -383,9 +388,14 @@ func (s *Store) SetRecordingIdentityDraft(id int64, rev int, token, track string
 			if j.RecordingIdentityDraft() == nil || len(token) != 64 || token != j.RecordingIdentityDiscardToken() {
 				return errors.New("recording identity draft changed; reload before explicit discard")
 			}
-			j.RecordingSearch.Selected.IdentityDraft, j.RecordingSearch.Selected.TitleChoice, j.RecordingSearch.Selected.RelationshipObservation, j.RecordingSearch.Selected.RelationshipChoice, j.RecordingSearch.Selected.TrackCreditObservation, j.RecordingSearch.Selected.TrackArtistChoice = nil, nil, nil, nil, nil, nil
+			j.discardConditionalTitleConversion()
+			j.RecordingSearch.Selected.IdentityDraft, j.RecordingSearch.Selected.TitleChoice, j.RecordingSearch.Selected.AlbumTitleChoice, j.RecordingSearch.Selected.RelationshipObservation, j.RecordingSearch.Selected.RelationshipChoice, j.RecordingSearch.Selected.TrackCreditObservation, j.RecordingSearch.Selected.TrackArtistChoice, j.RecordingSearch.Selected.AlbumArtistChoice, j.RecordingSearch.Selected.DateChoice = nil, nil, nil, nil, nil, nil, nil, nil, nil
+			j.RecordingSearch.Selected.GenreObservation = nil
+			j.FirstChineseAlbumArtist, j.FirstChineseAlbumArtistPreview, j.FirstChineseAlbumArtistRequest = nil, nil, nil
+			j.retireRecordingAlbumTitleConversion()
 			j.decision = "Unapproved recording identity draft explicitly discarded. Core edits saved unapproved; no metadata, identifier, membership, files or queue changed."
 		}
+		j.DraftDate = nil
 		j.DraftEditionReuse = nil
 		return checkRecordingObservationSize(*j)
 	})
@@ -412,7 +422,7 @@ func (s *Store) recordingIdentityRelease(j Job, b RecordingIdentityBinding) erro
 		if err = rows.Scan(&raw); err != nil {
 			return err
 		}
-		if err = json.Unmarshal([]byte(raw), &peer); err != nil {
+		if err = unmarshalJob([]byte(raw), &peer); err != nil {
 			return err
 		}
 		if peer.Approved == nil || peer.ApprovedSourceHash == "" || peer.ApprovedSourceHash != peer.SourceHash {

@@ -198,6 +198,9 @@ func TestRecordingSearchProtectedOrdinaryForm(t *testing.T) {
 				if !strings.Contains(body, "Provider &lt;script&gt;recording&lt;/script&gt;") || !strings.Contains(body, "Credit &lt;artist&gt;") || strings.Contains(body, "NOT AN EDITION") || strings.Contains(body, "DO NOT GUESS ARTIST") || strings.Contains(body, "DO-NOT-FETCH") || !strings.Contains(body, "https://musicbrainz.org/recording/"+mbRecording) || !strings.Contains(body, "Duration: 0:00.") {
 					t.Fatal("unsafe or incomplete evidence display")
 				}
+				if !strings.Contains(body, "No saved fingerprint recording identifiers are available for comparison with this source.") {
+					t.Fatal("missing fingerprint comparison availability")
+				}
 				if status == 1 && (!strings.Contains(body, "No recordings returned") || !strings.Contains(body, "Retained older results")) {
 					t.Fatal("empty attempt concealed old list")
 				}

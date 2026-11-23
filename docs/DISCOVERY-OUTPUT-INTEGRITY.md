@@ -340,6 +340,12 @@ Application/database locks exclude competing application decisions, not external
 External renames, permission changes or byte writes after the last relevant native check remain possible.
 Kernel calls and lock waits still have no hard cancellable wall-clock bound.
 Unsupported source errors and inaccessible source ancestors remain fail-closed, not inferred deletions.
+A separate non-root Linux probe used synthetic entries below one inaccessible directory.
+Confined read and metadata opens returned `EACCES` for a regular file, a symbolic link and a missing file.
+The visible symbolic link returned `ELOOP` when the directory was accessible.
+The probe exited successfully using `/tmp/music-flow-ancestor-witness-probe.py`; its temporary fixture contained no real media.
+A denied ancestor therefore cannot prove that hidden source components contain no symbolic links.
+Keep the refusal until a design can verify that property without weakening the source-path contract.
 
 ### Review-fix checkout preservation
 

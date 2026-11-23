@@ -9,12 +9,26 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
 const collectionOrigin = "numeric collection"
 
 // CollectionAttempt is observation only. Even an agreeing count proves no completeness.
+type CollectionPlanStep struct {
+	Store   string
+	Status  string
+	Failure string `json:",omitempty"`
+}
+
+type collectionPlanEvidenceError struct{}
+
+func (*collectionPlanEvidenceError) Error() string {
+	return "unsupported saved collection fallback plan"
+}
+func (*collectionPlanEvidenceError) Unwrap() error { return ErrEditionUnsupported }
+
 type CollectionAttempt struct {
 	Source, SourceHash string
 	Number             int
@@ -24,6 +38,129 @@ type CollectionAttempt struct {
 	Fresh              bool
 	Status, Failure    string
 	Listed, Reported   int
+	Plan               []CollectionPlanStep `json:",omitempty"`
+}
+
+// Preserve older attempts without a plan, but never rewrite unsupported plan evidence.
+func (a *CollectionAttempt) UnmarshalJSON(raw []byte) error {
+	type plain CollectionAttempt
+	if err := rejectRepeatedLayoutFields(raw, "Plan"); err != nil {
+		return &collectionPlanEvidenceError{}
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return &collectionPlanEvidenceError{}
+	}
+	var plan json.RawMessage
+	for name, value := range fields {
+		if strings.EqualFold(name, "Plan") {
+			if name != "Plan" {
+				return &collectionPlanEvidenceError{}
+			}
+			plan = value
+		}
+	}
+	if plan != nil {
+		names := []string{"Source", "SourceHash", "Number", "Store", "ID", "At", "Fresh", "Status", "Failure", "Listed", "Reported", "Plan"}
+		if rejectRepeatedLayoutFields(raw, names...) != nil {
+			return &collectionPlanEvidenceError{}
+		}
+		for name := range fields {
+			if !slices.Contains(names, name) {
+				return &collectionPlanEvidenceError{}
+			}
+		}
+		for _, name := range names {
+			value, present := fields[name]
+			if !present || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return &collectionPlanEvidenceError{}
+			}
+		}
+		var steps []json.RawMessage
+		if bytes.Equal(bytes.TrimSpace(plan), []byte("null")) || json.Unmarshal(plan, &steps) != nil || (len(steps) < 2 || len(steps) > 4) {
+			return &collectionPlanEvidenceError{}
+		}
+		for _, rawStep := range steps {
+			if rejectRepeatedLayoutFields(rawStep, "Store", "Status", "Failure") != nil {
+				return &collectionPlanEvidenceError{}
+			}
+			var step map[string]json.RawMessage
+			if json.Unmarshal(rawStep, &step) != nil || step == nil || step["Store"] == nil || step["Status"] == nil {
+				return &collectionPlanEvidenceError{}
+			}
+			for name, value := range step {
+				if !slices.Contains([]string{"Store", "Status", "Failure"}, name) || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+					return &collectionPlanEvidenceError{}
+				}
+				if name == "Failure" && bytes.Equal(bytes.TrimSpace(value), []byte(`""`)) {
+					return &collectionPlanEvidenceError{}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, (*plain)(a)); err != nil {
+		return &collectionPlanEvidenceError{}
+	}
+	if plan != nil && !validCollectionPlan(a.Plan) {
+		return &collectionPlanEvidenceError{}
+	}
+	return nil
+}
+
+// A plan is sealed within the existing attempt, leaving old attempt seals unchanged.
+func validCollectionPlan(plan []CollectionPlanStep) bool {
+	if len(plan) == 0 {
+		return true
+	}
+	if len(plan) < 2 || len(plan) > 4 {
+		return false
+	}
+	base := 3
+	if plan[0].Store == "US" && plan[1].Store == "GB" {
+		base = 2
+	} else if len(plan) < 3 {
+		return false
+	}
+	stores := make([]string, base)
+	for i := range stores {
+		stores[i] = plan[i].Store
+	}
+	if base == 3 && !slices.Equal(stores, []string{"CN", "HK", "TW"}) && !slices.Equal(stores, []string{"TW", "HK", "CN"}) && !slices.Equal(stores, []string{"JP", "US", "GB"}) {
+		return false
+	}
+	if len(plan) > base+1 || (len(plan) == base+1 && (slices.Contains(stores, plan[base].Store) || !slices.ContainsFunc(Stores, func(s struct{ Code, Name string }) bool { return s.Code == plan[base].Store }))) {
+		return false
+	}
+	terminal := false
+	for _, step := range plan {
+		if terminal && step.Status != "not attempted" {
+			return false
+		}
+		switch step.Status {
+		case "empty", "not listed":
+			if step.Failure != "" {
+				return false
+			}
+		case "incomplete", "candidates":
+			if step.Failure != "" {
+				return false
+			}
+			terminal = true
+		case "failed":
+			if step.Failure == "" || !text(step.Failure) {
+				return false
+			}
+			terminal = true
+		case "not attempted":
+			if step.Failure != "" {
+				return false
+			}
+			terminal = true
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // CollectionDiscoveryToken binds the complete saved review, not merely its revision.
@@ -78,10 +215,10 @@ func (a *CollectionAttempt) check(integrity string) error {
 	}
 	validStatus := false
 	switch a.Status {
-	case "incomplete: request started; no result saved", "empty: earlier candidates retained", "candidates observed; completeness not established", "incomplete observed listing; completeness not established", "failed":
+	case "incomplete: request started; no result saved", "empty: earlier candidates retained", "not listed: earlier candidates retained", "candidates observed; completeness not established", "incomplete observed listing; completeness not established", "failed":
 		validStatus = true
 	}
-	if a.Source == "" || a.SourceHash == "" || a.Number < 1 || a.ID < 1 || a.At.IsZero() || a.Listed < 0 || a.Listed > 200 || a.Reported < 0 || !validStatus ||
+	if !validCollectionPlan(a.Plan) || a.Source == "" || a.SourceHash == "" || a.Number < 1 || a.ID < 1 || a.At.IsZero() || a.Listed < 0 || a.Listed > 200 || a.Reported < 0 || !validStatus ||
 		!slices.ContainsFunc(Stores, func(s struct{ Code, Name string }) bool { return s.Code == a.Store }) ||
 		(a.Status == "failed") != (a.Failure != "") || (a.Failure != "" && !text(a.Failure)) || integrity == "" || integrity != a.reference() {
 		return bad
@@ -166,6 +303,9 @@ func (j Job) itunesAttempt() (status, failure string) {
 		}
 		if l.Failure != "" {
 			status, failure = "failed", l.Failure
+			if l.FailedAt.IsZero() {
+				return status, failure
+			}
 		}
 		if a := l.Collection; a != nil && (l.Origin == collectionOrigin || !l.At.After(a.At)) && !l.FailedAt.After(a.At) {
 			failure = a.Failure
@@ -180,13 +320,46 @@ func (j Job) itunesAttempt() (status, failure string) {
 				status = "succeeded"
 			}
 		}
+		// Keep the earlier failure intact for review and history.
+		if j.ITunesSelectionLatest() {
+			status, failure = "succeeded", ""
+		}
+	}
+	if a := j.SearchAttempt; a != nil && (a.Variant != nil || a.VariantRelated || (a.Separate && (j.Lookup == nil || !j.Lookup.At.After(a.At)))) && (j.Lookup == nil || ((j.Lookup.Collection == nil || !j.Lookup.Collection.At.After(a.At)) && !j.Lookup.FailedAt.After(a.At))) {
+		failure = a.Failure
+		switch a.Status {
+		case "failed":
+			status = "failed"
+		case "empty":
+			status = "empty"
+		case "incomplete":
+			status = "incomplete"
+		case "candidates returned":
+			status = "succeeded"
+		}
+	}
+	if j.ITunesSelectionLatest() && (j.SearchAttempt == nil || j.Selection().At.After(j.SearchAttempt.At)) {
+		status, failure = "succeeded", ""
 	}
 	return status, failure
 }
 
-// CandidateChosen compares song evidence when either origin is numeric.
-// Only numeric lists supply wrapper evidence. Ordinary-to-ordinary rows keep
-// their existing identifier-only behavior.
+// ITunesSelectionLatest reports a known later selection without guessing the
+// order of a retained failure or numeric attempt that has no timestamp.
+func (j Job) ITunesSelectionLatest() bool {
+	l, selected := j.Lookup, j.Selection()
+	if l == nil || selected == nil || selected.At.IsZero() || (l.Failure != "" && l.FailedAt.IsZero()) {
+		return false
+	}
+	if l.Collection != nil && l.Collection.At.IsZero() {
+		return false
+	}
+	return selected.At.After(l.At) && selected.At.After(l.FailedAt) &&
+		(l.Collection == nil || selected.At.After(l.Collection.At))
+}
+
+// CandidateChosen compares the displayed song with the saved selection.
+// Numeric lists also require the independently saved collection wrapper.
 func (j Job) CandidateChosen(c Candidate) bool {
 	s := j.Selection()
 	if s == nil || !s.Is(c) {
@@ -194,20 +367,73 @@ func (j Job) CandidateChosen(c Candidate) bool {
 	}
 	l := j.Lookup
 	numericList := l != nil && l.Origin == collectionOrigin
-	if !numericList && s.Origin != collectionOrigin {
-		return true
-	}
-	if s.CollectionAlbum == "" || j.checkCollectionEvidence() != nil {
+	if !s.matchesCandidate(c, !numericList) || j.checkCollectionEvidence() != nil {
 		return false
+	}
+	if s.SearchVariant != nil {
+		if numericList || s.SearchResult == nil {
+			return false
+		}
+		observed := *s.SearchResult
+		observed.TitleMatch, observed.ArtistMatch, observed.AlbumMatch = false, false, false
+		c.TitleMatch, c.ArtistMatch, c.AlbumMatch = false, false, false
+		if observed != c {
+			return false
+		}
 	}
 	if numericList && (s.Album != l.CollectionTitle || s.AlbumArtist != l.CollectionArtist || s.Total != l.CollectionTracks || s.Listed != len(l.Candidates)) {
 		return false
 	}
+	return true
+}
+
+// CandidateSongMatches compares the saved song evidence with one displayed row.
+func (j Job) CandidateSongMatches(c Candidate) bool {
+	s := j.Selection()
+	numericList := j.Lookup != nil && j.Lookup.Origin == collectionOrigin
+	return s != nil && s.matchesCandidate(c, !numericList)
+}
+
+// matchesCandidate compares provider evidence without search-match hints.
+// Text searches may omit optional fields; numeric observations must match.
+func (s Selection) matchesCandidate(c Candidate, allowMissing bool) bool {
+	if s.CollectionAlbum == "" || !s.Is(c) {
+		return false
+	}
 	observed := s.Candidate
 	observed.Album = s.CollectionAlbum
-	// Search-match hints are not provider evidence.
 	observed.TitleMatch, observed.ArtistMatch, observed.AlbumMatch = false, false, false
 	c.TitleMatch, c.ArtistMatch, c.AlbumMatch = false, false, false
+	if !allowMissing {
+		return observed == c
+	}
+	if c.Title == "" {
+		observed.Title = ""
+	}
+	if c.Disc == 0 {
+		observed.Disc = 0
+	}
+	if c.Discs == 0 {
+		observed.Discs = 0
+	}
+	if c.Track == 0 {
+		observed.Track = 0
+	}
+	if c.Tracks == 0 {
+		observed.Tracks = 0
+	}
+	if c.Millis == 0 {
+		observed.Millis = 0
+	}
+	if c.Released == "" {
+		observed.Released = ""
+	}
+	if c.TrackURL == "" {
+		observed.TrackURL = ""
+	}
+	if c.AlbumURL == "" {
+		observed.AlbumURL = ""
+	}
 	return observed == c
 }
 
@@ -254,6 +480,53 @@ func itunesArtistSelection(c *ITunesArtistChoice) *Selection {
 // DiscoverCollection observes a collection through the existing native Album lookup.
 // It saves no submitted core fields, selects nothing, and grants no field authority.
 func (s *Store) DiscoverCollection(ctx context.Context, id int64, rev int, binding, store, rawID string, fresh bool) error {
+	return s.discoverCollection(ctx, id, rev, binding, store, rawID, fresh, nil)
+}
+
+// DiscoverCollectionFallback observes the same collection ID in a chosen plan.
+// The caller must obtain explicit consent for the displayed storefront sequence.
+func (s *Store) DiscoverCollectionFallback(ctx context.Context, id int64, rev int, binding, plan, rawID string, fresh bool) error {
+	return s.discoverCollectionFallback(ctx, id, rev, binding, plan, rawID, "", fresh)
+}
+
+// DiscoverCollectionFallbackInput adds the validated link storefront after the
+// language order when needed. A numeric input adds no extra storefront.
+func (s *Store) DiscoverCollectionFallbackInput(ctx context.Context, id int64, rev int, binding, plan, raw, store string, fresh bool) error {
+	collection, err := ParseAppleAlbumInput(raw, store)
+	if err != nil {
+		return err
+	}
+	linkedStore := ""
+	if _, err := ParseCollectionID(raw); err != nil {
+		linkedStore = store
+	}
+	return s.discoverCollectionFallback(ctx, id, rev, binding, plan, collection, linkedStore, fresh)
+}
+
+func (s *Store) discoverCollectionFallback(ctx context.Context, id int64, rev int, binding, plan, rawID, linkedStore string, fresh bool) error {
+	var stores []string
+	switch plan {
+	case SimplifiedChineseStores:
+		stores = []string{"CN", "HK", "TW"}
+	case TraditionalChineseStores:
+		stores = []string{"TW", "HK", "CN"}
+	case JapaneseStores:
+		stores = []string{"JP", "US", "GB"}
+	case EnglishStores:
+		stores = []string{"US", "GB"}
+	default:
+		return errors.New("choose a supported language storefront plan")
+	}
+	if linkedStore != "" && !slices.Contains(stores, linkedStore) {
+		if !slices.ContainsFunc(Stores, func(s struct{ Code, Name string }) bool { return s.Code == linkedStore }) {
+			return errors.New("choose one listed explicit iTunes storefront")
+		}
+		stores = append(stores, linkedStore)
+	}
+	return s.discoverCollection(ctx, id, rev, binding, stores[0], rawID, fresh, stores)
+}
+
+func (s *Store) discoverCollection(ctx context.Context, id int64, rev int, binding, store, rawID string, fresh bool, stores []string) error {
 	collection, err := ParseCollectionID(rawID)
 	if err != nil {
 		return err
@@ -287,6 +560,15 @@ func (s *Store) DiscoverCollection(ctx context.Context, id int64, rev int, bindi
 		number = j.Lookup.Collection.Number + 1
 	}
 	j.Lookup.Collection = &CollectionAttempt{Source: j.Source, SourceHash: j.SourceHash, Number: number, Store: store, ID: collection, At: time.Now().UTC(), Fresh: fresh, Status: "incomplete: request started; no result saved"}
+	if len(stores) != 0 {
+		for i, location := range stores {
+			status := "not attempted"
+			if i == 0 {
+				status = "incomplete"
+			}
+			j.Lookup.Collection.Plan = append(j.Lookup.Collection.Plan, CollectionPlanStep{Store: location, Status: status})
+		}
+	}
 	j.Lookup.CollectionIntegrity = j.Lookup.Collection.reference()
 	j.Message = "Numeric iTunes collection discovery started. No candidate was selected; earlier evidence and decisions stay unchanged."
 	j.decision = "Numeric iTunes collection discovery started; no authority granted."
@@ -321,11 +603,68 @@ func (s *Store) DiscoverCollection(ctx context.Context, id int64, rev int, bindi
 		if requestErr == nil {
 			requestCtx := context.WithValue(ctx, providerRequestCheckKey{}, check)
 			requestCtx = context.WithValue(requestCtx, collectionResponseKey{}, collection)
-			release, requestErr = s.Catalogue.Album(requestCtx, store, collection, fresh)
-			var provider *ProviderError
-			if errors.As(requestErr, &provider) {
-				if e := s.Catalogue.ForgetAlbum(store, collection); e != nil {
-					requestErr = e
+			locations := stores
+			if len(locations) == 0 {
+				locations = []string{store}
+			}
+			for index, location := range locations {
+				store = location
+				release, requestErr = s.Catalogue.Album(requestCtx, store, collection, fresh)
+				var provider *ProviderError
+				if errors.As(requestErr, &provider) {
+					if e := s.Catalogue.ForgetAlbum(store, collection); e != nil {
+						requestErr = e
+					}
+				}
+				if len(stores) == 0 {
+					break
+				}
+				absent := errors.Is(requestErr, errCollectionNotListed)
+				if requestErr != nil && !absent {
+					break
+				}
+				if err := check(); err != nil {
+					requestErr = err
+					break
+				}
+				if !absent && len(release.Songs) != 0 {
+					break
+				}
+				if index == len(locations)-1 {
+					break
+				}
+				// Persist the outcome and the next dispatch boundary before another request.
+				s.mu.Lock()
+				current, e := s.current(id, j)
+				if e == nil && current.CollectionDiscoveryToken() != before {
+					e = errors.New("saved collection review evidence changed during fallback")
+				}
+				if e == nil {
+					e = s.checkTitleSource(current)
+				}
+				if e == nil {
+					attempt := *current.Lookup.Collection
+					attempt.Plan = slices.Clone(attempt.Plan)
+					attempt.Plan[index].Status = "empty"
+					if absent {
+						attempt.Plan[index].Status = "not listed"
+					}
+					attempt.Plan[index+1].Status = "incomplete"
+					attempt.Store = locations[index+1]
+					current.Lookup.Collection = &attempt
+					current.Lookup.CollectionIntegrity = attempt.reference()
+					e = checkRecordingObservationSize(current)
+					if e == nil {
+						e = s.save(&current)
+					}
+					if e == nil {
+						j = current
+						before = j.CollectionDiscoveryToken()
+					}
+				}
+				s.mu.Unlock()
+				if e != nil {
+					return e
 				}
 			}
 		}
@@ -343,12 +682,38 @@ func (s *Store) DiscoverCollection(ctx context.Context, id int64, rev int, bindi
 	if err = s.checkTitleSource(current); err != nil {
 		return err
 	}
-	if requestErr == nil {
+	notListed := errors.Is(requestErr, errCollectionNotListed)
+	if requestErr == nil || notListed {
 		requestErr = ctx.Err()
 	}
 	previous := *current.Lookup
 	attempt := *current.Lookup.Collection
+	attempt.Plan = slices.Clone(attempt.Plan)
 	attempt.Listed, attempt.Reported = len(release.Songs), release.Tracks
+	if len(attempt.Plan) != 0 {
+		for i := range attempt.Plan {
+			if attempt.Plan[i].Status != "incomplete" {
+				continue
+			}
+			switch {
+			case requestErr != nil:
+				attempt.Plan[i].Status = "failed"
+				var provider *ProviderError
+				if errors.As(requestErr, &provider) {
+					attempt.Plan[i].Failure = provider.Message
+				} else {
+					attempt.Plan[i].Failure = "Request stopped or local validation failed; no result accepted."
+				}
+			case notListed:
+				attempt.Plan[i].Status = "not listed"
+			case len(release.Songs) == 0:
+				attempt.Plan[i].Status = "empty"
+			default:
+				attempt.Plan[i].Status = "candidates"
+			}
+			break
+		}
+	}
 	switch {
 	case requestErr != nil:
 		attempt.Status = "failed"
@@ -358,6 +723,8 @@ func (s *Store) DiscoverCollection(ctx context.Context, id int64, rev int, bindi
 		} else {
 			attempt.Failure = "Request stopped or local validation failed; no result accepted."
 		}
+	case notListed:
+		attempt.Status = "not listed: earlier candidates retained"
 	case len(release.Songs) == 0:
 		attempt.Status = "empty: earlier candidates retained"
 	default:

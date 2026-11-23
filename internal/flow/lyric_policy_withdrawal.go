@@ -51,11 +51,21 @@ func (s *Store) WithdrawConflictingInstrumental(id int64, rev int, token string,
 		return e
 	}
 	return s.update(func(tx *sql.Tx) error {
+		if e := checkNoEditionHold(tx, id); e != nil {
+			return e
+		}
+		var updated string
+		if e := tx.QueryRow("SELECT json_set(json_remove(body, '$.Instrumental', '$.LyricRefresh'), '$.Revision', ?) FROM jobs WHERE id=? AND body=?", p.Job.Revision+1, id, raw).Scan(&updated); e != nil {
+			return e
+		}
+		if e := checkNativeEditionSize(tx, id, updated); e != nil {
+			return e
+		}
 		if _, e := tx.Exec("INSERT INTO instrumental_withdrawals(job, revision, at, body) VALUES(?, ?, ?, ?)", id, rev, at.Format(time.RFC3339Nano), string(evidence)); e != nil {
 			return e
 		}
 		p.Job.Revision++
-		if _, e := tx.Exec("UPDATE jobs SET body=json_set(json_remove(body, '$.Instrumental', '$.LyricRefresh'), '$.Revision', ?) WHERE id=?", p.Job.Revision, id); e != nil {
+		if _, e := tx.Exec("UPDATE jobs SET body=? WHERE id=?", updated, id); e != nil {
 			return e
 		}
 		p.Job.decision = "Conflicting earlier instrumental decision withdrawn with separate consent. Exact pre-action record and old evidence retained; stale lyric refresh cleared. Lyric policy remains blocked until separate confirmation. Current-source approval, identity and review stay unchanged. No files changed or work queued."

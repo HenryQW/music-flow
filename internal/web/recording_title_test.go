@@ -197,3 +197,15 @@ func TestRecordingTitleInitialSelection(t *testing.T) {
 		t.Fatal("initial processing lost exact conditional title and original consent")
 	}
 }
+
+func TestConditionalTitleConversionShowsCredit(t *testing.T) {
+	f := conditionalTitleWeb(t)
+	v := recordingTitleForm(t, f)
+	if w := f.request("POST", "/review/recordings/title", v.Encode(), ""); w.Code != 200 {
+		t.Fatal("save", w.Code)
+	}
+	w := f.request("GET", "/review/convert-title?id=1", "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Independent original &lt;title&gt; evidence") || strings.Contains(w.Body.String(), "Independent original <title>") {
+		t.Fatal("conditional original credit is missing or unescaped", w.Code)
+	}
+}

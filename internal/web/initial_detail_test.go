@@ -119,7 +119,7 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 		}
 		w = request("GET", link(number, index), nil)
 		body := w.Body.String()
-		if w.Code != 200 || strings.Count(body, "<article") != 1 || !strings.Contains(body, html.EscapeString(member.Evidence())) || !strings.Contains(body, html.EscapeString(member.After.Approved.Value("COMMENT"))) || !strings.Contains(body, html.EscapeString(member.Before.Source)) || strings.Contains(body, "name=\"consent\"") || !strings.Contains(body, fmt.Sprintf(`href="/initial?preview=%d"`, number)) {
+		if w.Code != 200 || strings.Count(body, "<article") != 1 || !strings.Contains(body, html.EscapeString(member.Evidence())) || !strings.Contains(body, "Raw evidence may contain old lookup numbers and storefront attempts") || !strings.Contains(body, html.EscapeString(member.After.Approved.Value("COMMENT"))) || !strings.Contains(body, html.EscapeString(member.Before.Source)) || strings.Contains(body, "name=\"consent\"") || !strings.Contains(body, fmt.Sprintf(`href="/initial?preview=%d"`, number)) {
 			t.Fatal("detail changed exact frozen values or granted consent", index, w.Code)
 		}
 	}
@@ -133,6 +133,123 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 			t.Fatal("invalid summary link accepted", query, w.Code)
 		}
 	}
+	// A frozen title decision can come from either provider. Show its own
+	// original-credit evidence outside raw JSON, even when processing is blocked.
+	rawPreview := read("SELECT body FROM initial_previews")
+	for _, tc := range []struct {
+		provider string
+		note     string
+		choice   flow.ITunesTitleChoice
+		mb       *flow.TitleChoice
+	}{
+		{provider: "iTunes", note: "iTunes original <credit>", choice: flow.ITunesTitleChoice{Note: "iTunes original <credit>"}},
+		{provider: "MusicBrainz", note: "MusicBrainz original <credit>", mb: &flow.TitleChoice{Note: "MusicBrainz original <credit>"}},
+	} {
+		decision := flow.FirstChineseTitle{
+			Preview:     flow.ChineseTitlePreview{Original: "繁體名稱", Converted: "繁体名称", LanguageEvidence: "Synthetic language evidence"},
+			Resolution:  flow.TitleResolution{Provider: tc.provider},
+			Choice:      tc.choice,
+			MusicBrainz: tc.mb,
+		}
+		encoded, err := json.Marshal(decision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("UPDATE initial_previews SET body=json_set(body,'$.Members[0].Before.FirstChineseTitle',json(?)) WHERE id=?", string(encoded), number)
+		w = request("GET", link(number, 0), nil)
+		visible, _, _ := strings.Cut(w.Body.String(), "<details><summary>Exact saved review decisions and evidence</summary>")
+		if w.Code != 200 || !strings.Contains(visible, "Original "+tc.provider+" title: 繁體名稱") || !strings.Contains(visible, "Converted title: 繁体名称") || !strings.Contains(visible, html.EscapeString(tc.note)) {
+			t.Fatalf("%s title or original credit was not shown from its saved decision: %d", tc.provider, w.Code)
+		}
+		exec("UPDATE initial_previews SET body=? WHERE id=?", rawPreview, number)
+	}
+	// The frozen member shows genre conversion evidence without granting processing.
+	{
+		at := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+		source := frozen.Preview.Members[0].Before.Source
+		genre := flow.FirstChineseGenreBridge{
+			Source: source, SourceHash: hash, Winner: "MusicBrainz", Original: "搖滾 <original>", Phase: "initial",
+			Order: s.Settings().Priority, OriginalRevision: 5, ExpectedRevision: 9, InputRevision: 5, Reservations: 1, AcceptedAt: at,
+			Preview: flow.ChineseTitlePreview{Revision: 7, Source: source, SourceHash: hash, Original: "搖滾 <original>", Converted: "摇滚 <converted>", LanguageEvidence: "Chinese <evidence>", At: at,
+				ExecutableSHA256: strings.Repeat("a", 64), LibrarySHA256: strings.Repeat("b", 64), MarisaSHA256: strings.Repeat("c", 64),
+				ConfigSHA256: "b818534194f27c2d95f01001edb0a5ec49b9050119892cb30a0504bb202cc07c", PhraseSHA256: "edafc46f5c3eca61a754c78e47117e7c73995cacd6c99aadcb8a219d7ae3e53d", CharacterSHA256: "85291e0173e972bbca58c848fb90b3bb41c79674cb61a75645e01bd884ad5927",
+				PackageVersions: "libmarisa0=0.2.6-13+b1\nlibopencc-data=1.1.6+ds1-1\nlibopencc1.1=1.1.6+ds1-1\nopencc=1.1.6+ds1-1", ReportedVersion: "Open Chinese Convert (OpenCC) Command Line Tool\nVersion: 1.1.5"},
+		}
+		encoded, err := json.Marshal(genre)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("UPDATE initial_previews SET body=json_set(body,'$.Members[0].Before.FirstChineseGenre',json(?)) WHERE id=?", string(encoded), number)
+		w = request("GET", link(number, 0), nil)
+		visible, _, _ := strings.Cut(w.Body.String(), "<details><summary>Exact saved review decisions and evidence</summary>")
+		for _, want := range []string{"Saved genre conversion, not approved for processing", "Winning provider: MusicBrainz", "搖滾 &lt;original&gt;", "摇滚 &lt;converted&gt;", "Chinese &lt;evidence&gt;", "processing require separate consent"} {
+			if w.Code != 200 || !strings.Contains(visible, want) {
+				t.Fatalf("initial genre evidence missing %q: %d", want, w.Code)
+			}
+		}
+		exec("UPDATE initial_previews SET body=? WHERE id=?", rawPreview, number)
+	}
+	// A separately retained provider observation is part of the frozen review.
+	// Its raw response must remain readable and escaped without granting authority.
+	collection := flow.ITunesCollectionObservation{
+		Retained: &flow.ITunesCollectionSnapshot{
+			Source: "synthetic.flac", SourceHash: hash,
+			Wire: []byte(`{"results":[{"trackName":"<script>bad</script>"}]}`),
+		},
+	}
+	collectionJSON, err := json.Marshal(collection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE initial_previews SET body=json_set(body,'$.Members[0].Before.CollectionObservation',json(?)) WHERE id=?", string(collectionJSON), number)
+	w = request("GET", link(number, 0), nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Frozen iTunes collection observation") || !strings.Contains(w.Body.String(), "iTunes collection observation, not edition authority") || !strings.Contains(w.Body.String(), "&lt;script&gt;bad&lt;/script&gt;") || strings.Contains(w.Body.String(), "<script>bad</script>") || !strings.Contains(w.Body.String(), "not edition or processing authority") {
+		t.Fatal("frozen collection evidence was not shown safely", w.Code)
+	}
+	exec("UPDATE initial_previews SET body=? WHERE id=?", rawPreview, number)
+	// Show the selected artist value and the winning provider's credit evidence
+	// outside raw JSON in the frozen member detail.
+	for _, provider := range []string{"iTunes", "MusicBrainz"} {
+		note := provider + " original <artist credit>"
+		outcome := flow.ArtistOutcome{Source: provider}
+		if provider == "iTunes" {
+			outcome.ITunes = &flow.ITunesArtistChoice{Note: note}
+		} else {
+			outcome.MusicBrainz = &flow.TrackArtistChoice{Note: note}
+		}
+		decision := flow.FirstChineseArtist{
+			Preview: flow.ChineseArtistPreview{
+				ChineseTitlePreview: flow.ChineseTitlePreview{Original: "繁體藝人", Converted: "繁体艺人", LanguageEvidence: "Synthetic artist language <evidence>"},
+				Index:               1, Originals: []string{"First", "繁體藝人", "Third"},
+			},
+			Resolution: flow.ArtistResolution{Provider: provider, Outcomes: []flow.ArtistOutcome{outcome}},
+		}
+		encoded, err := json.Marshal(decision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("UPDATE initial_previews SET body=json_set(body,'$.Members[0].Before.FirstChineseArtist',json(?)) WHERE id=?", string(encoded), number)
+		w = request("GET", link(number, 0), nil)
+		visible, _, _ := strings.Cut(w.Body.String(), "<details><summary>Exact saved review decisions and evidence</summary>")
+		if w.Code != 200 || !strings.Contains(visible, "Original "+provider+" artist") || !strings.Contains(visible, "繁體藝人") || !strings.Contains(visible, "繁体艺人") || !strings.Contains(visible, html.EscapeString(note)) || !strings.Contains(visible, "Synthetic artist language &lt;evidence&gt;") || !strings.Contains(visible, "First") || !strings.Contains(visible, "Third") {
+			t.Fatalf("%s artist conversion or credit was not visible outside raw evidence: %d", provider, w.Code)
+		}
+		exec("UPDATE initial_previews SET body=? WHERE id=?", rawPreview, number)
+	}
+	decision := flow.FirstChineseAlbumArtist{Preview: flow.ChineseArtistPreview{ChineseTitlePreview: flow.ChineseTitlePreview{Original: "<original album artist>", Converted: "<converted album artist>", LanguageEvidence: "<written album language>"}, Originals: []string{"First", "<original album artist>"}, Index: 1}, AcceptedAt: time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)}
+	encoded, err := json.Marshal(decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE initial_previews SET body=json_set(body,'$.Members[0].Before.FirstChineseAlbumArtist',json(?)) WHERE id=?", string(encoded), number)
+	w = request("GET", link(number, 0), nil)
+	visible, _, _ := strings.Cut(w.Body.String(), "<details><summary>Exact saved review decisions and evidence</summary>")
+	for _, want := range []string{"&lt;original album artist&gt;", "&lt;converted album artist&gt;", "&lt;written album language&gt;", "2026-02-03 04:05:06"} {
+		if w.Code != 200 || !strings.Contains(visible, want) {
+			t.Fatalf("initial detail missing %q: status %d", want, w.Code)
+		}
+	}
+	exec("UPDATE initial_previews SET body=? WHERE id=?", rawPreview, number)
 	// The viewed member stays frozen when another selected member changes.
 	last := read("SELECT body FROM jobs WHERE id=1")
 	exec("UPDATE jobs SET body=json_set(body,'$.Revision',2) WHERE id=1")

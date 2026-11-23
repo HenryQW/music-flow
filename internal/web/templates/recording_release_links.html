@@ -1,0 +1,20 @@
+{{define "recording-release-links"}}<!doctype html><html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MusicBrainz release URL observation</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head><body><main class="container">
+<h1>MusicBrainz release URL observation: UNAPPROVED</h1>
+{{if .Error}}<p role="alert">{{.Error}}</p><p>Submitted fields are read-only. Reload this page before a new request.</p><dl>{{range $key,$values := .CollectionSubmitted}}<dt>{{$key}}</dt>{{range $values}}<dd>{{.}}</dd>{{end}}{{end}}</dl>{{else}}
+{{with .Job.RecordingObservation}}{{$selection := .}}
+<p>Selected recording: {{.Result.Title}} <span class="path">{{.Result.ID}}</span>.</p>
+<p>Source: <span class="path">{{.Source}}</span>. Source version: <span class="path">{{.SourceHash}}</span>.</p>
+{{with .Inspection.Preview}}<p>Inspected release: {{.Title}} <span class="path">{{.Layout.Release}}</span>. Inspection {{.Number}} at {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{end}}
+<p>MusicBrainz receives the inspected release identifier and your network address. This fresh request does not fetch returned addresses. A link does not establish the source's identity, edition, metadata, membership or processing consent. iTunes lookup remains a separate action.</p>
+<p>Save any unsaved Review edits before leaving that page. A request is a later decision and can prevent source-link cancellation.</p>
+<form method="post" action="/review/recordings/links">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="binding" value="{{.ReleaseLinksToken}}"><input type="hidden" name="action" value="observe">
+<label><input type="checkbox" name="consent" value="yes" required> I consent to request URL relationships for this inspected release from MusicBrainz.</label>
+<button class="btn btn-secondary" type="submit">Request release URL observation</button></form>
+{{with .ReleaseLinks}}{{$attempt := .}}<p role="status">Attempt {{.Number}}: {{.Status}}, release <span class="path">{{.Release}}</span>, started {{.AttemptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{with .Failure}}<p>{{.}}</p>{{end}}
+{{with .Preview}}<h2>Saved observation</h2>{{if ne $attempt.Status "observed"}}<p><strong>This observation predates the latest attempt.</strong></p>{{end}}<p>Release <span class="path">{{.Release}}</span>, from inspection {{.InspectionNumber}} at {{.InspectionAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time; received {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. If this release or inspection differs from the current inspection, it is an earlier observation.</p>
+{{if .Links}}<ul>{{range .Links}}<li>Relation {{.Relation}}; storefront {{.Store}}; collection {{.Collection}}; address <span class="path">{{.URL}}</span></li>{{end}}</ul>{{else}}<p>No supported Apple Music album link was observed. This does not establish that none exists.</p>{{end}}<p>{{.Other}} other or unsupported URL relationships are outside the summary.</p>
+{{if .Native}}<h3>Exact native response</h3><p>This is the separately consented response for attempt {{.Native.Attempt}}. It remains unapproved evidence.</p><pre>{{.NativeText}}</pre>{{else}}<p><strong>Earlier observation: the original response was not retained.</strong> This summary is not complete native evidence.</p>{{end}}{{end}}{{end}}
+{{end}}{{end}}
+<p><a href="/review?id={{.Job.ID}}#recording-observation">Return to Review</a></p>
+</main></body></html>{{end}}

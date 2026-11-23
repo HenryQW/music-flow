@@ -1,6 +1,7 @@
 package web
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -50,7 +51,11 @@ func (s *Server) trackCorrectionPage(w http.ResponseWriter, r *http.Request, csr
 	}
 	j, err := s.store.Get(n)
 	if err != nil {
-		http.NotFound(w, r)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+		} else {
+			http.Error(w, "Cannot read track or album conversion history.", http.StatusInternalServerError)
+		}
 		return
 	}
 	p := Page{Title: "Correct title and artists", CSRF: csrf, Job: j, Proposed: map[string]string{}}

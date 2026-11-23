@@ -46,13 +46,13 @@
 {{define "artist-resolution"}}
  <p>Saved exact order: {{join .Order " → "}}. Saved proposal source: {{.Provider}}.</p>
  <h3>Saved exact ordered ARTIST values</h3><ol>{{range .Values}}<li><pre class="value">{{.}}</pre></li>{{end}}</ol>
- <div class="table-responsive" role="region" aria-label="Saved independent artist source outcomes" tabindex="0"><table class="table"><thead><tr><th scope="col">Source</th><th scope="col">Attempt</th><th scope="col">Credit presence</th><th scope="col">Eligibility</th><th scope="col">Reason</th><th scope="col">Failure</th></tr></thead><tbody>{{range .Outcomes}}<tr><th scope="row">{{.Source}}</th><td>{{.Attempt}}</td><td>{{.Presence}}</td><td>{{.Eligibility}}</td><td>{{.Reason}}</td><td class="value">{{.Failure}}</td></tr>{{end}}</tbody></table></div>
+ <div class="table-responsive" role="region" aria-label="Saved independent artist source outcomes" tabindex="0"><table class="table"><thead><tr><th scope="col">Source</th><th scope="col">Attempt</th><th scope="col">Credit presence</th><th scope="col">Eligibility</th><th scope="col">Reason</th><th scope="col">Failure</th></tr></thead><tbody>{{range .Outcomes}}<tr><th scope="row">{{.Source}}</th><td>{{.Attempt}}{{if eq .Source "iTunes"}}<p>iTunes attempt status is not verified against the saved candidates.</p>{{end}}</td><td>{{.Presence}}</td><td>{{.Eligibility}}</td><td>{{.Reason}}</td><td class="value">{{if eq .Source "iTunes"}}{{lookupMessage .Failure}}{{if .Failure}}<p>Recorded iTunes lookup or selection failures are not verified against the saved candidates.</p>{{end}}{{else}}{{.Failure}}{{end}}</td></tr>{{end}}</tbody></table></div>
  {{range .Outcomes}}{{with .Observation}}{{with .Credit}}{{if .Entries}}
  <h3>Retained observed release-track credit, not the outgoing value list</h3>
  <p class="value">Disc {{.Position.Disc}}, track {{.Position.Track}}/{{.Position.Tracks}}: {{.Position.Title}}</p>
  <div class="table-responsive" role="region" aria-label="Complete retained exact artist credit entries" tabindex="0"><table class="table"><thead><tr><th scope="col">Order, starting at zero</th><th scope="col">Exact credited name</th><th scope="col">Exact join phrase</th><th scope="col">Nested artist identifier, not verified</th></tr></thead><tbody>{{range $i, $entry := .Entries}}<tr><th scope="row">{{$i}}</th><td><pre class="value">{{$entry.Name}}</pre></td><td>{{if $entry.Joinphrase}}<pre class="value">{{$entry.Joinphrase}}</pre>{{else}}Empty string{{end}}</td><td class="path">{{$entry.Artist.ID}}</td></tr>{{end}}</tbody></table></div>
  {{end}}{{end}}{{end}}{{end}}
- <details><summary>Full retained artist decisions, exact observation, inventory, durations and original consent times</summary><pre class="value">{{.EvidenceJSON}}</pre></details>
+ <details><summary>Full retained artist decisions, exact observation, inventory, durations and original consent times</summary><p class="warn">Raw evidence may contain old lookup numbers and storefront attempts that were not sealed and cannot be verified.</p><pre class="value">{{.EvidenceJSON}}</pre></details>
 {{end}}
 
 {{define "artist-priority"}}

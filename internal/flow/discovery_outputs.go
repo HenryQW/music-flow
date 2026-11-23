@@ -440,6 +440,9 @@ func (s *Store) holdAbsentOutput(ctx context.Context, j Job, raw string, source 
 	if _, err = tx.ExecContext(ctx, "UPDATE jobs SET body=body WHERE 0"); err != nil {
 		return err
 	}
+	if err = checkNoEditionHold(tx, j.ID); err != nil {
+		return err
+	}
 	var currentRaw string
 	if err = tx.QueryRowContext(ctx, "SELECT body FROM jobs WHERE id=?", j.ID).Scan(&currentRaw); err != nil {
 		return err
@@ -483,6 +486,7 @@ func (s *Store) holdAbsentOutput(ctx context.Context, j Job, raw string, source 
 	if err = ctx.Err(); err != nil {
 		return err
 	}
+	original := current
 	current.State = "held"
 	current.Message = fmt.Sprintf("owned output changed or is missing: %s; restore the saved file, or retain the external change with Check outputs while the track is held", evidence.file.Path)
 	current.Revision++
@@ -496,6 +500,15 @@ func (s *Store) holdAbsentOutput(ctx context.Context, j Job, raw string, source 
 	}
 	if !reflect.DeepEqual(decoded, current) {
 		return errors.New("ambiguous saved job fields prevent an output hold; no job changed")
+	}
+	if err = checkNativeEditionSize(tx, j.ID, updated); err != nil {
+		if !requiresEditionHold(err) {
+			return err
+		}
+		if err = holdEditionCapacity(tx, original, currentRaw, editionHoldReason(err, errors.New(current.Message))); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE jobs SET body=? WHERE id=?", updated, j.ID); err != nil {
 		return err

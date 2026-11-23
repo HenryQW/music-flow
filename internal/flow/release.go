@@ -274,7 +274,14 @@ func (s *Store) Associate(chosen []int64) (Association, error) {
 	if e != nil {
 		return Association{}, e
 	}
-	return associate(jobs, chosen)
+	a, e := associate(jobs, chosen)
+	if e == nil && a.Blocked == nil {
+		a.Blocked = s.checkReviewedDateEvidence(a.Tracks, 0)
+		if a.Blocked == nil {
+			a.Blocked = checkReviewedDateMembers(a.Tracks)
+		}
+	}
+	return a, e
 }
 
 // Releases lists the members of every release, by release number.
@@ -335,6 +342,12 @@ func (s *Store) Join(chosen []int64, seen map[int64]int, confirmed bool, note st
 	if a.Blocked != nil {
 		return a.Blocked
 	}
+	if e = s.checkReviewedDateEvidence(a.Tracks, 0); e != nil {
+		return e
+	}
+	if e = checkReviewedDateMembers(a.Tracks); e != nil {
+		return e
+	}
 	var joining []*Job
 	for i := range a.Tracks {
 		j := &a.Tracks[i]
@@ -370,10 +383,15 @@ func (s *Store) Join(chosen []int64, seen map[int64]int, confirmed bool, note st
 		}
 		at := time.Now().UTC()
 		for _, j := range joining {
+			hadDate := j.DraftDate != nil
+			j.DraftDate = nil
 			j.Release = &Membership{ID: a.Release, Note: note, At: at}
 			j.decision = fmt.Sprintf("Associated with release %d by the administrator, with %d other track(s). Approved metadata, state and files are unchanged; later approvals and identifier decisions must agree with the release.", a.Release, len(a.Tracks)-1)
 			if j.Approved == nil {
 				j.decision = fmt.Sprintf("Associated with release %d by explicit identity confirmation, with %d other track(s). Its first approval must agree with the release; a change of its source before then removes the association.", a.Release, len(a.Tracks)-1)
+			}
+			if hadDate {
+				j.decision += " Unapproved manual release date cleared; review it for this release."
 			}
 		}
 		return nil
@@ -409,15 +427,33 @@ func (s *Store) Leave(id int64, rev int) error {
 	if e = j.CanLeave(); e != nil {
 		return e
 	}
+	if j.Approved != nil {
+		jobs, err := s.list()
+		if err != nil {
+			return err
+		}
+		prospective := j
+		prospective.Release = nil
+		prospective.DraftDate = nil
+		// Leaving keeps the saved approval even when a new identity is under review.
+		prospective.NewIdentity = ""
+		if err := s.checkReviewedDateGroup(jobs, prospective, *j.Approved); err != nil {
+			return err
+		}
+	}
 	j.decision = fmt.Sprintf("Removed from release %d by the administrator. Approved metadata, state and files are unchanged.", j.Release.ID)
+	if j.DraftDate != nil {
+		j.decision += " Unapproved manual release date cleared; review it for the current edition."
+	}
 	j.Release, j.DraftRelease = nil, nil
 	j.DraftEditionReuse = nil
+	j.DraftDate = nil
 	return s.save(&j)
 }
 
 // Completeness describes how many positions of a release have approved
-// members. Completeness is claimed only when the disc total and the track
-// total of every disc are known.
+// members. An accepted edition inventory can supply missing position totals;
+// it does not approve members or establish their membership.
 func Completeness(tracks []Job) string {
 	discs, totals, filled := 0, map[int]int{}, map[[2]int]bool{}
 	approved := 0
@@ -435,6 +471,9 @@ func Completeness(tracks []Job) string {
 		filled[[2]int{disc, track}] = true
 	}
 	summary := fmt.Sprintf("%d of %d member(s) approved.", approved, len(tracks))
+	if releaseConflict(tracks) != nil {
+		return summary + " Approved members conflict, so completeness of the release is unknown."
+	}
 	expected := 0
 	for disc := 1; disc <= discs; disc++ {
 		expected += totals[disc]
@@ -442,8 +481,19 @@ func Completeness(tracks []Job) string {
 			discs = 0
 		}
 	}
+	basis := ""
 	if discs == 0 {
-		return summary + " Disc or track totals are unknown, so completeness of the release is unknown."
+		layout := completenessInventory(tracks)
+		if layout == nil {
+			return summary + " Disc or track totals are unknown, so completeness of the release is unknown."
+		}
+		discs = layout.Media
+		expected = len(layout.Positions)
+		totals = map[int]int{}
+		for _, p := range layout.Positions {
+			totals[p.Disc] = p.Tracks
+		}
+		basis = " Based on an accepted edition inventory."
 	}
 	var missing []string
 	for disc := 1; disc <= discs; disc++ {
@@ -454,11 +504,34 @@ func Completeness(tracks []Job) string {
 		}
 	}
 	if missing == nil {
-		return summary + fmt.Sprintf(" All %d positions on %d disc(s) have an approved member.", expected, discs)
+		return summary + fmt.Sprintf(" All %d positions on %d disc(s) have an approved member.", expected, discs) + basis
 	}
 	present := expected - len(missing)
 	if len(missing) > 10 {
 		missing = append(missing[:10], "…")
 	}
-	return summary + fmt.Sprintf(" %d of %d positions on %d disc(s) have an approved member; missing %s.", present, expected, discs, strings.Join(missing, ", "))
+	return summary + fmt.Sprintf(" %d of %d positions on %d disc(s) have an approved member; missing %s.", present, expected, discs, strings.Join(missing, ", ")) + basis
+}
+
+// completenessInventory uses only current, independently accepted identity
+// evidence. Every accepted inventory must agree and every approved position
+// must remain consistent with it. This is a read-only display calculation.
+func completenessInventory(tracks []Job) *ReleaseLayout {
+	var accepted *AcceptedRecordingIdentity
+	for _, j := range tracks {
+		if j.Approved == nil || j.AcceptedRecordingIdentity == nil {
+			continue
+		}
+		if editionSupplierProblem(j) != "" {
+			return nil
+		}
+		if accepted != nil && !sameEditionInventory(*accepted, *j.AcceptedRecordingIdentity) {
+			return nil
+		}
+		accepted = j.AcceptedRecordingIdentity
+	}
+	if accepted == nil || releaseConflict(tracks) != nil {
+		return nil
+	}
+	return &accepted.Inspection.Preview.Layout
 }

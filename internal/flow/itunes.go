@@ -128,6 +128,8 @@ type Release struct {
 	Songs         []Candidate
 }
 
+var errCollectionNotListed = errors.New("The iTunes storefront returned no collection for this identifier.")
+
 // Album looks up one collection in the storefront that returned it. The album
 // artist comes from the collection wrapper, never from a track. Without a
 // limit the endpoint lists only 50 songs; 200 covers the largest checked
@@ -137,6 +139,9 @@ func (c *ITunes) Album(ctx context.Context, store string, id int64, fresh bool) 
 	results, e := c.get(ctx, "/lookup", albumQuery(store, id), fresh)
 	if e != nil {
 		return out, e
+	}
+	if _, strict := ctx.Value(collectionResponseKey{}).(int64); strict && len(results) == 0 {
+		return out, errCollectionNotListed
 	}
 	found := false
 	seen := map[int64]bool{}
@@ -232,8 +237,8 @@ func (c *ITunes) get(ctx context.Context, path string, query url.Values, fresh b
 	if e != nil {
 		return nil, e
 	}
-	if ctx.Value(artistITunesWireKey{}) != nil {
-		return results, nil // Artist-only wire evidence never enters the shared cache.
+	if ctx.Value(artistITunesWireKey{}) != nil || ctx.Value(collectionWireKey{}) != nil || ctx.Value(itunesAlbumRefreshWireKey{}) != nil {
+		return results, nil // Exact wire evidence never enters the typed cache.
 	}
 	return results, keep(c.db, "itunes_cache", cacheKey, c.ttl, results)
 }
@@ -292,12 +297,29 @@ func (c *ITunes) fetch(ctx context.Context, key string) ([]itunesResult, bool, e
 	case response.StatusCode != 200:
 		return nil, false, &ProviderError{fmt.Sprintf("iTunes returned an unexpected response (HTTP %d).", response.StatusCode)}
 	}
-	body, e := io.ReadAll(io.LimitReader(response.Body, 4<<20+1))
+	limit := 4 << 20
+	if ctx.Value(collectionWireKey{}) != nil || ctx.Value(itunesAlbumRefreshWireKey{}) != nil {
+		limit = maxCollectionWireBytes
+	}
+	body, e := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
 	if e != nil {
 		return nil, true, &ProviderError{"The iTunes response was interrupted."}
+	}
+	if wire, ok := ctx.Value(itunesAlbumRefreshWireKey{}).(*itunesAlbumRefreshWire); ok {
+		if len(body) > maxCollectionWireBytes {
+			return nil, false, &ProviderError{"iTunes collection response exceeds 131072 bytes; earlier observation was kept."}
+		}
+		wire.body = append([]byte(nil), body...)
+		return nil, false, nil
+	}
+	if wire, ok := ctx.Value(collectionWireKey{}).(*collectionWire); ok {
+		if len(body) > maxCollectionWireBytes {
+			return nil, false, &ProviderError{"iTunes collection response exceeds 131072 bytes; earlier observation was kept."}
+		}
+		return nil, false, wire.parse(body)
 	}
 	if wire, ok := ctx.Value(artistITunesWireKey{}).(*artistITunesWire); ok {
 		if len(body) > 4<<20 {

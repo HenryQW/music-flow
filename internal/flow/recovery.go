@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -33,17 +34,27 @@ func (s *Store) checkJournalRecovery(j Job) ([]string, error) {
 	if !s.settings.Paused {
 		return nil, errors.New("pause the worker in Settings before checking this journal")
 	}
-	jobs, e := s.list()
+	// Typed decoding can hide duplicate source or ownership fields. Validate
+	// the complete current job before relying on any of those fields.
+	var raw sql.NullString
+	if err := s.db.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, j.ID).Scan(&raw); err != nil {
+		return nil, err
+	}
+	if !raw.Valid || !validJSONUnicode([]byte(raw.String)) {
+		return nil, errors.New("saved job cannot be safely checked for archive")
+	}
+	if _, err := checkRawPendingJournal(s.db, j.ID, raw.String); err != nil {
+		return nil, fmt.Errorf("saved job cannot be safely checked for archive: %w", err)
+	}
+	if err := checkEditionRawEvidence([]byte(raw.String), reflect.TypeOf(Job{}), 0); err != nil {
+		return nil, fmt.Errorf("saved job cannot be safely checked for archive: %w", err)
+	}
+	if err := s.checkRecoveryActiveJobs(); err != nil {
+		return nil, err
+	}
+	otherPending, e := s.otherJournalForArchive(j)
 	if e != nil {
 		return nil, e
-	}
-	for _, other := range jobs {
-		if other.State == "active" {
-			return nil, errors.New("wait for all active publication work to stop before checking this journal")
-		}
-		if other.ID != j.ID && other.Pending != nil && other.Pending.Directory == j.Pending.Directory {
-			return nil, errors.New("another journal uses this staging directory")
-		}
 	}
 	if j.Approved == nil || j.ApprovedSourceHash == "" || j.ApprovedSourceHash != j.SourceHash {
 		return nil, errors.New("the current source has no matching saved approval")
@@ -78,8 +89,8 @@ func (s *Store) checkJournalRecovery(j Job) ([]string, error) {
 		if e != nil {
 			return nil, e
 		}
-		if len(tags) == 0 {
-			return nil, errors.New("the hash-matched staged audio has no currently prohibited identifier or fingerprint; this action does not apply")
+		if len(tags) == 0 && !otherPending {
+			return nil, errors.New("the hash-matched staged audio has no currently prohibited identifier or fingerprint and no other journal blocks recovery; this action does not apply")
 		}
 	}
 	// Tag inspection uses a private snapshot. Recheck every path afterwards;
@@ -90,14 +101,203 @@ func (s *Store) checkJournalRecovery(j Job) ([]string, error) {
 	return tags, nil
 }
 
+// checkRecoveryActiveJobs uses held-profile diagnostics only to inspect state.
+// otherJournalForArchive separately inspects every original pending journal.
+func (s *Store) checkRecoveryActiveJobs() error {
+	return checkRecoveryActiveJobsFrom(s.db)
+}
+
+func checkRecoveryActiveJobsFrom(q holdQuery) error {
+	var orphan bool
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM edition_capacity_holds h LEFT JOIN jobs j ON j.id=h.job WHERE j.id IS NULL)`).Scan(&orphan); err != nil {
+		return err
+	}
+	if orphan {
+		return errors.New("held job evidence has no saved body; archive refused")
+	}
+	rows, err := q.Query(`SELECT j.id, j.source, j.body, h.body_hash, h.cause
+		FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id ORDER BY j.id DESC`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var source, raw string
+		var hold, cause sql.NullString
+		if err := rows.Scan(&id, &source, &raw, &hold, &cause); err != nil {
+			return err
+		}
+		if hold.Valid {
+			if err := checkHoldHash(hold.String); err != nil {
+				return err
+			}
+			if !cause.Valid {
+				return errors.New("held job evidence has no cause")
+			}
+			if err := checkHoldCause(cause.String); err != nil {
+				return err
+			}
+			if hold.String != editionBodyDigest(raw) {
+				return errors.New("held job evidence does not match the saved body; archive refused")
+			}
+		}
+		var j Job
+		if err := unmarshalJob([]byte(raw), &j); err != nil {
+			j, err = readHeldProfileDiagnostic(id, source, raw, hold, cause, err)
+			if err != nil {
+				return err
+			}
+		}
+		// Typed decoding can hide duplicate or ambiguous state keys. An
+		// ambiguous peer must not appear inactive during recovery.
+		if hold.Valid {
+			if _, err := readHeldJobState([]byte(raw)); err != nil {
+				return err
+			}
+		} else if !validJSONUnicode([]byte(raw)) || rejectRepeatedLayoutFields([]byte(raw), "State") != nil || !slices.Contains([]string{"queued", "active", "review", "held", "published", "failed", "skipped", "replaced"}, j.State) {
+			return errors.New("cannot safely read held job state")
+		}
+		if j.State == "active" {
+			return errors.New("wait for all active publication work to stop before checking this journal")
+		}
+	}
+	return rows.Err()
+}
+
+// otherJournalForArchive checks raw root fields because typed decoding can hide
+// an earlier journal when a duplicate field follows it.
+func journalDirectory(raw string) (string, error) {
+	if !validJSONUnicode([]byte(raw)) {
+		return "", errors.New("invalid journal text")
+	}
+	if err := checkEditionRawEvidence([]byte(raw), reflect.TypeOf(Journal{}), 0); err != nil {
+		return "", err
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	if _, err := decoder.Token(); err != nil {
+		return "", err
+	}
+	var directory string
+	count := 0
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return "", err
+		}
+		key, ok := token.(string)
+		if !ok || strings.ContainsRune(key, 0) {
+			return "", errors.New("unsafe journal field name")
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return "", err
+		}
+		if strings.EqualFold(key, "Directory") {
+			count++
+			if err := json.Unmarshal(value, &directory); err != nil {
+				return "", err
+			}
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return "", err
+	}
+	if count != 1 || directory == "" {
+		return "", errors.New("ambiguous journal directory")
+	}
+	return directory, nil
+}
+
+func (s *Store) otherJournalForArchive(j Job) (bool, error) {
+	return otherJournalForArchiveFrom(s.db, j)
+}
+
+func otherJournalForArchiveFrom(q holdQuery, j Job) (bool, error) {
+	rows, err := q.Query(`SELECT other.id, e.key, e.type,
+ CASE WHEN e.type='object' AND length(CAST(e.value AS BLOB))<=? THEN e.value END
+ FROM jobs AS other, json_each(other.body) AS e
+ WHERE length(e.key)<=256`, MaxInitialRecordBytes)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	found := false
+	for rows.Next() {
+		var id int64
+		var key, kind string
+		var raw sql.NullString
+		if err = rows.Scan(&id, &key, &kind, &raw); err != nil {
+			return false, err
+		}
+		if strings.ContainsRune(key, 0) {
+			return false, errors.New("another saved job contains a field name unsafe for SQLite paths")
+		}
+		if !strings.EqualFold(key, "Pending") || kind == "null" {
+			continue
+		}
+		if kind != "object" || !raw.Valid {
+			return false, errors.New("another saved journal cannot be inspected safely")
+		}
+		directory, err := journalDirectory(raw.String)
+		if err != nil {
+			return false, errors.New("saved journal cannot be inspected safely")
+		}
+		if id == j.ID {
+			if directory != j.Pending.Directory {
+				return false, errors.New("saved journal directory changed")
+			}
+			continue
+		}
+		if directory == j.Pending.Directory {
+			return false, errors.New("another journal uses this staging directory")
+		}
+		found = true
+	}
+	return found, rows.Err()
+}
+
+type recoveryHold struct {
+	job         int64
+	hash, cause sql.NullString
+}
+
+func recoveryHolds(q holdQuery) ([]recoveryHold, error) {
+	rows, err := q.Query("SELECT job, body_hash, cause FROM edition_capacity_holds ORDER BY job")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var holds []recoveryHold
+	for rows.Next() {
+		var hold recoveryHold
+		if err := rows.Scan(&hold.job, &hold.hash, &hold.cause); err != nil {
+			return nil, err
+		}
+		holds = append(holds, hold)
+	}
+	return holds, rows.Err()
+}
+
 // ArchiveJournal keeps the raw pre-action database record, including Pending
 // and unknown fields, with the observed prohibited keys. The archive, journal
 // removal and history event commit together. No file or queue is changed.
 func (s *Store) ArchiveJournal(id int64, rev int, consent bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, e := s.get(id)
+	holds, e := recoveryHolds(s.db)
 	if e != nil {
+		return e
+	}
+	if e := checkNoEditionHold(s.db, id); e != nil {
+		return e
+	}
+	var raw string
+	if e := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&raw); e != nil {
+		return e
+	}
+	var j Job
+	if e := unmarshalJob([]byte(raw), &j); e != nil {
 		return e
 	}
 	if !consent {
@@ -113,10 +313,102 @@ func (s *Store) ArchiveJournal(id int64, rev int, consent bool) error {
 	directory := j.Pending.Directory
 	j.Pending = nil
 	j.Message = "Publication journal archived by the administrator after checks of its current unused arrangement, not historical proof. All files are kept; the track stays held. Nothing was queued. A separate Check and retry can build a fresh validated copy."
+	if len(tags) == 0 && j.LyricPolicyConflict() == "" {
+		j.Message = "Publication journal archived after checks of its current unused arrangement because another journal blocks publication, not as historical proof. All files and approval are kept; the track stays held. Nothing was queued. A separate Check and retry can build a fresh validated copy."
+	}
 	if j.LyricPolicyConflict() != "" {
 		j.Message = "Publication journal archived because the saved approval has a lyric policy conflict, not because of a prohibited staged tag. Its current unused arrangement passed all checks. All files and approval are kept; the track stays held. Nothing was queued. Separate lyric policy confirmation is required before retry can publish a fresh validated copy."
 	}
 	return s.update(func(tx *sql.Tx) error {
+		// Take the writer lock before checking the evidence used by the preview.
+		if _, e := tx.Exec("DELETE FROM job_changes WHERE 0"); e != nil {
+			return e
+		}
+		var current, source string
+		if e := tx.QueryRow("SELECT body, source FROM jobs WHERE id=?", id).Scan(&current, &source); e != nil {
+			return e
+		}
+		if source == "" || source != j.Source || j.ID != id {
+			return errors.New("track source changed or does not match its saved identity; preview again")
+		}
+		if current != raw {
+			return errors.New("track changed; preview the journal again before confirming")
+		}
+		if len(current) > MaxInitialRecordBytes || !validJSONUnicode([]byte(current)) {
+			return errors.New("saved job cannot be safely checked for archive")
+		}
+		settings, _, e := readSettingsUsing(tx)
+		if e != nil {
+			return e
+		}
+		if !settings.Paused || settings.SettingsEpoch != s.settings.SettingsEpoch {
+			return errors.New("pause the worker and preview the journal again before confirming")
+		}
+		currentHolds, e := recoveryHolds(tx)
+		if e != nil {
+			return e
+		}
+		if !slices.Equal(currentHolds, holds) {
+			return errors.New("held job evidence changed; preview the journal again before confirming")
+		}
+		if _, e := checkRawPendingJournal(tx, id, current); e != nil {
+			return e
+		}
+		if e := checkEditionRawEvidence([]byte(current), reflect.TypeOf(Job{}), 0); e != nil {
+			return e
+		}
+		if e := checkRecoveryActiveJobsFrom(tx); e != nil {
+			return e
+		}
+		otherPending, e := otherJournalForArchiveFrom(tx, Job{ID: j.ID, Pending: &Journal{Directory: directory}})
+		if e != nil {
+			return e
+		}
+		if len(tags) == 0 && j.LyricPolicyConflict() == "" && !otherPending {
+			return errors.New("another journal no longer blocks recovery; preview again")
+		}
+		if e := checkClassicalPublicationFrom(tx, j); e != nil {
+			return e
+		}
+		// Go accepts case variants of JSON field names. Update existing keys
+		// so a native update cannot leave duplicate action fields behind.
+		if e := checkNoEditionHold(tx, id); e != nil {
+			return e
+		}
+		rows, e := tx.Query(`SELECT key FROM jobs, json_each(jobs.body) WHERE jobs.id=? AND length(key)<=256`, id)
+		if e != nil {
+			return e
+		}
+		pendingKey, revisionKey, messageKey := "", "Revision", "Message"
+		for rows.Next() {
+			var key string
+			if e = rows.Scan(&key); e != nil {
+				break
+			}
+			if strings.ContainsRune(key, 0) {
+				e = errors.New("saved job contains a field name unsafe for SQLite paths; archive refused")
+				break
+			}
+			if strings.EqualFold(key, "Pending") {
+				pendingKey = key
+			} else if strings.EqualFold(key, "Revision") {
+				revisionKey = key
+			} else if strings.EqualFold(key, "Message") {
+				messageKey = key
+			}
+		}
+		if e == nil {
+			e = rows.Err()
+		}
+		if closeErr := rows.Close(); e == nil {
+			e = closeErr
+		}
+		if e != nil {
+			return e
+		}
+		if pendingKey == "" {
+			return errors.New("saved journal field is missing; preview again")
+		}
 		keys, e := json.Marshal(tags)
 		if e != nil {
 			return e
@@ -128,7 +420,7 @@ func (s *Store) ArchiveJournal(id int64, rev int, consent bool) error {
 		// Change only the active reference and action fields, including when
 		// the saved job contains evidence this version does not understand.
 		j.Revision++
-		if _, e = tx.Exec(`UPDATE jobs SET body=json_set(body, '$.Pending', NULL, '$.Revision', ?, '$.Message', ?) WHERE id=?`, j.Revision, j.Message, id); e != nil {
+		if _, e = tx.Exec(`UPDATE jobs SET body=json_set(body, ?, NULL, ?, ?, ?, ?) WHERE id=?`, "$."+pendingKey, "$."+revisionKey, j.Revision, "$."+messageKey, j.Message, id); e != nil {
 			return e
 		}
 		return record(tx, &j)

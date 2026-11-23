@@ -4,7 +4,7 @@
     <h2 id="lidarr-title">Lidarr path reports</h2>
     <p role="status" aria-live="polite">{{len .Lidarr.Hints}} of 1000 saved paths{{range $state, $count := .Lidarr.Counts}} · {{$state}} {{$count}}{{end}}.</p>
     {{with .Lidarr.Receipt}}{{if .Event}}<p>Latest durable receipt: {{.Event}} · {{.Files}} listed files · {{.At.UTC.Format "2006-01-02 15:04:05"}} (Coordinated Universal Time).</p>{{else}}<p>No notification receipt.</p>{{end}}{{end}}
-    <p>Reports are unverified. Each delivery replaces the path report and requests a new observation, not approval. A scan tries at most 16 pending or deferred paths after directory discovery. Errors need Retry observation. Unmapped and unsupported files are not read.</p>
+    <p>Reports are unverified. Each delivery replaces the path report and requests a new observation, not approval. A scan tries at most 16 pending or deferred paths after directory discovery. Some source changes get up to three automatic retries. Errors need Retry observation. Unmapped and unsupported files are not read.</p>
     <p>Dismiss removes only this report. It changes no track, skip, source or output. Directory discovery still runs. Another delivery can report the path again. Retry keeps the saved mapping; it never queues publication.</p>
   </div>
   {{if .LidarrHints}}

@@ -44,7 +44,7 @@ func (s *Server) instrumentalPage(w http.ResponseWriter, r *http.Request, csrf s
 	}
 	j, e := s.store.Get(n)
 	if e != nil {
-		http.NotFound(w, r)
+		jobReadError(w, r, e)
 		return
 	}
 	p := Page{Title: "Instrumental status", CSRF: csrf, Job: j, Notice: r.URL.Query().Get("notice")}

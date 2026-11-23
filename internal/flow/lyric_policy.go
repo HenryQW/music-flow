@@ -114,7 +114,7 @@ func (s *Store) lyricPolicyPreview(id int64) (LyricPolicyPreview, string, error)
 	if e := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&raw); e != nil {
 		return p, raw, e
 	}
-	if e := json.Unmarshal([]byte(raw), &p.Job); e != nil {
+	if e := unmarshalJob([]byte(raw), &p.Job); e != nil {
 		return p, raw, e
 	}
 	// The digest identifies the exact preview, including fields unknown to
@@ -128,7 +128,9 @@ func (s *Store) lyricPolicyPreview(id int64) (LyricPolicyPreview, string, error)
 		p.LinkCancellationConsequence = "Confirmation is a later decision and closes any remaining source-link cancellation window. Preview alone does not change cancellation eligibility."
 	}
 	p.Outputs = observe(s.output, p.Job.Owned)
-	if e := s.checkLyricPolicySource(p.Job); e != nil {
+	if e := checkNoEditionHold(s.db, id); e != nil {
+		p.Blocked, p.WithdrawalBlocked = e.Error(), e.Error()
+	} else if e := s.checkLyricPolicySource(p.Job); e != nil {
 		p.Blocked, p.WithdrawalBlocked = e.Error(), e.Error()
 	} else if p.Job.InstrumentalLyricConflict() {
 		p.Blocked = "a saved instrumental decision conflicts with lyric policy confirmation; use the separate audited withdrawal first"
@@ -224,11 +226,21 @@ func (s *Store) ConfirmLyricPolicy(id int64, rev int, token string, consent bool
 		return e
 	}
 	return s.update(func(tx *sql.Tx) error {
+		if e := checkNoEditionHold(tx, id); e != nil {
+			return e
+		}
+		var updated string
+		if e := tx.QueryRow("SELECT json_set(body, '$.Approved', json(?), '$.Revision', ?) FROM jobs WHERE id=? AND body=?", string(changed), p.Job.Revision+1, id, raw).Scan(&updated); e != nil {
+			return e
+		}
+		if e := checkNativeEditionSize(tx, id, updated); e != nil {
+			return e
+		}
 		if _, e := tx.Exec("INSERT INTO lyric_policy_confirmations(job, revision, at, body) VALUES(?, ?, ?, ?)", id, rev, time.Now().UTC().Format(time.RFC3339Nano), string(evidence)); e != nil {
 			return e
 		}
 		p.Job.Revision++
-		if _, e := tx.Exec("UPDATE jobs SET body=json_set(body, '$.Approved', json(?), '$.Revision', ?) WHERE id=?", string(changed), p.Job.Revision, id); e != nil {
+		if _, e := tx.Exec("UPDATE jobs SET body=? WHERE id=?", updated, id); e != nil {
 			return e
 		}
 		p.Job.decision = "Lyric content policy explicitly confirmed for the earlier saved approval only. Current-source approval, identity and review stay unchanged. Pre-action record, previous conflicting decisions and consent retained. No files changed or work queued; source approval and retry or rebuild remain separate."

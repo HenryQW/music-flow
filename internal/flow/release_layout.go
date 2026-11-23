@@ -114,23 +114,41 @@ func (e *releaseLayoutResponseError) Unwrap() error { return e.error }
 // Fresh layout capture uses the documented release lookup through the existing
 // transport. It neither reads nor writes the per-track title cache.
 func (c *MusicBrainz) releaseLayout(ctx context.Context, id string) (mbRelease, ReleaseLayout, error) {
+	r, layout, _, err := c.releaseLayoutResponse(ctx, id)
+	return r, layout, err
+}
+
+func (c *MusicBrainz) releaseLayoutResponse(ctx context.Context, id string) (mbRelease, ReleaseLayout, []byte, error) {
+	r, layout, body, err := c.releaseLayoutResponseBounded(ctx, id, 0)
+	if err != nil {
+		return r, layout, nil, err
+	}
+	return r, layout, body, nil
+}
+
+// releaseLayoutResponseBounded retains native bytes on a validation failure.
+// A positive limit is checked before decoding any provider collections.
+func (c *MusicBrainz) releaseLayoutResponseBounded(ctx context.Context, id string, limit int) (mbRelease, ReleaseLayout, []byte, error) {
 	var r mbRelease
 	key := "/ws/2/release/" + id + "?" + url.Values{"inc": {"recordings artist-credits"}, "fmt": {"json"}}.Encode()
 	body, err := c.get(ctx, key)
 	if err != nil {
-		return r, ReleaseLayout{}, err
+		return r, ReleaseLayout{}, nil, err
+	}
+	if limit > 0 && len(body) > limit {
+		return r, ReleaseLayout{}, nil, &releaseLayoutResponseError{errors.New("MusicBrainz release response exceeds the retained evidence limit")}
 	}
 	if err := checkLayoutCollections(body); err != nil {
-		return r, ReleaseLayout{}, &releaseLayoutResponseError{err}
+		return r, ReleaseLayout{}, body, &releaseLayoutResponseError{err}
 	}
 	if json.Unmarshal(body, &r) != nil {
-		return r, ReleaseLayout{}, &releaseLayoutResponseError{errors.New("MusicBrainz returned an unreadable release layout")}
+		return r, ReleaseLayout{}, body, &releaseLayoutResponseError{errors.New("MusicBrainz returned an unreadable release layout")}
 	}
 	layout, err := r.fullLayout(id)
 	if err != nil {
-		return r, layout, &releaseLayoutResponseError{err}
+		return r, layout, body, &releaseLayoutResponseError{err}
 	}
-	return r, layout, nil
+	return r, layout, body, nil
 }
 
 // Check modeled fields and collection counts before full typed decoding.
@@ -279,7 +297,7 @@ func (s *Store) layoutBinding(release, anchor int64, sources bool) (LayoutBindin
 		if err = rows.Scan(&raw); err != nil {
 			return b, err
 		}
-		if err = json.Unmarshal([]byte(raw), &j); err != nil {
+		if err = unmarshalJob([]byte(raw), &j); err != nil {
 			return b, err
 		}
 		if j.State == "queued" || j.State == "active" || j.State == "replaced" || j.Pending != nil {
@@ -409,7 +427,7 @@ func (s *Store) saveLayout(release, anchor int64, p LayoutRecord, message string
 		return errors.New("release layout audit member exceeds 524288 saved bytes; request-start record and earlier preview are unchanged")
 	}
 	var j Job
-	if err := json.Unmarshal([]byte(body.String), &j); err != nil {
+	if err := unmarshalJob([]byte(body.String), &j); err != nil {
 		return err
 	}
 	j.decision = fmt.Sprintf("Release %d layout request %d: %s No approval, metadata, files or queue changed.", release, p.Number, message)

@@ -132,7 +132,7 @@ func (s *Store) releaseValueMembers(target Job) ([]Job, error) {
 			return nil, err
 		}
 		var j Job
-		if err = json.Unmarshal([]byte(body), &j); err != nil {
+		if err = unmarshalJob([]byte(body), &j); err != nil {
 			return nil, err
 		}
 		if target.Release != nil && j.Release != nil && j.Release.ID == target.Release.ID {

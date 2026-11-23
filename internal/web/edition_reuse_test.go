@@ -15,11 +15,14 @@ import (
 	"github.com/HenryQW/music-flow/internal/flow"
 )
 
-func editionWebFixture(t *testing.T) (*recordingIdentityWeb, flow.Job, flow.Job) {
+func editionWebFixture(t *testing.T, withNative ...bool) (*recordingIdentityWeb, flow.Job, flow.Job) {
 	t.Helper()
 	f := recordingIdentityWebFixture(t)
 	f.job.RecordingSearch.Selected.Revision = f.job.Revision
 	saveArrivalWebJob(t, f, f.job, false)
+	if len(withNative) > 0 && withNative[0] {
+		seedNativeIdentityInspection(t, f)
+	}
 	w := f.request("POST", "/review/recordings/identity", f.form(t).Encode(), "")
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
@@ -187,8 +190,14 @@ func TestEditionReuseProtectedForms(t *testing.T) {
 func TestEditionReuseRealApprovalForms(t *testing.T) {
 	for _, initial := range []bool{false, true} {
 		t.Run(fmt.Sprint(initial), func(t *testing.T) {
-			f, peer, j := editionWebFixture(t)
+			f, peer, j := editionWebFixture(t, true)
 			v := editionWebForm(t, f, j)
+			if !initial {
+				body := f.request("GET", "/review/edition?id=2", "", "").Body.String()
+				if !strings.Contains(body, "Original MusicBrainz release response") || !strings.Contains(body, "&lt;script&gt;bad&lt;/script&gt;") || strings.Contains(body, "<script>bad</script>") {
+					t.Fatal("supplier response was not safely readable in edition review")
+				}
+			}
 			files := func() map[string]string {
 				t.Helper()
 				out := map[string]string{}
@@ -267,7 +276,7 @@ func TestEditionReuseRealApprovalForms(t *testing.T) {
 					t.Fatal(err)
 				}
 				detail := f.request("GET", fmt.Sprintf("/initial/member?preview=%d&member=0", n), "", "").Body.String()
-				for _, want := range []string{"Frozen proposed edition-only reuse, not approved for processing", "Complete frozen original supplier and recipient edition-only evidence", peer.SourceHash, j.SourceHash, "RecordingNote", "ConsentAt"} {
+				for _, want := range []string{"Frozen proposed edition-only reuse, not approved for processing", "Original MusicBrainz release response", "&lt;script&gt;bad&lt;/script&gt;", "Complete frozen original supplier and recipient edition-only evidence", peer.SourceHash, j.SourceHash, "RecordingNote", "ConsentAt"} {
 					if !strings.Contains(detail, want) {
 						t.Fatal("frozen detail lost provenance", want)
 					}
@@ -277,6 +286,12 @@ func TestEditionReuseRealApprovalForms(t *testing.T) {
 				}
 				if w = f.request("POST", "/initial/apply", url.Values{"csrf": form["csrf"], "preview": {fmt.Sprint(n)}, "consent": {"yes"}}.Encode(), ""); w.Code != 303 {
 					t.Fatal(w.Code, w.Body.String())
+				}
+			}
+			for _, path := range []string{"/review?id=2", "/history?id=2"} {
+				body := f.request("GET", path, "", "").Body.String()
+				if !strings.Contains(body, "Original MusicBrainz release response") || !strings.Contains(body, "&lt;script&gt;bad&lt;/script&gt;") || strings.Contains(body, "<script>bad</script>") {
+					t.Fatal("accepted supplier response was not safely readable", path)
 				}
 			}
 			got, _ := f.store.Get(2)

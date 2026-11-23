@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const maxRecordingObservationBytes = 128 << 10
@@ -22,11 +23,25 @@ type RecordingObservation struct {
 	At                            time.Time
 	Inspection                    RecordingInspection
 	IdentityDraft                 *RecordingIdentityDraft           `json:",omitempty"`
+	ITunesAlbumReview             *ITunesAlbumReview                `json:",omitempty"`
+	ITunesDateReview              *ITunesDateReview                 `json:",omitempty"`
+	ITunesGenreReview             *ITunesGenreReview                `json:",omitempty"`
+	ITunesAlbumArtistReview       *ITunesAlbumArtistReview          `json:",omitempty"`
+	ITunesEditionDraft            *ITunesEditionDraft               `json:",omitempty"`
 	TitleChoice                   *TitleChoice                      `json:",omitempty"`
+	AlbumTitleChoice              *AlbumTitleChoice                 `json:",omitempty"`
+	AlbumArtistObservation        *ReleaseArtistObservation         `json:",omitempty"`
+	ReleaseDateObservation        *ReleaseDateObservation           `json:",omitempty"`
+	MediumFormatObservation       *MediumFormatObservation          `json:",omitempty"`
+	DateChoice                    *ReleaseDateChoice                `json:",omitempty"`
+	AlbumArtistChoice             *ReleaseArtistChoice              `json:",omitempty"`
 	RelationshipObservation       *RecordingRelationshipObservation `json:",omitempty"`
 	RelationshipChoice            *RecordingRelationshipChoice      `json:",omitempty"`
 	TrackCreditObservation        *TrackCreditObservation           `json:",omitempty"`
 	TrackArtistChoice             *TrackArtistChoice                `json:",omitempty"`
+	ReleaseLinks                  *RecordingReleaseLinks            `json:",omitempty"`
+	GenreObservation              *RecordingGenres                  `json:",omitempty"`
+	CoverArt                      *CoverArtObservation              `json:",omitempty"`
 }
 
 type RecordingInspection struct {
@@ -43,7 +58,8 @@ type RecordingReleaseObservation struct {
 	At     time.Time
 	// Millis keeps exact supplied release-track lengths, not recording lengths.
 	// Older observations lack this map and cannot authorize an identity draft.
-	Millis map[string]int64 `json:",omitempty"`
+	Millis map[string]int64                 `json:",omitempty"`
+	Native *ReleaseInspectionNativeEvidence `json:",omitempty"`
 }
 
 // ResultToken identifies the retained nonempty list, not the latest attempt.
@@ -155,6 +171,54 @@ func checkRecordingObservationSize(j Job) error {
 	if err := checkArtistResolutionSize(j.ArtistResolution); err != nil {
 		return err
 	}
+	genreValues := []any{j.DraftRecordingGenre, j.AcceptedRecordingGenre, j.FirstChineseGenre, j.PublishedChineseGenrePreview, j.PublishedChineseGenreRequest}
+	if len(j.PublishedChineseGenreHistory) > maxChineseTitleHistory {
+		return errors.New("published genre conversion history exceeds its limit")
+	}
+	for _, v := range j.PublishedChineseGenreHistory {
+		genreValues = append(genreValues, v)
+	}
+	if j.LinkPrior != nil {
+		if len(j.LinkPrior.Review.PublishedChineseGenreHistory) > maxChineseTitleHistory {
+			return errors.New("linked published genre conversion history exceeds its limit")
+		}
+		for _, v := range j.LinkPrior.Review.PublishedChineseGenreHistory {
+			genreValues = append(genreValues, v)
+		}
+	}
+	for _, v := range j.ChineseGenreHistory {
+		if v.Phase != genreConversionAccepted && v.Phase != genreConversionInitial && !(v.ReviewOnly && (v.ImportedReview != nil || v.ManualReview != nil)) {
+			return errors.New("genre conversion history contains unaccepted evidence")
+		}
+		genreValues = append(genreValues, v)
+	}
+	for _, v := range j.HistoricalRecordingGenres {
+		genreValues = append(genreValues, v)
+	}
+	if j.LinkPrior != nil {
+		genreValues = append(genreValues, j.LinkPrior.Review.DraftRecordingGenre, j.LinkPrior.Review.FirstChineseGenre)
+		for _, v := range j.LinkPrior.Review.ChineseGenreHistory {
+			if v.Phase != genreConversionAccepted && v.Phase != genreConversionInitial && !(v.ReviewOnly && (v.ImportedReview != nil || v.ManualReview != nil)) {
+				return errors.New("linked genre conversion history contains unaccepted evidence")
+			}
+			genreValues = append(genreValues, v)
+		}
+		for _, v := range j.LinkPrior.Review.HistoricalRecordingGenres {
+			genreValues = append(genreValues, v)
+		}
+	}
+	if len(j.ChineseGenreHistory) > maxChineseTitleHistory || j.LinkPrior != nil && len(j.LinkPrior.Review.ChineseGenreHistory) > maxChineseTitleHistory || len(j.HistoricalRecordingGenres) > maxChineseTitleHistory || j.LinkPrior != nil && len(j.LinkPrior.Review.HistoricalRecordingGenres) > maxChineseTitleHistory {
+		return errors.New("recording genre history exceeds its limit")
+	}
+	for _, v := range genreValues {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		if len(b) > maxRecordingObservationBytes {
+			return errors.New("recording genre decision exceeds 131072 encoded bytes; earlier evidence was kept")
+		}
+	}
 	if j.AcceptedRecordingIdentity != nil {
 		b, err := json.Marshal(j.AcceptedRecordingIdentity)
 		if err != nil {
@@ -206,7 +270,14 @@ func (s *Store) SelectRecordingResult(id int64, rev int, pick string, draft map[
 		if err = s.checkTitleSource(*j); err != nil {
 			return err
 		}
+		if err = j.requireManualDateDiscard(); err != nil {
+			return err
+		}
+		j.discardConditionalTitleConversion()
 		j.DraftEditionReuse = nil
+		j.FirstChineseAlbumArtist, j.FirstChineseAlbumArtistPreview, j.FirstChineseAlbumArtistRequest = nil, nil, nil
+		j.DraftDate = nil
+		j.retireRecordingAlbumTitleConversion()
 		j.RecordingSearch.Selected = &RecordingObservation{Source: j.Source, SourceHash: j.SourceHash, ListToken: j.RecordingSearch.ResultToken(), Result: r, Revision: j.Revision + 1, At: time.Now().UTC()}
 		j.decision = "Recording selected for unapproved observation only. No identity, other evidence, metadata, files or queue changed."
 		return checkRecordingObservationSize(*j)
@@ -218,7 +289,7 @@ func (s *Store) SelectRecordingResult(id int64, rev int, pick string, draft map[
 }
 
 // Caller holds the store lock. Every send/retry and acceptance repeats this check.
-func (s *Store) currentRecordingInspection(before Job, token string, number int) (Job, error) {
+func (s *Store) currentRecordingInspection(before Job, token string, number int, raw string) (Job, error) {
 	j, err := s.current(before.ID, before)
 	if err != nil {
 		return j, err
@@ -226,6 +297,15 @@ func (s *Store) currentRecordingInspection(before Job, token string, number int)
 	p := j.RecordingObservation()
 	if j.Source != before.Source || p == nil || p.token() != token || p.Inspection.Number != number {
 		return j, errors.New("recording selection or inspection attempt changed; late result was discarded")
+	}
+	if raw != "" {
+		var now string
+		if err := s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND length(CAST(body AS BLOB))<=?", before.ID, MaxInitialRecordBytes).Scan(&now); err != nil {
+			return j, err
+		}
+		if now != raw {
+			return j, errors.New("saved review evidence changed; result discarded")
+		}
 	}
 	return j, s.checkTitleSource(j)
 }
@@ -245,11 +325,28 @@ func (s *Store) InspectRecordingRelease(ctx context.Context, id int64, rev int, 
 		if err := s.checkTitleSource(*j); err != nil {
 			return err
 		}
+		if err := j.requireManualDateDiscard(); err != nil {
+			return err
+		}
+		j.discardConditionalTitleConversion()
 		j.DraftEditionReuse = nil
-		p.IdentityDraft, p.TitleChoice, p.RelationshipObservation, p.RelationshipChoice, p.TrackCreditObservation, p.TrackArtistChoice = nil, nil, nil, nil, nil, nil
+		j.FirstChineseAlbumArtist, j.FirstChineseAlbumArtistPreview, j.FirstChineseAlbumArtistRequest = nil, nil, nil
+		j.DraftDate = nil
+		j.retireRecordingAlbumTitleConversion()
+		p.IdentityDraft, p.ITunesEditionDraft, p.TitleChoice, p.AlbumTitleChoice, p.RelationshipObservation, p.RelationshipChoice, p.TrackCreditObservation, p.TrackArtistChoice, p.AlbumArtistChoice, p.DateChoice = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+		p.GenreObservation = nil
 		p.Inspection.Number++
 		p.Inspection.Release, p.Inspection.Status, p.Inspection.Failure, p.Inspection.AttemptedAt = release, "incomplete", "", time.Now().UTC()
 		j.decision = "Recording release inspection started. Earlier observation retained; no identity or processing permission granted."
+		// Reserve the worst JSON expansion of a bounded error before dispatch.
+		p.Inspection.Status, p.Inspection.Failure = "failed", strings.Repeat("x", 6000)
+		probe := *j
+		probe.Revision++ // The failure is saved after the initial attempt.
+		err := checkRecordingObservationSize(probe)
+		p.Inspection.Status, p.Inspection.Failure = "incomplete", ""
+		if err != nil {
+			return err
+		}
 		return checkRecordingObservationSize(*j)
 	})
 	if err != nil {
@@ -257,27 +354,39 @@ func (s *Store) InspectRecordingRelease(ctx context.Context, id int64, rev int, 
 	}
 	rev = j.Revision
 	selection, number := j.RecordingSearch.Selected.token(), j.RecordingSearch.Selected.Inspection.Number
+	// Pin the saved review bytes as well as its revision across pacing and retry.
+	s.mu.Lock()
+	_, err = s.currentRecordingInspection(j, selection, number, "")
+	var raw string
+	if err == nil {
+		err = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND length(CAST(body AS BLOB))<=?", id, MaxInitialRecordBytes).Scan(&raw)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return rev, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	check := func() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		_, err := s.currentRecordingInspection(j, selection, number)
+		_, err := s.currentRecordingInspection(j, selection, number, raw)
 		return err
 	}
 	ctx = context.WithValue(ctx, providerRequestCheckKey{}, check)
 	done, err := s.metadataJob(ctx)
 	var r mbRelease
 	var layout ReleaseLayout
+	var body []byte
 	if err == nil {
 		defer done()
 		if err = check(); err == nil {
-			r, layout, err = s.MusicBrainz.releaseLayout(ctx, release)
+			r, layout, body, err = s.MusicBrainz.releaseLayoutResponse(ctx, release)
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, e := s.currentRecordingInspection(j, selection, number)
+	current, e := s.currentRecordingInspection(j, selection, number, raw)
 	if e != nil {
 		return rev, e
 	}
@@ -286,6 +395,9 @@ func (s *Store) InspectRecordingRelease(ctx context.Context, id int64, rev int, 
 	}
 	p := current.RecordingSearch.Selected
 	old := p.Inspection
+	oldCredit := p.AlbumArtistObservation
+	oldDate := p.ReleaseDateObservation
+	oldFormats := p.MediumFormatObservation
 	if err == nil {
 		p.Inspection.Status, p.Inspection.Failure = "observed", ""
 		millis := map[string]int64{}
@@ -296,13 +408,31 @@ func (s *Store) InspectRecordingRelease(ctx context.Context, id int64, rev int, 
 				}
 			}
 		}
-		p.Inspection.Preview = &RecordingReleaseObservation{Number: number, Title: r.Title, Layout: layout, At: time.Now().UTC(), Millis: millis}
-		err = checkRecordingObservationSize(current)
+		p.Inspection.Preview = &RecordingReleaseObservation{Number: number, Title: r.Title, Layout: layout, At: time.Now().UTC(), Millis: millis,
+			Native: &ReleaseInspectionNativeEvidence{Response: body, Source: current.Source, SourceHash: current.SourceHash, Selection: selection, Recording: p.Result.ID, RequestRevision: rev, Attempt: number, ConsentedAt: p.Inspection.AttemptedAt}}
+		if len(body) > maxReleaseInspectionWireBytes {
+			err = errors.New("release inspection response exceeds the retained evidence limit")
+		}
+		if err == nil {
+			p.AlbumArtistObservation, err = captureReleaseArtist(body, current, p.Inspection.Preview)
+		}
+		if err == nil {
+			p.ReleaseDateObservation, err = captureReleaseDate(body, current, p.Inspection.Preview)
+		}
+		if err == nil {
+			p.MediumFormatObservation, err = captureMediumFormats(body, current, p.Inspection.Preview, r)
+		}
+		if err == nil {
+			err = checkRecordingObservationSize(current)
+		}
 	}
 	if err != nil {
 		p.Inspection = old
+		p.AlbumArtistObservation = oldCredit
+		p.ReleaseDateObservation = oldDate
+		p.MediumFormatObservation = oldFormats
 		p.Inspection.Status, p.Inspection.Failure = "failed", err.Error()
-		if len(p.Inspection.Failure) > 1000 {
+		if len(p.Inspection.Failure) > 1000 || !utf8.ValidString(p.Inspection.Failure) || !text(p.Inspection.Failure) {
 			p.Inspection.Failure = "Release inspection failed; earlier observation was kept."
 		}
 	}

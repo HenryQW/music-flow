@@ -1,6 +1,8 @@
 package flow
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,6 +19,90 @@ type TrackCorrection struct {
 	Before, Values           []string
 	Source, SourceHash, Note string
 	At                       time.Time
+	Conversion               *ChineseTitlePreview          `json:",omitempty"`
+	ArtistConversion         *ChineseArtistPreview         `json:",omitempty"`
+	GenreConversion          *PublishedChineseGenrePreview `json:",omitempty"`
+}
+
+type trackCorrectionEvidenceError struct{}
+
+func (*trackCorrectionEvidenceError) Error() string {
+	return "unsupported saved track correction evidence"
+}
+
+// Refuse malformed saved corrections before a typed save can rewrite them.
+func (c *TrackCorrection) UnmarshalJSON(raw []byte) error {
+	names := []string{"Before", "Values", "Source", "SourceHash", "Note", "At"}
+	var fields map[string]json.RawMessage
+	if !validJSONUnicode(raw) || json.Unmarshal(raw, &fields) != nil || fields == nil || rejectRepeatedLayoutFields(raw, append(names, "Conversion", "ArtistConversion", "GenreConversion")...) != nil {
+		return &trackCorrectionEvidenceError{}
+	}
+	for _, name := range names {
+		found := false
+		for key, value := range fields {
+			if strings.EqualFold(key, name) {
+				found = len(value) > 0 && (name == "Before" || !bytes.Equal(bytes.TrimSpace(value), []byte("null")))
+				if found && (name == "Before" || name == "Values") {
+					var values []*string
+					if json.Unmarshal(value, &values) != nil {
+						found = false
+					}
+					for _, v := range values {
+						if v == nil {
+							found = false
+						}
+					}
+				}
+				break
+			}
+		}
+		if !found {
+			return &trackCorrectionEvidenceError{}
+		}
+	}
+	for key, value := range fields {
+		if strings.EqualFold(key, "Conversion") || strings.EqualFold(key, "ArtistConversion") || strings.EqualFold(key, "GenreConversion") {
+			if bytes.Equal(bytes.TrimSpace(value), []byte("null")) || validateCorrectionConversion(value) != nil {
+				return &trackCorrectionEvidenceError{}
+			}
+		}
+	}
+	type wire TrackCorrection
+	var value wire
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&value) != nil {
+		return &trackCorrectionEvidenceError{}
+	}
+	*c = TrackCorrection(value)
+	return nil
+}
+
+// validateCorrectionConversion preserves old previews with absent fields while
+// refusing present nulls that Go would rewrite as zero values.
+func validateCorrectionConversion(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return &trackCorrectionEvidenceError{}
+	}
+	for key, value := range fields {
+		if strings.EqualFold(key, "Originals") {
+			var values []*string
+			if json.Unmarshal(value, &values) != nil {
+				return &trackCorrectionEvidenceError{}
+			}
+			for _, v := range values {
+				if v == nil {
+					return &trackCorrectionEvidenceError{}
+				}
+			}
+			continue
+		}
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return &trackCorrectionEvidenceError{}
+		}
+	}
+	return nil
 }
 
 func (j Job) CanCorrectTrack() error {
@@ -66,6 +152,10 @@ func (j Job) CanCorrectGenre() error {
 // transaction that saves approval, field evidence, queue and generic History.
 // Provider decisions remain historical identity evidence, not manual values.
 func (s *Store) CorrectTrack(id int64, rev int, tags map[string][]string, note string, sameIdentity, confirmed bool) error {
+	return s.correctTrack(id, rev, tags, note, sameIdentity, confirmed, nil, nil, nil)
+}
+
+func (s *Store) correctTrack(id int64, rev int, tags map[string][]string, note string, sameIdentity, confirmed bool, conversion *ChineseTitlePreview, artistConversion *ChineseArtistPreview, genreConversion *PublishedChineseGenrePreview) error {
 	if !confirmed {
 		return errors.New("correction consent is required for the selected values and queued replacement")
 	}
@@ -90,7 +180,7 @@ func (s *Store) CorrectTrack(id int64, rev int, tags map[string][]string, note s
 		if key != "TITLE" && key != "ARTIST" && key != "GENRE" {
 			return fmt.Errorf("correction cannot change %s; select only Title or Artists", key)
 		}
-		if key == "GENRE" && len(values) != 1 {
+		if key == "GENRE" && len(values) != 1 && genreConversion == nil {
 			return errors.New("GENRE needs exactly one nonempty scalar value")
 		}
 		if len(values) == 0 || (key == "TITLE" && len(values) != 1) {
@@ -117,6 +207,27 @@ func (s *Store) CorrectTrack(id int64, rev int, tags map[string][]string, note s
 	}
 	if j.Revision != rev {
 		return errors.New("track changed; reload before correcting title or artists")
+	}
+	if conversion != nil {
+		if j.Approved == nil || j.ChineseTitlePreview == nil || *j.ChineseTitlePreview != *conversion || conversion.Revision != rev || conversion.Source != j.Source || conversion.SourceHash != j.SourceHash || conversion.Original != j.Approved.Value("TITLE") || len(tags) != 1 || len(tags["TITLE"]) != 1 || tags["TITLE"][0] != conversion.Converted {
+			return errors.New("the conversion preview is no longer current; preview it again")
+		}
+	}
+	if artistConversion != nil {
+		if err = s.checkChineseArtist(j); err != nil {
+			return err
+		}
+		if !artistConversion.matches(j, tags, rev) {
+			return errors.New("the artist conversion preview is no longer current; preview again")
+		}
+	}
+	if genreConversion != nil {
+		if err = s.checkPublishedChineseGenre(j); err != nil {
+			return err
+		}
+		if !genreConversion.matches(j, tags, rev) {
+			return errors.New("the genre conversion preview is no longer current; preview again")
+		}
 	}
 	if genre {
 		err = j.CanCorrectGenre()
@@ -158,13 +269,40 @@ func (s *Store) CorrectTrack(id int64, rev int, tags map[string][]string, note s
 		j.TrackCorrections = map[string]TrackCorrection{}
 	}
 	at := time.Now().UTC()
+	var genreBefore *TrackCorrection
+	genreSource := j.FieldSources["GENRE"]
+	if genreConversion != nil {
+		if c, ok := j.TrackCorrections["GENRE"]; ok {
+			genreBefore = &c
+		}
+		if len(j.PublishedChineseGenreHistory) >= maxChineseTitleHistory {
+			return errors.New("genre conversion history is full")
+		}
+	}
+	var artistBefore *TrackCorrection
+	artistSource := j.FieldSources["ARTIST"]
+	if artistConversion != nil {
+		if c, ok := j.TrackCorrections["ARTIST"]; ok {
+			artistBefore = &c
+		}
+	}
 	var fields []string
 	for _, key := range []string{"TITLE", "ARTIST", "GENRE"} {
 		values, selected := tags[key]
 		if !selected {
 			continue
 		}
-		j.TrackCorrections[key] = TrackCorrection{Before: slices.Clone(m.Tags[key]), Values: slices.Clone(values), Source: j.Source, SourceHash: hash, Note: note, At: at}
+		j.TrackCorrections[key] = TrackCorrection{Before: slices.Clone(m.Tags[key]), Values: slices.Clone(values), Source: j.Source, SourceHash: hash, Note: note, At: at, Conversion: conversion}
+		if key == "ARTIST" && artistConversion != nil {
+			c := j.TrackCorrections[key]
+			c.Note, c.ArtistConversion = "", artistConversion
+			j.TrackCorrections[key] = c
+		}
+		if key == "GENRE" && genreConversion != nil {
+			c := j.TrackCorrections[key]
+			c.Note, c.GenreConversion = "", genreConversion
+			j.TrackCorrections[key] = c
+		}
 		m.Tags[key], j.FieldSources[key] = slices.Clone(values), "manual"
 		fields = append(fields, key)
 	}
@@ -174,15 +312,44 @@ func (s *Store) CorrectTrack(id int64, rev int, tags map[string][]string, note s
 	if genre && !slices.Equal(m.Published()["GENRE"], tags["GENRE"]) {
 		return errors.New("GENRE would be omitted by the publication policy; no correction was saved")
 	}
+	if artistConversion != nil && len(j.ChineseArtistHistory) >= maxChineseTitleHistory {
+		return errors.New("artist conversion history is full")
+	}
+	if conversion != nil && len(j.ChineseTitleHistory) >= maxChineseTitleHistory {
+		return errors.New("conversion history is full; this title cannot be converted safely")
+	}
 	j.Approved = &m
+	if conversion != nil {
+		j.ChineseTitleHistory = append(j.ChineseTitleHistory, ChineseTitleDecision{Preview: *conversion, AcceptedAt: at})
+	}
+	if artistConversion != nil {
+		j.ChineseArtistHistory = append(j.ChineseArtistHistory, ChineseArtistDecision{Preview: *artistConversion, PriorCorrection: artistBefore, PriorFieldSource: artistSource, AcceptedAt: at})
+	}
+	if genreConversion != nil {
+		j.PublishedChineseGenreHistory = append(slices.Clone(j.PublishedChineseGenreHistory), PublishedChineseGenreDecision{Preview: *genreConversion, PriorCorrection: genreBefore, PriorFieldSource: genreSource, AcceptedAt: at})
+	}
 	j.Refresh, j.LyricRefresh, j.RelationshipPreview = nil, nil, nil
 	j.queue()
 	j.Message = "Direct correction approved: " + strings.Join(fields, ", ") + ". Separate original-credit evidence and confirmation of unchanged recording and exact edition saved. Other metadata and the output profile stay unchanged. The published copy stays until the replacement is validated. Waiting for the worker."
+	if conversion != nil {
+		j.Message = "Traditional Chinese title conversion approved from the saved title. Separate language evidence and confirmation of unchanged recording and exact edition saved. The published copy stays until the replacement is validated. Waiting for the worker."
+	}
+	if artistConversion != nil {
+		j.Message = "Chinese artist conversion approved with separate language evidence and identity and replacement consents. The published copy stays until validated replacement."
+	}
 	if genre {
 		j.Warning = m.Warnings()
 		j.Message = "Direct correction approved: GENRE. Independent descriptive rationale, unchanged recording and exact edition confirmation, and replacement consent saved. This replaces the complete canonical genre set without classification or credit authority. Other metadata and the output profile stay unchanged. The published copy stays until the replacement is validated. Waiting for the worker."
 		if err = checkPublishedArtistSize(j); err != nil {
 			return err
+		}
+	}
+	if genreConversion != nil {
+		j.Message = "Chinese genre conversion approved with separate language evidence and identity and replacement consents. The published copy stays until validated replacement."
+	}
+	if len(j.ChineseTitleHistory) > 0 || len(j.ChineseArtistHistory) > 0 || len(j.PublishedChineseGenreHistory) > 0 {
+		if err = checkRecordingObservationSize(j); err != nil {
+			return fmt.Errorf("correction was not saved: %w", err)
 		}
 	}
 	return s.save(&j)

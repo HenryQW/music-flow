@@ -12,11 +12,21 @@ import (
 
 const LidarrHintLimit = 1000
 
+const maxSourceChangeRetries = 3
+const maxMissingSourceRetries = 3
+
 // LidarrHint is the latest report for one reported path, not an event identity.
 // Every delivery requests another observation, even with identical evidence.
 type LidarrHint struct {
 	ID                             int64 `json:"-"`
 	Revision                       int
+	ManualRevision                 int    `json:",omitempty"`
+	SourceChangeFailures           int    `json:",omitempty"`
+	SourceChangeProblem            string `json:",omitempty"`
+	MissingRetries                 int    `json:",omitempty"`
+	MissingRetryDue                time.Time
+	MissingExhausted               bool   `json:",omitempty"`
+	InspectionFailure              string `json:",omitempty"`
 	ReportedPath, Prefix, Relative string
 	FileID, AlbumID                int64
 	Album, ReleaseGroup            string
@@ -46,9 +56,22 @@ func readLidarrHint(row *sql.Row) (LidarrHint, error) {
 	var raw string
 	e := row.Scan(&h.ID, &raw)
 	if e == nil {
-		e = json.Unmarshal([]byte(raw), &h)
+		e = decodeLidarrHint(raw, &h)
 	}
 	return h, e
+}
+
+func decodeLidarrHint(raw string, h *LidarrHint) error {
+	if err := json.Unmarshal([]byte(raw), h); err != nil {
+		return err
+	}
+	if h.SourceChangeFailures < 0 || h.SourceChangeFailures > maxSourceChangeRetries+1 || (h.SourceChangeFailures == maxSourceChangeRetries+1 && h.State != "error" && h.State != "unmapped" && h.State != "unsupported") {
+		return errors.New("invalid persisted Lidarr source-change retry evidence")
+	}
+	if h.MissingRetries < 0 || h.MissingRetries > maxMissingSourceRetries || (h.MissingExhausted && (h.MissingRetries != maxMissingSourceRetries || !h.MissingRetryDue.IsZero() || (h.State != "error" && h.State != "unmapped" && h.State != "unsupported"))) {
+		return errors.New("invalid persisted Lidarr missing-source retry evidence")
+	}
+	return nil
 }
 
 func putLidarrHint(tx *sql.Tx, h LidarrHint) error {
@@ -86,15 +109,41 @@ func (s *Store) RecordLidarr(report LidarrReport, prefix string) error {
 			if count > LidarrHintLimit {
 				return errors.New("Lidarr report storage is full; dismiss old path reports before retrying delivery")
 			}
-			h := LidarrHint{ID: old.ID, Revision: old.Revision + 1, ReportedPath: f.Path, Prefix: prefix, FileID: f.ID, AlbumID: report.AlbumID, Album: report.Album, ReleaseGroup: report.ReleaseGroup, Upgrade: report.Upgrade, Received: now, Attempted: old.Attempted, State: "pending"}
+			// Older saved hints have the cleanup evidence only in Problem.
+			if old.InspectionFailure == "" && old.State == "error" && (strings.Contains(old.Problem, "remove private scan copy:") || strings.Contains(old.Problem, "remove private scan directory:")) {
+				old.InspectionFailure = old.Problem
+			}
+			h := LidarrHint{ID: old.ID, Revision: old.Revision + 1, ManualRevision: old.ManualRevision, ReportedPath: f.Path, Prefix: prefix, FileID: f.ID, AlbumID: report.AlbumID, Album: report.Album, ReleaseGroup: report.ReleaseGroup, Upgrade: report.Upgrade, Received: now, Attempted: old.Attempted, SourceChangeFailures: old.SourceChangeFailures, SourceChangeProblem: old.SourceChangeProblem, MissingRetries: old.MissingRetries, MissingRetryDue: old.MissingRetryDue, MissingExhausted: old.MissingExhausted, InspectionFailure: old.InspectionFailure, State: "pending"}
+			if old.InspectionFailure != "" {
+				h.State, h.Problem = "error", old.InspectionFailure
+			} else if old.MissingExhausted {
+				h.State, h.Problem = "error", "Source observation could not be completed; automatic retries exhausted, retry observation manually."
+			} else if old.SourceChangeFailures > maxSourceChangeRetries {
+				if h.SourceChangeProblem == "" && old.State == "error" {
+					h.SourceChangeProblem = old.Problem
+				}
+				h.State, h.Problem = "error", sourceChangeExhaustedProblem(h.SourceChangeProblem)
+			} else if old.State == "deferred" && !old.MissingRetryDue.IsZero() {
+				h.State, h.Problem = old.State, old.Problem
+			}
 			relative, mapped := strings.CutPrefix(f.Path, prefix+"/")
 			if !mapped {
 				h.State, h.Problem = "unmapped", "Reported path is outside the saved Lidarr input prefix. No source was read."
+				if h.InspectionFailure != "" {
+					h.Problem += "; " + h.InspectionFailure
+				} else if h.SourceChangeFailures > maxSourceChangeRetries {
+					h.Problem += "; " + sourceChangeExhaustedProblem(h.SourceChangeProblem)
+				}
 			} else {
 				h.Relative = relative
 				ext := strings.ToLower(path.Ext(relative))
 				if ext != ".flac" && ext != ".m4a" && ext != ".mp3" {
 					h.State, h.Problem = "unsupported", "Only .flac, .m4a and .mp3 can be inspected. This file was not read or queued."
+					if h.InspectionFailure != "" {
+						h.Problem += "; " + h.InspectionFailure
+					} else if h.SourceChangeFailures > maxSourceChangeRetries {
+						h.Problem += "; " + sourceChangeExhaustedProblem(h.SourceChangeProblem)
+					}
 				}
 			}
 			if e := putLidarrHint(tx, h); e != nil {
@@ -132,7 +181,7 @@ func (s *Store) LidarrStatus() (LidarrStatus, error) {
 		if e = rows.Scan(&h.ID, &raw); e != nil {
 			return status, e
 		}
-		if e = json.Unmarshal([]byte(raw), &h); e != nil {
+		if e = decodeLidarrHint(raw, &h); e != nil {
 			return status, e
 		}
 		status.Hints = append(status.Hints, h)
@@ -159,8 +208,11 @@ func (s *Store) LidarrAction(id int64, revision int, action string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h, e := readLidarrHint(s.db.QueryRow("SELECT id,body FROM lidarr_hints WHERE id=?", id))
-	if e != nil || h.Revision != revision {
+	if errors.Is(e, sql.ErrNoRows) || (e == nil && h.Revision != revision) {
 		return errors.New("path report changed; reload before retrying")
+	}
+	if e != nil {
+		return e
 	}
 	if action == "dismiss" {
 		_, e = s.db.Exec("DELETE FROM lidarr_hints WHERE id=?", id)
@@ -170,21 +222,32 @@ func (s *Store) LidarrAction(id int64, revision int, action string) error {
 		return errors.New("this path report cannot be retried; mapping and format stay fixed until another delivery")
 	}
 	h.Revision++
+	h.ManualRevision = h.Revision
 	h.State, h.Problem, h.SourceHash = "pending", "", ""
+	h.SourceChangeFailures = 0
+	h.SourceChangeProblem = ""
+	h.InspectionFailure = ""
+	h.MissingRetries, h.MissingRetryDue, h.MissingExhausted = 0, time.Time{}, false
 	h.Observed = time.Time{}
 	return s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, h) })
 }
 
 // Drain shares Scan's admission gate. Directory traversal runs first. Each
 // drain attempts at most 16 hints in 30 seconds, oldest attempt first, so busy
-// paths cannot keep later reports from being tried. Errors need explicit retry.
+// paths cannot keep later reports from being tried. Source changes get bounded
+// retries; other errors need explicit retry.
 func (s *Store) drainLidarrHints(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	s.mu.Lock()
+	if s.lidarrCleanupFailure != nil {
+		err := s.lidarrCleanupFailure
+		s.mu.Unlock()
+		return err
+	}
 	rows, e := s.db.Query(`SELECT id,body FROM lidarr_hints
  WHERE json_extract(body,'$.State') IN ('pending','deferred')
- ORDER BY json_extract(body,'$.Attempted'),id LIMIT 16`)
+ ORDER BY json_extract(body,'$.Attempted'),id`)
 	if e != nil {
 		s.mu.Unlock()
 		return e
@@ -196,10 +259,16 @@ func (s *Store) drainLidarrHints(ctx context.Context) error {
 		if e = rows.Scan(&h.ID, &raw); e != nil {
 			break
 		}
-		if e = json.Unmarshal([]byte(raw), &h); e != nil {
+		if e = decodeLidarrHint(raw, &h); e != nil {
 			break
 		}
+		if !h.MissingRetryDue.IsZero() && time.Now().UTC().Before(h.MissingRetryDue) {
+			continue
+		}
 		hints = append(hints, h)
+		if len(hints) == 16 {
+			break
+		}
 	}
 	if e == nil {
 		e = rows.Err()
@@ -228,9 +297,13 @@ func (s *Store) drainLidarrHints(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
+		initialReservation := h.MissingRetryDue.IsZero()
 		_, e = s.inspectSource(ctx, h.Relative, strings.ToLower(path.Ext(h.Relative)), &h)
-		if e == nil {
+		if e == nil || e == errMissingRetryExhausted || e == errLidarrCleanupRecorded {
 			continue
+		}
+		if errors.Is(e, errLidarrCleanupPersistence) {
+			return e
 		}
 		s.mu.Lock()
 		// A new delivery or an administrator decision owns the newer revision.
@@ -239,12 +312,31 @@ func (s *Store) drainLidarrHints(ctx context.Context) error {
 			h.Revision++
 			h.Attempted = time.Now().UTC()
 			h.State, h.Problem = "error", boundedHintError(e)
-			if errors.Is(e, errHintBusy) || errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) || shutdownInterrupted(ctx, e) {
+			if !singleHintError(e) {
+				h.InspectionFailure = h.Problem
+			}
+			if _, missing := e.(missingLidarrSource); missing {
+				if h.MissingRetries < maxMissingSourceRetries {
+					h.MissingRetryDue = laterMissingRetry(h.MissingRetryDue)
+					h.State = "deferred"
+					h.Problem += "; source missing, another scan will retry after " + h.MissingRetryDue.Format(time.RFC3339)
+				} else {
+					h.MissingRetryDue, h.MissingExhausted = time.Time{}, true
+					h.Problem += "; source missing, automatic retries exhausted, retry observation manually"
+				}
+			} else if singleHintError(e) && (errors.Is(e, errHintBusy) || errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) || shutdownInterrupted(ctx, e)) {
 				h.State = "deferred"
+			} else if isLidarrSourceChange(e) {
+				applyLidarrSourceChange(&h, e)
+			}
+			_, missing := e.(missingLidarrSource)
+			interrupted := singleHintError(e) && (errors.Is(e, errHintBusy) || errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) || shutdownInterrupted(ctx, e))
+			if !missing && (!interrupted || initialReservation) {
+				h.MissingRetryDue = time.Time{}
 			}
 			e = s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, h) })
 		} else if errors.Is(currentErr, errHintStale) {
-			e = nil
+			e = s.reconcileStaleLidarr(ctx, h, e, initialReservation)
 		} else {
 			e = currentErr
 		}
@@ -256,13 +348,195 @@ func (s *Store) drainLidarrHints(ctx context.Context) error {
 	return nil
 }
 
+// reconcileStaleLidarr runs under s.mu and preserves newer manual decisions.
+func (s *Store) reconcileStaleLidarr(ctx context.Context, h LidarrHint, e error, initialReservation bool) error {
+	// A delivery can overtake the first open or a cleanup failure.
+	// Preserve those outcomes without accepting stale observations.
+	latest, readErr := readLidarrHint(s.db.QueryRow("SELECT id,body FROM lidarr_hints WHERE id=?", h.ID))
+	if errors.Is(readErr, sql.ErrNoRows) {
+		e = nil
+	} else if readErr != nil {
+		e = readErr
+	} else if latest.Revision > h.Revision && latest.ManualRevision <= h.Revision && latest.Relative == h.Relative && latest.Prefix == h.Prefix && (latest.State == "pending" || latest.State == "deferred") {
+		_, missing := e.(missingLidarrSource)
+		if missing && latest.MissingRetries >= maxMissingSourceRetries {
+			latest.Revision++
+			latest.State, latest.Problem = "error", boundedHintError(e)+"; source missing, automatic retries exhausted, retry observation manually"
+			latest.MissingRetryDue, latest.MissingExhausted = time.Time{}, true
+			e = s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, latest) })
+		} else if missing && !latest.MissingExhausted {
+			latest.Revision++
+			latest.State, latest.Problem = "deferred", boundedHintError(e)+"; source missing, another scan will retry"
+			latest.MissingRetryDue = laterMissingRetry(latest.MissingRetryDue)
+			e = s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, latest) })
+		} else if isLidarrSourceChange(e) {
+			latest.Revision++
+			applyLidarrSourceChange(&latest, e)
+			e = s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, latest) })
+		} else if !singleHintError(e) || !(errors.Is(e, errHintStale) || errors.Is(e, errHintBusy) || errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) || shutdownInterrupted(ctx, e)) {
+			latest.Revision++
+			latest.State, latest.Problem = "error", boundedHintError(e)
+			if !singleHintError(e) {
+				latest.InspectionFailure = latest.Problem
+			}
+			latest.MissingRetryDue = time.Time{}
+			e = s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, latest) })
+		} else if initialReservation && !h.MissingRetryDue.IsZero() && latest.MissingRetries == 0 && latest.MissingRetryDue.Equal(h.MissingRetryDue) {
+			// A known interruption or stale result did not report a missing
+			// input. Release only this initial open's reservation.
+			latest.MissingRetryDue = time.Time{}
+			e = s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, latest) })
+		} else {
+			e = nil
+		}
+	} else {
+		e = nil
+	}
+	return e
+}
+
+func laterMissingRetry(existing time.Time) time.Time {
+	due := time.Now().UTC().Add(DiscoveryInterval)
+	if existing.After(due) {
+		return existing
+	}
+	return due
+}
+
+func isLidarrSourceChange(err error) bool {
+	return singleHintError(err) && (errors.Is(err, errSourceChangedBeforeInspection) || errors.Is(err, errSourceChangedDuringInspection) || errors.Is(err, errSourceChangedBeforeSave) || errors.Is(err, errFileChangedDuringScan) || errors.Is(err, errSourceChangedDuringCopy))
+}
+
+func sourceChangeExhaustedProblem(problem string) string {
+	if problem == "" {
+		return "Source changed; automatic retries exhausted, retry observation manually."
+	}
+	if strings.Contains(problem, "automatic retries exhausted") {
+		return problem
+	}
+	return problem + "; automatic retries exhausted, retry observation manually"
+}
+
+func applyLidarrSourceChange(h *LidarrHint, err error) {
+	h.SourceChangeFailures++
+	h.SourceChangeProblem = boundedHintError(err)
+	h.MissingRetryDue = time.Time{}
+	if h.SourceChangeFailures <= maxSourceChangeRetries {
+		h.State, h.Problem = "deferred", h.SourceChangeProblem+"; another scan will retry"
+	} else {
+		h.State, h.Problem = "error", sourceChangeExhaustedProblem(h.SourceChangeProblem)
+	}
+}
+
+var errLidarrCleanupRecorded = errors.New("Lidarr cleanup failure recorded")
+var errLidarrCleanupPersistence = errors.New("could not persist Lidarr cleanup failure")
+
+// recordLidarrCleanupFailure runs under s.mu, which also protects removal.
+func (s *Store) recordLidarrCleanupFailure(h LidarrHint, failure error) error {
+	latest, err := readLidarrHint(s.db.QueryRow("SELECT id,body FROM lidarr_hints WHERE id=?", h.ID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("Lidarr report was dismissed before its cleanup failure could be recorded")
+	}
+	if err != nil {
+		return err
+	}
+	latest.Revision++
+	latest.InspectionFailure = boundedHintError(failure)
+	if latest.State == "unmapped" || latest.State == "unsupported" {
+		latest.Problem += "; " + latest.InspectionFailure
+	} else {
+		latest.State, latest.Problem = "error", latest.InspectionFailure
+	}
+	latest.MissingRetryDue = time.Time{}
+	return s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, latest) })
+}
+
+func hasScanCleanupError(err error) bool {
+	var cleanup scanCleanupError
+	return errors.As(err, &cleanup)
+}
+
 func boundedHintError(e error) string {
 	message := e.Error()
 	if len(message) > 1024 {
+		// Put each cleanup failure first so a long preceding error cannot
+		// truncate the evidence that private staging could not be removed.
+		var cleanup []string
+		var collect func(error)
+		collect = func(err error) {
+			if err == nil || len(cleanup) == 2 {
+				return
+			}
+			if c, ok := err.(scanCleanupError); ok {
+				msg := c.Error()
+				if len(msg) > 350 {
+					msg = strings.ToValidUTF8(msg[:350], "") + " [truncated]"
+				}
+				cleanup = append(cleanup, msg)
+				return
+			}
+			if joined, ok := err.(interface{ Unwrap() []error }); ok {
+				for _, child := range joined.Unwrap() {
+					collect(child)
+				}
+			} else {
+				collect(errors.Unwrap(err))
+			}
+		}
+		collect(e)
+		if len(cleanup) != 0 {
+			message = strings.Join(cleanup, "; ") + "; " + message
+		}
 		return strings.ToValidUTF8(message[:1024], "") + " [truncated]"
 	}
 	return message
 }
 
+// reserveMissingRetry runs under s.mu after the job and hint checks, before
+// the input open. A crash or later delivery cannot erase the reservation.
+func (s *Store) reserveMissingRetry(ctx context.Context, h *LidarrHint) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if h.MissingRetryDue.IsZero() {
+		// Reserve the first open as well, so an interrupted result cannot
+		// trigger an immediate reopen after restart or redelivery.
+		h.MissingRetryDue = time.Now().UTC().Add(DiscoveryInterval)
+		return s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, *h) })
+	}
+	if h.MissingRetries >= maxMissingSourceRetries {
+		h.Revision++
+		h.State, h.Problem = "error", "Source observation could not be completed; automatic retries exhausted, retry observation manually."
+		h.MissingRetryDue, h.MissingExhausted = time.Time{}, true
+		if err := s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, *h) }); err != nil {
+			return err
+		}
+		return errMissingRetryExhausted
+	}
+	h.MissingRetries++
+	h.MissingRetryDue = time.Now().UTC().Add(DiscoveryInterval)
+	return s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, *h) })
+}
+
+func singleHintError(err error) bool {
+	for err != nil {
+		if _, joined := err.(interface{ Unwrap() []error }); joined {
+			return false
+		}
+		err = errors.Unwrap(err)
+	}
+	return true
+}
+
+// missingLidarrSource marks only an absent confined input open. A joined error
+// is not this type and therefore cannot hide another failure.
+type missingLidarrSource struct{ error }
+
+func (e missingLidarrSource) Unwrap() error { return e.error }
+
+var errMissingRetryExhausted = errors.New("missing-source retries exhausted")
 var errHintBusy = errors.New("track has queued, active or journal work; source inspection is deferred")
+var errSourceChangedBeforeInspection = errors.New("source changed before inspection")
+var errSourceChangedDuringInspection = errors.New("source changed during inspection")
+var errSourceChangedBeforeSave = errors.New("source changed before scan save; the result was discarded")
 var errHintStale = errors.New("path report changed; reload before retrying")

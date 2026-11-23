@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -401,9 +402,7 @@ func TestArtistPriorityAtomicHistoryAndCapacity(t *testing.T) {
 	j := observeTrackCredit(t, s, recordingRelationshipReview(t, s))
 	// The full old and projected job must fit without retiring evidence to fit.
 	j.Proposed.Tags["COMMENT"] = []string{strings.Repeat("x", 65536), strings.Repeat("y", 65536), strings.Repeat("z", 65536), strings.Repeat("w", 65536), strings.Repeat("q", 65536), strings.Repeat("r", 65536), strings.Repeat("s", 65536), strings.Repeat("t", 65536)}
-	if err := s.save(&j); err != nil {
-		t.Fatal(err)
-	}
+	saveLegacyOversizedRecording(t, s, &j)
 	before := initialRawState(t, s)
 	if _, err := s.ReviewTrackArtists(j.ID, j.Revision, j.TrackArtistToken(), artistForm(s, j), "Independent original credit", artistApplicabilityEvidence, true, true, true); err == nil {
 		t.Fatal("oversized full job accepted")
@@ -485,7 +484,10 @@ func artistToneIdentity(t *testing.T, s *Store, j Job) Job {
 	p.ListToken = search.ResultToken()
 	p.IdentityDraft, p.TrackArtistChoice, p.TrackCreditObservation = nil, nil, nil
 	j.DraftArtistResolution = nil
-	if err := s.save(&j); err != nil {
+	if err := s.update(func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE jobs SET source=? WHERE id=?", j.Source, j.ID)
+		return err
+	}, &j); err != nil {
 		t.Fatal(err)
 	}
 	return saveApprovalIdentity(t, s, j)
@@ -644,7 +646,9 @@ func TestArtistPriorityCurrentAndProjectedCapacity(t *testing.T) {
 				raw, _ := json.Marshal(p)
 				p.RelationshipObservation.Failure = strings.Repeat("x", maxRecordingObservationBytes-len(raw)-100)
 			}
-			if err := s.save(&j); err != nil {
+			if boundary == "current shrink" {
+				saveLegacyOversizedRecording(t, s, &j)
+			} else if err := s.save(&j); err != nil {
 				t.Fatal(err)
 			}
 			before := initialRawState(t, s)

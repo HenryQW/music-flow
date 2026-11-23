@@ -1,0 +1,65 @@
+{{define "provider-date-observation"}}
+{{$page := .ProviderDate}}
+<section class="panel">
+  <h1>Observe the MusicBrainz release date</h1>
+  <p>This request observes one explicitly associated release. It does not apply metadata, establish identity, authorize processing, replace manual corrections or change correction previews.</p>
+  <p>The request checks each approved member's accepted source-bound recording and edition. It also checks every listed member, source and owned output again before dispatch and before saving.</p>
+  <p><a href="/release/date-application?release={{$page.Release}}">Review the separate DATE preview and application history</a></p>
+  <h2>Current members</h2>
+  {{if $page.MembershipUnknown}}<p>Current membership is unknown because the saved jobs could not be checked safely. This saved request is read-only.</p>{{else if $page.Members}}<ul>{{range $page.Members}}<li><span class="value">{{.Source}}</span> · revision {{.Revision}} · {{if .Approved}}approved{{else}}not approved{{end}}</li>{{end}}</ul>{{else}}<p>No current members. This saved request is read-only.</p>{{end}}
+</section>
+{{with $page.Attempt}}
+<section class="panel" aria-labelledby="date-request-status">
+  <h2 id="date-request-status">Latest request</h2>
+  <p>Generation {{.Generation}} · {{if $page.Interrupted}}interrupted by restart or an incomplete save{{else if eq .Status "pending"}}in progress{{else if eq .Status "failed"}}failed{{else}}observed{{end}}.</p>
+  {{if .Failure}}<p>Reason: {{.Failure}}</p>{{end}}
+  {{if $page.Interrupted}}<p>No result from this request was saved. The earlier observation below, if any, remains unchanged.</p>{{end}}
+</section>
+{{with .Observation}}
+<section class="panel" aria-labelledby="saved-date-observation">
+  <h2 id="saved-date-observation">Saved observation</h2>
+  <p>Generation {{.Generation}} · MusicBrainz release <span class="value">{{.Release}}</span> · date <span class="value">{{.Date}}</span> · precision {{.Precision}}.</p>
+  <p>Request consent: {{.ConsentedAt}} · observed: {{.ObservedAt}}.</p>
+  <p>This is evidence only, not an approved DATE. It is bound to the members and source versions listed below and may be stale.</p>
+  <ul>{{range .Members}}<li><span class="value">{{.Source}}</span> · revision {{.Revision}} · source hash <span class="value">{{.SourceHash}}</span> · {{if .Approved}}approved{{else}}not approved{{end}}</li>{{end}}</ul>
+  <details><summary>Original MusicBrainz response</summary><pre>{{.Response}}</pre></details>
+  {{if $page.Members}}<form method="post" action="/release/date-application/preview">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="generation" value="{{.Generation}}">
+    <button class="btn btn-secondary" type="submit">Preview this observed DATE</button>
+  </form>{{end}}
+</section>
+{{else}}
+<section class="panel"><h2>Saved observation</h2><p>No successful MusicBrainz date observation has been saved.</p></section>
+{{end}}
+{{with .History}}
+<section class="panel" aria-labelledby="date-observation-history">
+  <h2 id="date-observation-history">Earlier observations</h2>
+  <p>These records are read-only evidence. They do not approve metadata, identity, membership or processing.</p>
+  {{range .}}
+  <article>
+    <h3>Generation {{.Generation}}</h3>
+    <p>MusicBrainz release <span class="value">{{.Release}}</span> · date <span class="value">{{.Date}}</span> · precision {{.Precision}}.</p>
+    <p>Request consent: {{.ConsentedAt}} · observed: {{.ObservedAt}}.</p>
+    <ul>{{range .Members}}<li><span class="value">{{.Source}}</span> · revision {{.Revision}} · source hash <span class="value">{{.SourceHash}}</span> · saved record hash <span class="value">{{.BodyHash}}</span> · {{if .Approved}}approved{{else}}not approved{{end}}</li>{{end}}</ul>
+    <details><summary>Original MusicBrainz response</summary><pre>{{.Response}}</pre></details>
+    {{if $page.Members}}<form method="post" action="/release/date-application/preview">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="generation" value="{{.Generation}}">
+      <button class="btn btn-secondary" type="submit">Preview this earlier observed DATE</button>
+    </form>{{end}}
+  </article>
+  {{end}}
+</section>
+{{end}}
+{{else}}
+<section class="panel"><h2>Saved observation</h2><p>No MusicBrainz date request has been saved for this release.</p></section>
+{{end}}
+{{if $page.Members}}<form class="panel" method="post" action="/release/date-observation">
+  <h2>Request a fresh observation</h2>
+  <p>MusicBrainz receives the accepted release identifier. A failed, missing, invalid or ambiguous date leaves any earlier observation and all correction previews unchanged.</p>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="release" value="{{$page.Release}}">
+  <input type="hidden" name="snapshot" value="{{$page.Token}}">
+  <div class="form-check"><input class="form-check-input" type="checkbox" id="date-request-consent" name="consent" value="yes" required><label class="form-check-label" for="date-request-consent">I consent to this MusicBrainz request for this associated release.</label></div>
+  <button type="submit" class="btn btn-primary">Request date observation</button>
+</form>{{end}}
+{{end}}

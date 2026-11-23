@@ -9,10 +9,31 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/HenryQW/music-flow/internal/flow"
 )
+
+func TestManualDateLinkPageBlocks(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	j := f.job
+	if err := f.store.SetFirstDate(j.ID, j.Revision, j.SourceHash, "2021-03-04", "Independent edition date evidence", true, true); err != nil {
+		t.Fatal(err)
+	}
+	old := flow.Job{ID: 2, Revision: 1, State: "published", Source: "old.flac", SourceHash: j.SourceHash, ApprovedSourceHash: j.SourceHash, Approved: &j.Proposed}
+	raw, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", old.ID, old.Source, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	w := f.request("GET", "/link?id=1&target=2", "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Discard the separate manual DATE decision") || !strings.Contains(w.Body.String(), "/review/date?id=1") || strings.Contains(w.Body.String(), `action="/link"`) {
+		t.Fatalf("manual date refusal is not visible: %d %s", w.Code, w.Body.String())
+	}
+}
 
 func TestLinkWithoutSavedApproval(t *testing.T) {
 	for _, changed := range []string{"none", "source", "output"} {

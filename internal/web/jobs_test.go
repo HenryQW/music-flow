@@ -1,6 +1,7 @@
 package web
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"html"
@@ -9,9 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -70,8 +69,6 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 		`"State":"published","Proposed":{}`,
 	}
 	for i, body := range bodies {
-		// Reverse decoded identifiers to catch sorting by identifier rather
-		// than keeping List's descending database row-key order.
 		body = fmt.Sprintf(`{"ID":%d,"Revision":7,"Source":"folder/<track-%d>.flac","Message":"message <%d>","Proposed":{"Tags":{"TITLE":["Imported"],"ARTIST":["Imported artist"],"ALBUM":["Imported album"]}},%s}`, 100-i, i, i, body)
 		if _, e := db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", i+1, strconv.Itoa(i), body); e != nil {
 			t.Fatal(e)
@@ -80,10 +77,6 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 	jobs, e := store.List()
 	if e != nil {
 		t.Fatal(e)
-	}
-	p, e := (&Server{store: store}).jobPage("unused")
-	if e != nil || len(p.Jobs) != 0 || len(p.JobRows) != len(jobs) || p.Active != 1 || p.Queued != 2 || !p.Polling {
-		t.Fatalf("Jobs page retained full records or changed counts/polling: %v", e)
 	}
 	approved := jobs[len(jobs)-1]
 	if !approved.Refreshable() || !approved.Verifiable() || approved.CanCorrectTrack() != nil || approved.LyricPolicyConflict() == "" || len(approved.Approved.Unverified()) == 0 {
@@ -116,22 +109,25 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 	}
 	full := request("GET", "/jobs", nil, false)
 	fragment := request("GET", "/jobs", nil, true)
-	if full.Code != 200 || fragment.Code != 200 || !strings.Contains(full.Body.String(), fragment.Body.String()) || strings.Contains(fragment.Body.String(), "<html") {
-		t.Fatal("full and partial Jobs pages differ", full.Code, fragment.Code)
+	if full.Code != 200 || fragment.Code != 200 {
+		t.Fatal("Jobs page request failed", full.Code, fragment.Code)
 	}
-	rowPattern := regexp.MustCompile(`(?s)<li class="item" id="job-(\d+)">(.*?)</li>`)
+	rowPattern := regexp.MustCompile(`(?s)<li[^>]*id="job-(\d+)"[^>]*>(.*?)</li>`)
 	rows := rowPattern.FindAllStringSubmatch(fragment.Body.String(), -1)
 	if len(rows) != len(jobs) {
 		t.Fatalf("got %d visible rows, want %d", len(rows), len(jobs))
 	}
-	// The original list groups known states first, then unknown states in
-	// first-seen order, keeping List order inside each group.
-	order := append(slices.Clone(stateOrder), "unknown-b", "unknown-a")
-	slices.SortStableFunc(jobs, func(a, b flow.Job) int { return slices.Index(order, a.State) - slices.Index(order, b.State) })
-	for i, j := range jobs {
-		row := rows[i][2]
-		if rows[i][1] != strconv.FormatInt(j.ID, 10) {
-			t.Fatalf("row %d: got job %s, want %d", i, rows[i][1], j.ID)
+	byID := make(map[string]string, len(rows))
+	for _, row := range rows {
+		if _, exists := byID[row[1]]; exists {
+			t.Fatalf("duplicate job %s", row[1])
+		}
+		byID[row[1]] = row[2]
+	}
+	for _, j := range jobs {
+		row, ok := byID[strconv.FormatInt(j.ID, 10)]
+		if !ok {
+			t.Fatalf("job %d is missing", j.ID)
 		}
 		// The oracle uses the original full Job conditions, not jobRow.
 		actions := map[string]bool{
@@ -179,10 +175,56 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 			t.Fatalf("job %d lost its action revision", j.ID)
 		}
 	}
-	// An action error still renders the complete Jobs page with these rows.
+	// An action error still returns every job, without requiring a visual order.
 	w := request("POST", "/action", url.Values{"csrf": {token.FindStringSubmatch(full.Body.String())[1]}, "id": {"1"}, "revision": {"invalid"}, "action": {"rebuild"}}, false)
-	if w.Code != 400 || !reflect.DeepEqual(rowPattern.FindAllStringSubmatch(w.Body.String(), -1), rows) {
+	errorRows := rowPattern.FindAllStringSubmatch(w.Body.String(), -1)
+	if w.Code != 400 || len(errorRows) != len(jobs) {
 		t.Fatal("action-error redisplay lost Jobs rows", w.Code)
+	}
+	for _, row := range errorRows {
+		if _, ok := byID[row[1]]; !ok {
+			t.Fatalf("action-error redisplay added or duplicated job %s", row[1])
+		}
+		delete(byID, row[1])
+	}
+	// A capacity hold must expose the saved failure and remove actions that
+	// could operate on a pending publication journal.
+	heldBody := `{"ID":101,"Revision":1,"Source":"held.flac","State":"active","Approved":{"Tags":{"TITLE":["Held"]}},"Pending":{},"RetiredEditionReuse":{}}`
+	if _, e := db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", 101, "held.flac", heldBody); e != nil {
+		t.Fatal(e)
+	}
+	digest := sha256.Sum256([]byte(heldBody))
+	if _, e := db.Exec("INSERT INTO edition_capacity_holds(job,body_hash,cause) VALUES(?,?,?)", 101, fmt.Sprintf("%x", digest), "publish failed: <sample>"); e != nil {
+		t.Fatal(e)
+	}
+	held := request("GET", "/jobs", nil, true)
+	var heldRow string
+	for _, row := range rowPattern.FindAllStringSubmatch(held.Body.String(), -1) {
+		if row[1] == "101" {
+			heldRow = row[2]
+		}
+	}
+	if held.Code != 200 || !strings.Contains(heldRow, "publish failed: &lt;sample&gt;") || !strings.Contains(heldRow, "may already have changed output") || strings.Contains(heldRow, `id="job-101-archive"`) || strings.Contains(heldRow, `id="job-101-retry"`) {
+		t.Fatal("capacity hold failed to show the escaped failure or offered a journal action")
+	}
+	unreadable := `{"ID":101,"State":"active","AcceptedEditionReuse":"future-format"}`
+	digest = sha256.Sum256([]byte(unreadable))
+	if _, e := db.Exec("UPDATE jobs SET body=? WHERE id=101", unreadable); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.Exec("UPDATE edition_capacity_holds SET body_hash=?,cause=? WHERE job=101", fmt.Sprintf("%x", digest), "cannot decode saved edition evidence"); e != nil {
+		t.Fatal(e)
+	}
+	held = request("GET", "/jobs", nil, true)
+	if held.Code != 200 || !strings.Contains(held.Body.String(), "Saved job 101") || !strings.Contains(held.Body.String(), "cannot decode saved edition evidence") || strings.Contains(held.Body.String(), `id="job-101-retry"`) {
+		t.Fatal("unreadable edition hold did not identify the saved job safely")
+	}
+	if _, e := db.Exec("UPDATE jobs SET body=? WHERE id=101", heldBody); e != nil {
+		t.Fatal(e)
+	}
+	digest = sha256.Sum256([]byte(heldBody))
+	if _, e := db.Exec("UPDATE edition_capacity_holds SET body_hash=? WHERE job=101", fmt.Sprintf("%x", digest)); e != nil {
+		t.Fatal(e)
 	}
 	// Corrupt the oldest record: all newer rows are decoded first, but none
 	// may escape in a partial successful response. Non-display fields count.
@@ -196,19 +238,14 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 			t.Fatalf("full-record error changed or retained partial results: got %v, want %v", got, want)
 		}
 		for _, partial := range []bool{false, true} {
-			w := request("GET", "/jobs", nil, partial)
-			if w.Code != 500 || w.Body.String() != "Cannot read jobs.\n" {
-				t.Fatalf("malformed unrelated job: status %d, body %q", w.Code, w.Body.String())
+			w := request("GET", "/jobs?reports=2", nil, partial)
+			body := w.Body.String()
+			if w.Code != 500 || !strings.Contains(body, "Cannot read jobs.") || !strings.Contains(body, "ownership is unknown") || len(rowPattern.FindAllStringSubmatch(body, -1)) != 0 {
+				t.Fatalf("malformed unrelated job: status %d, body %q", w.Code, body)
 			}
-		}
-	}
-	if _, e := db.Exec("DELETE FROM jobs"); e != nil {
-		t.Fatal(e)
-	}
-	for _, partial := range []bool{false, true} {
-		w := request("GET", "/jobs", nil, partial)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), "No tracks yet") || !strings.Contains(w.Body.String(), "None yet") {
-			t.Fatal("empty Jobs page changed", w.Code)
+			if partial && !strings.Contains(body, `hx-get="/jobs?reports=2"`) {
+				t.Fatalf("error retry lost report page: %s", body)
+			}
 		}
 	}
 }

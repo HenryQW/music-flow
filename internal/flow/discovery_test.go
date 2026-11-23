@@ -449,6 +449,20 @@ func TestDiscoveryCursorKeepsFilenameBytesAcrossRestart(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	entries, e := os.ReadDir(s.InputPath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	foundRawName := false
+	for _, entry := range entries {
+		if entry.Name() == "\x80!early.flac" {
+			foundRawName = true
+			break
+		}
+	}
+	if !foundRawName {
+		t.Skip("filesystem does not preserve invalid UTF-8 filename bytes")
+	}
 	if n, e := s.Scan(t.Context()); n != 0 || !errors.Is(e, errScanPartial) {
 		t.Fatal("first pass was not bounded", n, e)
 	}

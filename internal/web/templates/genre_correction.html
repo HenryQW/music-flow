@@ -5,7 +5,7 @@
   <p>Genre is descriptive judgement, not an original music credit or classification. This evidence grants no role, artist mapping or provider authority.</p>
   <p>Complete previous canonical values, in order:</p><ol>{{range .Before}}<li class="value">{{if .}}{{.}}{{else}}Empty value{{end}}</li>{{else}}<li>No canonical genre values</li>{{end}}</ol>
   <p>Complete corrected canonical set:</p><ol>{{range .Values}}<li class="value">{{.}}</li>{{end}}</ol>
-  <p class="value">Independent genre rationale: {{.Note}}</p>
+  {{if .GenreConversion}}<p class="value">Chinese language evidence: {{.GenreConversion.LanguageEvidence}}</p>{{else}}<p class="value">Independent genre rationale: {{.Note}}</p>{{end}}
   <p class="path">Evidence source: {{.Source}} · version {{.SourceHash}}</p>
   <p>Unchanged recording and exact edition confirmed. Replacement consent saved {{.At.UTC.Format "2006-01-02 15:04:05.999999999"}} Coordinated Universal Time.</p>
   <p>Same-identity changes keep this original evidence version. Different-identity approval inherits no genre correction evidence.</p>
@@ -25,10 +25,11 @@
 <section class="track-head" aria-labelledby="genre-track-title">
   <h1 id="genre-track-title">Correct genre of {{(track .Job).Title}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/review?id={{.Job.ID}}">Review</a><a href="/history?id={{.Job.ID}}">History</a><a href="/correct-track?id={{.Job.ID}}">Correct title and artists separately</a></p>
+  <p class="track-links"><a href="/convert-genre?id={{.Job.ID}}">Convert one approved Chinese genre</a><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/review?id={{.Job.ID}}">Review</a><a href="/history?id={{.Job.ID}}">History</a><a href="/correct-track?id={{.Job.ID}}">Correct title and artists separately</a></p>
 </section>
 <div class="approve">
 {{template "genre-correction-evidence" .Job}}
+{{with .Job.PublishedChineseGenreHistory}}<section class="panel"><h2>Historical Chinese genre conversions</h2>{{range .}}<p>Original: <span class="value">{{.Preview.Original}}</span> · Converted: <span class="value">{{.Preview.Converted}}</span></p><p>Chinese language evidence: <span class="value">{{.Preview.LanguageEvidence}}</span></p>{{with .PriorCorrection}}<p>Earlier genre correction rationale: <span class="value">{{.Note}}</span></p>{{end}}{{end}}</section>{{end}}
 {{template "genre-correction-submitted" .}}
 {{if .Blocked}}<div class="callout callout-warn"><p>{{.Blocked}}</p></div>{{else}}
 {{$genreError := or (fieldError .Error "GENRE") (fieldError .Error "genre correction field GENRE") (fieldError .Error "select GENRE")}}

@@ -9,29 +9,59 @@ import (
 // LinkReview holds only the unapproved fields that Link replaces. Source
 // metadata and media stay on the job; no file or approved metadata is copied.
 type LinkReview struct {
-	Lookup                *Lookup
-	Selected              *Selection
-	Draft                 map[string]string
-	DraftNote             string
-	Query                 *Query
-	MusicBrainz           *Evidence
-	RecordingSearch       *RecordingSearch
-	DraftTitle            *TitleChoice
-	DraftITunesTitle      *ITunesTitleChoice
-	DraftITunesArtist     *ITunesArtistChoice
-	DraftArtistResolution *ArtistResolution
-	DraftResolution       *TitleResolution
-	DraftInstrumental     *InstrumentalDecision
-	DraftClassification   *ClassificationDraft
-	DraftClassical        *ClassicalMapping
-	RelationshipPreview   *RelationshipPreview
-	DraftRelationships    *RelationshipDraft
-	DraftRelease          *ReleaseReuse
-	DraftEditionReuse     json.RawMessage `json:",omitempty"`
-	AcoustID              *Fingerprint
-	ChosenLyrics          *LyricChoice
-	Message               string
-	Warning               string
+	DateCorrection                 *TrackCorrection                `json:",omitempty"`
+	DateCorrectionHistory          []TrackCorrection               `json:",omitempty"`
+	HistoricalReleaseDates         []ReleaseDateChoice             `json:",omitempty"`
+	HistoricalITunesEditions       []ITunesEditionEligibility      `json:",omitempty"`
+	HistoricalRecordingGenres      []RecordingGenreApproval        `json:",omitempty"`
+	PublishedChineseGenreHistory   []PublishedChineseGenreDecision `json:",omitempty"`
+	ChineseGenreHistory            []FirstChineseGenreBridge       `json:",omitempty"`
+	FirstChineseGenre              *FirstChineseGenreBridge        `json:",omitempty"`
+	DraftRecordingGenre            *RecordingGenreDecision         `json:",omitempty"`
+	DraftGenreResolution           *GenreResolution                `json:",omitempty"`
+	Lookup                         *Lookup
+	Selected                       *Selection
+	Draft                          map[string]string
+	DraftNote                      string
+	Query                          *Query
+	SearchAttempt                  *TextSearchAttempt    `json:",omitempty"`
+	SearchVariantPreview           *SearchVariantPreview `json:",omitempty"`
+	MusicBrainz                    *Evidence
+	RecordingSearch                *RecordingSearch
+	LRCLIBSearch                   *LRCLIBSearch `json:",omitempty"`
+	DraftTitle                     *TitleChoice
+	DraftITunesTitle               *ITunesTitleChoice
+	DraftITunesArtist              *ITunesArtistChoice
+	DraftArtistResolution          *ArtistResolution
+	DraftResolution                *TitleResolution
+	DraftInstrumental              *InstrumentalDecision
+	DraftDate                      *FirstDate  `json:",omitempty"`
+	DraftGenre                     *FirstGenre `json:",omitempty"`
+	DraftClassification            *ClassificationDraft
+	DraftClassical                 *ClassicalMapping
+	RelationshipPreview            *RelationshipPreview
+	DraftRelationships             *RelationshipDraft
+	DraftRelease                   *ReleaseReuse
+	DraftEditionReuse              json.RawMessage `json:",omitempty"`
+	AcoustID                       *Fingerprint
+	ChosenLyrics                   *LyricChoice
+	HistoricalAlbumArtists         []HistoricalAlbumArtistDecision `json:",omitempty"`
+	HistoricalAlbumTitles          []HistoricalAlbumTitleDecision  `json:",omitempty"`
+	ChineseAlbumHistory            []ChineseAlbumDecision          `json:",omitempty"`
+	ChineseArtistHistory           []ChineseArtistDecision         `json:",omitempty"`
+	RetiredImportedArtists         []FirstChineseArtist            `json:",omitempty"`
+	ChineseTitleHistory            []ChineseTitleDecision          `json:",omitempty"`
+	RetiredImportedTitles          []FirstChineseTitle             `json:",omitempty"`
+	FirstChineseTitle              *FirstChineseTitle              `json:",omitempty"`
+	FirstChinesePreview            *FirstChineseTitle              `json:",omitempty"`
+	FirstChineseArtist             *FirstChineseArtist             `json:",omitempty"`
+	FirstChineseArtistPreview      *FirstChineseArtist             `json:",omitempty"`
+	FirstChineseAlbumArtist        *FirstChineseAlbumArtist        `json:",omitempty"`
+	FirstChineseAlbumArtistPreview *FirstChineseAlbumArtist        `json:",omitempty"`
+	FirstChineseAlbumTitle         *FirstChineseAlbumTitle         `json:",omitempty"`
+	FirstChineseAlbumTitlePreview  *FirstChineseAlbumTitle         `json:",omitempty"`
+	Message                        string
+	Warning                        string
 }
 
 // LinkPrior permits cancellation of this pair only at its post-link revisions.
@@ -55,6 +85,8 @@ func (j Job) canCancelLink(old Job) error {
 		return errors.New("a track changed after linking; cancellation cannot discard later decisions")
 	case j.State != "review" || old.State != "replaced" || j.Pending != nil || old.Pending != nil:
 		return errors.New("cancellation needs the unchanged review before approval, with no worker or publication journal")
+	case j.FirstChineseGenre != nil:
+		return errors.New("linked genre conversion evidence is ambiguous; cancellation is not available")
 	}
 	return nil
 }
@@ -77,14 +109,25 @@ func (s *Store) cancelLinkCheck(j, old Job) error {
 			return e
 		}
 	}
-	if j.Release != nil {
-		jobs, e := s.list()
-		if e != nil {
-			return e
+	jobs, e := s.list()
+	if e != nil {
+		return e
+	}
+	// Cancellation restores the old approval and removes the linked owner.
+	old.Release, old.State = j.Release, "published"
+	for i := range jobs {
+		if jobs[i].ID == j.ID {
+			jobs[i].State = "replaced"
 		}
+	}
+	if old.Approved != nil {
+		if e = s.checkReviewedDateGroup(jobs, old, *old.Approved); e != nil {
+			return fmt.Errorf("restored release conflicts: %w", e)
+		}
+	}
+	if j.Release != nil {
 		// The moved membership is unchanged at the recorded revision. Check
 		// the earlier approval, not an inferred membership or the new source.
-		old.Release = j.Release
 		var restored []Job
 		for _, member := range members(jobs, old.Release.ID) {
 			if member.ID != j.ID {
@@ -147,14 +190,49 @@ func (s *Store) CancelLink(id int64, rev int, target int64, targetRev int, confi
 	old.Message = fmt.Sprintf("Source link to job %d cancelled before approval. Ownership, filename stem and original release membership restored; no file changed or work queued.", j.ID)
 	j.Approved, j.ApprovalNote, j.FieldSources, j.Correction = nil, "", nil, nil
 	j.AcceptedRecordingIdentity = nil
+	j.AcceptedRecordingGenre = nil
+	j.HistoricalRecordingGenres = prior.HistoricalRecordingGenres
+	j.DraftRecordingGenre, j.DraftGenreResolution = prior.DraftRecordingGenre, prior.DraftGenreResolution
+	j.AcceptedITunesEdition = nil
+	j.HistoricalITunesEditions = prior.HistoricalITunesEditions
 	j.AcceptedRecordingRelationships = nil
+	j.AcceptedAlbumTitle = nil
+	j.AcceptedReleaseDate = nil
+	j.AcceptedAlbumArtist = nil
+	j.AcceptedChineseAlbumArtist = nil
+	j.AcceptedChineseAlbumTitle = nil
 	j.TrackCorrections = nil
+	if prior.DateCorrection != nil {
+		j.TrackCorrections = map[string]TrackCorrection{"DATE": *prior.DateCorrection}
+	}
+	j.DateCorrectionHistory = prior.DateCorrectionHistory
+	j.HistoricalAlbumArtists = prior.HistoricalAlbumArtists
+	j.HistoricalAlbumTitles = prior.HistoricalAlbumTitles
+	j.HistoricalReleaseDates = prior.HistoricalReleaseDates
+	j.PublishedChineseGenreHistory = prior.PublishedChineseGenreHistory
+	j.ChineseGenreHistory = prior.ChineseGenreHistory
+	// Preserve the original revisions: restored conversion evidence is stale.
+	j.FirstChineseGenre = prior.FirstChineseGenre
+	j.genreConversionTransition = prior.FirstChineseGenre != nil
+	j.ChineseAlbumHistory = prior.ChineseAlbumHistory
+	j.ChineseTitleHistory = prior.ChineseTitleHistory
+	j.RetiredImportedTitles = prior.RetiredImportedTitles
+	j.ChineseArtistHistory = prior.ChineseArtistHistory
+	j.RetiredImportedArtists = prior.RetiredImportedArtists
+	j.FirstChineseTitle, j.FirstChinesePreview = prior.FirstChineseTitle, prior.FirstChinesePreview
+	j.FirstChineseArtist, j.FirstChineseArtistPreview = prior.FirstChineseArtist, prior.FirstChineseArtistPreview
+	j.FirstChineseAlbumArtist, j.FirstChineseAlbumArtistPreview = prior.FirstChineseAlbumArtist, prior.FirstChineseAlbumArtistPreview
+	j.FirstChineseAlbumTitle, j.FirstChineseAlbumTitlePreview = prior.FirstChineseAlbumTitle, prior.FirstChineseAlbumTitlePreview
 	j.Owned, j.PublishedStem, j.Release, j.Replaces = nil, "", nil, 0
 	j.Lookup, j.Selected, j.Draft, j.Query = prior.Lookup, prior.Selected, prior.Draft, prior.Query
+	j.SearchAttempt, j.SearchVariantPreview = prior.SearchAttempt, prior.SearchVariantPreview
 	j.MusicBrainz, j.AcoustID, j.ChosenLyrics = prior.MusicBrainz, prior.AcoustID, prior.ChosenLyrics
 	j.RecordingSearch = prior.RecordingSearch
+	j.LRCLIBSearch = prior.LRCLIBSearch
 	j.Title, j.DraftTitle, j.Roles, j.Work = nil, prior.DraftTitle, nil, nil
 	j.Instrumental, j.DraftInstrumental = nil, prior.DraftInstrumental
+	j.DraftGenre = prior.DraftGenre
+	j.DraftDate = prior.DraftDate
 	j.DraftClassification = prior.DraftClassification
 	j.Classical, j.DraftClassical = nil, prior.DraftClassical
 	j.RelationshipPreview, j.DraftRelationships = prior.RelationshipPreview, prior.DraftRelationships
@@ -163,6 +241,23 @@ func (s *Store) CancelLink(id int64, rev int, target int64, targetRev int, confi
 	// Only a preview current at linking can be current after exact restoration.
 	if p := j.RelationshipPreview; p != nil && p.Revision == j.LinkPrior.Revision-1 {
 		p.Revision = j.Revision + 1
+	}
+	if p := j.SearchVariantPreview; p != nil && p.Revision == j.LinkPrior.Revision-1 {
+		p.Revision = j.Revision + 1
+	}
+	if p := j.FirstChinesePreview; p != nil && p.Imported == nil && p.Preview.Revision == j.LinkPrior.Revision-1 {
+		p.Preview.Revision = j.Revision + 1
+	}
+	// Imported previews retain their exact original revision. The save guard
+	// retires them as non-authoritative history in their reserved slot.
+	if p := j.FirstChineseAlbumArtistPreview; p != nil && p.Imported == nil && p.Preview.Revision == j.LinkPrior.Revision-1 {
+		p.Preview.Revision = j.Revision + 1
+	}
+	if p := j.FirstChineseAlbumTitlePreview; p != nil && p.Imported == nil && p.Preview.Revision == j.LinkPrior.Revision-1 {
+		p.Preview.Revision = j.Revision + 1
+	}
+	if p := j.FirstChineseArtistPreview; p != nil && p.ImportedCredit == nil && p.Preview.Revision == j.LinkPrior.Revision-1 {
+		p.Preview.Revision = j.Revision + 1
 	}
 	j.ITunesTitle, j.TitleResolution = nil, nil
 	j.RefreshedTitleResolution = nil
@@ -173,6 +268,11 @@ func (s *Store) CancelLink(id int64, rev int, target int64, targetRev int, confi
 	j.DraftNote, j.Message, j.Warning = prior.DraftNote, prior.Message, prior.Warning
 	j.LinkPrior = nil
 	j.decision = fmt.Sprintf("Source link to job %d cancelled before approval. Prior unapproved review restored; no file changed or work queued.", old.ID)
+	if j.FirstChineseGenre != nil || len(j.HistoricalITunesEditions) != 0 || j.ITunesEditionDraft() != nil || len(j.HistoricalReleaseDates) != 0 || len(j.HistoricalAlbumTitles) != 0 || j.FirstChineseAlbumTitle != nil || j.FirstChineseAlbumTitlePreview != nil || len(j.HistoricalAlbumArtists) != 0 || j.SearchAttempt != nil || j.SearchVariantPreview != nil || (j.Lookup != nil && j.Lookup.Variant != nil) || j.FirstChinesePreview != nil || j.FirstChineseTitle != nil || j.FirstChineseArtistPreview != nil || j.FirstChineseArtist != nil || j.FirstChineseAlbumArtistPreview != nil || j.FirstChineseAlbumArtist != nil {
+		if err := checkRecordingObservationSize(j); err != nil {
+			return err
+		}
+	}
 	if old.RefreshedArtist != nil {
 		if err := checkPublishedArtistSize(old); err != nil {
 			return err

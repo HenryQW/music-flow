@@ -19,7 +19,7 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 		`{"ID":2,"Source":"approved-second.flac","State":"held","state":"published","Approved":{"Tags":{"TITLE":["Saved","Second"]}},"Unknown":"accepted"}`,
 		`{"ID":3,"State":"published","Approved":{},"Pending":{}}`,
 		`{"ID":4,"State":"review"}`,
-		`null`,
+		`{}`,
 		`{"ID":6,"Source":"empty.flac","State":"published","Proposed":{"Tags":{"TITLE":["not the approved title"]}},"Approved":{}}`,
 		`{"ID":7,"Source":"unapproved.flac","State":"published","Proposed":{"Tags":{"TITLE":["Imported"]}}}`,
 		`{"ID":8,"Source":"null-approval.flac","State":"published","Approved":null}`,
@@ -48,7 +48,7 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 	}
 	// Malformed unrelated fields must fail even when the row cannot be a
 	// target. If both ends are invalid, the newest row's error still wins.
-	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`, `{"State":"held","Proposed":{"Artwork":"invalid"}}`} {
+	for _, corrupt := range []string{"null", "{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`, `{"State":"held","Proposed":{"Artwork":"invalid"}}`} {
 		for _, key := range []int{5, 90} {
 			body := corrupt
 			if key == 90 {
@@ -120,7 +120,7 @@ func TestApprovalKeepsConflictingRowsAndOrder(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := s.constructApproval(&candidate, j.Revision, metadata(), "Identity", false, false, false, true, j.Profile, jobs, nil)
+				want := s.constructApproval(&candidate, j.Revision, metadata(), "Identity", false, false, false, true, j.Profile, jobs, nil, false)
 				if want == nil || !strings.Contains(want.Error(), "ALBUM") {
 					t.Fatal("full List did not refuse the conflicting approval", want)
 				}

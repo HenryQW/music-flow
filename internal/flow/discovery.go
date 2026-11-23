@@ -101,12 +101,20 @@ func (s *Store) discover(ctx context.Context, interval time.Duration) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		_, _ = s.Scan(ctx)
+		if _, err := s.Scan(ctx); errors.Is(err, errLidarrCleanupPersistence) {
+			return err
+		}
 		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return nil
+		case <-s.lidarrCleanupFailed:
+			timer.Stop()
+			s.mu.Lock()
+			err := s.lidarrCleanupFailure
+			s.mu.Unlock()
+			return err
 		case <-timer.C:
 		}
 	}
@@ -125,6 +133,12 @@ func (s *Store) Scan(ctx context.Context) (int, error) {
 		return 0, errors.New("a scan is already running")
 	}
 	defer s.scanMu.Unlock()
+	s.mu.Lock()
+	failure := s.lidarrCleanupFailure
+	s.mu.Unlock()
+	if failure != nil {
+		return 0, failure
+	}
 	outputErr := s.scanAbsentOutputs(ctx)
 	n, e := s.scanDirectory(ctx)
 	return n, errors.Join(outputErr, e, s.drainLidarrHints(ctx))
@@ -246,8 +260,19 @@ func sameSource(a, b fs.FileInfo) bool {
 // scanHash binds a content check to a stable open file. The short final check
 // under the store lock compares its inode, size and modification/change times.
 func scanHash(ctx context.Context, root *os.Root, rel string) (string, fs.FileInfo, error) {
+	return scanHashAtInputOpen(ctx, root, rel, false)
+}
+
+// Only the first confined input open can schedule a missing-source retry.
+func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMissing bool) (string, fs.FileInfo, error) {
 	f, e := openRegular(root, rel)
 	if e != nil {
+		if p, ok := e.(*fs.PathError); markMissing && ok && p.Op == "open" && p.Path == rel && p.Err == syscall.ENOENT {
+			if err := ctx.Err(); err != nil {
+				return "", nil, err
+			}
+			return "", nil, missingLidarrSource{e}
+		}
 		return "", nil, e
 	}
 	defer f.Close()
@@ -267,7 +292,7 @@ func scanHash(ctx context.Context, root *os.Root, rel string) (string, fs.FileIn
 		return "", nil, e
 	}
 	if !sameSource(before, after) {
-		return "", nil, safetyHold{errors.New("file changed during scan")}
+		return "", nil, safetyHold{errFileChangedDuringScan}
 	}
 	return h, after, nil
 }
@@ -280,7 +305,7 @@ func (s *Store) sourceJob(rel string) (Job, error) {
 		return j, nil
 	}
 	if e == nil {
-		e = json.Unmarshal([]byte(raw), &j)
+		e = unmarshalJob([]byte(raw), &j)
 	}
 	return j, e
 }
@@ -291,6 +316,10 @@ func (s *Store) scanFile(ctx context.Context, rel, ext string) (bool, error) {
 	return s.inspectSource(ctx, rel, ext, nil)
 }
 
+type scanCleanupError struct{ error }
+
+func (e scanCleanupError) Unwrap() error { return e.error }
+
 func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *LidarrHint) (saved bool, resultErr error) {
 	if !utf8.ValidString(rel) {
 		return false, errors.New("source path is not valid UTF-8; skipped without saving a job")
@@ -298,18 +327,26 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	s.mu.Lock()
+	if s.lidarrCleanupFailure != nil {
+		e := s.lidarrCleanupFailure
+		s.mu.Unlock()
+		return false, e
+	}
 	j, e := s.sourceJob(rel)
 	if e == nil && hint != nil {
 		e = s.lidarrCurrent(*hint)
 		if e == nil && scanBusy(j) {
 			e = errHintBusy
 		}
+		if e == nil {
+			e = s.reserveMissingRetry(ctx, hint)
+		}
 	}
 	s.mu.Unlock()
 	if e != nil || scanBusy(j) {
 		return false, e
 	}
-	h, _, e := scanHash(ctx, s.input, rel)
+	h, _, e := scanHashAtInputOpen(ctx, s.input, rel, hint != nil)
 	if e != nil {
 		return false, e
 	}
@@ -321,18 +358,53 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		if e != nil {
 			return false, e
 		}
+		snapshot := filepath.Join(dir, "source"+ext)
+		created := false
 		defer func() {
-			if e := os.RemoveAll(dir); e != nil {
-				resultErr = errors.Join(resultErr, fmt.Errorf("remove private scan copy: %w", e))
+			var copyErr, dirErr error
+			cleanup := func() {
+				if created {
+					if copyErr = os.Remove(snapshot); copyErr != nil {
+						resultErr = errors.Join(resultErr, scanCleanupError{fmt.Errorf("remove private scan copy: %w", copyErr)})
+					}
+				}
+				if dirErr = os.Remove(dir); dirErr != nil {
+					resultErr = errors.Join(resultErr, scanCleanupError{fmt.Errorf("remove private scan directory: %w", dirErr)})
+				}
+				if hint != nil && hasScanCleanupError(resultErr) {
+					if e := s.recordLidarrCleanupFailure(*hint, resultErr); e != nil {
+						resultErr = errors.Join(resultErr, fmt.Errorf("%w: %w", errLidarrCleanupPersistence, e))
+						if s.lidarrCleanupFailure == nil {
+							s.lidarrCleanupFailure = resultErr
+							close(s.lidarrCleanupFailed)
+						}
+					} else {
+						resultErr = errLidarrCleanupRecorded
+					}
+				}
+			}
+			if hint != nil {
+				func() {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					cleanup()
+				}()
+			} else {
+				cleanup()
+			}
+			if copyErr != nil {
+				logPrivateStagingRemoval("scan", dir, copyErr)
+			}
+			if dirErr != nil {
+				logPrivateStagingRemoval("scan", dir, dirErr)
 			}
 		}()
-		snapshot := filepath.Join(dir, "source"+ext)
-		copied, e := copySourceContext(ctx, s.input, rel, snapshot)
+		copied, created, e := copySourceTracked(ctx, s.input, rel, snapshot)
 		if e != nil {
 			return false, e
 		}
 		if copied != h {
-			return false, errors.New("source changed before inspection; a later pass will retry")
+			return false, errSourceChangedBeforeInspection
 		}
 		info, e := inspect(ctx, snapshot)
 		if e != nil {
@@ -360,7 +432,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		return false, e
 	}
 	if actual != h {
-		return false, errors.New("source changed during inspection; a later pass will retry")
+		return false, errSourceChangedDuringInspection
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -390,7 +462,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		return false, e
 	}
 	if !sameSource(witness, now) {
-		return false, errors.New("source changed before scan save; the result was discarded")
+		return false, errSourceChangedBeforeSave
 	}
 	save := func(jobs ...*Job) error {
 		if hint == nil {
@@ -402,6 +474,9 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		h := *hint
 		h.Revision++
 		h.State, h.Problem, h.SourceHash = "observed", "", actual
+		h.SourceChangeFailures = 0
+		h.SourceChangeProblem = ""
+		h.MissingRetries, h.MissingRetryDue, h.MissingExhausted = 0, time.Time{}, false
 		h.Attempted, h.Observed = time.Now().UTC(), time.Now().UTC()
 		e := s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, h) }, jobs...)
 		if e == nil {
@@ -424,14 +499,29 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		j.Message = message
 		return false, save(&j)
 	}
+	if e = j.retireImportedTitles(); e != nil {
+		return false, e
+	}
+	if e = j.retireImportedArtists(); e != nil {
+		return false, e
+	}
 	j.Source, j.SourceHash, j.SkippedSourceHash = rel, h, ""
+	retiredITunesGenre := j.ITunesGenreReview() != nil
+	j.discardITunesGenre = retiredITunesGenre
 	j.Retry = nil
 	j.Duration, j.Proposed, j.State, j.Warning = duration, m, "review", m.Warnings()
 	j.RecordingSearch = nil
+	j.LRCLIBSearch = nil
 	j.DraftEditionReuse = nil
 	j.Lookup, j.Selected, j.Draft, j.DraftNote, j.Query, j.MusicBrainz, j.AcoustID, j.NewIdentity, j.Refresh, j.ChosenLyrics, j.LyricRefresh = nil, nil, nil, "", nil, nil, nil, "", nil, nil, nil
 	j.DraftTitle, j.DraftITunesTitle, j.DraftResolution = nil, nil, nil
+	j.FirstChineseTitle, j.FirstChinesePreview = nil, nil
+	j.FirstChineseArtist, j.FirstChineseArtistPreview = nil, nil
+	j.FirstChineseAlbumArtist, j.FirstChineseAlbumArtistPreview, j.FirstChineseAlbumArtistRequest = nil, nil, nil
+	j.retireRecordingAlbumTitleConversion()
 	j.DraftITunesArtist, j.DraftInstrumental = nil, nil
+	j.DraftGenre = nil
+	j.DraftDate = nil
 	j.DraftArtistResolution = nil
 	j.RelationshipPreview, j.DraftRelationships, j.DraftRelease = nil, nil, nil
 	j.DraftClassical = nil
@@ -449,6 +539,9 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		} else {
 			j.Message += " Accepted Classical release protection stays. Review this source's own exact identity and mapping before approval."
 		}
+	}
+	if retiredITunesGenre {
+		j.Message += " Unapproved iTunes genre review cleared because the source changed."
 	}
 	if j.ID == 0 {
 		j.Profile = s.settings.Profile

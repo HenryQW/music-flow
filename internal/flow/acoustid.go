@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -78,14 +79,41 @@ type Match struct {
 // Recordings lists each returned recording identifier once.
 func (f Fingerprint) Recordings() []string {
 	var out []string
+	seen := make(map[string]struct{})
 	for _, m := range f.Results {
 		for _, r := range m.Recordings {
-			if !slices.Contains(out, r) {
+			if _, ok := seen[r]; !ok {
+				seen[r] = struct{}{}
 				out = append(out, r)
 			}
 		}
 	}
 	return out
+}
+
+// RecordingFingerprintComparison compares saved discovery evidence only. It
+// does not read source bytes or establish the identity of a recording.
+func (j Job) RecordingFingerprintComparison(id string) string {
+	f, p := j.AcoustID, j.RecordingSearch
+	if !j.CanLookup() || j.SourceHash == "" || f == nil || f.At.IsZero() || f.SourceHash != j.SourceHash || p == nil || p.Source != j.Source || p.SourceHash != j.SourceHash {
+		return "No saved fingerprint recording identifiers are available for comparison with this source."
+	}
+	ids := f.Recordings()
+	if len(ids) == 0 {
+		return "No saved fingerprint recording identifiers are available for comparison with this source."
+	}
+	prior := "This compares saved evidence for the last scanned source version; the file may have changed since then. "
+	if f.Failure != "" {
+		prior += "A recorded fingerprint attempt failed; this comparison uses an earlier saved result. "
+	}
+	var ambiguity string
+	if len(ids) > 1 {
+		ambiguity = fmt.Sprintf(" The saved fingerprint lists %d recordings and does not choose between them.", len(ids))
+	}
+	if slices.Contains(ids, id) {
+		return prior + "The saved fingerprint lists this recording identifier. Similar audio does not establish identity." + ambiguity
+	}
+	return prior + "The saved fingerprint does not list this recording identifier. Its absence does not rule out this recording." + ambiguity
 }
 
 // Kept says what a failed lookup left in place.
@@ -173,18 +201,30 @@ func (s *Store) CheckFingerprint(ctx context.Context, id int64, rev int, draft m
 			return e
 		}
 		seconds = info.Duration
-		print, e = chromaprint(ctx, p, filepath.Join(dir, "fingerprint"))
+		fingerprint := filepath.Join(dir, "fingerprint")
+		print, e = chromaprint(ctx, p, fingerprint)
+		if e == nil {
+			if err := os.Remove(fingerprint); err != nil {
+				logPrivateStagingRemoval("fingerprint", dir, err)
+			}
+		}
 		return e
 	})
 	if e != nil {
 		return e
 	}
+	ctx = context.WithValue(ctx, providerRequestCheckKey{}, func() error {
+		return s.recheckLookup(id, j)
+	})
 	found, err := s.AcoustID.Lookup(ctx, int(math.Round(seconds)), print)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, e = s.current(id, j)
 	if e != nil {
+		return e
+	}
+	if e = s.checkTitleSource(j); e != nil {
 		return e
 	}
 	j.Duration = seconds
@@ -219,6 +259,9 @@ func (c *AcoustID) Lookup(ctx context.Context, seconds int, print string) ([]Mat
 	var e error
 	for try := 0; try < 2; try++ {
 		if e = c.reserve(ctx, "AcoustID", "at most three requests per second"); e != nil {
+			return nil, e
+		}
+		if e = checkProviderRequest(ctx); e != nil {
 			return nil, e
 		}
 		var retry bool
