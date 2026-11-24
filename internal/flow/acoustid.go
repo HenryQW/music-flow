@@ -24,14 +24,15 @@ import (
 // of at most three per second, follow no redirects and are never cached.
 type AcoustID struct {
 	// Base is the service address; tests point it at a local server.
-	Base   string
-	key    string
-	client *http.Client
+	Base     string
+	key      string
+	client   *http.Client
+	dispatch chan struct{}
 	pace
 }
 
 func newAcoustID() *AcoustID {
-	return &AcoustID{Base: "https://api.acoustid.org", pace: pace{interval: 334 * time.Millisecond},
+	return &AcoustID{Base: "https://api.acoustid.org", pace: pace{interval: 334 * time.Millisecond}, dispatch: make(chan struct{}, 1),
 		client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
@@ -255,10 +256,15 @@ func (s *Store) CheckFingerprint(ctx context.Context, id int64, rev int, draft m
 // once more, after any pause it asks for.
 func (c *AcoustID) Lookup(ctx context.Context, seconds int, print string) ([]Match, error) {
 	form := url.Values{"client": {c.key}, "duration": {strconv.Itoa(seconds)}, "fingerprint": {print}, "meta": {"recordingids"}, "format": {"json"}}.Encode()
+	done, err := lockProviderRequest(ctx, c.dispatch)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	var found []Match
 	var e error
 	for try := 0; try < 2; try++ {
-		if e = c.reserve(ctx, "AcoustID", "at most three requests per second"); e != nil {
+		if e = c.wait(ctx, "AcoustID", "at most three requests per second"); e != nil {
 			return nil, e
 		}
 		if e = checkProviderRequest(ctx); e != nil {
@@ -266,6 +272,11 @@ func (c *AcoustID) Lookup(ctx context.Context, seconds int, print string) ([]Mat
 		}
 		var retry bool
 		found, retry, e = c.fetch(ctx, form)
+		c.mu.Lock()
+		if next := time.Now().Add(c.interval); next.After(c.next) {
+			c.next = next
+		}
+		c.mu.Unlock()
 		if e == nil || !retry {
 			break
 		}
@@ -282,9 +293,12 @@ func (c *AcoustID) fetch(ctx context.Context, form string) ([]Match, bool, error
 	request.Header.Set("Accept", "application/json")
 	response, e := c.client.Do(request)
 	if e != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
 		var timeout interface{ Timeout() bool }
-		if ctx.Err() != nil || (errors.As(e, &timeout) && timeout.Timeout()) {
-			return nil, ctx.Err() == nil, &ProviderError{"AcoustID did not answer in time."}
+		if errors.As(e, &timeout) && timeout.Timeout() {
+			return nil, true, &ProviderError{"AcoustID did not answer in time."}
 		}
 		return nil, true, &ProviderError{"AcoustID could not be reached."}
 	}
@@ -298,6 +312,9 @@ func (c *AcoustID) fetch(ctx context.Context, form string) ([]Match, bool, error
 	}
 	body, e := io.ReadAll(io.LimitReader(response.Body, 1<<20+1))
 	if e != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
 		return nil, true, &ProviderError{"The AcoustID response was interrupted."}
 	}
 	var reply struct {

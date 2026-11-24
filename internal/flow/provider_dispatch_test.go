@@ -19,7 +19,7 @@ func (f dispatchTransport) RoundTrip(r *http.Request) (*http.Response, error) { 
 // Virtual time and an in-memory transport make request timing deterministic.
 // A delayed check must not consume the interval before the request is sent.
 func TestProviderDispatchDelayedCheck(t *testing.T) {
-	for _, provider := range []string{"MusicBrainz", "iTunes"} {
+	for _, provider := range []string{"MusicBrainz", "iTunes", "AcoustID"} {
 		for _, cancel := range []bool{false, true} {
 			name := "spacing"
 			if cancel {
@@ -38,11 +38,16 @@ func TestProviderDispatchDelayedCheck(t *testing.T) {
 						c := newMusicBrainz(nil)
 						c.client = client
 						ask = func(ctx context.Context) error { _, err := c.get(ctx, "/release"); return err }
-					} else {
+					} else if provider == "iTunes" {
 						c := newITunes(nil)
 						c.client, c.limit = client, 1
 						interval = c.window
 						ask = func(ctx context.Context) error { _, err := c.get(ctx, "/lookup", url.Values{}, true); return err }
+					} else {
+						c := newAcoustID()
+						c.client = client
+						interval = c.interval
+						ask = func(ctx context.Context) error { _, err := c.Lookup(ctx, 1, "synthetic"); return err }
 					}
 					entered, release := make(chan struct{}), make(chan struct{})
 					first, stopFirst := context.WithCancel(t.Context())
@@ -55,7 +60,7 @@ func TestProviderDispatchDelayedCheck(t *testing.T) {
 					firstDone, secondDone := make(chan error, 1), make(chan error, 1)
 					go func() { firstDone <- ask(first) }()
 					<-entered
-					second := t.Context()
+					second := context.WithValue(t.Context(), providerRequestCheckKey{}, func() error { return nil })
 					if cancel {
 						var stop context.CancelFunc
 						second, stop = context.WithTimeout(second, interval/2)
@@ -94,7 +99,7 @@ func TestProviderDispatchDelayedCheck(t *testing.T) {
 }
 
 func TestProviderDispatchUnusedCapacity(t *testing.T) {
-	for _, provider := range []string{"MusicBrainz", "iTunes"} {
+	for _, provider := range []string{"MusicBrainz", "iTunes", "AcoustID"} {
 		for _, stop := range []string{"rejected check", "cancelled check", "cancelled wait"} {
 			t.Run(provider+"/"+stop, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
@@ -109,11 +114,16 @@ func TestProviderDispatchUnusedCapacity(t *testing.T) {
 						c := newMusicBrainz(nil)
 						c.client = client
 						ask = func(ctx context.Context) error { _, err := c.get(ctx, "/release"); return err }
-					} else {
+					} else if provider == "iTunes" {
 						c := newITunes(nil)
 						c.client, c.limit = client, 1
 						interval = c.window
 						ask = func(ctx context.Context) error { _, err := c.get(ctx, "/lookup", url.Values{}, true); return err }
+					} else {
+						c := newAcoustID()
+						c.client = client
+						interval = c.interval
+						ask = func(ctx context.Context) error { _, err := c.Lookup(ctx, 1, "synthetic"); return err }
 					}
 					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
@@ -155,8 +165,28 @@ func TestProviderDispatchUnusedCapacity(t *testing.T) {
 	}
 }
 
+func TestAcoustIDBusyRetryChecksSource(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sent []time.Time
+		checks := 0
+		c := newAcoustID()
+		c.client = &http.Client{Transport: dispatchTransport(func(*http.Request) (*http.Response, error) {
+			sent = append(sent, time.Now())
+			return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"2"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
+		})}
+		ctx := context.WithValue(t.Context(), providerRequestCheckKey{}, func() error {
+			checks++
+			return nil
+		})
+		_, _ = c.Lookup(ctx, 1, "synthetic")
+		if len(sent) != 2 || sent[1].Sub(sent[0]) < 2*time.Second || checks != 2 {
+			t.Fatalf("busy retry sent at %v with %d source checks", sent, checks)
+		}
+	})
+}
+
 func TestProviderTransportCancellation(t *testing.T) {
-	for _, provider := range []string{"MusicBrainz", "iTunes"} {
+	for _, provider := range []string{"MusicBrainz", "iTunes", "AcoustID"} {
 		for _, phase := range []string{"transport", "body"} {
 			for _, stop := range []string{"cancel", "deadline"} {
 				t.Run(provider+"/"+phase+"/"+stop, func(t *testing.T) {
@@ -187,10 +217,14 @@ func TestProviderTransportCancellation(t *testing.T) {
 							c := newMusicBrainz(nil)
 							c.client = client
 							_, err = c.get(ctx, "/release")
-						} else {
+						} else if provider == "iTunes" {
 							c := newITunes(nil)
 							c.client = client
 							_, err = c.get(ctx, "/lookup", url.Values{}, true)
+						} else {
+							c := newAcoustID()
+							c.client = client
+							_, err = c.Lookup(ctx, 1, "synthetic")
 						}
 						var failure *ProviderError
 						if !errors.Is(err, want) || errors.As(err, &failure) || sent != 1 {
