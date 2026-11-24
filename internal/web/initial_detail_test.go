@@ -67,6 +67,8 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 		}
 		exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", i, path, string(body))
 	}
+	const draft = `{"Version":1,"Revision":1,"Layout":{"Preview":{}},"Positions":{}}`
+	exec("INSERT INTO release_composers(release,body) VALUES(1,?)", draft)
 	number, err := s.PreviewInitial(selected)
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +114,41 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 	frozen, err := s.Initial()
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, want string
+		change     func()
+		restore    func()
+	}{
+		{"invalid draft", "release composer record changed; preview again", func() { exec("UPDATE release_composers SET body='{broken' WHERE release=1") }, func() { exec("UPDATE release_composers SET body=? WHERE release=1", draft) }},
+		{"moved to invalid release", "release membership changed; preview again", func() {
+			exec("INSERT INTO release_composers(release,body) VALUES(2,'{broken')")
+			exec("UPDATE jobs SET body=json_set(body,'$.Release.ID',2) WHERE id=1")
+		}, func() {
+			exec("UPDATE jobs SET body=json_set(body,'$.Release.ID',1) WHERE id=1")
+			exec("DELETE FROM release_composers WHERE release=2")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.change()
+			defer tc.restore()
+			jobs := read("SELECT json_group_array(body) FROM (SELECT body FROM jobs ORDER BY id)")
+			history := read("SELECT CAST(count(*) AS TEXT) FROM history")
+			preview := read("SELECT body FROM initial_previews")
+			for _, path := range []string{fmt.Sprintf("/initial?preview=%d", number), link(number, 0)} {
+				w := request("GET", path, nil)
+				if w.Code != 200 || !strings.Contains(w.Body.String(), tc.want) || strings.Contains(w.Body.String(), `action="/initial/apply"`) {
+					t.Errorf("saved preview did not report %q and block processing: %d %s", tc.want, w.Code, w.Body.String())
+				}
+			}
+			w := request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}, "consent": {"yes"}})
+			if w.Code != 400 || !strings.Contains(w.Body.String(), tc.want) {
+				t.Errorf("apply did not report %q: %d %s", tc.want, w.Code, w.Body.String())
+			}
+			if read("SELECT json_group_array(body) FROM (SELECT body FROM jobs ORDER BY id)") != jobs || read("SELECT CAST(count(*) AS TEXT) FROM history") != history || read("SELECT body FROM initial_previews") != preview {
+				t.Error("refusal changed jobs, history or preview")
+			}
+		})
 	}
 	for index, member := range frozen.Preview.Members {
 		if !strings.Contains(page, html.EscapeString(link(number, index))) {

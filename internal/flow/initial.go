@@ -776,9 +776,6 @@ func (s *Store) checkInitialState(p *InitialPreview, jobs []Job, composers map[i
 	if !slices.Equal(p.Order, s.settings.Priority) {
 		return errors.New("source order changed; save the reviews and preview again")
 	}
-	if !reflect.DeepEqual(p.Releases, initialReleases(jobs, p.Members)) {
-		return errors.New("release membership changed; preview again")
-	}
 	current := make(map[int64]*Job, len(jobs))
 	for i := range jobs {
 		current[jobs[i].ID] = &jobs[i]
@@ -819,21 +816,41 @@ func initialEqual(a, b any) bool {
 	return ex == nil && ey == nil && bytes.Equal(x, y)
 }
 
-func (s *Store) checkInitial(p *InitialPreview, jobs []Job, snapshots map[int64]initialRecipientSnapshot, observations composerObservations) ([]InitialMember, error) {
+// Check membership before reading current composer evidence. A newly joined
+// release was not observed by the saved preview and must not be called stale.
+func (s *Store) savedInitialComposers(p *InitialPreview, jobs []Job, observations composerObservations) (map[int64]mappingAuthority, error) {
 	seen := map[int64]int{}
+	releases := map[int64]*Membership{}
 	for _, row := range p.Members {
 		seen[row.Before.ID] = row.Before.Revision
+		releases[row.Before.ID] = row.Before.Release
+	}
+	for _, j := range jobs {
+		if before, ok := releases[j.ID]; ok && !reflect.DeepEqual(before, j.Release) {
+			return nil, errors.New("release membership changed; preview again")
+		}
+	}
+	if !reflect.DeepEqual(p.Releases, initialReleases(jobs, p.Members)) {
+		return nil, errors.New("release membership changed; preview again")
 	}
 	composers, err := s.initialComposersObserved(jobs, seen, observations)
+	if errors.As(err, new(composerDecodeError)) || errors.As(err, new(composerInvalidError)) {
+		return nil, fmt.Errorf("%w: %w", errInitialComposerChanged, err)
+	}
+	return composers, err
+}
+
+func (s *Store) checkInitial(p *InitialPreview, jobs []Job, snapshots map[int64]initialRecipientSnapshot, observations composerObservations) ([]InitialMember, error) {
+	composers, err := s.savedInitialComposers(p, jobs, observations)
 	if err != nil {
-		// A saved preview could only have observed valid composer evidence.
-		if errors.As(err, new(composerDecodeError)) || errors.As(err, new(composerInvalidError)) {
-			return nil, fmt.Errorf("%w: %w", errInitialComposerChanged, err)
-		}
 		return nil, err
 	}
 	if err = s.checkInitialState(p, jobs, composers); err != nil {
 		return nil, err
+	}
+	seen := map[int64]int{}
+	for _, row := range p.Members {
+		seen[row.Before.ID] = row.Before.Revision
 	}
 	rows, err := s.initialCandidatesObserved(jobs, seen, composers, snapshots, observations)
 	if err != nil {
@@ -862,12 +879,8 @@ func (s *Store) Initial() (InitialPage, error) {
 		return p, err
 	}
 	if p.Preview != nil {
-		seen := map[int64]int{}
-		for _, row := range p.Preview.Members {
-			seen[row.Before.ID] = row.Before.Revision
-		}
 		var composers map[int64]mappingAuthority
-		composers, err = s.initialComposers(p.Jobs, seen)
+		composers, err = s.savedInitialComposers(p.Preview, p.Jobs, nil)
 		if err == nil {
 			err = s.checkInitialState(p.Preview, p.Jobs, composers)
 		}

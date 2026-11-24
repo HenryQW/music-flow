@@ -351,6 +351,43 @@ func TestBulkComposerInvalidBeforeApply(t *testing.T) {
 	}
 }
 
+func TestBulkComposerUnassociatedJobMovesToInvalidRelease(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j, _ := initialPair(t, s)
+	if j.Release != nil {
+		t.Fatal("fixture must start without release membership")
+	}
+	j = prepareInitial(t, s, j, initialInput(j))
+	number, err := s.PreviewInitial(revisions(j))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("INSERT INTO release_composers(release,body) VALUES(?,?)", 12345, "{broken"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE jobs SET body=json_set(body,'$.Release',json(?)) WHERE id=?", `{"ID":12345}`, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	tables := []string{"jobs", "history", "initial_previews"}
+	before := make([]string, len(tables))
+	for i, table := range tables {
+		before[i] = initialPreviewTableSnapshot(t, s.db, table)
+	}
+	page, err := s.Initial()
+	if err != nil || page.Problem != "release membership changed; preview again" {
+		t.Errorf("saved preview reported %q: %v", page.Problem, err)
+	}
+	if err := s.ApplyInitial(number, true); err == nil || err.Error() != "release membership changed; preview again" || errors.Is(err, errInitialComposerChanged) {
+		t.Errorf("apply reported wrong refusal: %v", err)
+	}
+	for i, table := range tables {
+		if got := initialPreviewTableSnapshot(t, s.db, table); got != before[i] {
+			t.Errorf("refusal changed %s", table)
+		}
+	}
+}
+
 // Change a previously absent record between the initial composer read and a
 // conditional artist check. Restore it after refusal, as a separate writer can.
 type bulkComposerRereadConnector struct {
@@ -428,8 +465,9 @@ func TestBulkComposerConditionalReread(t *testing.T) {
 	defer original.Close()
 	s.db = wrapped
 	err = s.ApplyInitial(number, true)
-	if !interleaved || !errors.Is(err, errInitialComposerChanged) {
-		t.Fatalf("conditional reread did not refuse changed observation: interleaved=%t err=%v", interleaved, err)
+	var invalid composerInvalidError
+	if !interleaved || !errors.Is(err, errInitialComposerChanged) || errors.As(err, &invalid) {
+		t.Fatalf("conditional reread did not refuse changed observation before decoding: interleaved=%t err=%v", interleaved, err)
 	}
 	if _, err := other.Exec("DELETE FROM release_composers WHERE release=?", j.Release.ID); err != nil {
 		t.Fatal(err)
