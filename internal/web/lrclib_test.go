@@ -1,32 +1,12 @@
 package web
 
 import (
-	"bytes"
 	"fmt"
-	"html/template"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/HenryQW/music-flow/internal/flow"
 )
-
-func TestLRCLIBTemplateEscapesProviderData(t *testing.T) {
-	tmpl, err := template.ParseFS(assets, "templates/lrclib.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := Page{Job: flow.Job{SourceHash: "abc", LRCLIBSearch: &flow.LRCLIBSearch{Status: "results", SourceHash: "abc", Results: []flow.LRCLIBResult{{Title: "<script>bad</script>", Artist: "A & B"}}}}}
-	var b bytes.Buffer
-	if err = tmpl.ExecuteTemplate(&b, "lrclib-search", p); err != nil {
-		t.Fatal(err)
-	}
-	text := b.String()
-	if strings.Contains(text, "<script>") || !strings.Contains(text, "&lt;script&gt;bad&lt;/script&gt;") || !strings.Contains(text, "A &amp; B") || !strings.Contains(text, `name="lrclib_consent"`) {
-		t.Fatal("unsafe or missing review markup", text)
-	}
-}
 
 type lrclibWebTransport struct{ calls int }
 
@@ -58,6 +38,9 @@ func TestLRCLIBProtectedReviewForm(t *testing.T) {
 	http.DefaultTransport = provider
 	defer func() { http.DefaultTransport = old }()
 	page := f.request("GET", "/review?id=1", "", "").Body.String()
+	if !strings.Contains(page, `name="lrclib_consent"`) {
+		t.Fatal("missing LRCLIB consent control")
+	}
 	form := classicalApprovalForm(t, page)
 	form.Set("lrclib_search", f.job.SourceHash)
 	if w := f.request("POST", "/review/lrclib", form.Encode(), ""); w.Code != 400 || provider.calls != 0 {

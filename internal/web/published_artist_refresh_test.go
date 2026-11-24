@@ -135,6 +135,10 @@ func TestPublishedArtistPriorityProtectedFormsAndExactEvidence(t *testing.T) {
 			}{
 				{"lookup_accept", nil, 400}, {"artist_order", nil, 400}, {"artist_order", []string{"stale"}, 400}, {"revision", []string{"1"}, 400}, {"revision", []string{v.Get("revision"), v.Get("revision")}, 400}, {"csrf", []string{"invalid"}, 403}, {"id", []string{"1", "1"}, 400}, {"provider", []string{"Title priority"}, 400}, {"artist_note", []string{"Pending <note>"}, 400},
 			} {
+				// Form shape validation is shared by both provider orders.
+				if mbFirst {
+					continue
+				}
 				t.Run(tc.key+fmt.Sprint(tc.values), func(t *testing.T) {
 					bad, _ := url.ParseQuery(v.Encode())
 					bad[tc.key] = tc.values
@@ -218,6 +222,10 @@ func TestPublishedArtistPriorityProtectedFormsAndExactEvidence(t *testing.T) {
 				}{"applicability_note", nil})
 			}
 			for _, tc := range cases {
+				// Keep provider-specific consent and stale evidence checks in both orders.
+				if mbFirst && (tc.key == "artist_note" || tc.key == "preview" || tc.key == "field" || tc.key == "note" || tc.key == "artist_accept" && len(tc.values) > 1) {
+					continue
+				}
 				t.Run("apply/"+tc.key+fmt.Sprint(tc.values), func(t *testing.T) {
 					bad, _ := url.ParseQuery(apply.Encode())
 					bad[tc.key] = tc.values

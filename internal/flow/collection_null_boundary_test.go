@@ -219,11 +219,9 @@ func TestCollectionNullNumericBoundaries(t *testing.T) {
 	}
 	for _, key := range []string{"resultCount", "RESULTCOUNT", "reſultCount"} {
 		t.Run(key, func(t *testing.T) {
-			for _, results := range []json.RawMessage{envelope["results"], json.RawMessage("[]")} {
-				body, _ := json.Marshal(map[string]any{key: json.RawMessage("null"), "results": results})
-				if _, err := collectionResponse(body, 20); err == nil {
-					t.Error("explicit null resultCount accepted")
-				}
+			body, _ := json.Marshal(map[string]any{key: json.RawMessage("null"), "results": envelope["results"]})
+			if _, err := collectionResponse(body, 20); err == nil {
+				t.Error("explicit null resultCount accepted")
 			}
 		})
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -93,28 +94,29 @@ func (s *Store) saveDiscovery(d Discovery) error {
 // Discover runs independently of the publication worker and its pause setting.
 // Scan failures stay visible on Jobs; later passes retry without provider calls.
 func (s *Store) Discover(ctx context.Context) error {
+	if !s.awaitStartup(ctx) {
+		return nil
+	}
 	return s.discover(ctx, DiscoveryInterval)
 }
 
+// A scan hold keeps the service and this loop running. Acknowledgement in
+// Scan recovery wakes the next pass; the timer covers every other case.
 func (s *Store) discover(ctx context.Context, interval time.Duration) error {
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if _, err := s.Scan(ctx); errors.Is(err, errLidarrCleanupPersistence) {
-			return err
+		if _, err := s.Scan(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("scheduled discovery: %v", err)
 		}
 		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return nil
-		case <-s.lidarrCleanupFailed:
+		case <-s.scanWake:
 			timer.Stop()
-			s.mu.Lock()
-			err := s.lidarrCleanupFailure
-			s.mu.Unlock()
-			return err
 		case <-timer.C:
 		}
 	}
@@ -129,18 +131,25 @@ var errScanPartial = errors.New("scan pass limit reached; the next pass continue
 // 2000 new directory entries in two minutes. File errors advance the cursor, so
 // one invalid source cannot prevent the rest of the library from being read.
 func (s *Store) Scan(ctx context.Context) (int, error) {
+	if err := s.StartupValidationError(); err != nil {
+		return 0, err
+	}
 	if !s.scanMu.TryLock() {
 		return 0, errors.New("a scan is already running")
 	}
 	defer s.scanMu.Unlock()
-	s.mu.Lock()
-	failure := s.lidarrCleanupFailure
-	s.mu.Unlock()
-	if failure != nil {
-		return 0, failure
+	// Check durable scan intents before every stage of the pass.
+	if e := s.scanHold(); e != nil {
+		return 0, e
+	}
+	if e := s.holdInvalidLidarrReports(); e != nil {
+		return 0, e
 	}
 	outputErr := s.scanAbsentOutputs(ctx)
 	n, e := s.scanDirectory(ctx)
+	if errors.Is(e, errScanHeld) || errors.Is(e, errScanNotInspected) {
+		return n, errors.Join(outputErr, e)
+	}
 	return n, errors.Join(outputErr, e, s.drainLidarrHints(ctx))
 }
 
@@ -203,6 +212,11 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 		}
 		attempted++
 		changed, fileErr := s.scanFile(ctx, rel, ext)
+		// A file refused before inspection is neither counted nor passed:
+		// the next admitted pass tries it again.
+		if errors.Is(fileErr, errScanNotInspected) {
+			return fileErr
+		}
 		if fileErr != nil {
 			problem(rel, fileErr)
 		}
@@ -212,7 +226,12 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 		}
 		d.Visited++
 		d.Cursor = rel
-		return s.saveDiscovery(d)
+		saveErr := s.saveDiscovery(d)
+		if errors.Is(fileErr, errScanHeld) {
+			// A new unresolved scan copy stops this traversal as well.
+			return errors.Join(fileErr, saveErr)
+		}
+		return saveErr
 	})
 	switch {
 	case e != nil:
@@ -327,10 +346,9 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	s.mu.Lock()
-	if s.lidarrCleanupFailure != nil {
-		e := s.lidarrCleanupFailure
+	if e := s.scanHold(); e != nil {
 		s.mu.Unlock()
-		return false, e
+		return false, errors.Join(errScanNotInspected, e)
 	}
 	j, e := s.sourceJob(rel)
 	if e == nil && hint != nil {
@@ -366,32 +384,39 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	var m Metadata
 	var duration float64
 	if changed && j.State != "replaced" {
-		dir, e := os.MkdirTemp(filepath.Join(s.OutputPath, ".staging"), "scan-")
+		var report int64
+		if hint != nil {
+			report = hint.ID
+		}
+		// Commit the durable intent first; then create its exact directory.
+		intent, e := s.createScanIntent(rel, report)
+		if e != nil {
+			return false, errors.Join(errScanNotInspected, e)
+		}
+		dir, e := s.createScanDirectory(intent)
 		if e != nil {
 			return false, e
 		}
+		s.activeScanIntent.Store(intent.id)
 		snapshot := filepath.Join(dir, "source"+ext)
 		created := false
 		defer func() {
-			var copyErr, dirErr error
+			var cleanupErr error
+			var removal bool
 			cleanup := func() {
-				if created {
-					if copyErr = os.Remove(snapshot); copyErr != nil {
-						resultErr = errors.Join(resultErr, scanCleanupError{fmt.Errorf("remove private scan copy: %w", copyErr)})
-					}
+				removal, cleanupErr = s.cleanupScanCopy(intent, "source"+ext, created)
+				s.activeScanIntent.CompareAndSwap(intent.id, 0)
+				if cleanupErr == nil {
+					return
 				}
-				if dirErr = os.Remove(dir); dirErr != nil {
-					resultErr = errors.Join(resultErr, scanCleanupError{fmt.Errorf("remove private scan directory: %w", dirErr)})
-				}
-				if hint != nil && hasScanCleanupError(resultErr) {
+				// The intent stays committed: it is the durable hold, even
+				// when the report update below fails.
+				resultErr = errors.Join(resultErr, cleanupErr, errScanHeld)
+				if hint != nil {
 					if e := s.recordLidarrCleanupFailure(*hint, resultErr); e != nil {
 						resultErr = errors.Join(resultErr, fmt.Errorf("%w: %w", errLidarrCleanupPersistence, e))
-						if s.lidarrCleanupFailure == nil {
-							s.lidarrCleanupFailure = resultErr
-							close(s.lidarrCleanupFailed)
-						}
 					} else {
-						resultErr = errLidarrCleanupRecorded
+						resultErr = errors.Join(errLidarrCleanupRecorded, errScanHeld)
 					}
 				}
 			}
@@ -404,11 +429,18 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 			} else {
 				cleanup()
 			}
-			if copyErr != nil {
-				logPrivateStagingRemoval("scan", dir, copyErr)
-			}
-			if dirErr != nil {
-				logPrivateStagingRemoval("scan", dir, dirErr)
+			if cleanupErr != nil {
+				if removal {
+					logPrivateStagingRemoval("scan", dir, cleanupErr)
+				}
+				logScanCopyHold(intent.name, cleanupErr)
+				if hint != nil && errors.Is(resultErr, errLidarrCleanupPersistence) {
+					log.Printf("Lidarr cleanup failure could not be recorded: %v", resultErr)
+				}
+				select {
+				case s.scanWake <- struct{}{}:
+				default:
+				}
 			}
 		}()
 		copied, created, e := copySourceTracked(ctx, s.input, rel, snapshot)

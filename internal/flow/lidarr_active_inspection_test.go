@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,7 +62,11 @@ func TestLidarrActiveInspectionDismissal(t *testing.T) {
 				cancel()
 			}
 			release()
-			if err := <-done; err != nil {
+			if err := <-done; outcome == "cleanup failure" {
+				if !errors.Is(err, errScanHeld) {
+					t.Errorf("cleanup failure did not hold scan: %v", err)
+				}
+			} else if err != nil {
 				t.Errorf("inspection failed: %v", err)
 			}
 			hints := hintStatus(t, s).Hints
@@ -77,6 +82,22 @@ func TestLidarrActiveInspectionDismissal(t *testing.T) {
 			}
 			if outcome == "cancellation" && got.State != "deferred" {
 				t.Errorf("cancelled inspection was not deferred: %+v", got)
+			}
+			if outcome == "cleanup failure" {
+				if err := s.LidarrAction(got.ID, got.Revision, "dismiss"); err == nil {
+					t.Fatal("dismissed unresolved cleanup")
+				}
+				recovery, err := s.ScanRecovery()
+				if err != nil || len(recovery.Intents) != 1 {
+					t.Fatalf("recovery: %+v %v", recovery, err)
+				}
+				_, preview, err := s.PreviewScanIntent(recovery.Intents[0].ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = s.AcknowledgeScanPreview(preview, true); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := s.LidarrAction(got.ID, got.Revision, "dismiss"); err != nil {
 				t.Errorf("dismissal after inspection failed: %v", err)

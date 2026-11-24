@@ -16,12 +16,18 @@ func TestUnsupportedJournalRejectsInvalidStateAndIdentity(t *testing.T) {
 		{"missing-state", `UPDATE jobs SET body=json_remove(json_set(body, '$.Pending.FutureEvidence', 1), '$.State') WHERE id=?`, -1},
 		{"case-variant-state", `UPDATE jobs SET body=json_set(json_remove(json_set(body, '$.Pending.FutureEvidence', 1), '$.State'), '$.state', 'active') WHERE id=?`, -1},
 		{"empty-source", `UPDATE jobs SET source='', body=json_set(body, '$.Pending.FutureEvidence', 1, '$.Source', '') WHERE id=?`, -1},
-		{"zero-id", `UPDATE jobs SET id=0, body=json_set(body, '$.Pending.FutureEvidence', 1, '$.ID', 0) WHERE id=?`, 0},
+		{"zero-id", `SELECT json_set(body, '$.Pending.FutureEvidence', 1, '$.ID', 0) FROM jobs WHERE id=?`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, j := retryFixture(t, true)
 			defer s.Close()
-			if _, err := s.db.Exec(tc.sql, j.ID); err != nil {
+			if tc.id == 0 {
+				var body string
+				if err := s.db.QueryRow(tc.sql, j.ID).Scan(&body); err != nil {
+					t.Fatal(err)
+				}
+				replaceSyntheticJob(t, s.db, j.ID, 0, j.Source, body)
+			} else if _, err := s.db.Exec(tc.sql, j.ID); err != nil {
 				t.Fatal(err)
 			}
 			id := j.ID

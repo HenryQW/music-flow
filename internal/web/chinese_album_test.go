@@ -325,7 +325,7 @@ func TestReviewDistinguishesMissingJobFromSnapshotErrors(t *testing.T) {
 	if w := history("2"); w.Code != http.StatusNotFound {
 		t.Fatalf("missing history job: %d %s", w.Code, w.Body.String())
 	}
-	if w := history("1"); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read job or album conversion history") {
+	if w := history("1"); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read album conversion history") {
 		t.Fatalf("invalid job history: %d %s", w.Code, w.Body.String())
 	}
 	track := func(id string) *httptest.ResponseRecorder {

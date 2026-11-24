@@ -776,9 +776,6 @@ func (s *Store) checkInitialState(p *InitialPreview, jobs []Job, composers map[i
 	if !slices.Equal(p.Order, s.settings.Priority) {
 		return errors.New("source order changed; save the reviews and preview again")
 	}
-	if !reflect.DeepEqual(p.Releases, initialReleases(jobs, p.Members)) {
-		return errors.New("release membership changed; preview again")
-	}
 	current := make(map[int64]*Job, len(jobs))
 	for i := range jobs {
 		current[jobs[i].ID] = &jobs[i]
@@ -819,17 +816,41 @@ func initialEqual(a, b any) bool {
 	return ex == nil && ey == nil && bytes.Equal(x, y)
 }
 
-func (s *Store) checkInitial(p *InitialPreview, jobs []Job, snapshots map[int64]initialRecipientSnapshot, observations composerObservations) ([]InitialMember, error) {
+// Check membership before reading current composer evidence. A newly joined
+// release was not observed by the saved preview and must not be called stale.
+func (s *Store) savedInitialComposers(p *InitialPreview, jobs []Job, observations composerObservations) (map[int64]mappingAuthority, error) {
 	seen := map[int64]int{}
+	releases := map[int64]*Membership{}
 	for _, row := range p.Members {
 		seen[row.Before.ID] = row.Before.Revision
+		releases[row.Before.ID] = row.Before.Release
+	}
+	for _, j := range jobs {
+		if before, ok := releases[j.ID]; ok && !reflect.DeepEqual(before, j.Release) {
+			return nil, errors.New("release membership changed; preview again")
+		}
+	}
+	if !reflect.DeepEqual(p.Releases, initialReleases(jobs, p.Members)) {
+		return nil, errors.New("release membership changed; preview again")
 	}
 	composers, err := s.initialComposersObserved(jobs, seen, observations)
+	if errors.As(err, new(composerDecodeError)) || errors.As(err, new(composerInvalidError)) {
+		return nil, fmt.Errorf("%w: %w", errInitialComposerChanged, err)
+	}
+	return composers, err
+}
+
+func (s *Store) checkInitial(p *InitialPreview, jobs []Job, snapshots map[int64]initialRecipientSnapshot, observations composerObservations) ([]InitialMember, error) {
+	composers, err := s.savedInitialComposers(p, jobs, observations)
 	if err != nil {
 		return nil, err
 	}
 	if err = s.checkInitialState(p, jobs, composers); err != nil {
 		return nil, err
+	}
+	seen := map[int64]int{}
+	for _, row := range p.Members {
+		seen[row.Before.ID] = row.Before.Revision
 	}
 	rows, err := s.initialCandidatesObserved(jobs, seen, composers, snapshots, observations)
 	if err != nil {
@@ -858,12 +879,8 @@ func (s *Store) Initial() (InitialPage, error) {
 		return p, err
 	}
 	if p.Preview != nil {
-		seen := map[int64]int{}
-		for _, row := range p.Preview.Members {
-			seen[row.Before.ID] = row.Before.Revision
-		}
 		var composers map[int64]mappingAuthority
-		composers, err = s.initialComposers(p.Jobs, seen)
+		composers, err = s.savedInitialComposers(p.Preview, p.Jobs, nil)
 		if err == nil {
 			err = s.checkInitialState(p.Preview, p.Jobs, composers)
 		}
@@ -883,7 +900,9 @@ func (s *Store) Initial() (InitialPage, error) {
 // checkInitialGroups compares the exact bodies and sources of all observed and
 // current peers in the selected releases and unassociated folders. SQL and body
 // paths both count, so a mismatched source cannot conceal an entering peer.
-func checkInitialGroups(before, current []Job, old, now map[int64]initialRecipientSnapshot, rows []InitialMember) error {
+// An unchanged peer whose SQL and body sources disagree gets the membership
+// refusal of ordinary approval, not a stale-review refusal.
+func checkInitialGroups(q interface{ QueryRow(string, ...any) *sql.Row }, before, current []Job, old, now map[int64]initialRecipientSnapshot, rows []InitialMember) error {
 	releases := make(map[int64]bool)
 	folders := make(map[[32]byte]bool)
 	for _, row := range rows {
@@ -902,11 +921,7 @@ func checkInitialGroups(before, current []Job, old, now map[int64]initialRecipie
 	changed := errors.New("a track changed during review; preview again")
 	check := func(jobs []Job, own, other map[int64]initialRecipientSnapshot) error {
 		for _, j := range jobs {
-			snapshot := own[j.ID]
-			if !relevant(j, snapshot) {
-				continue
-			}
-			if sha256.Sum256([]byte(j.Source)) != snapshot.source || snapshot != other[j.ID] {
+			if snapshot := own[j.ID]; relevant(j, snapshot) && snapshot != other[j.ID] {
 				return changed
 			}
 		}
@@ -915,7 +930,21 @@ func checkInitialGroups(before, current []Job, old, now map[int64]initialRecipie
 	if err := check(before, old, now); err != nil {
 		return err
 	}
-	return check(current, now, old)
+	if err := check(current, now, old); err != nil {
+		return err
+	}
+	// Every relevant peer is now unchanged, so current covers the observed set.
+	for _, j := range current {
+		if snapshot := now[j.ID]; relevant(j, snapshot) && sha256.Sum256([]byte(j.Source)) != snapshot.source {
+			// The writer-locked read admitted this source within its size limit.
+			var source string
+			if err := q.QueryRow("SELECT source FROM jobs WHERE id=?", j.ID).Scan(&source); err != nil {
+				return err
+			}
+			return fmt.Errorf("job %d source %q: %w", j.ID, source, errJobMembership)
+		}
+	}
+	return nil
 }
 
 // ApplyInitial commits selected approvals, queue states, History and preview
@@ -970,7 +999,7 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 		if err != nil {
 			return err
 		}
-		if err := checkInitialGroups(jobs, currentJobs, snapshots, currentSnapshots, rows); err != nil {
+		if err := checkInitialGroups(tx, jobs, currentJobs, snapshots, currentSnapshots, rows); err != nil {
 			return err
 		}
 		var latest int64
@@ -1002,8 +1031,12 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 				if err := checkInitialComposersFrom(tx, relevant); err != nil {
 					return err
 				}
-				// Preserve accepted-mapping diagnostics when the reads fit.
+				// Preserve accepted-mapping diagnostics when the reads fit. Keep
+				// the cause if changed composer evidence is no longer valid.
 				if err := guardClassicalSave(tx, updated...); err != nil {
+					if errors.As(err, new(composerDecodeError)) || errors.As(err, new(composerInvalidError)) {
+						return fmt.Errorf("%w: %w", errInitialComposerChanged, err)
+					}
 					return err
 				}
 				return errInitialComposerChanged

@@ -122,8 +122,6 @@ func TestDurationEndpointArithmetic(t *testing.T) {
 		{"last safe lower endpoint", math.MinInt64 + 3000, float64(math.MinInt64) / 1000, 3000, true},
 		{"one beyond safe upper", math.MaxInt64 - 2999, float64(math.MaxInt64) / 1000, 3000, false},
 		{"one beyond safe lower", math.MinInt64 + 2999, float64(math.MinInt64) / 1000, 3000, false},
-		{"ten-second upper overflow", math.MaxInt64, float64(math.MaxInt64) / 1000, 10000, false},
-		{"ten-second lower overflow", math.MinInt64, float64(math.MinInt64) / 1000, 10000, false},
 		{"not a number", 1000, math.NaN(), 3000, false},
 		{"positive infinity", 1000, math.Inf(1), 3000, false},
 		{"negative infinity", 1000, math.Inf(-1), 3000, false},

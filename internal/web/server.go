@@ -32,17 +32,20 @@ type session struct {
 	Expires     time.Time
 }
 type Server struct {
-	store     *flow.Store
-	templates *template.Template
-	password  [32]byte
-	lidarr    LidarrConfig
-	origin    string
-	secure    bool
-	mu        sync.Mutex
-	initialMu sync.Mutex // Held through the complete initial-library response.
-	session   session
-	attempts  int
-	window    time.Time
+	store                             *flow.Store
+	templates                         *template.Template
+	password                          [32]byte
+	lidarr                            LidarrConfig
+	origin                            string
+	secure                            bool
+	mu                                sync.Mutex
+	initialMu                         sync.Mutex // Held through the complete initial-library response.
+	session                           session
+	scanPreview                       *flow.ScanIntentPreview
+	reportPreview                     *flow.InvalidLidarrReportPreview
+	scanPreviewToken, scanPreviewCSRF string
+	attempts                          int
+	window                            time.Time
 }
 type Field struct {
 	Key, Label, Hint, Current, Proposed string
@@ -298,6 +301,13 @@ type Page struct {
 	ApprovalProfile                                                                           string
 	Discovery                                                                                 flow.Discovery
 	ScanStaging                                                                               flow.ScanStagingStatus
+	ScanRecovery                                                                              flow.ScanRecovery
+	ScanPreview                                                                               *flow.ScanIntent
+	ScanPreviewToken                                                                          string
+	InvalidLidarrReports                                                                      []flow.InvalidLidarrReport
+	InvalidLidarrNext                                                                         *int64
+	InvalidLidarrError                                                                        bool
+	InvalidLidarrPreview                                                                      *flow.InvalidLidarrReport
 	ProviderHolds                                                                             []string
 	Lidarr                                                                                    flow.LidarrStatus
 	LidarrPrefix                                                                              string
@@ -310,6 +320,9 @@ type Page struct {
 	SettingsUnavailable                                                                       bool
 	Input, Output                                                                             string
 	History                                                                                   []Entry
+	CorrectionNotes                                                                           flow.CorrectionNotes
+	CorrectionNotesError                                                                      string
+	HistoryJobUnavailable                                                                     bool
 	PriorityError                                                                             string
 	// Outputs are the owned files as observed for the retain decision;
 	// Blocked says why they cannot be retained.
@@ -436,6 +449,8 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /lyrics/policy/withdraw-instrumental", s.auth(s.lyricPolicyPage))
 	mux.HandleFunc("GET /journal/archive", s.auth(s.journalRecoveryPage))
 	mux.HandleFunc("POST /journal/archive", s.auth(s.archiveJournal))
+	mux.HandleFunc("GET /scan-recovery", s.auth(s.scanRecovery))
+	mux.HandleFunc("POST /scan-recovery", s.auth(s.acknowledgeScanRecovery))
 	mux.HandleFunc("GET /link", s.auth(s.linkPage))
 	mux.HandleFunc("POST /link", s.auth(s.link))
 	mux.HandleFunc("GET /link/cancel", s.auth(s.cancelLinkPage))
@@ -578,7 +593,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /settings", s.auth(s.saveSettings))
 	mux.HandleFunc("POST /settings/priority", s.auth(s.savePriority))
 	mux.HandleFunc("POST /logout", s.auth(s.logout))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return startupGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
@@ -660,7 +675,26 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 			}
 		}
 		mux.ServeHTTP(w, r)
-	}), nil
+	}), store.StartupValidationError), nil
+}
+
+// Block every service route except sign-in and scan recovery until the saved
+// jobs and published output have completed startup validation.
+func startupGate(next http.Handler, check func() error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.EscapedPath()
+		if path != "/login" && path != "/logout" && path != "/scan-recovery" && path != "/healthz" && !strings.HasPrefix(path, "/static/") {
+			if err := check(); err != nil {
+				w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				w.Header().Set("Referrer-Policy", "same-origin")
+				w.Header().Set("Cache-Control", "no-store")
+				http.Error(w, "Startup validation is incomplete. Sign in and open /scan-recovery.", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 func token() string {
 	var b [32]byte
@@ -730,6 +764,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, Page{Title: "Sign in", CSRF: c.Value, Error: "The password is not correct."}, 401, "")
 		return
 	}
+	s.scanPreview, s.reportPreview, s.scanPreviewToken, s.scanPreviewCSRF = nil, nil, "", ""
 	s.session = session{token(), token(), now.Add(8 * time.Hour)}
 	s.cookie(w, "session", s.session.Token, 8*3600)
 	s.cookie(w, "login_csrf", "", -1)
@@ -766,6 +801,7 @@ func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) htt
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, csrf string) {
 	s.mu.Lock()
 	s.session = session{}
+	s.scanPreview, s.reportPreview, s.scanPreviewToken, s.scanPreviewCSRF = nil, nil, "", ""
 	s.mu.Unlock()
 	s.cookie(w, "session", "", -1)
 	http.Redirect(w, r, "/login", 303)
@@ -2161,13 +2197,43 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, e.Error(), 400)
 		return
 	}
-	j, e := s.store.Get(n)
-	if e != nil {
-		if errors.Is(e, sql.ErrNoRows) {
-			http.NotFound(w, r)
-		} else {
-			http.Error(w, "Cannot read job or album conversion history.", http.StatusInternalServerError)
+	var before, lifetime int64
+	query := r.URL.Query()
+	if len(query["before"]) > 0 || len(query["lifetime"]) > 0 {
+		if len(query["before"]) != 1 || len(query["lifetime"]) != 1 {
+			http.Error(w, "Invalid correction note page.", 400)
+			return
 		}
+		before, e = strconv.ParseInt(query.Get("before"), 10, 64)
+		if e == nil {
+			lifetime, e = strconv.ParseInt(query.Get("lifetime"), 10, 64)
+		}
+		if e != nil || before <= 0 || lifetime <= 0 {
+			http.Error(w, "Invalid correction note page.", 400)
+			return
+		}
+	}
+	var low, damaged *int64
+	for _, field := range []struct {
+		name string
+		dst  **int64
+	}{{"low", &low}, {"damaged", &damaged}} {
+		if values, ok := query[field.name]; ok {
+			if len(values) != 1 || before == 0 {
+				http.Error(w, "Invalid correction note page.", 400)
+				return
+			}
+			value, parseErr := strconv.ParseInt(values[0], 10, 64)
+			if parseErr != nil || (field.name == "low" && (before != 1 || value > 0)) {
+				http.Error(w, "Invalid correction note page.", 400)
+				return
+			}
+			*field.dst = &value
+		}
+	}
+	j, notes, notesErr := s.store.CorrectionHistoryPage(n, before, lifetime, low, damaged)
+	if notesErr != nil && !errors.Is(notesErr, flow.ErrHistoryJobUnavailable) && !errors.Is(notesErr, flow.ErrHistoryCurrentUnavailable) && !errors.Is(notesErr, flow.ErrHistoryLedgerUnavailable) {
+		jobReadError(w, r, notesErr)
 		return
 	}
 	events, e := s.store.History(n)
@@ -2175,7 +2241,19 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, "Cannot read job history.", 500)
 		return
 	}
-	s.render(w, Page{Title: "History", CSRF: csrf, Job: j, History: entries(events)}, 200, "")
+	p := Page{Title: "History", CSRF: csrf, Job: j, History: entries(events), CorrectionNotes: notes,
+		HistoryJobUnavailable: errors.Is(notesErr, flow.ErrHistoryJobUnavailable)}
+	if notesErr != nil {
+		if p.HistoryJobUnavailable {
+			p.CorrectionNotesError = notesErr.Error()
+		} else {
+			p.CorrectionNotesError = "Cannot read release correction notes: " + notesErr.Error()
+		}
+		if errors.Is(notesErr, flow.ErrHistoryLedgerUnavailable) {
+			p.CorrectionNotesError += " Unreadable notes remain stored and are skipped in this view."
+		}
+	}
+	s.render(w, p, 200, "")
 }
 
 // releaseRow is a track as compared for release membership: its approved

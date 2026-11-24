@@ -106,6 +106,11 @@ func TestCollectionAttemptApprovedProvenance(t *testing.T) {
 	for _, initial := range []bool{false, true} {
 		for _, laterSearch := range []bool{false, true} {
 			for _, outcome := range []string{"first failure", "retry failure", "empty", "incomplete", "success"} {
+				// Later search exercises retained evidence and success; the other
+				// outcomes are already covered without the extra search.
+				if laterSearch && outcome != "retry failure" && outcome != "success" {
+					continue
+				}
 				t.Run(fmt.Sprintf("initial=%t/search=%t/%s", initial, laterSearch, outcome), func(t *testing.T) {
 					s, reopen := testStore(t)
 					defer func() { s.Close() }()

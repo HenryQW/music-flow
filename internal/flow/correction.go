@@ -30,6 +30,7 @@ type CorrectionPreview struct {
 	Tags            map[string][]string
 	Mode            string `json:",omitempty"`
 	Seen            map[int64]int
+	Lifetimes       map[int64]int64 `json:",omitempty"`
 	At              time.Time
 	Pending         bool                 `json:",omitempty"`
 	Interrupted     bool                 `json:",omitempty"`
@@ -204,6 +205,48 @@ func latestPreviewWithBody(q interface {
 	return &p, body, nil
 }
 
+// previewMembers obtains membership, body snapshots and lifetime IDs under one
+// writer lock. A deleted and recreated row receives a different lifetime.
+func previewMembers(tx *sql.Tx, release int64) ([]Job, map[int64]reviewJobBody, map[int64]int64, error) {
+	if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
+		return nil, nil, nil, err
+	}
+	jobs, bodies, err := listWithGroupBodiesQuery(tx, release, "", false)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// Preserve the source-path order used by release previews and shared values.
+	jobs = members(jobs, release)
+	lifetimes := make(map[int64]int64, len(jobs))
+	for _, j := range jobs {
+		lifetime, err := jobLifetime(tx, j.ID)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		lifetimes[j.ID] = lifetime
+	}
+	return jobs, bodies, lifetimes, nil
+}
+
+func checkPreviewLifetimes(tx *sql.Tx, p *CorrectionPreview, bodies map[int64]reviewJobBody) error {
+	if p == nil || len(p.Lifetimes) != len(bodies) || len(p.Seen) != len(bodies) {
+		return errors.New("this correction preview has no current job lifetimes; preview again")
+	}
+	for id := range bodies {
+		var lifetime int64
+		if err := tx.QueryRow("SELECT id FROM job_lifetimes WHERE job=?", id).Scan(&lifetime); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errors.New("a job was replaced after this preview; preview again")
+			}
+			return err
+		}
+		if lifetime <= 0 || p.Lifetimes[id] != lifetime {
+			return errors.New("a job was replaced after this preview; preview again")
+		}
+	}
+	return nil
+}
+
 func checkCorrectionSnapshot(tx *sql.Tx, bodies map[int64]reviewJobBody, release, number int64, previewBody string) error {
 	if err := checkJobBodies(tx, bodies, release, ""); err != nil {
 		return err
@@ -215,7 +258,7 @@ func checkCorrectionSnapshot(tx *sql.Tx, bodies map[int64]reviewJobBody, release
 	if current == nil || current.Number != number || body != previewBody {
 		return errors.New("this correction preview changed; preview the correction again")
 	}
-	return nil
+	return checkPreviewLifetimes(tx, current, bodies)
 }
 
 // ErrReleaseNoMembers distinguishes an absent release from an unreadable one.
@@ -316,18 +359,22 @@ func (s *Store) PreviewCorrection(release int64, tags map[string][]string) error
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	jobs, e := s.list()
+	tx, e := s.db.Begin()
 	if e != nil {
 		return e
 	}
-	tracks := members(jobs, release)
-	if tracks == nil {
+	defer tx.Rollback()
+	tracks, _, lifetimes, e := previewMembers(tx, release)
+	if e != nil {
+		return e
+	}
+	if len(tracks) == 0 {
 		return errors.New("this release has no members")
 	}
 	if shared(tracks) == nil {
 		return errors.New("the release has no approved member to correct")
 	}
-	p := CorrectionPreview{Tags: tags, Seen: map[int64]int{}, At: time.Now().UTC()}
+	p := CorrectionPreview{Tags: tags, Seen: map[int64]int{}, Lifetimes: lifetimes, At: time.Now().UTC()}
 	for _, j := range tracks {
 		p.Seen[j.ID] = j.Revision
 	}
@@ -335,11 +382,6 @@ func (s *Store) PreviewCorrection(release int64, tags map[string][]string) error
 	if e != nil {
 		return e
 	}
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
 	if _, e = tx.Exec("DELETE FROM release_previews WHERE release=?", release); e != nil {
 		return e
 	}
@@ -468,6 +510,7 @@ func (s *Store) applyCorrection(release, number int64, tags map[string][]string,
 	at := time.Now().UTC()
 	var updated []*Job
 	var after []Job
+	prior := map[int64]*Correction{}
 	for i := range c.Rows {
 		j := &c.Rows[i].Job
 		if j.Approved != nil {
@@ -498,6 +541,7 @@ func (s *Store) applyCorrection(release, number int64, tags map[string][]string,
 				return e
 			}
 			j.Approved, j.Warning, j.Retry = &m, m.Warnings(), nil
+			prior[j.ID] = j.Correction
 			j.Correction = &Correction{Release: release, Fields: changed, Note: note, At: at}
 			text := fmt.Sprintf("Release-wide correction of release %d approved: %s saved as manual corrections for %d approved member(s).", release, strings.Join(changed, ", "), approved)
 			switch j.State {
@@ -524,6 +568,12 @@ func (s *Store) applyCorrection(release, number int64, tags map[string][]string,
 	return s.update(func(tx *sql.Tx) error {
 		if err := checkCorrectionSnapshot(tx, bodies, release, number, previewBody); err != nil {
 			return err
+		}
+		// Keep every note in the ledger; the job body keeps only the latest.
+		for _, j := range updated {
+			if err := recordCorrectionNotes(tx, *j, prior[j.ID], number, at); err != nil {
+				return err
+			}
 		}
 		if conversion {
 			body, err := json.Marshal(c.Preview.Conversion)

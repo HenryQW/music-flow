@@ -34,31 +34,51 @@ func checkNoEditionHold(q holdQuery, id int64) error {
 
 // A positive limit bounds source transfer while retaining hold and journal errors.
 func checkNoEditionHoldWithSourceLimit(q holdQuery, id int64, sourceLimit int) error {
-	var hash, raw, cause string
-	err := q.QueryRow(`SELECT h.body_hash, j.body, h.cause FROM edition_capacity_holds h JOIN jobs j ON j.id=h.job WHERE h.job=?`, id).Scan(&hash, &raw, &cause)
+	var hash, cause sql.NullString
+	var raw string
+	err := q.QueryRow(`SELECT CASE WHEN length(CAST(h.body_hash AS BLOB))<=64 THEN h.body_hash END, j.body,
+ CASE WHEN length(CAST(h.cause AS BLOB))<=3012 THEN h.cause END
+ FROM edition_capacity_holds h JOIN jobs j ON j.id=h.job WHERE h.job=?`, id).Scan(&hash, &raw, &cause)
 	if errors.Is(err, sql.ErrNoRows) {
 		return checkUnheldSavedProfile(q, id, sourceLimit)
 	}
 	if err != nil {
+		return boundedHoldReadError(err, sourceLimit)
+	}
+	if !hash.Valid {
+		return errors.New("invalid edition capacity hold; processing refused")
+	}
+	if err = checkHoldHash(hash.String); err != nil {
 		return err
 	}
-	if err = checkHoldHash(hash); err != nil {
+	if !cause.Valid {
+		return errors.New("invalid edition capacity hold cause; processing refused")
+	}
+	if err = checkHoldCause(cause.String); err != nil {
 		return err
 	}
-	if err = checkHoldCause(cause); err != nil {
-		return err
-	}
-	if hash == editionBodyDigest(raw) {
-		return errors.New(editionHoldMessage(cause))
+	if hash.String == editionBodyDigest(raw) {
+		return errors.New(editionHoldMessage(cause.String))
 	}
 	return checkUnheldSavedProfile(q, id, sourceLimit)
+}
+
+// Preserve database error identities when a bounded History read checks a hold.
+func boundedHoldReadError(err error, sourceLimit int) error {
+	if sourceLimit > 0 {
+		return rawJournalReadError{err}
+	}
+	return err
 }
 
 // Check the original profile before any ordinary save or field-only action.
 // When another field cannot decode, report that error instead of hiding it.
 func checkUnheldSavedProfile(q holdQuery, id int64, sourceLimit int) error {
 	if err := guardDuplicateJournal(q, &Job{ID: id}); err != nil {
-		return err
+		if errors.Is(err, errAmbiguousJournal) || errors.Is(err, errAmbiguousClassical) || errors.Is(err, errUnsafeJSONKey) {
+			return err
+		}
+		return boundedHoldReadError(err, sourceLimit)
 	}
 	var raw string
 	var source sql.NullString
@@ -73,7 +93,7 @@ func checkUnheldSavedProfile(q holdQuery, id int64, sourceLimit int) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return boundedHoldReadError(err, sourceLimit)
 	}
 	if _, err = checkRawPendingJournalWithSourceLimit(q, id, raw, sourceLimit); err != nil {
 		return err

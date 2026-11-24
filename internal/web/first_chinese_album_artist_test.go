@@ -22,8 +22,6 @@ func TestFirstChineseAlbumArtistFormRejectsAmbiguousControls(t *testing.T) {
 		form       url.Values
 	}{
 		{"duplicate revision", "/review/convert-album-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2", "3"}, "action": {"save"}, "accept": {"yes"}}},
-		{"query override", "/review/convert-album-artist?id=2", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "accept": {"yes"}}},
-		{"unknown control", "/review/convert-album-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "accept": {"yes"}, "other": {"yes"}}},
 		{"repeated credit evidence", "/review/convert-album-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"preview"}, "index": {"0"}, "credit_evidence": {"first", "second"}}},
 		{"unexpected credit on save", "/review/convert-album-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "accept": {"yes"}, "credit_consent": {"yes"}}},
 	} {

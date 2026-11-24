@@ -259,8 +259,8 @@ func TestLidarrRedeliveryKeepsCleanupFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if err := <-done; !errors.Is(err, errLidarrCleanupRecorded) || !errors.Is(err, errScanHeld) {
+		t.Fatalf("cleanup failure must retain its durable hold: %v", err)
 	}
 	h := hintStatus(t, s).Hints[0]
 	expected := newer
@@ -421,8 +421,8 @@ func TestLidarrInvalidMissingRetryEvidenceFailsClosed(t *testing.T) {
 			if err := s.db.QueryRow("SELECT body FROM lidarr_hints").Scan(&before); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.LidarrStatus(); err == nil {
-				t.Fatal("invalid retry evidence accepted")
+			if status, err := s.LidarrStatus(); err != nil || len(status.Hints) != 1 || !status.Hints[0].Invalid {
+				t.Fatalf("invalid retry evidence was not visibly held: %+v %v", status, err)
 			}
 			if err := s.drainLidarrHints(t.Context()); err == nil {
 				t.Fatal("invalid retry evidence drained")
@@ -479,8 +479,8 @@ func TestLidarrCleanupFailureAfterManualRetry(t *testing.T) {
 	}
 	manual := hintStatus(t, s).Hints[0]
 	release()
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if err := <-done; !errors.Is(err, errLidarrCleanupRecorded) || !errors.Is(err, errScanHeld) {
+		t.Fatalf("cleanup failure must retain its durable hold: %v", err)
 	}
 	got := hintStatus(t, s).Hints[0]
 	if got.State != "error" || !strings.Contains(got.Problem, "remove private scan directory") || got.ManualRevision != manual.ManualRevision || got.MissingRetries != 0 || got.SourceHash != "" || !got.Observed.IsZero() {
@@ -590,8 +590,8 @@ func TestLidarrCleanupFailureOrdersConcurrentManualRetry(t *testing.T) {
 	staleErr := s.LidarrAction(current.ID, current.Revision, "retry")
 	retryErr := s.LidarrAction(failed.ID, failed.Revision, "retry")
 	release()
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if err := <-done; !errors.Is(err, errLidarrCleanupRecorded) || !errors.Is(err, errScanHeld) {
+		t.Fatalf("cleanup failure must retain its durable hold: %v", err)
 	}
 	if staleErr == nil || !strings.Contains(staleErr.Error(), "path report changed") {
 		t.Fatalf("stale retry not rejected: %v", staleErr)
@@ -627,8 +627,8 @@ func TestLidarrCleanupFailureAfterSuccessfulObservation(t *testing.T) {
 	}
 	defer os.Chmod(staging, 0700)
 	release()
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if err := <-done; !errors.Is(err, errLidarrCleanupRecorded) || !errors.Is(err, errScanHeld) {
+		t.Fatalf("cleanup failure must retain its durable hold: %v", err)
 	}
 	failed := hintStatus(t, s).Hints[0]
 	if failed.State != "error" || !strings.Contains(failed.Problem, "remove private scan directory") || failed.SourceHash == "" || failed.Observed.IsZero() {
@@ -640,6 +640,17 @@ func TestLidarrCleanupFailureAfterSuccessfulObservation(t *testing.T) {
 	if got := hintStatus(t, s).Hints[0]; got.State != "pending" || got.InspectionFailure != "" {
 		t.Fatalf("manual retry did not persist: %+v", got)
 	}
+}
+
+// cleanupMessages observes scheduler notifications without blocking the logger.
+type cleanupMessages chan string
+
+func (messages cleanupMessages) Write(p []byte) (int, error) {
+	select {
+	case messages <- string(p):
+	default:
+	}
+	return len(p), nil
 }
 
 func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
@@ -658,50 +669,56 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 			makeMissingRetryDue(t, s, hintStatus(t, s).Hints[0])
 			source(t, s, "flac")
 			entered, release := holdScanInspection(t)
-			done := make(chan error, 1)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
 			d := s.Discovery()
 			d.Cursor, d.State = "zzzz", "partial"
 			if err := s.saveDiscovery(d); err != nil {
 				t.Fatal(err)
 			}
-			if mode == "scheduled-database" {
-				go func() { done <- s.discover(ctx, time.Hour) }()
-			} else {
-				go func() { _, err := s.Scan(ctx); done <- err }()
-			}
-			waitFor(t, entered)
-			var scheduledDone chan error
+			messages := make(cleanupMessages, 32)
+			oldOutput := log.Writer()
+			log.SetOutput(messages)
+			defer log.SetOutput(oldOutput)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			manualDone := make(chan error, 1)
+			scheduledDone := make(chan error, 1)
 			if mode == "database" {
-				scheduledDone = make(chan error, 1)
-				go func() { scheduledDone <- s.discover(ctx, time.Hour) }()
+				go func() { _, err := s.Scan(ctx); manualDone <- err }()
+				waitFor(t, entered)
+			}
+			go func() { scheduledDone <- s.discover(ctx, time.Hour) }()
+			if mode == "scheduled-database" {
+				waitFor(t, entered)
 			}
 			staging := filepath.Join(s.OutputPath, ".staging")
 			if err := os.Chmod(staging, 0500); err != nil {
 				release()
-				<-done
 				t.Fatal(err)
 			}
 			defer os.Chmod(staging, 0700)
 			if _, err := s.db.Exec(`CREATE TRIGGER reject_lidarr_cleanup BEFORE UPDATE ON lidarr_hints WHEN json_extract(NEW.body,'$.InspectionFailure') IS NOT NULL BEGIN SELECT RAISE(ABORT,'synthetic cleanup persistence failure'); END`); err != nil {
 				release()
-				<-done
 				t.Fatal(err)
 			}
 			release()
-			firstErr := <-done
-			if !errors.Is(firstErr, errLidarrCleanupPersistence) {
-				t.Fatalf("cleanup failure was hidden: %v", firstErr)
+			if mode == "database" {
+				firstErr := <-manualDone
+				if !errors.Is(firstErr, errLidarrCleanupPersistence) || !errors.Is(firstErr, os.ErrPermission) || !strings.Contains(firstErr.Error(), "synthetic cleanup persistence failure") {
+					t.Fatalf("manual scan lost cleanup evidence: %v", firstErr)
+				}
 			}
-			if scheduledDone != nil {
+			var sawFailure, sawScheduledHold bool
+			timer := time.NewTimer(5 * time.Second)
+			defer timer.Stop()
+			for !sawFailure || !sawScheduledHold {
 				select {
+				case message := <-messages:
+					sawFailure = sawFailure || strings.Contains(message, "synthetic cleanup persistence failure")
+					sawScheduledHold = sawScheduledHold || strings.Contains(message, "scheduled discovery:") && strings.Contains(message, errScanHeld.Error())
 				case err := <-scheduledDone:
-					if !errors.Is(err, errLidarrCleanupPersistence) || !errors.Is(err, os.ErrPermission) {
-						t.Fatalf("concurrent scheduled discovery lost cleanup failure: %v", err)
-					}
-				case <-time.After(time.Second):
-					t.Fatal("scheduled discovery did not wake for manual scan failure")
+					t.Fatalf("scheduler stopped during recovery hold: %v", err)
+				case <-timer.C:
+					t.Fatalf("cleanup notification missing: failure=%t scheduled hold=%t", sawFailure, sawScheduledHold)
 				}
 			}
 			if err := os.Chmod(staging, 0700); err != nil {
@@ -712,31 +729,41 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 			}
 			before := hintStatus(t, s).Hints[0]
 			beforeDiscovery := s.Discovery()
-			if _, err := s.Scan(t.Context()); !errors.Is(err, errLidarrCleanupPersistence) || !errors.Is(err, os.ErrPermission) {
-				t.Fatalf("later scan did not retain cleanup failure: %v", err)
-			}
-			if !errors.Is(firstErr, os.ErrPermission) || !strings.Contains(firstErr.Error(), "remove private scan directory") {
-				t.Fatalf("original cleanup failure was lost: %v", firstErr)
-			}
-			if !strings.Contains(firstErr.Error(), "synthetic cleanup persistence failure") {
-				t.Fatalf("database failure was lost: %v", firstErr)
+			if _, err := s.Scan(t.Context()); !errors.Is(err, errScanHeld) {
+				t.Fatalf("later scan escaped the durable hold: %v", err)
 			}
 			if got := s.Discovery(); got != beforeDiscovery {
-				t.Fatalf("later scan changed discovery: before %+v, after %+v", beforeDiscovery, got)
+				t.Fatalf("held scan changed discovery: before %+v, after %+v", beforeDiscovery, got)
 			}
 			if after := hintStatus(t, s).Hints[0]; after != before {
-				t.Fatalf("later scan changed the report: before %+v, after %+v", before, after)
+				t.Fatalf("held scan changed the report: before %+v, after %+v", before, after)
 			}
 			if got := s.ScanStaging(); got.Matches == 0 {
 				t.Fatalf("cleanup evidence disappeared from staging: %+v", got)
 			}
-			scheduledCtx, scheduledCancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-			defer scheduledCancel()
-			if err := s.discover(scheduledCtx, time.Hour); !errors.Is(err, errLidarrCleanupPersistence) || !errors.Is(err, os.ErrPermission) {
-				t.Fatalf("scheduled discovery did not surface prior cleanup failure: %v", err)
+			if err := s.LidarrAction(before.ID, before.Revision, "dismiss"); err == nil {
+				t.Fatal("dismissal escaped unresolved cleanup")
+			}
+			cancel()
+			if err := <-scheduledDone; err != nil {
+				t.Fatal(err)
+			}
+			recovery, err := s.ScanRecovery()
+			if err != nil || len(recovery.Intents) != 1 {
+				t.Fatalf("expected one durable intent: %+v, %v", recovery, err)
+			}
+			_, preview, err := s.PreviewScanIntent(recovery.Intents[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.AcknowledgeScanPreview(preview, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.ScanStaging(); got.Matches == 0 {
+				t.Fatal("acknowledgement removed staging evidence")
 			}
 			if err := s.LidarrAction(before.ID, before.Revision, "dismiss"); err != nil {
-				t.Fatalf("inspection remained active after persistence failed: %v", err)
+				t.Fatalf("dismissal after acknowledgement failed: %v", err)
 			}
 		})
 	}

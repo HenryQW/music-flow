@@ -85,6 +85,7 @@ func TestBulkComposerWriterGapProbe(t *testing.T) {
 		{"binary draft unchanged", false, "blob-unchanged"},
 		{"binary draft changed", false, "blob-change"},
 		{"malformed binary replacement", false, "blob-malformed"},
+		{"truncated binary replacement", false, "blob-truncated"},
 		{"unsupported binary replacement", false, "blob-unsupported"},
 		{"draft changed evidence", false, "change"},
 		{"draft changed same length", false, "same-length"},
@@ -188,6 +189,8 @@ func TestBulkComposerWriterGapProbe(t *testing.T) {
 					result, e = other.Exec("UPDATE release_composers SET body=? WHERE release=?", []byte(replacement), j.Release.ID)
 				case "blob-malformed":
 					result, e = other.Exec("UPDATE release_composers SET body=? WHERE release=?", []byte("{broken"), j.Release.ID)
+				case "blob-truncated":
+					result, e = other.Exec("UPDATE release_composers SET body=? WHERE release=?", []byte(`{"Version":1`), j.Release.ID)
 				case "blob-unsupported":
 					result, e = other.Exec("UPDATE release_composers SET body=? WHERE release=?", []byte(`{"Version":99}`), j.Release.ID)
 				case "remove":
@@ -277,14 +280,17 @@ func TestBulkComposerWriterGapProbe(t *testing.T) {
 					if !errors.Is(err, ErrInitialCapacity) {
 						t.Errorf("expected composer capacity diagnostic, got %v", err)
 					}
-				case "blob-malformed":
+				case "blob-malformed", "blob-truncated":
+					// A draft that no longer decodes changed after preview. Keep the
+					// decoder error for logs behind the stale-review refusal.
 					var syntax *json.SyntaxError
-					if !errors.As(err, &syntax) {
-						t.Errorf("expected malformed composer diagnostic, got %v", err)
+					var decode composerDecodeError
+					if !errors.Is(err, errInitialComposerChanged) || !errors.As(err, &decode) || !strings.HasPrefix(err.Error(), errInitialComposerChanged.Error()+": ") || tc.action == "blob-malformed" && !errors.As(err, &syntax) {
+						t.Errorf("expected stale composer diagnostic with decoder cause, got %v", err)
 					}
 				case "blob-unsupported":
-					if err.Error() != "unsupported composer record version or revision" {
-						t.Errorf("expected unsupported composer diagnostic, got %v", err)
+					if !errors.Is(err, errInitialComposerChanged) || !strings.Contains(err.Error(), "unsupported composer record version or revision") {
+						t.Errorf("expected stale composer diagnostic with unsupported-record cause, got %v", err)
 					}
 				}
 			}
@@ -302,6 +308,83 @@ func TestBulkComposerWriterGapProbe(t *testing.T) {
 			}
 			t.Logf("refused: %v; complete jobs, preview and history unchanged", err)
 		})
+	}
+}
+
+func TestBulkComposerInvalidBeforeApply(t *testing.T) {
+	for _, tc := range []struct{ name, body, cause string }{
+		{"malformed", "{broken", "invalid character 'b' looking for beginning of value"},
+		{"truncated", `{"Version":1`, "unexpected end of JSON input"},
+		{"unsupported", `{"Version":99}`, "unsupported composer record version or revision"},
+		{"missing layout", `{"Version":1,"Revision":1}`, "saved composer review lacks its layout or position record"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			j := composerFixture(t, s)
+			completeComposerDraft(t, s, j)
+			j = prepareInitial(t, s, jobAt(t, s, j.Source), initialInput(jobAt(t, s, j.Source)))
+			number, err := s.PreviewInitial(revisions(j))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec("UPDATE release_composers SET body=? WHERE release=?", tc.body, j.Release.ID); err != nil {
+				t.Fatal(err)
+			}
+			tables := []string{"jobs", "history", "initial_previews"}
+			before := make([]string, len(tables))
+			for i, table := range tables {
+				before[i] = initialPreviewTableSnapshot(t, s.db, table)
+			}
+			err = s.ApplyInitial(number, true)
+			var syntax *json.SyntaxError
+			var decode composerDecodeError
+			if !errors.Is(err, errInitialComposerChanged) || !strings.Contains(err.Error(), tc.cause) || tc.name == "malformed" && (!errors.As(err, &syntax) || !errors.As(err, &decode)) {
+				t.Errorf("expected stale composer refusal with original cause, got %v", err)
+			}
+			for i, table := range tables {
+				if got := initialPreviewTableSnapshot(t, s.db, table); got != before[i] {
+					t.Errorf("refusal changed %s", table)
+				}
+			}
+		})
+	}
+}
+
+func TestBulkComposerUnassociatedJobMovesToInvalidRelease(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j, _ := initialPair(t, s)
+	if j.Release != nil {
+		t.Fatal("fixture must start without release membership")
+	}
+	j = prepareInitial(t, s, j, initialInput(j))
+	number, err := s.PreviewInitial(revisions(j))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("INSERT INTO release_composers(release,body) VALUES(?,?)", 12345, "{broken"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE jobs SET body=json_set(body,'$.Release',json(?)) WHERE id=?", `{"ID":12345}`, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	tables := []string{"jobs", "history", "initial_previews"}
+	before := make([]string, len(tables))
+	for i, table := range tables {
+		before[i] = initialPreviewTableSnapshot(t, s.db, table)
+	}
+	page, err := s.Initial()
+	if err != nil || page.Problem != "release membership changed; preview again" {
+		t.Errorf("saved preview reported %q: %v", page.Problem, err)
+	}
+	if err := s.ApplyInitial(number, true); err == nil || err.Error() != "release membership changed; preview again" || errors.Is(err, errInitialComposerChanged) {
+		t.Errorf("apply reported wrong refusal: %v", err)
+	}
+	for i, table := range tables {
+		if got := initialPreviewTableSnapshot(t, s.db, table); got != before[i] {
+			t.Errorf("refusal changed %s", table)
+		}
 	}
 }
 
@@ -382,8 +465,9 @@ func TestBulkComposerConditionalReread(t *testing.T) {
 	defer original.Close()
 	s.db = wrapped
 	err = s.ApplyInitial(number, true)
-	if !interleaved || !errors.Is(err, errInitialComposerChanged) {
-		t.Fatalf("conditional reread did not refuse changed observation: interleaved=%t err=%v", interleaved, err)
+	var invalid composerInvalidError
+	if !interleaved || !errors.Is(err, errInitialComposerChanged) || errors.As(err, &invalid) {
+		t.Fatalf("conditional reread did not refuse changed observation before decoding: interleaved=%t err=%v", interleaved, err)
 	}
 	if _, err := other.Exec("DELETE FROM release_composers WHERE release=?", j.Release.ID); err != nil {
 		t.Fatal(err)

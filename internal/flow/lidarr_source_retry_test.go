@@ -135,8 +135,8 @@ func TestLidarrSourceChangeCleanupFailureRequiresManualRetry(t *testing.T) {
 	}
 	defer os.Chmod(staging, 0700)
 	release()
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if err := <-done; !errors.Is(err, errLidarrCleanupRecorded) || !errors.Is(err, errScanHeld) {
+		t.Fatalf("cleanup failure must retain its durable hold: %v", err)
 	}
 	hint := hintStatus(t, s).Hints[0]
 	if hint.State != "error" || !strings.Contains(hint.Problem, "remove private scan directory") || hint.SourceHash != "" {
@@ -264,8 +264,8 @@ func TestLidarrInvalidSourceChangeEvidenceFailsClosed(t *testing.T) {
 			if err := s.db.QueryRow("SELECT body FROM lidarr_hints").Scan(&before); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.LidarrStatus(); err == nil {
-				t.Fatal("invalid source-change count accepted")
+			if status, err := s.LidarrStatus(); err != nil || len(status.Hints) != 1 || !status.Hints[0].Invalid {
+				t.Fatalf("invalid source-change evidence was not visibly held: %+v %v", status, err)
 			}
 			if err := s.drainLidarrHints(t.Context()); err == nil {
 				t.Fatal("invalid source-change count drained")

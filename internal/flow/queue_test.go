@@ -53,9 +53,7 @@ func TestQueueOrdinaryWritesAfterWarmup(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if _, e = writer.Exec("UPDATE jobs SET id=?, body=? WHERE id=?", jobs[0].ID, string(raw), old); e != nil {
-				t.Fatal(e)
-			}
+			replaceSyntheticJob(t, writer, old, jobs[0].ID, jobs[0].Source, string(raw))
 			// Go accepts unknown fields and later duplicate/case variants.
 			// A JSON index or narrow decoder could select the wrong state/time.
 			body := `{"ID":4,"Source":"entered","State":"held","State":"failed","state":"queued","Retry":{"Count":1,"Due":"2500-01-01T00:00:00.123456789Z"},"retry":{"Due":"2000-01-01T00:00:00.987654321Z"},"FutureEvidence":"kept"}`

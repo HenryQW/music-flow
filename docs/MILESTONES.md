@@ -2,7 +2,7 @@
 
 The current milestone is a **working review-gated milestone with periodic discovery, not the required full first release**. It is a local prototype, not a production-ready release. The full requirements remain in [PROPOSAL.md](PROPOSAL.md). Build, run, review and recovery guidance is in [OPERATIONS.md](OPERATIONS.md).
 
-A later release correction can erase an earlier original-credit note, although both corrected values remain. Concurrent changes can also leave ordinary or bulk approval using stale job or group data. The [correction evidence plan](RELEASE-CORRECTION-EVIDENCE-PLAN.md) records these reproduced gaps and the work to address them.
+A later release correction could erase an earlier original-credit note, although both corrected values remained. The local correction ledger retains observed notes; combined validation is in progress. The [correction evidence plan](RELEASE-CORRECTION-EVIDENCE-PLAN.md) records its scope and limits. Approval snapshots now check observed recipients, groups, previews and composer evidence; some concurrent changes remain outside their guarantees. See the [ordinary approval plan](APPROVAL-GROUP-SNAPSHOT-PLAN.md) and [bulk approval plans](BULK-APPROVAL-GROUP-PLAN.md).
 
 ## Current discovery and review slices
 
