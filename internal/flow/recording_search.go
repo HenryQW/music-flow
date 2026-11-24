@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -31,16 +33,18 @@ func (r RecordingSearchResult) Duration() string {
 // RecordingSearch keeps the latest attempt separate from the last nonempty list.
 // An interrupted request remains incomplete, including after restart.
 type RecordingSearch struct {
-	Source, SourceHash        string
-	Number                    int
-	Status, Failure           string
-	Title, Artist             string
-	AttemptedAt               time.Time
-	Results                   []RecordingSearchResult
-	ResultTitle, ResultArtist string
-	ResultAt                  time.Time
-	ResultRevision            int
-	Selected                  *RecordingObservation `json:",omitempty"`
+	Source, SourceHash           string
+	Number                       int
+	Status, Failure              string
+	Method, ResultMethod         string `json:",omitempty"`
+	ImportedID, ResultImportedID string `json:",omitempty"`
+	Title, Artist                string
+	AttemptedAt                  time.Time
+	Results                      []RecordingSearchResult
+	ResultTitle, ResultArtist    string
+	ResultAt                     time.Time
+	ResultRevision               int
+	Selected                     *RecordingObservation `json:",omitempty"`
 }
 
 // literalRecordingQuery escapes Lucene syntax before URL encoding. Callers
@@ -168,21 +172,162 @@ func readRecordingSearch(body []byte) ([]RecordingSearchResult, error) {
 	return results, nil
 }
 
+// FingerprintRecordingIDs returns bounded saved evidence, not evidence about
+// the current bytes. The request path checks those bytes separately.
+func (j Job) FingerprintRecordingIDs() []string {
+	f := j.AcoustID
+	if !j.CanLookup() || j.SourceHash == "" || f == nil || f.At.IsZero() || f.SourceHash != j.SourceHash {
+		return nil
+	}
+	ids := f.Recordings()
+	if len(ids) == 0 || len(ids) > recordingSearchLimit {
+		return nil
+	}
+	for _, id := range ids {
+		if !mbid.MatchString(id) {
+			return nil
+		}
+	}
+	return ids
+}
+
+// recordingIdentifierAlias also recognizes non-ASCII letters in place of a
+// single ASCII character, so a confusable spelling cannot hide a conflict.
+func recordingIdentifierAlias(key string) bool {
+	const target = "MUSICBRAINZTRACKID"
+	if normalized(key) == target {
+		return true
+	}
+	var skeleton []rune
+	for _, r := range strings.ToUpper(key) {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			skeleton = append(skeleton, r)
+		case r >= 'Ａ' && r <= 'Ｚ':
+			skeleton = append(skeleton, r-'Ａ'+'A')
+		case r >= '０' && r <= '９':
+			skeleton = append(skeleton, r-'０'+'0')
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			skeleton = append(skeleton, '?')
+		}
+	}
+	if len(skeleton) != len(target) {
+		return false
+	}
+	for i, r := range skeleton {
+		if r != '?' && r != rune(target[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// ImportedRecordingID reads only an unambiguous imported MusicBrainz recording tag.
+// Other provider identifiers and release-track identifiers never supply this value.
+func (j Job) ImportedRecordingID() string {
+	if !j.CanLookup() || j.SourceHash == "" {
+		return ""
+	}
+	var id string
+	for key, values := range j.Proposed.Tags {
+		if !recordingIdentifierAlias(key) {
+			continue
+		}
+		upper := strings.ToUpper(key)
+		if (upper != "MUSICBRAINZ_TRACKID" && upper != "MUSICBRAINZ TRACK ID") || id != "" || len(values) != 1 {
+			return ""
+		}
+		for i := 0; i < len(key); i++ {
+			if key[i] >= 0x80 {
+				return ""
+			}
+		}
+		id = strings.ToLower(strings.TrimSpace(values[0]))
+		if !mbid.MatchString(id) {
+			return ""
+		}
+	}
+	return id
+}
+
 // SearchMusicBrainzRecordings saves review edits and discovery evidence only.
 // Every request/retry and acceptance checks the saved review and actual source.
 func (s *Store) SearchMusicBrainzRecordings(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string) (int, error) {
+	return s.searchMusicBrainzRecordings(ctx, id, rev, sourceHash, draft, "title and artist", "")
+}
+
+// SearchFingerprintRecordings explicitly searches the saved fingerprint IDs.
+func (s *Store) SearchFingerprintRecordings(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string) (int, error) {
+	return s.searchMusicBrainzRecordings(ctx, id, rev, sourceHash, draft, "saved fingerprint identifiers", "")
+}
+
+// SearchImportedRecording explicitly searches one unapproved imported identifier.
+func (s *Store) SearchImportedRecording(ctx context.Context, id int64, rev int, sourceHash, consentedID string, draft map[string]string) (int, error) {
+	return s.searchMusicBrainzRecordings(ctx, id, rev, sourceHash, draft, "imported recording identifier", consentedID)
+}
+
+// currentExactBody is called under the store lock. The guarded save checks
+// these bytes again under SQLite's writer lock before replacing them.
+func (s *Store) currentExactBody(id int64, expected string) (Job, error) {
+	j, body, err := s.getWithBody(id)
+	if err != nil {
+		return j, err
+	}
+	if body != expected || !j.CanLookup() {
+		return j, errors.New("the review changed during the lookup; reload and try again")
+	}
+	if j.hasCollectionEvidence() {
+		if err := j.checkCollectionEvidence(); err != nil {
+			return j, err
+		}
+	}
+	return j, nil
+}
+
+func (s *Store) searchMusicBrainzRecordings(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string, method, consentedID string) (int, error) {
 	var query string
-	j, err := s.beginReview(id, rev, draft, func(j *Job) error {
+	var ids []string
+	begin := s.beginReview
+	if method == "imported recording identifier" {
+		begin = s.beginReviewExact
+	}
+	j, err := begin(id, rev, draft, func(j *Job) error {
 		if j.SourceHash != sourceHash {
 			return errors.New("recording search source changed; reload the review")
 		}
 		if err := s.checkTitleSource(*j); err != nil {
 			return err
 		}
-		var err error
-		query, err = literalRecordingQuery(j.Shown("TITLE"), j.Shown("ARTIST"))
-		if err != nil {
+		if err := j.requireManualDateDiscard(); err != nil {
 			return err
+		}
+		if method == "saved fingerprint identifiers" {
+			ids = j.FingerprintRecordingIDs()
+			if len(ids) == 0 {
+				return errors.New("recording search needs current saved fingerprint evidence with 1 to 25 valid recording identifiers")
+			}
+		} else if method == "imported recording identifier" {
+			imported := j.ImportedRecordingID()
+			if imported == "" {
+				return errors.New("recording search needs exactly one valid, unambiguous imported MusicBrainz recording identifier")
+			}
+			if imported != consentedID {
+				return errors.New("imported recording identifier changed; reload the review before searching")
+			}
+			ids = []string{imported}
+		}
+		if len(ids) > 0 {
+			terms := make([]string, len(ids))
+			for i, id := range ids {
+				terms[i] = `rid:"` + id + `"`
+			}
+			query = strings.Join(terms, " OR ")
+		} else {
+			var err error
+			query, err = literalRecordingQuery(j.Shown("TITLE"), j.Shown("ARTIST"))
+			if err != nil {
+				return err
+			}
 		}
 		p := RecordingSearch{Source: j.Source, SourceHash: j.SourceHash}
 		if j.RecordingSearch != nil {
@@ -190,6 +335,7 @@ func (s *Store) SearchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 		}
 		p.Number++
 		p.Status, p.Failure, p.Title, p.Artist, p.AttemptedAt = "incomplete", "", words(j.Shown("TITLE")), words(j.Shown("ARTIST")), time.Now().UTC()
+		p.Method, p.ImportedID = method, consentedID
 		j.RecordingSearch = &p
 		j.decision = "MusicBrainz recording search started. Discovery only; review remains unapproved."
 		if p.Selected != nil {
@@ -201,9 +347,28 @@ func (s *Store) SearchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 		return rev, err
 	}
 	rev = j.Revision
+	var savedBody string
+	if method == "imported recording identifier" {
+		body, e := json.Marshal(j)
+		if e != nil {
+			return rev, e
+		}
+		savedBody = string(body)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	check := func() error { return s.recheckLookup(id, j) }
+	check := func() error {
+		if savedBody == "" {
+			return s.recheckLookup(id, j)
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		current, e := s.currentExactBody(id, savedBody)
+		if e != nil {
+			return e
+		}
+		return s.checkTitleSource(current)
+	}
 	ctx = context.WithValue(ctx, providerRequestCheckKey{}, check)
 	done, err := s.metadataJob(ctx)
 	var results []RecordingSearchResult
@@ -211,11 +376,26 @@ func (s *Store) SearchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 		defer done()
 		if err = check(); err == nil {
 			results, err = s.MusicBrainz.searchRecordings(ctx, query)
+			if err == nil && len(ids) > 0 {
+				for _, result := range results {
+					if !slices.Contains(ids, result.ID) {
+						results = nil
+						err = &ProviderError{"MusicBrainz returned a recording outside the submitted identifiers."}
+						break
+					}
+				}
+			}
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, e := s.current(id, j)
+	var current Job
+	var e error
+	if savedBody != "" {
+		current, e = s.currentExactBody(id, savedBody)
+	} else {
+		current, e = s.current(id, j)
+	}
 	if e != nil {
 		return rev, e
 	}
@@ -240,8 +420,13 @@ func (s *Store) SearchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 		p.Status = "empty"
 	default:
 		p.Status, p.Results, p.ResultTitle, p.ResultArtist, p.ResultAt = "results", results, p.Title, p.Artist, time.Now().UTC()
+		p.ResultMethod, p.ResultImportedID = p.Method, p.ImportedID
+		current.discardConditionalTitleConversion()
 		p.ResultRevision, p.Selected = current.Revision+1, nil
 		current.DraftEditionReuse = nil
+		current.FirstChineseAlbumArtist, current.FirstChineseAlbumArtistPreview, current.FirstChineseAlbumArtistRequest = nil, nil, nil
+		current.DraftDate = nil
+		current.retireRecordingAlbumTitleConversion()
 	}
 	current.decision = "MusicBrainz recording search attempt: " + p.Status + ". Discovery evidence only; no identity, metadata, files or queue changed."
 	if p.Selected != nil {
@@ -249,7 +434,12 @@ func (s *Store) SearchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 			return rev, e
 		}
 	}
-	if e = s.save(&current); e != nil {
+	if savedBody != "" {
+		e = s.saveIfBody(&current, savedBody)
+	} else {
+		e = s.save(&current)
+	}
+	if e != nil {
 		return rev, e
 	}
 	var provider *ProviderError

@@ -2,6 +2,7 @@ package flow
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -27,8 +28,12 @@ var Correctable = []string{"ALBUM", "ALBUMARTIST"}
 type CorrectionPreview struct {
 	Number, Release int64 `json:"-"`
 	Tags            map[string][]string
+	Mode            string `json:",omitempty"`
 	Seen            map[int64]int
 	At              time.Time
+	Pending         bool                 `json:",omitempty"`
+	Interrupted     bool                 `json:",omitempty"`
+	Conversion      *ChineseAlbumPreview `json:",omitempty"`
 }
 
 // Correction is the original-credit evidence of the latest release-wide
@@ -54,11 +59,12 @@ type CorrectionRow struct {
 // CorrectionPage is a release with its latest preview, each member's effect
 // and why the preview cannot be approved, if it cannot.
 type CorrectionPage struct {
-	Release int64
-	Current map[string][]string
-	Preview *CorrectionPreview
-	Rows    []CorrectionRow
-	Blocked error
+	Release         int64
+	Current         map[string][]string
+	Preview         *CorrectionPreview
+	Rows            []CorrectionRow
+	Blocked         error
+	AlbumArtistForm string
 }
 
 // shared is the approved value of each correctable field, which the release
@@ -79,15 +85,26 @@ func shared(tracks []Job) map[string][]string {
 
 // correctionRows describes the effect of tags on each member, reading sources
 // and owned outputs without changing them. The store lock must be held.
-func (s *Store) correctionRows(tracks []Job, tags map[string][]string) []CorrectionRow {
+func (s *Store) correctionRows(tracks []Job, tags map[string][]string, allSources bool) []CorrectionRow {
+	return s.correctionRowsContext(context.Background(), tracks, tags, allSources)
+}
+
+func (s *Store) correctionRowsContext(ctx context.Context, tracks []Job, tags map[string][]string, allSources bool) []CorrectionRow {
+	fields := Correctable
+	if _, date := tags["DATE"]; date {
+		fields = []string{"DATE"}
+	}
 	var rows []CorrectionRow
 	for _, j := range tracks {
+		if ctx.Err() != nil {
+			return rows
+		}
 		m := j.Proposed
 		if j.Approved != nil {
 			m = *j.Approved
 		}
 		r := CorrectionRow{Job: j, Current: map[string]string{}, Sources: map[string]string{}, Approved: j.Approved != nil}
-		for _, k := range Correctable {
+		for _, k := range fields {
 			r.Current[k] = m.Value(k)
 			r.Sources[k] = "imported, not approved"
 			if j.Approved != nil {
@@ -115,14 +132,16 @@ func (s *Store) correctionRows(tracks []Job, tags map[string][]string) []Correct
 		case j.State == "review" || j.ApprovedSourceHash != j.SourceHash:
 			r.Problem = "its current source version awaits review; approve or skip it first"
 		}
-		if j.Classical != nil && !slices.Equal(m.Tags["ALBUMARTIST"], tags["ALBUMARTIST"]) {
+		if j.Classical != nil && slices.Contains(fields, "ALBUMARTIST") && !slices.Equal(m.Tags["ALBUMARTIST"], tags["ALBUMARTIST"]) {
 			r.Problem = "album artists are protected by accepted classical mapping"
 		}
-		if r.Approved && r.Problem == "" {
-			if h, e := rootHash(s.input, j.Source); e != nil || h != j.SourceHash {
+		if (r.Approved || allSources) && r.Problem == "" {
+			if h, e := rootHashContext(ctx, s.input, j.Source); e != nil || h != j.SourceHash {
 				r.Problem = "its source changed or is missing since the scan; scan and review it first"
-			} else if e = checkOwned(s.output, j.Owned); e != nil {
-				r.Problem = e.Error()
+			} else if r.Approved {
+				if e = checkOwnedContext(ctx, s.output, j.Owned); e != nil {
+					r.Problem = e.Error()
+				}
 			}
 		}
 		if r.Approved && r.Problem == "" {
@@ -162,35 +181,87 @@ func checkCorrection(tags map[string][]string) error {
 func latestPreview(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, release int64) (*CorrectionPreview, error) {
+	p, _, err := latestPreviewWithBody(q, release)
+	return p, err
+}
+
+func latestPreviewWithBody(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, release int64) (*CorrectionPreview, string, error) {
 	var p CorrectionPreview
 	var body string
 	e := q.QueryRow("SELECT id, body FROM release_previews WHERE release=? ORDER BY id DESC LIMIT 1", release).Scan(&p.Number, &body)
 	if errors.Is(e, sql.ErrNoRows) {
-		return nil, nil
+		return nil, "", nil
 	}
 	if e != nil {
-		return nil, e
+		return nil, "", e
 	}
 	if e = json.Unmarshal([]byte(body), &p); e != nil {
-		return nil, e
+		return nil, "", e
 	}
 	p.Release = release
-	return &p, nil
+	return &p, body, nil
 }
+
+func checkCorrectionSnapshot(tx *sql.Tx, bodies map[int64]reviewJobBody, release, number int64, previewBody string) error {
+	if err := checkJobBodies(tx, bodies, release, ""); err != nil {
+		return err
+	}
+	current, body, err := latestPreviewWithBody(tx, release)
+	if err != nil {
+		return err
+	}
+	if current == nil || current.Number != number || body != previewBody {
+		return errors.New("this correction preview changed; preview the correction again")
+	}
+	return nil
+}
+
+// ErrReleaseNoMembers distinguishes an absent release from an unreadable one.
+var ErrReleaseNoMembers = errors.New("this release has no members")
 
 // correctionPage builds the page of a release. The store lock must be held.
 func (s *Store) correctionPage(jobs []Job, release int64) (CorrectionPage, error) {
+	return s.correctionPageSnapshot(jobs, release, nil)
+}
+
+func (s *Store) correctionPageSnapshot(jobs []Job, release int64, bodies map[int64]reviewJobBody) (CorrectionPage, error) {
 	c := CorrectionPage{Release: release}
 	tracks := members(jobs, release)
 	if tracks == nil {
-		return c, errors.New("this release has no members")
+		return c, ErrReleaseNoMembers
 	}
 	c.Current = shared(tracks)
+	c.AlbumArtistForm = albumArtistFormSnapshot(tracks)
 	var e error
 	if c.Preview, e = latestPreview(s.db, release); e != nil || c.Preview == nil {
 		return c, e
 	}
-	c.Rows = s.correctionRows(tracks, c.Preview.Tags)
+	if c.Preview.Mode == "date" {
+		return s.dateCorrectionPage(c, tracks, bodies)
+	}
+	if c.Preview.Mode != "" {
+		c.Blocked = errors.New("unsupported correction preview mode; preview again")
+		return c, nil
+	}
+	if c.Preview.Interrupted {
+		c.Blocked = errors.New("release conversion was interrupted; preview it again")
+		return c, nil
+	}
+	if c.Preview.Pending {
+		c.Blocked = errors.New("release conversion is in progress; reload after it finishes")
+		return c, nil
+	}
+	if p := c.Preview.Conversion; p != nil && p.Field != "ALBUM" && p.Field != "ALBUMARTIST" {
+		c.Blocked = errors.New("this conversion preview uses an earlier or unsupported format; preview it again")
+		return c, nil
+	}
+	if err := checkCorrection(c.Preview.Tags); err != nil {
+		c.Blocked = errors.New("invalid correction preview; preview again")
+		return c, nil
+	}
+	c.Rows = s.correctionRows(tracks, c.Preview.Tags, c.Preview.Conversion != nil)
 	stale := len(c.Preview.Seen) != len(tracks)
 	for _, j := range tracks {
 		if rev, ok := c.Preview.Seen[j.ID]; !ok || rev != j.Revision {
@@ -231,6 +302,16 @@ func (s *Store) Correction(release int64) (CorrectionPage, error) {
 // member. It changes no job, approval or file and asks no provider.
 func (s *Store) PreviewCorrection(release int64, tags map[string][]string) error {
 	if e := checkCorrection(tags); e != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		p, err := latestPreview(s.db, release)
+		if err != nil {
+			return errors.Join(e, err)
+		}
+		if p != nil && (p.Conversion != nil || p.Pending || p.Interrupted) {
+			_, err = s.db.Exec("DELETE FROM release_previews WHERE release=? AND id=?", release, p.Number)
+			return errors.Join(e, err)
+		}
 		return e
 	}
 	s.mu.Lock()
@@ -268,6 +349,19 @@ func (s *Store) PreviewCorrection(release int64, tags map[string][]string) error
 	return tx.Commit()
 }
 
+// SupersedeCorrectionPreview retires only the current preview of this release.
+// It also prevents an in-flight reservation from completing after a rejected form.
+func (s *Store) SupersedeCorrectionPreview(release int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := latestPreview(s.db, release)
+	if err != nil || p == nil {
+		return err
+	}
+	_, err = s.db.Exec("DELETE FROM release_previews WHERE release=? AND id=?", release, p.Number)
+	return err
+}
+
 // ApplyCorrection approves the current preview of a release with written
 // original-credit evidence. number and tags must be exactly the preview's, and
 // every member must be at its previewed revision. Every approved member
@@ -277,13 +371,22 @@ func (s *Store) PreviewCorrection(release int64, tags map[string][]string) error
 // Changed or missing owned output holds a published member and refuses the
 // whole correction; a skipped or failed member keeps its state.
 func (s *Store) ApplyCorrection(release, number int64, tags map[string][]string, note string) error {
+	return s.applyCorrection(release, number, tags, note, "")
+}
+
+func (s *Store) applyCorrection(release, number int64, tags map[string][]string, note string, conversionField string) error {
+	conversion := conversionField != ""
 	note = strings.TrimSpace(note)
 	if note == "" || len(note) > 2000 {
 		return errors.New("record the original-credit evidence for the corrected values (up to 2000 characters)")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	jobs, e := s.list()
+	jobs, bodies, e := s.listWithBodies(release, "")
+	if e != nil {
+		return e
+	}
+	observedPreview, previewBody, e := latestPreviewWithBody(s.db, release)
 	if e != nil {
 		return e
 	}
@@ -291,8 +394,42 @@ func (s *Store) ApplyCorrection(release, number int64, tags map[string][]string,
 	if e != nil {
 		return e
 	}
+	if !reflect.DeepEqual(observedPreview, c.Preview) {
+		return errors.New("this correction preview changed; preview the correction again")
+	}
 	if c.Preview == nil || c.Preview.Number != number {
 		return errors.New("this correction preview is no longer current; preview the correction again")
+	}
+	if c.Preview.Mode != "" || c.Preview.Pending || (c.Preview.Conversion != nil) != conversion {
+		return errors.New("this preview requires its own conversion approval")
+	}
+	if conversion {
+		tags = c.Preview.Tags
+		p := c.Preview.Conversion
+		if err := validateChineseAlbumSnapshot(p); err != nil {
+			return fmt.Errorf("invalid album conversion preview: %w", err)
+		}
+		if err := validateCurrentChineseAlbumConverter(p); err != nil {
+			return fmt.Errorf("invalid album conversion preview: %w", err)
+		}
+		if conversionField == "ALBUMARTIST" {
+			if err := rejectAlbumArtistAliases(members(jobs, release)); err != nil {
+				return err
+			}
+		}
+		body, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		if len(body) > MaxInitialRecordBytes {
+			return errors.New("album conversion snapshot exceeds its size limit")
+		}
+		original := map[string][]string{"ALBUM": p.OriginalAlbum, "ALBUMARTIST": p.AlbumArtists}
+		expected := map[string][]string{"ALBUM": slices.Clone(original["ALBUM"]), "ALBUMARTIST": slices.Clone(original["ALBUMARTIST"])}
+		expected[p.Field][p.Index] = p.Converted
+		if p.Field != conversionField || p.Release != release || !reflect.DeepEqual(p.Members, c.Preview.Seen) || !reflect.DeepEqual(c.Current, original) || !reflect.DeepEqual(tags, expected) {
+			return errors.New("the release conversion preview is no longer current or belongs to another field")
+		}
 	}
 	if !reflect.DeepEqual(c.Preview.Tags, tags) {
 		return errors.New("the submitted values differ from the preview; preview the correction again")
@@ -309,8 +446,8 @@ func (s *Store) ApplyCorrection(release, number int64, tags map[string][]string,
 				held = append(held, j)
 			}
 		}
-		if held != nil {
-			if e = s.save(held...); e != nil {
+		if held != nil && !conversion {
+			if e = s.update(func(tx *sql.Tx) error { return checkCorrectionSnapshot(tx, bodies, release, number, previewBody) }, held...); e != nil {
 				return e
 			}
 		}
@@ -334,6 +471,19 @@ func (s *Store) ApplyCorrection(release, number int64, tags map[string][]string,
 	for i := range c.Rows {
 		j := &c.Rows[i].Job
 		if j.Approved != nil {
+			if conversion && (!slices.Equal(j.Approved.Tags["ALBUM"], c.Preview.Conversion.OriginalAlbum) || !slices.Equal(j.Approved.Tags["ALBUMARTIST"], c.Preview.Conversion.AlbumArtists)) {
+				return errors.New("an approved member has different release values; preview again")
+			}
+			if conversion {
+				if len(j.ChineseAlbumHistory) >= maxChineseTitleHistory {
+					return errors.New("album conversion history is full")
+				}
+				decision := ChineseAlbumDecision{Snapshot: number, Member: j.ID, Source: j.Source, SourceHash: j.SourceHash, Revision: j.Revision, PriorCorrection: j.Correction, PriorFieldSource: j.FieldSources[conversionField], OriginalCreditEvidence: note, AcceptedAt: at}
+				if e = validateChineseAlbumDecision(c.Preview.Conversion, decision); e != nil {
+					return fmt.Errorf("invalid album conversion history: %w", e)
+				}
+				j.ChineseAlbumHistory = append(slices.Clone(j.ChineseAlbumHistory), decision)
+			}
 			m := *j.Approved
 			m.Tags = maps.Clone(m.Tags)
 			j.FieldSources = maps.Clone(j.FieldSources)
@@ -359,6 +509,11 @@ func (s *Store) ApplyCorrection(release, number int64, tags map[string][]string,
 			default:
 				j.Message = text + " The track stays " + j.State + "; any published copy keeps the old values until Check and retry publishes a validated replacement."
 			}
+			if conversion {
+				if e = checkRecordingObservationSize(*j); e != nil {
+					return fmt.Errorf("album conversion was not saved: %w", e)
+				}
+			}
 			updated = append(updated, j)
 		}
 		after = append(after, *j)
@@ -367,7 +522,19 @@ func (s *Store) ApplyCorrection(release, number int64, tags map[string][]string,
 		return e
 	}
 	return s.update(func(tx *sql.Tx) error {
-		_, e := tx.Exec("DELETE FROM release_previews WHERE release=?", release)
+		if err := checkCorrectionSnapshot(tx, bodies, release, number, previewBody); err != nil {
+			return err
+		}
+		if conversion {
+			body, err := json.Marshal(c.Preview.Conversion)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec("INSERT INTO chinese_album_snapshots(id, body) VALUES(?, ?)", number, string(body)); err != nil {
+				return err
+			}
+		}
+		_, e := tx.Exec("DELETE FROM release_previews WHERE release=? AND id=?", release, number)
 		return e
 	}, updated...)
 }

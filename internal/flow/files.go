@@ -27,6 +27,9 @@ type Journal struct {
 	Directory string
 }
 
+var errFileChangedDuringScan = errors.New("file changed during scan")
+var errSourceChangedDuringCopy = errors.New("source changed during copy; scan completed files again")
+
 // safetyHold marks a failure that needs review, not a technical retry.
 // Unwrap keeps the original cause available to errors.Is and errors.As.
 type safetyHold struct{ error }
@@ -125,6 +128,14 @@ func openConfined(root *os.Root, p string, flags uint64, directory bool) (*os.Fi
 		return nil, e
 	}
 	defer dir.Close()
+	return openConfinedAt(dir, p, flags, directory)
+}
+
+// openConfinedAt resolves beneath an already-open directory without following links.
+func openConfinedAt(dir *os.File, p string, flags uint64, directory bool) (*os.File, error) {
+	if !filepath.IsLocal(p) {
+		return nil, safetyHold{errors.New("path must remain inside its root")}
+	}
 	fd, e := unix.Openat2(int(dir.Fd()), filepath.Clean(p), &unix.OpenHow{
 		Flags:   flags,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
@@ -206,47 +217,54 @@ func copySource(root *os.Root, rel, dest string) (string, error) {
 }
 
 func copySourceContext(ctx context.Context, root *os.Root, rel, dest string) (string, error) {
+	hash, _, err := copySourceTracked(ctx, root, rel, dest)
+	return hash, err
+}
+
+// copySourceTracked reports whether this call created the destination. A failed
+// exclusive create must never authorize removal of an existing destination.
+func copySourceTracked(ctx context.Context, root *os.Root, rel, dest string) (string, bool, error) {
 	in, e := openRegular(root, rel)
 	if e != nil {
-		return "", holdMissing(e)
+		return "", false, holdMissing(e)
 	}
 	defer in.Close()
 	info, e := in.Stat()
 	if e != nil {
-		return "", e
+		return "", false, e
 	}
 	if info.Size() > 512<<20 {
-		return "", safetyHold{errors.New("source exceeds 512 MiB")}
+		return "", false, safetyHold{errors.New("source exceeds 512 MiB")}
 	}
 	out, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
-		return "", e
+		return "", false, e
 	}
 	_, e = io.Copy(out, contextReader{ctx, io.LimitReader(in, (512<<20)+1)})
 	closeErr := out.Close()
 	if e != nil {
-		return "", e
+		return "", true, e
 	}
 	if closeErr != nil {
-		return "", closeErr
+		return "", true, closeErr
 	}
 	snapshot, e := os.Open(dest)
 	if e != nil {
-		return "", e
+		return "", true, e
 	}
 	hash, e := digest(contextReader{ctx, snapshot})
 	snapshot.Close()
 	if e != nil {
-		return "", e
+		return "", true, e
 	}
 	current, _, e := scanHash(ctx, root, rel)
 	if e != nil {
-		return "", holdMissing(e)
+		return "", true, holdMissing(e)
 	}
 	if current != hash {
-		return "", safetyHold{errors.New("source changed during copy; scan completed files again")}
+		return "", true, safetyHold{errSourceChangedDuringCopy}
 	}
-	return hash, nil
+	return hash, true, nil
 }
 func checkOwned(root *os.Root, files []OwnedFile) error {
 	return checkOwnedContext(context.Background(), root, files)
@@ -285,7 +303,11 @@ func observe(root *os.Root, files []OwnedFile) []OutputCheck {
 	return out
 }
 func preflight(root *os.Root, j Journal) error {
-	if e := checkOwned(root, j.Old); e != nil {
+	return preflightContext(context.Background(), root, j)
+}
+
+func preflightContext(ctx context.Context, root *os.Root, j Journal) error {
+	if e := checkOwnedContext(ctx, root, j.Old); e != nil {
 		return e
 	}
 	old := map[string]string{}
@@ -293,6 +315,9 @@ func preflight(root *os.Root, j Journal) error {
 		old[f.Path] = f.Hash
 	}
 	for _, f := range j.New {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
 		if e := regularPath(root, f.Path); e != nil {
 			return e
 		}
@@ -307,7 +332,7 @@ func preflight(root *os.Root, j Journal) error {
 			return e
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 // Exchange keeps the previous file in private staging, even if another writer

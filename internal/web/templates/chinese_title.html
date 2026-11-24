@@ -1,0 +1,38 @@
+{{define "chinese-title"}}
+<section class="track-head">
+  <h1>Convert an approved Chinese title</h1>
+  <p class="path">{{.Job.Source}}</p>
+  <p><a href="/correct-track?id={{.Job.ID}}">Return to title and artist corrections</a> · <a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a></p>
+</section>
+<div class="approve">
+{{if .Blocked}}<div class="callout callout-warn"><p>{{.Blocked}}</p></div>{{else}}
+<section class="panel">
+  <h2>Check the language of this title</h2>
+  <p>Convert only when the complete title is Traditional Chinese. Keep Japanese, mixed-language and uncertain text unchanged. A storefront or shared characters alone do not establish the language.</p>
+  <p>Saved approved title: <span class="value">{{.Job.Approved.Value "TITLE"}}</span></p>
+  <form method="post" action="/convert-title">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="action" value="preview">
+    <label class="form-label" for="language-evidence">Written language evidence for this exact title</label>
+    <textarea class="form-control" id="language-evidence" name="evidence" rows="3" required>{{.Note}}</textarea>
+    <div class="form-check consent"><input class="form-check-input" id="chinese" type="checkbox" name="chinese" value="yes" required><label class="form-check-label" for="chinese">I checked that this exact title is Traditional Chinese and is eligible for conversion.</label></div>
+    <button class="btn btn-secondary">Preview conversion</button>
+  </form>
+</section>
+{{if not .Error}}{{with .Job.ChineseTitlePreview}}
+<section class="panel" aria-labelledby="conversion-preview-title">
+  <h2 id="conversion-preview-title">Review the conversion</h2>
+  <p>Original approved title: <span class="value">{{.Original}}</span></p>
+  <p>Proposed Simplified Chinese title: <span class="value">{{.Converted}}</span></p>
+  <p>Language evidence: <span class="value">{{.LanguageEvidence}}</span></p>
+  <p>The preview changes no approved metadata. Approval keeps the original title and conversion evidence and queues a replacement. The published copy stays until validation succeeds. Other fields and the output profile stay unchanged.</p>
+  <form method="post" action="/convert-title">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="apply">
+    <div class="form-check consent"><input class="form-check-input" id="conversion-identity" type="checkbox" name="same_identity" value="yes" required><label class="form-check-label" for="conversion-identity">The recording and exact edition remain unchanged.</label></div>
+    <div class="form-check consent"><input class="form-check-input" id="conversion-accept" type="checkbox" name="accept" value="yes" required><label class="form-check-label" for="conversion-accept">Save this converted title as a manual correction and queue a validated replacement.</label></div>
+    <button class="btn btn-primary">Save conversion and queue</button>
+  </form>
+</section>
+{{end}}{{end}}
+{{end}}
+</div>
+{{end}}

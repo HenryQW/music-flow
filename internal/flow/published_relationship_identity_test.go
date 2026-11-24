@@ -336,10 +336,35 @@ func TestPublishedRelationshipIdentityStaleAndIntegrity(t *testing.T) {
 			case "output-bytes":
 				err = s.output.WriteFile(j.Owned[0].Path, []byte("external output"), 0600)
 			case "size":
-				j.Approved.Tags["COMMENT"] = []string{strings.Repeat("x", MaxInitialRecordBytes)}
-				if err := s.save(&j); err != nil {
+				before := recoveryBody(t, s, j.ID)
+				revision := j.Revision
+				j.Approved.Tags["COMMENT"] = make([]string, 9)
+				for i := range j.Approved.Tags["COMMENT"] {
+					j.Approved.Tags["COMMENT"][i] = strings.Repeat("x", 60000)
+				}
+				if err := s.save(&j); err == nil || !strings.Contains(err.Error(), "524288") {
+					t.Fatal("oversized save was not refused", err)
+				}
+				if got := recoveryBody(t, s, j.ID); got != before {
+					t.Fatal("refused save changed the stored body")
+				}
+				// Simulate an externally edited row without bypassing the save guard in production.
+				comments, err := json.Marshal(j.Approved.Tags["COMMENT"])
+				if err != nil {
 					t.Fatal(err)
 				}
+				if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body,'$.Approved.Tags.COMMENT',json(?)) WHERE id=?`, string(comments), j.ID); err != nil {
+					t.Fatal(err)
+				}
+				oversized := recoveryBody(t, s, j.ID)
+				err = s.ApplyRelationshipRefresh(j.ID, revision, j.Refresh.Number, []string{"WORK"}, "Separate booklet credits", true)
+				if err == nil || !strings.Contains(err.Error(), "524288") {
+					t.Fatal("oversized apply was not refused", err)
+				}
+				if got := recoveryBody(t, s, j.ID); got != oversized {
+					t.Fatal("refused apply changed the oversized body")
+				}
+				return
 			}
 			if err != nil {
 				t.Fatal(err)

@@ -1,0 +1,36 @@
+{{define "itunes-album-review"}}
+<section class="panel">
+<h1>Review iTunes album title</h1>
+<p>This decision uses the exact collection wrapper and the separately reviewed digital edition. It does not approve identity, completed import, other fields, or processing.</p>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+{{if .Job.ID}}
+{{with .Job.ITunesAlbumReview}}
+<p>Saved title: <span class="value">{{.Title}}</span>. Source: {{.Source}}. Source version: {{.SourceHash}}.</p>
+<p>Original-title evidence: {{.Note}}. Non-mixed evidence: {{.LanguageNote}}.</p>
+<p>Title consent: {{.TitleAt}}. Non-mixed consent: {{.NonMixedAt}}.</p>
+<p>Saved source order: {{range .Order}}{{.}} {{end}}. Proposal: {{.Provider}}: {{.Value}}.</p>{{if eq .Provider "iTunes"}}<p>Opening conversion does not save unsaved Review edits or form choices. <a href="/review/convert-album-title?id={{$.Job.ID}}">Review Chinese conversion of this winning original album title</a></p>{{end}}
+<form method="post" action="/review/itunes-album">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="discard">
+<label><input type="checkbox" name="discard_consent" value="yes" required> Discard this unapproved album title decision.</label>
+<button class="btn btn-secondary" type="submit">Discard album decision</button>
+</form>
+{{if not $.Error}}<form method="post" action="/review/itunes-album">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="resolve"><input type="hidden" name="order" value="{{$.AlbumOrder}}">
+<p>Current source order: {{range $.Settings.Priority}}{{.}} {{end}}.</p><button class="btn btn-secondary" type="submit">Resolve album titles with this order</button>
+</form>{{end}}
+{{else}}
+{{if not .Error}}
+<p>Exact collection wrapper title: <span class="value">{{.AlbumTitle}}</span>.</p><p>Current source order: {{range .Settings.Priority}}{{.}} {{end}}. Manual edits stay first.</p>
+<form method="post" action="/review/itunes-album">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="binding" value="{{.ITunesEditionToken}}"><input type="hidden" name="order" value="{{.AlbumOrder}}"><input type="hidden" name="action" value="save">
+<label for="album-note">Independent original album-title evidence</label><textarea class="form-control" id="album-note" name="note" maxlength="2000" required>{{.AlbumNote}}</textarea>
+<label for="album-language">Independent evidence that the release is not mixed-language</label><textarea class="form-control" id="album-language" name="language_note" maxlength="2000" required>{{.AlbumLanguageNote}}</textarea>
+<label><input type="checkbox" name="title_consent" value="yes" required> I independently reviewed the original album title for this edition.</label>
+<label><input type="checkbox" name="language_consent" value="yes" required> I confirm my separate evidence establishes that this release is not mixed-language.</label>
+<button class="btn btn-primary" type="submit">Save unapproved album title</button>
+</form>
+{{end}}{{end}}
+<p><a href="/review?id={{.Job.ID}}">Return to Review</a></p>
+{{end}}
+</section>
+{{end}}

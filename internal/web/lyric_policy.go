@@ -50,7 +50,7 @@ func (s *Server) lyricPolicyPage(w http.ResponseWriter, r *http.Request, csrf st
 	}
 	preview, e := s.store.PreviewLyricPolicy(n)
 	if e != nil {
-		http.NotFound(w, r)
+		jobReadError(w, r, e)
 		return
 	}
 	p.Job, p.LyricPolicy, p.Blocked = preview.Job, preview, preview.Blocked

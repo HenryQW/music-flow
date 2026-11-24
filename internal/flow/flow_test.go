@@ -2214,7 +2214,8 @@ func TestLookupFailuresKeepProposalAndCorrections(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"results": []any{
 			map[string]any{"wrapperType": "collection", "collectionId": 2000, "artistName": "周杰倫", "collectionName": "2004無與倫比演唱會 (Live)", "trackCount": 25},
 			map[string]any{"wrapperType": "track", "kind": "song", "trackId": 2001, "collectionId": 2000, "trackName": "晴天 (Live)", "artistName": "周杰倫",
-				"collectionName": "2004無與倫比演唱會 (Live)", "discNumber": 2, "discCount": 2, "trackNumber": 5, "trackCount": 12, "trackTimeMillis": 300000}}})
+				"collectionName": "2004無與倫比演唱會 (Live)", "discNumber": 2, "discCount": 2, "trackNumber": 5, "trackCount": 12, "trackTimeMillis": 300000,
+				"trackViewUrl": "https://music.apple.com/hk/album/1?i=1", "collectionViewUrl": "https://example.invalid/not-apple", "releaseDate": "2003-07-31T12:00:00Z"}}})
 		return true
 	}
 	f.mu.Unlock()
@@ -3116,6 +3117,66 @@ func TestAcoustIDEvidenceNeedsExplicitApproval(t *testing.T) {
 	if j.AcoustID == nil || !j.AcoustID.Accepted || !strings.Contains(j.Message, "AcoustID evidence saved: 1 match(es), 1 recording identifier(s)") ||
 		j.Approved.Value("TITLE") != "合成曲" || j.FieldSources["TITLE"] != "imported" {
 		t.Fatalf("saved evidence: %s", j.Message)
+	}
+}
+
+func TestAcoustIDRejectsSourceChangesDuringLookup(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry=%t", retry), func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			ctx := context.Background()
+			short := source(t, s, "flac")
+			src := filepath.Join(filepath.Dir(short), "synthetic-noise.flac")
+			if _, err := tool(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=10:c=pink:r=48000:seed=7", src); err != nil {
+				t.Fatal(err)
+			}
+			if err := taglib.WriteTags(src, metadata().Tags, taglib.Clear); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(short); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Scan(ctx); err != nil {
+				t.Fatal(err)
+			}
+			j := mustJob(t, s)
+			if err := s.AcoustID.SetKey("synthetic-key"); err != nil {
+				t.Fatal(err)
+			}
+			s.AcoustID.interval = 0
+			var mu sync.Mutex
+			calls := 0
+			var writeErr error
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				calls++
+				if calls == 1 {
+					writeErr = os.WriteFile(src, []byte("changed synthetic source"), 0600)
+				}
+				mu.Unlock()
+				if retry {
+					http.Error(w, "temporary failure", http.StatusServiceUnavailable)
+					return
+				}
+				w.Write([]byte(`{"status":"ok","results":[]}`))
+			}))
+			defer provider.Close()
+			s.AcoustID.Base = provider.URL
+			err := s.CheckFingerprint(ctx, j.ID, j.Revision, nil)
+			mu.Lock()
+			n, mutationErr := calls, writeErr
+			mu.Unlock()
+			if mutationErr != nil {
+				t.Fatal(mutationErr)
+			}
+			if err == nil || !strings.Contains(err.Error(), "source changed") || n != 1 {
+				t.Fatalf("changed source was not refused: error=%v requests=%d", err, n)
+			}
+			if current := mustJob(t, s); current.AcoustID != nil {
+				t.Fatal("fingerprint evidence was saved for changed source bytes")
+			}
+		})
 	}
 }
 
@@ -4178,5 +4239,45 @@ func TestLyricRefreshNeedsSeparateApproval(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(stem + ".TxT"); string(got) != "plain line" {
 		t.Fatal("input lyric file changed")
+	}
+}
+
+func TestMusicBrainzCheckRejectsChangedSource(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		t.Run(fmt.Sprintf("during-request=%t", during), func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			mb := newFakeMusicBrainz(t)
+			s.MusicBrainz.Base, s.MusicBrainz.interval = mb.URL, 0
+			src := source(t, s, "mp3")
+			ids := map[string][]string{"MUSICBRAINZ_ALBUMID": {mbReleaseID}, "MUSICBRAINZ_RELEASETRACKID": {mbTrack}, "MUSICBRAINZ_TRACKID": {mbRecording}}
+			if err := taglib.WriteTags(src, ids, 0); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Scan(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			j := mustJob(t, s)
+			change := func() {
+				if err := os.WriteFile(src, []byte("changed synthetic source"), 0600); err != nil {
+					t.Error(err)
+				}
+			}
+			if during {
+				mb.respond(func(http.ResponseWriter, *http.Request) bool { change(); return false })
+			} else {
+				change()
+			}
+			err := s.CheckMusicBrainz(context.Background(), j.ID, j.Revision, nil, true)
+			if err == nil || !strings.Contains(err.Error(), "source changed") {
+				t.Fatalf("changed source accepted: %v", err)
+			}
+			if got := mustJob(t, s); got.MusicBrainz != nil {
+				t.Fatal("changed source received MusicBrainz evidence")
+			}
+			if !during && mb.count() != 0 {
+				t.Fatal("stale source reached MusicBrainz")
+			}
+		})
 	}
 }

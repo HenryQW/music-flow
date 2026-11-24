@@ -109,19 +109,26 @@ func validateTags(tags map[string][]string) error {
 	}
 	return nil
 }
-func (m Metadata) Warnings() string {
+
+// MissingOptionalFields reports the optional fields absent from this snapshot.
+func (m Metadata) MissingOptionalFields() []string {
 	var missing []string
 	for _, k := range []string{"GENRE", "DATE", "LYRICS"} {
-		if m.Value(k) == "" {
+		if strings.TrimSpace(m.Value(k)) == "" {
 			missing = append(missing, strings.ToLower(k))
 		}
 	}
 	if len(m.Artwork) == 0 {
 		missing = append(missing, "artwork")
 	}
-	w := "No optional fields are missing. Provider and language checks have not run."
+	return missing
+}
+
+func (m Metadata) Warnings() string {
+	missing := m.MissingOptionalFields()
+	w := "No optional fields are missing. This warning does not establish provider or language eligibility."
 	if len(missing) > 0 {
-		w = "Optional fields missing: " + strings.Join(missing, ", ") + ". Provider and language checks have not run."
+		w = "Optional fields missing: " + strings.Join(missing, ", ") + ". This warning does not establish provider or language eligibility."
 	}
 	if u := m.Unverified(); u != nil {
 		w += " Identifiers without verification are omitted from the listening copy: " + strings.Join(u, ", ") + "."
@@ -295,7 +302,10 @@ func (m Metadata) LyricSidecar() (string, string) {
 	return m.Value("LYRICS"), ".txt"
 }
 
-func digest(r io.Reader) (string, error) {
+// digest is replaceable in tests to simulate a stalled filesystem read.
+var digest = digestReader
+
+func digestReader(r io.Reader) (string, error) {
 	h := sha256.New()
 	_, e := io.Copy(h, r)
 	return hex.EncodeToString(h.Sum(nil)), e
@@ -391,9 +401,15 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (s
 	if delta < -0.15 || delta > 0.15 || !compatible(output) {
 		return "", "", errors.New("output duration or audio profile validation failed")
 	}
-	channels := p.Channels
+	channels, rate, codec := p.Channels, p.Rate, strings.ToLower(p.Codec())
 	if compatible(info) {
-		channels = info.Channels
+		channels, rate, codec = info.Channels, info.Rate, info.Codec
+	}
+	if output.Codec != codec {
+		return "", "", fmt.Errorf("output codec validation failed: expected %s, got %s", codec, output.Codec)
+	}
+	if output.Rate != rate {
+		return "", "", fmt.Errorf("output sample rate validation failed: expected %d, got %d", rate, output.Rate)
 	}
 	if output.Channels != channels {
 		return "", "", fmt.Errorf("output channel validation failed: expected %d, got %d", channels, output.Channels)

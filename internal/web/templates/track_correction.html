@@ -1,21 +1,142 @@
+{{define "first-album-title-conversion-details"}}
+<p>Original {{if .Imported}}imported{{else if .ITunes}}iTunes{{else}}MusicBrainz{{end}} album title: <strong>{{.Preview.Original}}</strong>. Converted: <strong>{{.Preview.Converted}}</strong>.</p>
+<p>Written language evidence: {{.Preview.LanguageEvidence}}</p>
+{{template "first-album-artist-conversion-identity" .Preview}}
+{{if .AcceptedAt.IsZero}}<p>Conversion was previewed but not accepted.</p>{{else}}<p>Conversion consent recorded at {{.AcceptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{end}}
+<details><summary>Original title evidence</summary>{{with .Imported}}{{if .Stale}}<p class="warn">This imported review is stale.</p>{{end}}<p>Source: {{.Source}}. Source version: {{.SourceHash}}. Review revision: {{.ReviewRevision}}.</p><p>Original-title evidence: {{.Note}}. Non-mixed evidence: {{.NonMixedNote}}.</p><p>Title consent: {{.TitleAt}}. Non-mixed consent: {{.NonMixedAt}}. Source order: {{range .Order}}{{.}} {{end}}.</p>{{else}}{{with .ITunes}}<p>Collection wrapper: {{.Title}}. Edition binding: {{.Edition}}.</p><p>Saved source order: {{range .Order}}{{.}} {{end}}. Winning provider: {{.Provider}}. Winning original: {{.Value}}.</p><p>Original-title evidence: {{.Note}}. Non-mixed evidence: {{.LanguageNote}}.</p><p>Review revision: {{.ReviewRevision}}. Title consent: {{.TitleAt}}. Non-mixed consent: {{.NonMixedAt}}.</p>{{else}}{{template "album-title-evidence" .Choice}}{{end}}{{end}}</details>
+{{end}}
+{{define "first-album-title-conversion-evidence"}}
+{{with .FirstChineseAlbumTitle}}<section class="panel"><h2>Saved album title conversion, not approved for processing</h2>{{template "first-album-title-conversion-details" .}}<p>Identity and processing require separate approval.</p></section>{{end}}
+{{with .AcceptedChineseAlbumTitle}}<section class="panel"><h2>Approved first album title conversion</h2>{{template "first-album-title-conversion-details" .}}</section>{{end}}
+{{with .HistoricalAlbumTitles}}<section class="panel"><h2>Historical album title evidence</h2><p>Earlier decisions do not establish the current identity or title.</p>{{range .}}<section>{{if .ReviewOnly}}<p>This unapproved imported review is retained as history only.</p>{{end}}{{with .Conversion}}{{template "first-album-title-conversion-details" .}}{{end}}{{with .Title}}<details><summary>Earlier original title evidence</summary>{{template "album-title-evidence" .}}</details>{{end}}</section>{{end}}</section>{{end}}
+{{end}}
+{{define "first-album-artist-conversion-identity"}}
+<details><summary>Source and converter evidence</summary>
+<p>Source: <span class="path">{{.Source}}</span>. Source SHA-256: <span class="value">{{.SourceHash}}</span>.</p>
+<p>OpenCC reported version: {{.ReportedVersion}}. Packages: {{.PackageVersions}}.</p>
+<p>Component SHA-256 values: executable {{.ExecutableSHA256}}, configuration {{.ConfigSHA256}}, phrase dictionary {{.PhraseSHA256}}, character dictionary {{.CharacterSHA256}}, OpenCC library {{.LibrarySHA256}}, Marisa library {{.MarisaSHA256}}.</p>
+</details>
+{{end}}
+
+{{define "first-album-artist-imported-review"}}{{with .Imported}}
+<p>Original credit evidence: <span class="value">{{.OriginalEvidence}}</span></p><p>Original credit consent recorded at {{.OriginalAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+<p>Non-mixed-language evidence: <span class="value">{{.NonMixedEvidence}}</span></p><p>Non-mixed-language consent recorded at {{.NonMixedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+<p>Non-classical applicability evidence: <span class="value">{{.ApplicabilityEvidence}}</span></p><p>Non-classical consent recorded at {{.ApplicabilityAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+{{end}}{{end}}
+
+{{define "first-album-artist-conversion-details"}}
+<p>Original {{if .Imported}}imported{{else if .ITunes}}iTunes{{else}}MusicBrainz{{end}} album artist at position {{.Preview.Position}}: <strong>{{.Preview.Original}}</strong>.{{if .Preview.Converted}} Converted: <strong>{{.Preview.Converted}}</strong>.{{end}}</p>
+<p>Original album artists, in order:</p><ol>{{range .Preview.Originals}}<li>{{.}}</li>{{end}}</ol>
+{{template "first-album-artist-imported-review" .}}
+<p>Written language evidence: <span class="value">{{.Preview.LanguageEvidence}}</span></p>
+{{if .Preview.Converted}}{{template "first-album-artist-conversion-identity" .Preview}}{{end}}
+{{if not .AcceptedAt.IsZero}}<p>Conversion consent recorded at {{.AcceptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{else}}<p>Conversion consent was not recorded for this evidence.</p>{{end}}
+{{end}}
+
+{{define "first-album-artist-conversion-evidence"}}
+{{with .FirstChineseAlbumArtist}}<section class="panel"><h2>Saved album artist conversion, not approved for processing</h2>{{template "first-album-artist-conversion-details" .}}<p>Identity and processing require separate approval.</p></section>{{end}}
+{{with .AcceptedChineseAlbumArtist}}<section class="panel"><h2>Approved first album artist conversion</h2>{{template "first-album-artist-conversion-details" .}}<p>This evidence applies to the original reviewed credit and source.</p></section>{{end}}
+{{with .HistoricalAlbumArtists}}<section class="panel"><h2>Historical album artist evidence</h2><p>These earlier decisions do not approve another identity or establish its current values.</p>{{range .}}<section>{{with .Conversion}}<h3>Earlier album artist conversion</h3>{{template "first-album-artist-conversion-details" .}}{{end}}{{with .Credit}}<details><summary>Earlier original credit and consents</summary>{{template "album-artist-evidence" .}}</details>{{end}}</section>{{end}}</section>{{end}}
+{{end}}
+
+{{define "date-correction-history"}}
+{{with .DateCorrectionHistory}}
+<section class="panel" aria-labelledby="date-correction-history-title">
+  <h2 id="date-correction-history-title">Historical date correction evidence</h2>
+  <p>These earlier decisions do not approve a later identity or establish the current date.</p>
+  {{range .}}<article>
+    <p>Previous values, in order:</p><ol>{{range .Before}}<li class="value">{{.}}</li>{{end}}</ol>
+    <p>Corrected values, in order:</p><ol>{{range .Values}}<li class="value">{{.}}</li>{{end}}</ol>
+    <p>Edition evidence: <span class="value">{{.Note}}</span></p>
+    <p class="path">Evidence source: {{.Source}} · version {{.SourceHash}}</p>
+    <p>Correction accepted {{.At.UTC.Format "2006-01-02 15:04:05.999999999"}} Coordinated Universal Time.</p>
+  </article>{{end}}
+</section>
+{{end}}
+{{end}}
+
 {{define "track-correction-evidence"}}
+{{template "first-chinese-genre-evidence" .}}
+{{template "first-album-title-conversion-evidence" .}}
+{{template "first-album-artist-conversion-evidence" .}}
 {{template "genre-correction-evidence" .}}
 {{with .TrackCorrections}}
 {{$credits := false}}{{range $key, $decision := .}}{{if ne $key "GENRE"}}{{$credits = true}}{{end}}{{end}}
 {{if $credits}}
 <section class="panel" aria-labelledby="track-correction-evidence-title">
-  <h2 id="track-correction-evidence-title">Saved title and artist correction evidence</h2>
+  <h2 id="track-correction-evidence-title">Saved track correction evidence</h2>
   <p>This is separate from identity approval and provider decisions. Same-identity upgrades and links keep the original evidence source version. A different identity receives no earlier correction evidence, even if you choose to carry a manual value forward.</p>
   {{range $key, $decision := .}}{{if ne $key "GENRE"}}
   <h3>{{$key}} — manual correction</h3>
   <p>Previous values, in order:</p><ol>{{range .Before}}<li class="value">{{.}}</li>{{end}}</ol>
   <p>Corrected values, in order:</p><ol>{{range .Values}}<li class="value">{{.}}</li>{{end}}</ol>
-  <p class="value">Original-credit evidence: {{.Note}}</p>
+  {{if .Conversion}}<p class="value">Chinese language evidence: {{.Conversion.LanguageEvidence}}</p>
+  <details><summary>Conversion technical record</summary><p class="hint">Reported OpenCC version: {{.Conversion.ReportedVersion}}. Installed packages: {{.Conversion.PackageVersions}}.</p>
+  <p class="hint">Traditional Chinese to Simplified Chinese conversion of the previously approved title. OpenCC executable SHA-256: {{.Conversion.ExecutableSHA256}}. OpenCC library SHA-256: {{.Conversion.LibrarySHA256}}. Marisa library SHA-256: {{.Conversion.MarisaSHA256}}. Configuration SHA-256: {{.Conversion.ConfigSHA256}}. Phrase dictionary SHA-256: {{.Conversion.PhraseSHA256}}. Character dictionary SHA-256: {{.Conversion.CharacterSHA256}}.</p></details>
+  {{else if .ArtistConversion}}<p class="value">Chinese language evidence: {{.ArtistConversion.LanguageEvidence}}</p>
+  <p>This conversion changed one approved artist value. It did not establish original-credit evidence.</p>
+  {{else if eq $key "DATE"}}<p class="value">Edition evidence: {{.Note}}</p>
+  {{else}}<p class="value">Original-credit evidence: {{.Note}}</p>{{end}}
   <p class="path">Evidence source: {{.Source}} · version {{.SourceHash}}</p>
   <p class="hint">Unchanged recording and exact edition confirmed; correction consent saved {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
   {{end}}{{end}}
 </section>
 {{end}}
+{{end}}
+{{template "date-correction-history" .}}
+{{with .ChineseAlbumHistory}}
+<section class="panel" aria-labelledby="album-conversion-history-title">
+  <h2 id="album-conversion-history-title">Historical Chinese album conversions</h2>
+  <p>These records do not approve a later identity or establish current values.</p>
+  {{range .}}<article>
+    <p>Release: {{.Preview.Release}}. Field: {{.Preview.Field}}. Original album: {{join .Preview.OriginalAlbum "; "}}.</p>
+    {{if eq .Preview.Field "ALBUMARTIST"}}<p>Selected album artist position: {{.Preview.Position}}.</p>{{end}}<p>Original value: {{.Preview.Original}}. Converted value: {{.Preview.Converted}}.</p>
+    <p>Original album artists in order:</p><ol>{{range .Preview.AlbumArtists}}<li>{{.}}</li>{{end}}</ol>
+    <p>Previewed {{.Preview.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+    <p>Chinese language evidence: {{.Preview.LanguageEvidence}}</p>
+    <p>Original-credit evidence: {{.OriginalCreditEvidence}}</p>
+    <p class="path">Evidence source: {{.Source}} · version {{.SourceHash}} · revision {{.Revision}}</p>
+    <p>Prior {{.Preview.Field}} field source: {{if .PriorFieldSource}}{{.PriorFieldSource}}{{else}}Unknown{{end}}</p>
+    {{with .PriorCorrection}}<details><summary>Earlier release correction</summary><p>Release: {{.Release}}. Fields: {{join .Fields "; "}}.</p><p>Original-credit evidence: {{.Note}}</p><p>Accepted {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p></details>{{end}}
+    <details><summary>Conversion technical record</summary><p>Recorded member: {{.Member}}. Member revisions: {{range $id, $revision := .Preview.Members}}{{$id}}: {{$revision}}; {{end}}</p><p>Reported OpenCC version: {{.Preview.ReportedVersion}}. Installed packages: {{.Preview.PackageVersions}}.</p><p>Executable SHA-256: {{.Preview.ExecutableSHA256}} · OpenCC library: {{.Preview.LibrarySHA256}} · Marisa library: {{.Preview.MarisaSHA256}} · configuration: {{.Preview.ConfigSHA256}} · phrase dictionary: {{.Preview.PhraseSHA256}} · character dictionary: {{.Preview.CharacterSHA256}}.</p></details>
+    <p>Conversion accepted {{.AcceptedAt.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+  </article>{{end}}
+</section>
+{{end}}
+{{with .ChineseArtistHistory}}
+<section class="panel" aria-labelledby="artist-conversion-history-title">
+  <h2 id="artist-conversion-history-title">Historical Chinese artist conversions</h2>
+  <p>These records do not establish original credit or approve a later identity.</p>
+  {{range .}}<article>
+    <p>Original artist values, in order:</p><ol>{{range .Preview.Originals}}<li class="value">{{.}}</li>{{end}}</ol>
+    <p>Selected original at position {{.Preview.Position}}: <span class="value">{{.Preview.Original}}</span></p>
+    <p>Converted: <span class="value">{{.Preview.Converted}}</span></p>
+    <p class="value">Language evidence: {{.Preview.LanguageEvidence}}</p>
+    {{with .FirstApproval}}{{with .ImportedCredit}}<p>Independent imported credit evidence: {{.Evidence}}. Consent recorded at {{.ConsentAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{end}}<details><summary>Original artist resolution</summary><pre>{{.Resolution.EvidenceJSON}}</pre></details>{{end}}
+    <p class="path">Evidence source: {{.Preview.Source}} · version {{.Preview.SourceHash}}</p>
+    <p>Prior field source: {{if .PriorFieldSource}}{{.PriorFieldSource}}{{else}}Unknown{{end}}</p>
+    {{with .PriorCorrection}}<details><summary>Earlier manual correction</summary><p>Previous values:</p><ol>{{range .Before}}<li class="value">{{.}}</li>{{end}}</ol><p>Corrected values:</p><ol>{{range .Values}}<li class="value">{{.}}</li>{{end}}</ol>{{if .ArtistConversion}}<p>Chinese language evidence: {{.ArtistConversion.LanguageEvidence}}</p>{{else}}<p>Original-credit evidence: {{.Note}}</p>{{end}}<p class="path">Source: {{.Source}} · version {{.SourceHash}}</p></details>{{end}}
+    <details><summary>Conversion technical record</summary><p class="hint">Reported OpenCC version: {{.Preview.ReportedVersion}}. Installed packages: {{.Preview.PackageVersions}}.</p>
+    <p class="hint">Executable SHA-256: {{.Preview.ExecutableSHA256}} · OpenCC library: {{.Preview.LibrarySHA256}} · Marisa library: {{.Preview.MarisaSHA256}} · configuration: {{.Preview.ConfigSHA256}} · phrase dictionary: {{.Preview.PhraseSHA256}} · character dictionary: {{.Preview.CharacterSHA256}}.</p></details>
+    <p class="hint">Conversion accepted {{.AcceptedAt.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+  </article>{{end}}
+</section>
+{{end}}
+{{with .ChineseTitleHistory}}
+<section class="panel" aria-labelledby="conversion-history-title">
+  <h2 id="conversion-history-title">Historical Chinese title conversions</h2>
+  <p>These records describe the source and decision shown for each conversion. They do not approve a later identity or replace the current field decision.</p>
+  {{range .}}<article>
+    <p>Original: <span class="value">{{.Preview.Original}}</span></p>
+    <p>Converted: <span class="value">{{.Preview.Converted}}</span></p>
+    <p class="value">Language evidence: {{.Preview.LanguageEvidence}}</p>
+    {{with .FirstApproval}}{{with .Imported}}<p class="value">Original-title and credit evidence: {{.Evidence}}</p><p class="hint">Original credit confirmed {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>{{end}}<p>Original source order: {{range .Resolution.Order}}{{.}} {{end}}</p>{{end}}
+    <p class="path">Evidence source: {{.Preview.Source}} · version {{.Preview.SourceHash}}</p>
+    <details><summary>Conversion technical record</summary><p class="hint">Reported OpenCC version: {{.Preview.ReportedVersion}}. Installed packages: {{.Preview.PackageVersions}}.</p>
+    <p class="hint">Executable SHA-256: {{.Preview.ExecutableSHA256}} · OpenCC library: {{.Preview.LibrarySHA256}} · Marisa library: {{.Preview.MarisaSHA256}} · configuration: {{.Preview.ConfigSHA256}} · phrase dictionary: {{.Preview.PhraseSHA256}} · character dictionary: {{.Preview.CharacterSHA256}}.</p></details>
+    <p class="hint">Conversion accepted {{.AcceptedAt.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+  </article>{{end}}
+</section>
 {{end}}
 {{end}}
 
@@ -23,7 +144,7 @@
 <section class="track-head" aria-labelledby="track-title">
   <h1 id="track-title">Correct title and artists of {{(track .Job).Title}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/review?id={{.Job.ID}}">Review</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="/convert-title?id={{.Job.ID}}">Convert an approved Chinese title</a><a href="/convert-artist?id={{.Job.ID}}">Convert an approved Chinese artist</a><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/review?id={{.Job.ID}}">Review</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{template "track-correction-evidence" .Job}}

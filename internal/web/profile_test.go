@@ -70,7 +70,12 @@ func TestApprovalProfileOrdinaryForm(t *testing.T) {
 	csrf := token.FindStringSubmatch(page)[1]
 	settings := func(profile string) {
 		t.Helper()
-		if w := request("POST", "/settings", url.Values{"csrf": {csrf}, "profile": {profile}}); w.Code != 303 {
+		settingsPage := request("GET", "/settings", nil).Body.String()
+		version := regexp.MustCompile(`name="settings_version" value="([^"]+)"`).FindStringSubmatch(settingsPage)
+		if len(version) != 2 {
+			t.Fatal("settings version missing")
+		}
+		if w := request("POST", "/settings", url.Values{"csrf": {csrf}, "profile": {profile}, "settings_version": {version[1]}}); w.Code != 303 {
 			t.Fatal("settings refused", w.Code)
 		}
 	}

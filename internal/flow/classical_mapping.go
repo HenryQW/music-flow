@@ -478,9 +478,13 @@ func guardClassicalSave(tx *sql.Tx, jobs ...*Job) error {
 }
 
 func (s *Store) checkClassicalPublication(j Job) error {
+	return checkClassicalPublicationFrom(s.db, j)
+}
+
+func checkClassicalPublicationFrom(q interface{ QueryRow(string, ...any) *sql.Row }, j Job) error {
 	if j.Classical == nil {
 		if j.Release != nil {
-			p, err := s.composerRecord(j.Release.ID)
+			p, err := composerRecordFrom(q, j.Release.ID)
 			if err != nil {
 				return err
 			}
@@ -490,7 +494,7 @@ func (s *Store) checkClassicalPublication(j Job) error {
 		}
 		return nil
 	}
-	p, err := s.composerRecord(j.Classical.Release)
+	p, err := composerRecordFrom(q, j.Classical.Release)
 	if err != nil {
 		return err
 	}

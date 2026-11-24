@@ -12,7 +12,7 @@ import (
 )
 
 func recordingObservationRequest(path string) bool {
-	return path == "/review/recordings/artists" || path == "/review/artists/resolve" || path == "/review/recordings/track-credit" || path == "/review/recordings/select" || path == "/review/recordings/release" || path == "/review/recordings/identity" || path == "/review/recordings/title" || path == "/review/recordings/relationships" || path == "/review/recordings/relationship-fields"
+	return path == "/review/recordings/date" || path == "/review/recordings/album-artist" || path == "/review/recordings/artists" || path == "/review/artists/resolve" || path == "/review/recordings/track-credit" || path == "/review/recordings/select" || path == "/review/recordings/release" || path == "/review/recordings/identity" || path == "/review/recordings/title" || path == "/review/recordings/album-title" || path == "/review/recordings/relationships" || path == "/review/recordings/relationship-fields"
 }
 
 // Accept the ordinary Review controls without granting another button's consent.
@@ -32,10 +32,12 @@ func recordingObservationFields(r *http.Request, action string) error {
 		required = append(required, "recording_identity_track", "recording_identity_note", "recording_edition_reference", "recording_inventory_note")
 	}
 	ordinary := []string{"initial_source", "initial_accept", "title_order", "profile", "identifier_note", "accept", "complete", "same_identity", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "confirm_title", "itunes_title_note", "confirm_itunes_title", "itunes_artist_note", "confirm_itunes_artist", "itunes_artist_source", "discard_itunes_artist", "instrumental_source", "instrumental_note", "instrumental_accept", "relationship_source", "relationship_preview", "relationship_note", "relationship_accept", "relationship_field", "release_source", "release_token", "release_field", "release_accept", "classification_source", "classification_result", "classification_reference", "classification_note", "classification_accept", "recording_release"}
+	ordinary = append(ordinary, searchVariantOrdinaryFields...)
 	ordinary = append(ordinary, recordingIdentityOrdinaryFields...)
 	ordinary = append(ordinary, recordingTitleOrdinaryFields...)
 	ordinary = append(ordinary, artistOrdinaryFields...)
 	ordinary = append(ordinary, recordingRelationshipOrdinaryFields...)
+	ordinary = append(ordinary, "lrclib_consent")
 	if action == "recording_relationship_select" {
 		required = append(required, "conditional_relationship_note", "conditional_relationship_accept")
 	}
@@ -44,6 +46,15 @@ func recordingObservationFields(r *http.Request, action string) error {
 	}
 	if action == "recording_title_save" {
 		required = append(required, "recording_title_note", "recording_title_accept", "title_order")
+	}
+	if action == "recording_album_artist_save" {
+		required = append(required, "recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note", "recording_album_artist_accept", "recording_album_artist_nonmixed_accept", "recording_album_artist_applicability_accept")
+	}
+	if action == "recording_date_save" {
+		required = append(required, "recording_date_note", "recording_date_accept")
+	}
+	if action == "recording_album_title_save" {
+		required = append(required, "recording_album_title_note", "recording_album_language_note", "recording_album_title_accept", "recording_album_nonmixed_accept")
 	}
 	if action == "track_artist_save" {
 		required = append(required, "artist_order", "track_artist_note", "track_artist_accept", "track_artist_representation_accept", "track_artist_applicability_note", "track_artist_applicability_accept")
@@ -118,6 +129,12 @@ func (s *Server) recordingObservation(w http.ResponseWriter, r *http.Request, cs
 		action = "recording_track_credit_observe"
 	} else if r.URL.Path == "/review/recordings/relationships" {
 		action = "recording_relationship_observe"
+	} else if r.URL.Path == "/review/recordings/album-artist" {
+		action = "recording_album_artist_save"
+	} else if r.URL.Path == "/review/recordings/date" {
+		action = "recording_date_save"
+	} else if r.URL.Path == "/review/recordings/album-title" {
+		action = "recording_album_title_save"
 	} else if r.URL.Path == "/review/recordings/title" {
 		action = "recording_title_save"
 	} else if r.URL.Path == "/review/recordings/release" {
@@ -164,6 +181,15 @@ func (s *Server) recordingObservation(w http.ResponseWriter, r *http.Request, cs
 		}
 		if action == "recording_relationship_observe" {
 			return s.store.ObserveRecordingRelationships(r.Context(), id, rev, r.PostForm.Get(action), draft)
+		}
+		if action == "recording_album_artist_save" {
+			return s.store.ReviewRecordingAlbumArtist(id, rev, r.PostForm.Get(action), draft, r.PostForm.Get("recording_album_artist_note"), r.PostForm.Get("recording_album_artist_language_note"), r.PostForm.Get("recording_album_artist_applicability_note"), r.PostForm.Get("recording_album_artist_accept") == "yes", r.PostForm.Get("recording_album_artist_nonmixed_accept") == "yes", r.PostForm.Get("recording_album_artist_applicability_accept") == "yes")
+		}
+		if action == "recording_date_save" {
+			return s.store.ReviewRecordingDate(id, rev, r.PostForm.Get(action), draft, r.PostForm.Get("recording_date_note"), r.PostForm.Get("recording_date_accept") == "yes")
+		}
+		if action == "recording_album_title_save" {
+			return s.store.ReviewRecordingAlbumTitle(id, rev, r.PostForm.Get(action), draft, r.PostForm.Get("recording_album_title_note"), r.PostForm.Get("recording_album_language_note"), r.PostForm.Get("recording_album_title_accept") == "yes", r.PostForm.Get("recording_album_nonmixed_accept") == "yes")
 		}
 		if action == "recording_title_save" {
 			draft[flow.TitleOrderField] = r.PostForm.Get(flow.TitleOrderField)

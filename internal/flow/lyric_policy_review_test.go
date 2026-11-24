@@ -2,6 +2,7 @@ package flow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -107,8 +108,8 @@ func TestLyricPolicySourceReviewPreserves(t *testing.T) {
 				t.Fatal("preview changed review or files")
 			}
 			if kind == "linked" {
-				if _, _, blocked, e := s.LinkCancellation(j.ID); e != nil || blocked != nil {
-					t.Fatal("preview closed cancellation", blocked, e)
+				if _, _, blocked, e := s.LinkCancellation(j.ID); e != nil || !errors.Is(blocked, ErrEditionUnsupported) {
+					t.Fatal("preview did not refuse unknown evidence", blocked, e)
 				}
 			}
 			if e = s.ConfirmLyricPolicy(j.ID, j.Revision, p.Token, true); e != nil {
@@ -154,10 +155,11 @@ func TestLyricPolicySourceReviewPreserves(t *testing.T) {
 			s.Close()
 			s = reopen()
 			assertLyricPolicyOnly(t, raw, recoveryBody(t, s, j.ID))
-			// A later ordinary job save must not remove the pre-action record.
+			// A typed save must refuse unknown evidence and retain the raw record.
 			got = jobAt(t, s, j.Source)
-			if e = s.save(&got); e != nil {
-				t.Fatal(e)
+			beforeSave := recoveryBody(t, s, got.ID)
+			if e = s.save(&got); !errors.Is(e, ErrEditionUnsupported) || beforeSave != recoveryBody(t, s, got.ID) {
+				t.Fatal("typed save must refuse unknown evidence without changes", e)
 			}
 			s.Close()
 			s = reopen()

@@ -388,6 +388,21 @@ func TestEditionReuseRecoveryOwnedAmbiguity(t *testing.T) {
 			case "valid", "valid-folded":
 				valid = true
 				other := editionDiscardOwned(t, f, "Owned.m4a")
+				output := filepath.Join(filepath.Dir(f.store.InputPath), "output")
+				first, err := os.Stat(filepath.Join(output, owned.Path))
+				if err != nil {
+					t.Fatal(err)
+				}
+				second, err := os.Stat(filepath.Join(output, other.Path))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if os.SameFile(first, second) {
+					t.Skip("filesystem aliases case-distinct owned paths")
+				}
+				if owned.Hash == other.Hash {
+					t.Fatal("case-distinct owned outputs must have different hashes")
+				}
 				value = fmt.Sprintf(`[{"Path":%q,"Hash":%q,"External":true},{"Path":%q,"Hash":%q}]`, owned.Path, owned.Hash, other.Path, other.Hash)
 				if kind == "valid-folded" {
 					value = strings.ReplaceAll(strings.ReplaceAll(value, `"Path"`, `"pa\u0054H"`), `"Hash"`, `"Haſh"`)

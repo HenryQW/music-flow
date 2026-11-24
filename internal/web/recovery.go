@@ -23,7 +23,7 @@ func (s *Server) journalRecoveryPage(w http.ResponseWriter, r *http.Request, csr
 	}
 	p, e := s.journalRecoveryView(csrf, n)
 	if e != nil {
-		http.NotFound(w, r)
+		jobReadError(w, r, e)
 		return
 	}
 	s.render(w, p, 200, "")
@@ -39,7 +39,7 @@ func (s *Server) archiveJournal(w http.ResponseWriter, r *http.Request, csrf str
 	if e = s.store.ArchiveJournal(n, rev, r.FormValue("accept") == "yes"); e != nil {
 		p, err := s.journalRecoveryView(csrf, n)
 		if err != nil {
-			http.NotFound(w, r)
+			jobReadError(w, r, err)
 			return
 		}
 		p.Error = e.Error()

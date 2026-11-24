@@ -14,6 +14,7 @@ func TestRecordingIdentityApprovalDisplayAndProtection(t *testing.T) {
 	for _, initial := range []bool{false, true} {
 		t.Run(fmt.Sprint(initial), func(t *testing.T) {
 			f := recordingIdentityWebFixture(t)
+			seedNativeIdentityInspection(t, f)
 			v := f.form(t)
 			w := f.request("POST", "/review/recordings/identity", v.Encode(), "")
 			if w.Code != 200 {
@@ -102,7 +103,7 @@ func TestRecordingIdentityApprovalDisplayAndProtection(t *testing.T) {
 				}
 				detail := f.request("GET", fmt.Sprintf("/initial/member?preview=%d&member=0", n), "", "")
 				body := detail.Body.String()
-				for _, text := range []string{"Proposed recording and edition identity, not approved for processing", "Complete frozen recording identity evidence", html.EscapeString(v.Get("recording_identity_note")), html.EscapeString(v.Get("recording_edition_reference")), before.SourceHash, "Saved &lt;recording&gt;", "Position", "1000"} {
+				for _, text := range []string{"Proposed recording and edition identity, not approved for processing", "Original MusicBrainz release response", "&lt;script&gt;bad&lt;/script&gt;", "Complete frozen recording identity evidence", html.EscapeString(v.Get("recording_identity_note")), html.EscapeString(v.Get("recording_edition_reference")), before.SourceHash, "Saved &lt;recording&gt;", "Position", "1000"} {
 					// JSON escapes catalogue angle brackets while human evidence has native text.
 					if text == "Saved &lt;recording&gt;" {
 						text = `Saved \u003crecording\u003e`
@@ -138,7 +139,7 @@ func TestRecordingIdentityApprovalDisplayAndProtection(t *testing.T) {
 			}
 			for _, path := range []string{"/review?id=1", "/history?id=1"} {
 				display := f.request("GET", path, "", "")
-				for _, text := range []string{"Saved approved recording and edition identity", before.SourceHash, html.EscapeString(v.Get("recording_identity_note")), "Complete saved selected recording and successful inspection evidence", "outgoing identifier tags"} {
+				for _, text := range []string{"Saved approved recording and edition identity", "Original MusicBrainz release response", "&lt;script&gt;bad&lt;/script&gt;", before.SourceHash, html.EscapeString(v.Get("recording_identity_note")), "Complete saved selected recording and successful inspection evidence", "outgoing identifier tags"} {
 					if display.Code != 200 || !strings.Contains(display.Body.String(), text) {
 						t.Fatal("approved identity missing from Review/History", path, text, display.Code)
 					}

@@ -1,0 +1,19 @@
+{{define "recording-cover-art"}}<!doctype html><html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cover Art Archive release listing</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head><body><main class="container">
+<h1>Cover Art Archive release listing: UNAPPROVED</h1>
+{{if .Error}}<p role="alert">{{.Error}}</p><p>Submitted fields are read-only. Reload this page before a new request.</p><dl>{{range $key,$values := .CollectionSubmitted}}<dt>{{$key}}</dt>{{range $values}}<dd>{{.}}</dd>{{end}}{{end}}</dl>{{else}}
+{{with .Job.RecordingObservation}}
+<p>Selected recording: {{.Result.Title}} <span class="path">{{.Result.ID}}</span>.</p>
+<p>Source: <span class="path">{{.Source}}</span>. Source version: <span class="path">{{.SourceHash}}</span>.</p>
+{{with .Inspection.Preview}}<p>Inspected release: {{.Title}} <span class="path">{{.Layout.Release}}</span>. Inspection {{.Number}} at {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{end}}
+<p>To list the artwork, the app sends the inspected release identifier to Cover Art Archive and Internet Archive. Both services can see your network address. The app does not retrieve images or establish permission to use them.</p>
+<p>The listing does not establish the source's identity, exact edition, metadata, membership or processing consent. Save any unsaved Review edits before leaving that page. A request is a later decision and can prevent source-link cancellation.</p>
+<form method="post" action="/review/recordings/cover-art">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="binding" value="{{.CoverArtToken}}"><input type="hidden" name="action" value="observe">
+<label><input type="checkbox" name="consent" value="yes" required> I consent to request an artwork listing for this inspected release.</label>
+<button class="btn btn-secondary" type="submit">Request artwork listing</button></form>
+{{with .CoverArt}}{{$attempt := .}}<p role="status">Attempt {{.Number}}: {{.Status}}, release <span class="path">{{.Release}}</span>, started {{.AttemptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{with .Failure}}<p>{{.}}</p>{{end}}
+{{with .Preview}}<h2>Saved listing</h2>{{if ne $attempt.Status "observed"}}<p><strong>This listing predates the latest attempt.</strong></p>{{end}}<p>Release <span class="path">{{.Release}}</span>, from inspection {{.InspectionNumber}} at {{.InspectionAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time; received {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. If this release or inspection differs from the current inspection, it is an earlier observation.</p>
+{{if .Images}}<ul>{{range .Images}}<li>Image {{.ID}}. Archive entry approved: {{.Approved}}. Front: {{.Front}}. Back: {{.Back}}. Types: {{range .Types}}<span class="value">{{.}}</span> {{end}}{{with .Comment}}. Comment: <span class="value">{{.}}</span>{{end}}</li>{{end}}</ul>{{else}}<p>The listing contained no images. This does not establish that artwork is unavailable elsewhere.</p>{{end}}{{end}}{{end}}
+{{end}}{{end}}
+<p><a href="/review?id={{.Job.ID}}#recording-observation">Return to Review</a></p>
+</main></body></html>{{end}}

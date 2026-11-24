@@ -3,6 +3,7 @@ package flow
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -27,7 +28,7 @@ func instrumentalWithdrawalFixture(t *testing.T, kind string) (*Store, func() *S
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.db.Exec(`UPDATE jobs SET body=json_set(?, '$.Unknown', json('{"number":1234567890123456789}'), '$.Instrumental.Unknown', json('{"exact":["<old>",1]}'), '$.Approved.Unknown', 'keep') WHERE id=?`, string(body), j.ID); e != nil {
+	if _, e = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", string(body), j.ID); e != nil {
 		t.Fatal(e)
 	}
 	var pretty bytes.Buffer
@@ -67,11 +68,47 @@ func assertInstrumentalWithdrawalOnly(t *testing.T, before, after string, rev in
 	}
 }
 
+func TestLinkCancellationLegacySaveRefusal(t *testing.T) {
+	for _, target := range []string{"linked", "replaced", "oversized"} {
+		t.Run(target, func(t *testing.T) {
+			s, _, j, old := lyricPolicyReviewFixture(t, "linked")
+			defer s.Close()
+			id := j.ID
+			if target == "replaced" {
+				id = old.ID
+			}
+			want := ErrEditionUnsupported
+			if target == "oversized" {
+				want = ErrEditionRecipientCapacity
+				if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body, '$.DraftNote', ?) WHERE id=?`, strings.Repeat("x", MaxInitialRecordBytes), id); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body, '$.FutureEvidence', json('{"exact":[1,"<keep>"]}')) WHERE id=?`, id); err != nil {
+				t.Fatal(err)
+			}
+			before, files := initialRawState(t, s), recoveryFiles(t, s)
+			_, _, blocked, err := s.LinkCancellation(j.ID)
+			if err != nil || !errors.Is(blocked, want) {
+				t.Fatalf("preview must report save refusal: blocked=%v err=%v", blocked, err)
+			}
+			if err = s.CancelLink(j.ID, j.Revision, old.ID, old.Revision, true); !errors.Is(err, want) {
+				t.Fatalf("cancellation must report save refusal: %v", err)
+			}
+			if !reflect.DeepEqual(before, initialRawState(t, s)) || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
+				t.Fatal("preview or cancellation changed saved data or files")
+			}
+		})
+	}
+}
+
 func TestInstrumentalWithdrawalPreserves(t *testing.T) {
 	for _, kind := range []string{"current", "changed", "linked", "different", "linked-different", "no-output"} {
 		t.Run(kind, func(t *testing.T) {
 			s, reopen, j, old := instrumentalWithdrawalFixture(t, kind)
 			defer func() { s.Close() }()
+			if _, e := s.db.Exec(`UPDATE jobs SET body=json_set(body, '$.Unknown', json('{"number":1234567890123456789}'), '$.Instrumental.Unknown', json('{"exact":["<old>",1]}'), '$.Approved.Unknown', 'keep') WHERE id=?`, j.ID); e != nil {
+				t.Fatal(e)
+			}
 			raw, files := recoveryBody(t, s, j.ID), recoveryFiles(t, s)
 			oldRaw := ""
 			if old.ID != 0 {
@@ -91,8 +128,8 @@ func TestInstrumentalWithdrawalPreserves(t *testing.T) {
 				t.Fatal("preview or rejected actions changed job")
 			}
 			if kind == "linked" {
-				if _, _, blocked, e := s.LinkCancellation(j.ID); e != nil || blocked != nil {
-					t.Fatal("preview closed cancellation", blocked, e)
+				if _, _, blocked, e := s.LinkCancellation(j.ID); e != nil || !errors.Is(blocked, ErrEditionUnsupported) {
+					t.Fatal("preview did not refuse unknown evidence", blocked, e)
 				}
 			}
 			if e = s.WithdrawConflictingInstrumental(j.ID, j.Revision, p.Token, true); e != nil {
@@ -165,8 +202,9 @@ func TestInstrumentalWithdrawalPreserves(t *testing.T) {
 				t.Fatal(e)
 			}
 			got = jobAt(t, s, j.Source)
-			if e = s.save(&got); e != nil {
-				t.Fatal(e)
+			beforeSave := recoveryBody(t, s, got.ID)
+			if e = s.save(&got); !errors.Is(e, ErrEditionUnsupported) || beforeSave != recoveryBody(t, s, got.ID) {
+				t.Fatal("typed save must refuse unknown evidence without changes", e)
 			}
 			s.Close()
 			s = reopen()

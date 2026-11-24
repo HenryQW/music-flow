@@ -215,7 +215,7 @@ func TestLidarrObservationReviewOnlyMappingAndPreservation(t *testing.T) {
 	// The public entry point shares the gate with directory traversal.
 	_, _ = s.Scan(t.Context()) // The directory reports its synthetic symbolic links.
 	state := hintStatus(t, s)
-	if state.Counts["observed"] != 1 || state.Counts["error"] != 3 || state.Counts["unsupported"] != 1 || state.Counts["unmapped"] != 1 {
+	if state.Counts["observed"] != 1 || state.Counts["error"] != 2 || state.Counts["deferred"] != 1 || state.Counts["unsupported"] != 1 || state.Counts["unmapped"] != 1 {
 		t.Fatal(state.Counts)
 	}
 	j := mustJob(t, s)
@@ -335,8 +335,8 @@ func TestLidarrBusyStaleAndObservationRollback(t *testing.T) {
 			case "delivery":
 				recordReport(t, s, "/reported/"+j.Source)
 			case "dismiss":
-				if e := s.LidarrAction(h.ID, h.Revision, "dismiss"); e != nil {
-					t.Fatal(e)
+				if e := s.LidarrAction(h.ID, h.Revision, "dismiss"); e == nil {
+					t.Fatal("active report dismissal succeeded")
 				}
 			case "skip":
 				if e := s.Action(j.ID, j.Revision, "skip"); e != nil {
@@ -352,6 +352,16 @@ func TestLidarrBusyStaleAndObservationRollback(t *testing.T) {
 				t.Fatal(e)
 			}
 			done <- nil // keep the deferred join safe
+			if decision == "dismiss" {
+				observed := hintStatus(t, s).Hints[0]
+				if observed.State != "observed" {
+					t.Fatal("inspection did not finish", observed)
+				}
+				if e := s.LidarrAction(observed.ID, observed.Revision, "dismiss"); e != nil {
+					t.Fatal(e)
+				}
+				return
+			}
 			after := mustJob(t, s)
 			if after.SourceHash != j.SourceHash || after.Approved != nil || after.State == "queued" {
 				t.Fatal("stale observation saved", after)
@@ -378,7 +388,7 @@ func TestLidarrDrainBoundAndFrozenMapping(t *testing.T) {
 		t.Fatal("hints starved directory discovery", n, e)
 	}
 	state := hintStatus(t, s)
-	if state.Counts["error"] != 16 || state.Counts["pending"] != 1 {
+	if state.Counts["deferred"] != 16 || state.Counts["pending"] != 1 {
 		t.Fatal("hint drain was not bounded", state.Counts)
 	}
 	s.scanMu.Lock()
@@ -391,7 +401,7 @@ func TestLidarrDrainBoundAndFrozenMapping(t *testing.T) {
 	if e := s.drainLidarrHints(t.Context()); e != nil {
 		t.Fatal(e)
 	}
-	if hintStatus(t, s).Counts["error"] != 17 {
+	if hintStatus(t, s).Counts["deferred"] != 17 {
 		t.Fatal("pending hint lost on restart")
 	}
 	h := hintStatus(t, s).Hints[0]
@@ -470,7 +480,7 @@ func TestLidarrChangedApprovedSourceKeepsOutputAndHold(t *testing.T) {
 	if e = s.drainLidarrHints(t.Context()); e != nil {
 		t.Fatal(e)
 	}
-	if !reflect.DeepEqual(got, mustJob(t, s)) || hintStatus(t, s).Hints[0].State != "error" {
+	if !reflect.DeepEqual(got, mustJob(t, s)) || hintStatus(t, s).Hints[0].State != "deferred" {
 		t.Fatal("reported missing source changed job or output")
 	}
 	if b, e := s.output.ReadFile(j.Owned[0].Path); e != nil || string(b) != "external edit" {
@@ -511,6 +521,10 @@ func TestLidarrChildCancellationKeepsPendingAcrossRestart(t *testing.T) {
 			}
 			h := hintStatus(t, s).Hints[0]
 			if mode == "new-delivery" {
+				if newer.MissingRetryDue.IsZero() || !h.MissingRetryDue.IsZero() {
+					t.Fatal("cancelled initial open did not release its reservation", h)
+				}
+				newer.MissingRetryDue = time.Time{}
 				if !reflect.DeepEqual(h, newer) {
 					t.Fatal("cancelled inspection overwrote a newer delivery", h)
 				}
@@ -719,6 +733,12 @@ func TestLidarrConcurrentRedeliveryDoesNotStarveLaterHint(t *testing.T) {
 					t.Fatal("selected batch has no durable admission", h)
 				}
 				h.Attempted = before.Hints[i].Attempted
+				if i == 0 {
+					if h.MissingRetryDue.IsZero() {
+						t.Fatal("first input open has no durable reservation")
+					}
+					h.MissingRetryDue = before.Hints[i].MissingRetryDue
+				}
 				if !reflect.DeepEqual(h, before.Hints[i]) {
 					t.Fatal("admission changed report evidence, state or revision", h)
 				}
@@ -740,6 +760,13 @@ func TestLidarrConcurrentRedeliveryDoesNotStarveLaterHint(t *testing.T) {
 			t.Fatal(drainErr)
 		}
 		got := hintStatus(t, s)
+		// A stale completed open can release its own scheduling reservation.
+		if cycle == 0 {
+			if !got.Hints[0].MissingRetryDue.IsZero() {
+				t.Fatal("stale open kept its reservation", got.Hints[0])
+			}
+			newer.Hints[0].MissingRetryDue = time.Time{}
+		}
 		if !reflect.DeepEqual(got.Hints[:16], newer.Hints[:16]) || !reflect.DeepEqual(got.Receipt, newer.Receipt) {
 			t.Fatal("stale attempts overwrote newer reports or receipt")
 		}

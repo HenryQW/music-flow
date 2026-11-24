@@ -20,6 +20,7 @@ func (s *Server) releaseValues(w http.ResponseWriter, r *http.Request, csrf stri
 		// Other controls belong to the same ordinary Review form. They are
 		// retained, not interpreted as approval or release consent here.
 		ordinary := append([]string{"recording_release", "csrf", "id", "revision", "initial_source", "initial_accept", "note", "profile", "identifier_note", "title_order", "store", "by", "title_note", "confirm_title", "itunes_title_note", "confirm_itunes_title", "itunes_artist_note", "confirm_itunes_artist", "instrumental_source", "instrumental_note", "instrumental_accept", "relationship_source", "relationship_preview", "relationship_note", "relationship_accept", "relationship_field", "keep_musicbrainz", "keep_acoustid", "same_identity", "complete", "accept"}, flow.Core...)
+		ordinary = append(ordinary, searchVariantOrdinaryFields...)
 		for key, values := range r.PostForm {
 			if strings.HasPrefix(key, "release_") {
 				switch key {

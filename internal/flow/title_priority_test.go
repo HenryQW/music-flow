@@ -357,7 +357,7 @@ func TestTitlePrioritySelectRejectsUnreadableDuplicate(t *testing.T) {
 				t.Fatal(err)
 			}
 			j = mustJob(t, s)
-			if j.Selected != nil || j.Approved != nil || !strings.Contains(j.Lookup.Failure, "repeats a track identifier") || f.count() != 2 {
+			if j.Selected != nil || j.Approved != nil || !strings.Contains(j.Lookup.Failure, "ambiguous") || f.count() != 2 {
 				t.Fatal("unreadable raw duplicate acquired unique identity", j.Selected, j.Lookup.Failure)
 			}
 			if s.ReviewITunesTitle(j.ID, j.Revision, form(j), strings.Join(s.Settings().Priority, "|"), "Booklet and listening", true) == nil {

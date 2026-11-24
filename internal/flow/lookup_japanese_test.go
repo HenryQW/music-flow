@@ -113,8 +113,8 @@ func TestLookupJapaneseEmptyAndFailedNumericTransition(t *testing.T) {
 					}
 					checkJapaneseRetainedReview(t, before, got)
 				}
-			} else if calls.Load() != 3 || got.Lookup.Store != "HK" || got.Lookup.Origin != collectionOrigin || !strings.Contains(got.Lookup.Failure, "US storefront") || !reflect.DeepEqual(got.Lookup.Candidates, before.Lookup.Candidates) || !reflect.DeepEqual(got.Lookup.Attempts, []LookupAttempt{{"JP", "empty"}, {"US", "failed"}, {"GB", "not attempted"}}) {
-				t.Fatal("failure hid retained numeric identity or continued fallback", got.Lookup)
+			} else if calls.Load() != 3 || got.Lookup.Store != "HK" || got.Lookup.Origin != collectionOrigin || !strings.Contains(got.Lookup.Failure, "US storefront") || !reflect.DeepEqual(got.Lookup.Candidates, before.Lookup.Candidates) || !reflect.DeepEqual(got.Lookup.Attempts, before.Lookup.Attempts) || got.SearchAttempt == nil || got.SearchAttempt.Status != "failed" || got.SearchAttempt.Failure != got.Lookup.Failure || !reflect.DeepEqual(got.SearchAttempt.Attempts, []LookupAttempt{{"JP", "empty"}, {"US", "failed"}, {"GB", "not attempted"}}) {
+				t.Fatal("failure hid retained numeric identity or continued fallback", got.Lookup, got.SearchAttempt)
 			}
 		})
 	}

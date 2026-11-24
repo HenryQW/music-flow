@@ -1,0 +1,46 @@
+{{define "itunes-edition-eligibility"}}
+<section class="panel">
+  <h1>iTunes digital-edition eligibility</h1>
+  <p>This separate decision permits a later field review. It does not select metadata, approve identity or complete import, or consent to processing.</p>
+  {{if .Job.ID}}
+  <p>Review the <a href="/review?id={{.Job.ID}}#recording-observation">recording and edition identity</a>, <a href="/review/recordings/links?id={{.Job.ID}}">exact release URL response</a>, <a href="/review/collection-observation?id={{.Job.ID}}">exact iTunes collection response</a>, and <a href="/review/tracklists?id={{.Job.ID}}">tracklist observations</a>.</p>
+  <p>Provider observations, matching titles and counts do not prove correspondence. Compare every track title and version label, and resolve any contradictions. Supply an independent source and explain how it establishes the complete tracklist correspondence. Automatic checks recognize only some explicit version labels.</p>
+  {{with .Job.RecordingIdentityDraft}}<details><summary>Separately reviewed recording and edition identity evidence</summary>{{template "recording-identity-evidence" .}}</details>{{end}}
+  {{if .Error}}<p role="alert">{{.Error}}</p><p>Reload the page before a new decision.</p>
+  {{else if .Job.ITunesEditionDraft}}
+    {{with .Job.ITunesEditionDraft}}<p role="status">Saved separately consented decision, not yet approved. Reference: {{.Reference}}. Evidence: {{.Note}}</p>{{end}}
+    <p>A later evidence, identity or membership change can make this decision stale. Discard it before reviewing again.</p>
+    <form method="post" action="/review/itunes-edition">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="action" value="discard">
+      <label><input type="checkbox" name="consent" value="yes" required> I consent to discard this unapproved eligibility decision.</label>
+      <button class="btn btn-secondary" type="submit">Discard decision</button>
+    </form>
+  {{else}}
+    <form method="post" action="/review/itunes-edition">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="binding" value="{{.ITunesEditionToken}}"><input type="hidden" name="action" value="save">
+      <label for="edition-reference">Independent source reference</label><textarea class="form-control" id="edition-reference" name="reference" maxlength="2000" required></textarea>
+      <label for="edition-note">Written evidence of complete tracklist correspondence</label><textarea class="form-control" id="edition-note" name="note" maxlength="2000" required></textarea>
+      <label><input type="checkbox" name="consent" value="yes" required> I independently reviewed the exact recording and digital edition, the release-level Apple collection relationship, all track titles, versions, positions and supplied durations, and the independent evidence above. I found no contradictory evidence. I consent to this eligibility decision only.</label>
+      <button class="btn btn-primary" type="submit">Save unapproved eligibility decision</button>
+    </form>
+  {{end}}
+  <p><a href="/review?id={{.Job.ID}}">Return to Review</a></p>
+  {{else}}<p role="alert">{{.Error}}</p>{{end}}
+</section>
+{{end}}
+
+{{define "itunes-edition-evidence"}}
+<p>The edition eligibility decision grants no metadata or processing authority. Separate field reviews are shown below.</p>
+{{with .DateReview}}<h4>Separate collection date review</h4>{{template "itunes-date-evidence" .}}{{end}}
+{{with .AlbumArtistReview}}<h4>Separate album artist review</h4>{{template "itunes-album-artist-evidence" .}}{{end}}
+{{with .GenreReview}}<h4>Separate selected-song genre review</h4><p>iTunes genre: <span class="value">{{.Genre}}</span>. Rationale: {{.Note}}. Consent: {{.ConsentAt}}.</p><p>Imported GENRE present: {{.Present}}. Imported values in order: {{range .Before}}<span class="value">{{.}}</span> {{end}}.</p><p>Reviewed source order: {{range .Order}}{{.}} {{end}}.</p>{{end}}
+{{with .AlbumReview}}<p>Separate album review: {{.Provider}}: <span class="value">{{.Value}}</span>. Original wrapper: <span class="value">{{.Title}}</span>.</p><p>Original-title evidence: {{.Note}}. Non-mixed evidence: {{.LanguageNote}}.</p><p>Original-title consent: {{.TitleAt}}. Non-mixed consent: {{.NonMixedAt}}. Reviewed source order: {{range .Order}}{{.}} {{end}}.</p>{{end}}
+<p>Reference: <span class="value">{{.Reference}}</span></p>
+<p>Written correspondence evidence: <span class="value">{{.Note}}</span></p>
+<p>Consent recorded at {{.ConsentAt.UTC.Format "2006-01-02 15:04"}} UTC. Source: <span class="value">{{.Identity.Binding.Source}}</span>. Source hash: <span class="value">{{.Identity.Binding.SourceHash}}</span>.</p>
+<p>Reviewed release: <span class="value">{{.Identity.Binding.Release}}</span>.</p>
+<details><summary>Underlying recording and edition identity evidence</summary>{{template "recording-identity-evidence" .Identity}}{{template "recording-identity-native-response" .Identity}}</details>
+{{range .Formats.Media}}<p>Medium {{.Position}} format: {{range .Format.Fields}}<span class="value">{{.Value}}</span> {{end}}</p>{{end}}
+{{with .Links.Preview}}<details><summary>Original MusicBrainz release relationships</summary><pre>{{.NativeText}}</pre></details>{{end}}
+{{with .Collection.Retained}}<details><summary>Original iTunes collection response</summary><pre>{{.Raw}}</pre></details>{{end}}
+{{end}}

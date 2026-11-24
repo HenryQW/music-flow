@@ -211,28 +211,80 @@ func editionToken(j Job, a EditionAuthority) string {
 
 var ErrEditionRecipientCapacity = errors.New("edition recipient exceeds 524288 stored bytes; preview, save and approval are refused; explicit discard remains separate")
 
+type approvalRecipientSnapshot struct {
+	id     int64
+	source string
+	body   [32]byte
+	length int
+}
+
 // Admit actual stored bytes before transferring or decoding a recipient body.
 // Ordinary approvals without edition evidence keep their existing behavior.
 func (s *Store) editionRecipientJob(id int64, editionAction bool) (Job, error) {
+	return s.editionRecipientJobObserved(id, editionAction, nil)
+}
+
+// The admission checks and decoded body use one SQLite read snapshot. It ends
+// before approval reads source files or acquires the writer lock.
+func (s *Store) editionRecipientJobObserved(id int64, editionAction bool, snapshot *approvalRecipientSnapshot) (Job, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Job{}, err
+	}
+	defer tx.Rollback()
+	j, err := editionRecipientJobFrom(tx, id, editionAction, snapshot)
+	if err != nil {
+		return Job{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Job{}, err
+	}
+	return j, nil
+}
+
+func editionRecipientJobFrom(q holdQuery, id int64, editionAction bool, snapshot *approvalRecipientSnapshot) (Job, error) {
+	if err := checkNoEditionHold(q, id); err != nil {
+		return Job{}, err
+	}
 	var raw sql.NullString
-	if err := s.db.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, id).Scan(&raw); err != nil {
+	var source string
+	if err := q.QueryRow("SELECT source, CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, id).Scan(&source, &raw); err != nil {
 		return Job{}, err
 	}
 	if raw.Valid {
 		var j Job
-		err := json.Unmarshal([]byte(raw.String), &j)
+		err := unmarshalJob([]byte(raw.String), &j)
+		if err == nil && snapshot != nil {
+			*snapshot = approvalRecipientSnapshot{id: id, source: source, body: sha256.Sum256([]byte(raw.String)), length: len(raw.String)}
+		}
 		return j, err
 	}
 	if !editionAction {
 		// Read bounded keys only, including every linked-review ancestor.
-		present, err := storedEditionMarker(s.db, id)
+		present, err := storedEditionMarker(q, id)
 		if err != nil {
 			return Job{}, err
 		}
 		if present {
 			return Job{}, ErrEditionRecipientCapacity
 		}
-		return s.get(id)
+		// Match get's second hold check. Read the source and body together
+		// from the same snapshot used for the oversized marker check.
+		if err := checkNoEditionHold(q, id); err != nil {
+			return Job{}, err
+		}
+		var body string
+		if err := q.QueryRow("SELECT source, body FROM jobs WHERE id=?", id).Scan(&source, &body); err != nil {
+			return Job{}, err
+		}
+		var j Job
+		if err := unmarshalJob([]byte(body), &j); err != nil {
+			return Job{}, err
+		}
+		if snapshot != nil {
+			*snapshot = approvalRecipientSnapshot{id: id, source: source, body: sha256.Sum256([]byte(body)), length: len(body)}
+		}
+		return j, nil
 	}
 	return Job{}, ErrEditionRecipientCapacity
 }
@@ -603,6 +655,9 @@ func (s *Store) DiscardEditionReuse(id int64, rev int, source, token string, con
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.update(func(tx *sql.Tx) error {
+		if err := checkNoEditionHold(tx, id); err != nil {
+			return err
+		}
 		r, err := editionRecoveryFrom(tx, id)
 		if err != nil {
 			return err
@@ -631,7 +686,7 @@ func (s *Store) DiscardEditionReuse(id int64, rev int, source, token string, con
 			return errors.New("remaining recovery record has invalid Unicode; no field was changed")
 		}
 		var j Job
-		if err = json.Unmarshal([]byte(raw.String), &j); err != nil {
+		if err = unmarshalJob([]byte(raw.String), &j); err != nil {
 			return err
 		}
 		// Only the bounded post-removal record is decoded. Unknown fields stay

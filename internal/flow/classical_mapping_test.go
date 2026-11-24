@@ -499,3 +499,49 @@ func TestClassicalMappingAuthorityIntegrityAndJournal(t *testing.T) {
 		t.Fatal("journal recovery did not reuse publication")
 	}
 }
+
+func TestClassicalDuplicateEvidenceCannotBeRewritten(t *testing.T) {
+	for _, duplicate := range []string{
+		`,"Classical":null,"Release":null}`,
+		`,"cLaSsIcAl":null}`,
+		`,"rElEaSe":null}`,
+	} {
+		t.Run(duplicate, func(t *testing.T) {
+			s, reopen := testStore(t)
+			defer func() { s.Close() }()
+			j := composerFixture(t, s)
+			acceptMappingAuthority(t, s, j)
+			j = approveMapping(t, s, saveMapping(t, s, j))
+			other := Job{Source: "unrelated-synthetic.flac", State: "queued"}
+			if err := s.save(&other); err != nil {
+				t.Fatal(err)
+			}
+			raw := recoveryBody(t, s, j.ID)
+			ambiguous := strings.TrimSuffix(raw, "}") + duplicate
+			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", ambiguous, j.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Action(j.ID, j.Revision, "cancel"); err == nil {
+				t.Fatal("ambiguous classical evidence authorized a save")
+			}
+			if recoveryBody(t, s, j.ID) != ambiguous {
+				t.Fatal("refusal changed the saved evidence")
+			}
+			s.Close()
+			s = reopen()
+			if recoveryBody(t, s, j.ID) != ambiguous {
+				t.Fatal("restart changed the saved evidence")
+			}
+			var holds int
+			if err := s.db.QueryRow("SELECT count(*) FROM edition_capacity_holds WHERE job=?", j.ID).Scan(&holds); err != nil || holds != 1 {
+				t.Fatalf("ambiguous job was not held: count=%d error=%v", holds, err)
+			}
+			if _, ok := s.queued[other.ID]; !ok {
+				t.Fatal("ambiguous classical evidence blocked unrelated queued work")
+			}
+			if err := s.checkOtherPublications(other.ID); err != nil {
+				t.Fatalf("journal-free hold blocked unrelated publication: %v", err)
+			}
+		})
+	}
+}

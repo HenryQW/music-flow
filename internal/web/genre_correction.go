@@ -60,9 +60,9 @@ func (s *Server) genreCorrectionPage(w http.ResponseWriter, r *http.Request, csr
 	if err != nil {
 		if r.Method == http.MethodPost {
 			p.Error = "The track could not be loaded. The submitted genre correction was not saved."
-			s.render(w, p, http.StatusNotFound, "genre-refusal")
+			s.render(w, p, jobReadStatus(err), "genre-refusal")
 		} else {
-			http.NotFound(w, r)
+			jobReadError(w, r, err)
 		}
 		return
 	}

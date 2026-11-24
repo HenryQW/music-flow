@@ -259,11 +259,17 @@ func (s *Store) ReviewTrackArtists(id int64, rev int, token string, draft map[st
 	return j.Revision, nil
 }
 
+var errComposerRecordRead = errors.New("cannot read saved composer record")
+
 func (s *Store) checkTrackArtistClassical(j Job) error {
+	return s.checkTrackArtistClassicalObserved(j, nil)
+}
+
+func (s *Store) checkTrackArtistClassicalObserved(j Job, observations composerObservations) error {
 	if j.Release != nil {
-		p, err := s.composerRecord(j.Release.ID)
+		p, err := composerRecordObserved(s.db, j.Release.ID, observations)
 		if err != nil {
-			return err
+			return errors.Join(errComposerRecordRead, err)
 		}
 		if !p.AcceptedAt.IsZero() {
 			return errors.New("accepted Classical edition requires its independent principal mapping; track artist evidence was kept")
@@ -434,7 +440,14 @@ func (j Job) checkArtistResolution(order []string, m Metadata) error {
 }
 
 func (j Job) ArtistResolutionProblem(order []string) string {
-	if err := j.checkArtistResolution(order, artistMetadata(j, j.Shown)); err != nil {
+	m := artistMetadata(j, j.Shown)
+	if d := j.FirstChineseArtist; d != nil {
+		if err := j.checkFirstChineseArtist(order, m); err != nil {
+			return err.Error()
+		}
+		m.Tags["ARTIST"] = slices.Clone(d.Preview.Originals)
+	}
+	if err := j.checkArtistResolution(order, m); err != nil {
 		return err.Error()
 	}
 	return ""

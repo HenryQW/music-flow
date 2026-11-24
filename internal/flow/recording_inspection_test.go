@@ -467,9 +467,13 @@ func TestRecordingInspectionLimitsRollbackAndLink(t *testing.T) {
 		if _, err := s.db.Exec("DROP TRIGGER refuse_observed"); err != nil {
 			t.Fatal(err)
 		}
-		// The ordinary job can already exceed initial-only limits. This path refuses growth.
+		// A record from before whole-job protection can exceed the limit.
 		j.Proposed.Tags["COMMENT"] = []string{strings.Repeat("x", MaxInitialRecordBytes)}
-		if err := s.save(&j); err != nil {
+		oversized, err := json.Marshal(jobForSave(j))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", string(oversized), j.ID); err != nil {
 			t.Fatal(err)
 		}
 		before, _ = s.Get(j.ID)

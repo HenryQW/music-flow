@@ -92,8 +92,8 @@ func TestCollectionTextRevalidationRenderedAction(t *testing.T) {
 			if strings.Contains(row, `id="choose-30"`) == change.chosen || strings.Contains(row, "Chosen</span>") != change.chosen {
 				t.Error("changed song text was marked Chosen or unchanged comparable evidence hid Chosen", row)
 			}
-			if !change.chosen && !strings.Contains(row, "Use this") {
-				t.Error("changed evidence lacks explicit native action")
+			if !change.chosen && (!strings.Contains(row, "Use this") || !strings.Contains(row, "A successful check replaces the selection and clears any saved draft iTunes title and artist reviews.")) {
+				t.Error("changed evidence lacks an explicit action and review warning")
 			}
 			if !reflect.DeepEqual(before.Selected, after.Selected) || !reflect.DeepEqual(before.DraftITunesTitle, after.DraftITunesTitle) || !reflect.DeepEqual(before.DraftITunesArtist, after.DraftITunesArtist) || calls.Load() != 3 {
 				t.Fatal("search/render changed independent choice or automatically revalidated")
@@ -134,5 +134,182 @@ func TestCollectionTextRevalidationRenderedAction(t *testing.T) {
 				t.Fatal("refreshed exact row is not Chosen or render dispatched")
 			}
 		})
+	}
+}
+
+func TestOrdinaryCandidateRecheckWarning(t *testing.T) {
+	for _, mode := range []string{"changed", "missing_album", "missing_unique"} {
+		t.Run(mode, func(t *testing.T) {
+			f := recordingIdentityWebFixture(t)
+			var changed atomic.Bool
+			var calls atomic.Int32
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				body := collectionReselectBody
+				if r.URL.Path == "/search" && changed.Load() {
+					body = strings.Replace(body, `"trackName":"Exact title"`, `"trackName":"Changed title"`, 1)
+				}
+				fmt.Fprint(w, body)
+			}))
+			defer provider.Close()
+			previous := http.DefaultTransport
+			transport := &http.Transport{}
+			http.DefaultTransport = transport
+			defer func() { http.DefaultTransport = previous; transport.CloseIdleConnections() }()
+			f.store.Catalogue.Base = provider.URL
+			j, _ := f.store.Get(1)
+			if err := f.store.Lookup(t.Context(), j.ID, j.Revision, nil, flow.Query{Store: "HK", By: "artist"}); err != nil {
+				t.Fatal(err)
+			}
+			j, _ = f.store.Get(1)
+			if err := f.store.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+				t.Fatal(err)
+			}
+			j, _ = f.store.Get(1)
+			switch mode {
+			case "missing_album":
+				if _, err := f.db.Exec(`UPDATE jobs SET body=json_remove(body,'$.Selected.CollectionAlbum') WHERE id=1`); err != nil {
+					t.Fatal(err)
+				}
+			case "missing_unique":
+				if _, err := f.db.Exec(`UPDATE jobs SET body=json_set(body,'$.Selected.UniqueTrack',json('false')) WHERE id=1`); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				changed.Store(true)
+				if err := f.store.Lookup(t.Context(), j.ID, j.Revision, nil, flow.Query{Store: "HK", By: "artist", Fresh: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := f.store.Get(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			providerCalls := calls.Load()
+			w := f.request("GET", "/review?id=1", "", "")
+			row := regexp.MustCompile(`(?s)<li class="candidate[^"]*".*?</li>`).FindString(w.Body.String())
+			if w.Code != 200 || !strings.Contains(row, `id="choose-30"`) || !strings.Contains(row, `aria-describedby="candidate-recheck-30"`) || !strings.Contains(row, "A successful check replaces the selection and clears any saved draft iTunes title and artist reviews.") {
+				t.Fatalf("missing explained recheck action: %d %s", w.Code, row)
+			}
+			switch mode {
+			case "missing_album":
+				if !strings.Contains(row, "The saved selection does not include the original song album.") {
+					t.Fatal("missing legacy album explanation", row)
+				}
+			case "missing_unique":
+				if !strings.Contains(row, "The saved selection does not establish a unique track.") {
+					t.Fatal("missing uniqueness explanation", row)
+				}
+			default:
+				if !strings.Contains(row, "The displayed song could not be matched to the saved selection.") {
+					t.Fatal("missing changed evidence explanation", row)
+				}
+			}
+			after, err := f.store.Get(1)
+			if err != nil || calls.Load() != providerCalls || !reflect.DeepEqual(before, after) {
+				t.Fatal("rendering dispatched a request or changed the saved review", err)
+			}
+		})
+	}
+}
+
+func TestNumericRecheckShowsCollectionAndReason(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	var changed atomic.Bool
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		body := collectionReselectBody
+		if changed.Load() {
+			body = strings.Replace(body, `"collectionName":"Wrapper album"`, `"collectionName":"Changed wrapper"`, 1)
+		}
+		fmt.Fprint(w, body)
+	}))
+	defer provider.Close()
+	previous := http.DefaultTransport
+	transport := &http.Transport{}
+	http.DefaultTransport = transport
+	defer func() { http.DefaultTransport = previous; transport.CloseIdleConnections() }()
+	f.store.Catalogue.Base = provider.URL
+	j, _ := f.store.Get(1)
+	if err := f.store.DiscoverCollection(t.Context(), j.ID, j.Revision, j.CollectionDiscoveryToken(), "HK", "20", false); err != nil {
+		t.Fatal(err)
+	}
+	j, _ = f.store.Get(1)
+	if err := f.store.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j, _ = f.store.Get(1)
+	changed.Store(true)
+	if err := f.store.DiscoverCollection(t.Context(), j.ID, j.Revision, j.CollectionDiscoveryToken(), "HK", "20", true); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := f.store.Get(1)
+	providerCalls := calls.Load()
+	w := f.request("GET", "/review?id=1", "", "")
+	page := w.Body.String()
+	row := regexp.MustCompile(`(?s)<li class="candidate[^"]*".*?</li>`).FindString(page)
+	if w.Code != 200 || !strings.Contains(page, "Saved collection observation:") || !strings.Contains(page, "Changed wrapper") || !strings.Contains(page, "Album credit") || !strings.Contains(page, "3 reported songs") {
+		t.Fatal("numeric collection wrapper is not visible", w.Code)
+	}
+	if !strings.Contains(row, "The displayed collection could not be verified against the saved selection.") || !strings.Contains(row, "A successful check replaces the selection and clears any saved draft iTunes title and artist reviews.") {
+		t.Fatal("numeric wrapper mismatch has no accurate warning", row)
+	}
+	after, err := f.store.Get(1)
+	if err != nil || calls.Load() != providerCalls || !reflect.DeepEqual(before, after) {
+		t.Fatal("rendering changed the review or requested a provider", err)
+	}
+}
+
+func TestDifferentCandidateWarnsAboutReplacingDraftReviews(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		body := collectionReselectBody
+		if r.URL.Path == "/search" {
+			body = strings.Replace(body, `]}`, `,{"wrapperType":"track","kind":"song","trackId":31,"collectionId":20,"trackName":"Other title","artistName":"Other artist","collectionName":"Raw track album","discNumber":1,"discCount":1,"trackNumber":2,"trackCount":3,"trackTimeMillis":1000}]}`, 1)
+		}
+		fmt.Fprint(w, body)
+	}))
+	defer provider.Close()
+	previous := http.DefaultTransport
+	transport := &http.Transport{}
+	http.DefaultTransport = transport
+	defer func() { http.DefaultTransport = previous; transport.CloseIdleConnections() }()
+	f.store.Catalogue.Base = provider.URL
+	j, _ := f.store.Get(1)
+	if err := f.store.Lookup(t.Context(), j.ID, j.Revision, nil, flow.Query{Store: "HK", By: "artist"}); err != nil {
+		t.Fatal(err)
+	}
+	j, _ = f.store.Get(1)
+	if err := f.store.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j, _ = f.store.Get(1)
+	order := strings.Join(f.store.Settings().Priority, "|")
+	if err := f.store.ReviewITunesTitle(j.ID, j.Revision, nil, order, "Independent title", true); err != nil {
+		t.Fatal(err)
+	}
+	j, _ = f.store.Get(1)
+	if err := f.store.ReviewITunesArtist(j.ID, j.Revision, map[string]string{flow.ArtistOrderField: order}, "Independent artist", true); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := f.store.Get(1)
+	providerCalls := calls.Load()
+	w := f.request("GET", "/review?id=1", "", "")
+	rows := regexp.MustCompile(`(?s)<li class="candidate[^"]*".*?</li>`).FindAllString(w.Body.String(), -1)
+	var other string
+	for _, row := range rows {
+		if strings.Contains(row, `id="choose-31"`) {
+			other = row
+		}
+	}
+	if w.Code != 200 || !strings.Contains(other, "This is a different candidate from the saved selection.") || !strings.Contains(other, "A successful check replaces the selection and clears any saved draft iTunes title and artist reviews.") || !strings.Contains(other, `aria-describedby="candidate-recheck-31"`) {
+		t.Fatal("different candidate lacks its selection and draft-review warning", w.Code, other)
+	}
+	after, err := f.store.Get(1)
+	if err != nil || calls.Load() != providerCalls || !reflect.DeepEqual(before, after) {
+		t.Fatal("rendering changed the review or requested a provider", err)
 	}
 }

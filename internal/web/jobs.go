@@ -1,6 +1,10 @@
 package web
 
-import "github.com/HenryQW/music-flow/internal/flow"
+import (
+	"fmt"
+
+	"github.com/HenryQW/music-flow/internal/flow"
+)
 
 // jobRow keeps only Jobs display values and action eligibility. Compute it
 // from the complete saved Job; never retain metadata or provider evidence.
@@ -12,7 +16,7 @@ type jobRow struct {
 	HasRelease                   bool
 	ReleaseID                    int64
 	ShowMessage, Instrumental    bool
-	Unverified                   []string
+	Unverified, MissingOptional  []string
 	Owned                        []string
 	Pending                      bool
 	Retry                        *flow.PublicationRetry
@@ -37,11 +41,24 @@ func compactJob(j flow.Job) jobRow {
 		Lyrics:       j.State == "published" && j.Pending == nil && j.Instrumental == nil,
 		CorrectTrack: j.CanCorrectTrack() == nil, Verifiable: j.Verifiable(), Refreshable: j.Refreshable(), LyricPolicy: j.LyricPolicyConflict() != "",
 	}
+	if j.CapacityHold && j.Source == "" {
+		r.Track.Title = fmt.Sprintf("Saved job %d", j.ID)
+	}
+	if j.CapacityHold {
+		// The saved job can still be active or queued. Do not offer ordinary
+		// held-job actions against this display-only state.
+		r.Review, r.Skip, r.ReturnToReview, r.Cancel = false, false, false, false
+		r.CanRetry, r.Archive, r.CheckOutputs, r.Rebuild = false, false, false, false
+		r.InstrumentalAction, r.Lyrics, r.CorrectTrack, r.Verifiable, r.Refreshable, r.LyricPolicy = false, false, false, false, false, false
+	}
 	if j.Release != nil {
 		r.HasRelease, r.ReleaseID = true, j.Release.ID
 	}
 	if j.Approved != nil {
 		r.Unverified = j.Approved.Unverified()
+		if j.State == "published" {
+			r.MissingOptional = j.Approved.MissingOptionalFields()
+		}
 	}
 	for _, f := range j.Owned {
 		r.Owned = append(r.Owned, f.Path)

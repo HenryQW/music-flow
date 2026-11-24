@@ -73,13 +73,13 @@ func TestProcessingStagesAndConcurrentJobs(t *testing.T) {
 	}
 	entered, resume := holdScanInspection(t)
 	inspect := inspectStaged
-	reached := make(chan struct{}, 2)
+	reached := make(chan string, 2)
 	firstGate, secondGate := make(chan struct{}), make(chan struct{})
 	releaseFirst := sync.OnceFunc(func() { close(firstGate) })
 	releaseSecond := sync.OnceFunc(func() { close(secondGate) })
 	inspectStaged = func(path string) (Metadata, error) {
 		m, err := inspect(path)
-		reached <- struct{}{}
+		reached <- m.Value("TITLE")
 		if m.Value("TITLE") == "Second synthetic track" {
 			<-secondGate
 		} else {
@@ -141,54 +141,86 @@ func TestProcessingStagesAndConcurrentJobs(t *testing.T) {
 		t.Fatal("pause hid entered stages", stages)
 	}
 	resume()
-	for range 2 {
-		select {
-		case <-reached:
-		case <-time.After(10 * time.Second):
-			t.Fatal("worker never entered identifier check")
-		}
+	var firstTitle string
+	select {
+	case firstTitle = <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("worker never entered identifier check")
 	}
-	if stages := processingStages(t, s); stages[first.ID] != "Identifier check" || stages[second.ID] != "Identifier check" {
-		t.Fatal("distinct workers lost their stages", stages)
+	// The second worker keeps its prepared stage and waits without a journal.
+	firstID, secondID := first.ID, second.ID
+	if firstTitle == "Second synthetic track" {
+		firstID, secondID = secondID, firstID
 	}
-	checkSaved(2, "Validated output:") // Only the existing journal save is new.
-	// Force the completion race: an older worker must not remove a later
-	// attempt's entry after releasing the save lock. Never alter reservation.
+	waitProcessing(t, func() bool {
+		stages := processingStages(t, s)
+		return stages[firstID] == "Identifier check" && stages[secondID] == "Waiting for publication"
+	})
+	one, e1 := s.Get(firstID)
+	two, e2 := s.Get(secondID)
+	originalRevision := map[int64]int{first.ID: first.Revision, second.ID: second.Revision}
+	historyOne, h1 := s.History(firstID)
+	historyTwo, h2 := s.History(secondID)
+	if e1 != nil || e2 != nil || h1 != nil || h2 != nil || one.Pending == nil || two.Pending != nil || one.Revision != originalRevision[firstID]+2 || two.Revision != originalRevision[secondID]+1 || len(historyOne) != before[firstID]+2 || len(historyTwo) != before[secondID]+1 || !strings.HasPrefix(one.Message, "Validated output:") || !strings.HasPrefix(two.Message, "Preparing and validating") {
+		t.Fatal("journal wait lost stage accounting", e1, e2, h1, h2, one.Revision, two.Revision, len(historyOne), len(historyTwo))
+	}
+	if firstID == first.ID {
+		releaseFirst()
+	} else {
+		releaseSecond()
+	}
+	if err = <-results; err != nil {
+		t.Fatal(err)
+	}
+	workers--
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("waiting worker never resumed identifier check")
+	}
+	if stage := processingStages(t, s)[secondID]; stage != "Identifier check" {
+		t.Fatal("resumed stage missing", stage)
+	}
 	s.mu.Lock()
-	s.processing[first.ID] = processingStage{attempt: first.Attempt + 2, name: "Ownership check"}
+	_, firstExists := s.processing[firstID]
 	s.mu.Unlock()
-	if stage := processingStages(t, s)[first.ID]; stage != "" {
-		t.Fatal("visitor exposed a stage from another attempt", stage)
+	one, e1 = s.Get(firstID)
+	two, e2 = s.Get(secondID)
+	historyOne, h1 = s.History(firstID)
+	historyTwo, h2 = s.History(secondID)
+	if firstExists || e1 != nil || e2 != nil || h1 != nil || h2 != nil || one.State != "published" || two.Pending == nil || one.Revision != originalRevision[firstID]+3 || two.Revision != originalRevision[secondID]+2 || len(historyOne) != before[firstID]+3 || len(historyTwo) != before[secondID]+2 || !strings.HasPrefix(two.Message, "Validated output:") {
+		t.Fatal("completion or resumed journal lost processing and history accounting", firstExists, e1, e2, h1, h2, one.Revision, two.Revision, len(historyOne), len(historyTwo))
 	}
-	releaseFirst()
+	// An older completion must not clear a newer attempt's entry.
+	s.mu.Lock()
+	s.processing[secondID] = processingStage{attempt: two.Attempt + 1, name: "Ownership check"}
+	s.mu.Unlock()
+	if stage := processingStages(t, s)[secondID]; stage != "" {
+		t.Fatal("visitor exposed another attempt", stage)
+	}
+	if secondID == first.ID {
+		releaseFirst()
+	} else {
+		releaseSecond()
+	}
 	if err = <-results; err != nil {
 		t.Fatal(err)
 	}
 	workers--
 	s.mu.Lock()
-	newer, exists := s.processing[first.ID]
+	newer, exists := s.processing[secondID]
 	s.mu.Unlock()
-	if !exists || newer.attempt != first.Attempt+2 || processingStages(t, s)[second.ID] != "Identifier check" {
-		t.Fatal("old cleanup erased a newer attempt or a distinct running job", newer, exists)
+	if !exists || newer.attempt != two.Attempt+1 {
+		t.Fatal("old cleanup erased a newer attempt", newer, exists)
 	}
-	releaseSecond()
-	if err = <-results; err != nil {
-		t.Fatal(err)
-	}
-	workers--
-	s.mu.Lock()
-	_, otherExists := s.processing[second.ID]
-	s.mu.Unlock()
-	if otherExists {
-		t.Fatal("completed distinct worker leaked a stage")
-	}
+	s.clearProcessing(secondID, newer.attempt)
+
 	for _, j := range jobs {
 		saved, err := s.Get(j.ID)
 		if err != nil || saved.State != "published" || saved.Pending != nil || processingStages(t, s)[j.ID] != "" {
 			t.Fatal("pause changed completion or visitor overlaid a nonactive job", err, saved.Message)
 		}
 	}
-	s.clearProcessing(first.ID, newer.attempt)
 }
 
 func TestProcessingJournalRetryAndRestart(t *testing.T) {

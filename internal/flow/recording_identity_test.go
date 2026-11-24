@@ -145,6 +145,11 @@ func TestRecordingIdentityRefusalBoundaries(t *testing.T) {
 			recordingNote, edition, inventory := recordingIdentityNote, recordingEditionReference, recordingInventoryNote
 			recordingConsent, editionConsent := true, true
 			values := form(j)
+			// These cases exercise incomplete legacy previews, which had no wire.
+			switch reason {
+			case "missing-duration", "zero-duration", "duration-over", "duplicate-track", "missing-position":
+				p.Native = nil
+			}
 			mutate := true
 			switch reason {
 			case "recording-consent":
@@ -263,6 +268,7 @@ func TestRecordingIdentityDurationAndOccurrences(t *testing.T) {
 				defer s.Close()
 				j := recordingIdentityReview(t, s)
 				p := j.RecordingObservation().Inspection.Preview
+				p.Native = nil // Synthetic duration changes represent legacy observations.
 				track := p.Layout.Positions[occurrence].ReleaseTrack
 				p.Millis[track] = duration.millis
 				j.Duration = duration.seconds
@@ -326,6 +332,7 @@ func TestRecordingIdentityAtomicWritesAndCapacity(t *testing.T) {
 				j.Proposed.Tags["COMMENT"] = []string{strings.Repeat("x", MaxInitialRecordBytes-len(raw)-500)}
 			} else {
 				p := j.RecordingObservation().Inspection.Preview
+				p.Native = nil // This capacity fixture builds a synthetic legacy layout.
 				p.Layout.Positions = nil
 				p.Millis = map[string]int64{}
 				for n := 1; n <= 120; n++ {
@@ -483,6 +490,7 @@ func TestRecordingIdentityOlderObservationAndStaleToken(t *testing.T) {
 	j := recordingIdentityReview(t, s)
 	oldToken := j.RecordingIdentityToken()
 	p := j.RecordingObservation().Inspection.Preview
+	p.Native = nil // Simulate a preview saved before native wire retention.
 	raw, _ := json.Marshal(p)
 	p.Millis = nil
 	if err := s.save(&j); err != nil {

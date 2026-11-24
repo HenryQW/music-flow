@@ -526,7 +526,9 @@ func TestPublishedTitleIdentityCapacity(t *testing.T) {
 				if phase == "apply" {
 					j.Refresh.Revision = j.Revision + 1
 				}
-				if err := s.save(&j); err != nil {
+				if phase == "admission" {
+					saveLegacyOversizedRecording(t, s, &j)
+				} else if err := s.save(&j); err != nil {
 					t.Fatal(err)
 				}
 			}

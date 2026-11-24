@@ -1,5 +1,8 @@
 {{define "recording-identity-saved"}}
 {{with .Job.AcceptedRecordingRelationships}}{{template "accepted-conditional-relationships" .}}{{end}}
+{{with .Job.RecordingAlbumArtistChoice}}<section class="panel"><h2>Saved conditional album artist: UNAPPROVED</h2>{{template "album-artist-evidence" .}}</section>{{end}}
+{{with .Job.RecordingDateChoice}}<section class="panel"><h2>Saved release date: UNAPPROVED</h2>{{template "release-date-choice-evidence" .}}</section>{{end}}
+{{with .Job.RecordingAlbumTitleChoice}}<section class="panel"><h2>Saved conditional album title: UNAPPROVED</h2>{{template "album-title-evidence" .}}</section>{{end}}
 {{with .Job.RecordingTitleChoice}}<section class="panel" aria-label="Saved conditional title choice"><h2>Saved conditional title choice: UNAPPROVED</h2><p>Separate processing approval must revalidate the complete identity reference and exact occurrence, even if another title wins.</p>{{template "conditional-title-evidence" .}}</section>{{end}}
 {{with .ReviewNext}}<p><a href="{{.}}">Continue the separate review action</a>. Submitted identity draft fields below remain unsaved.</p>{{end}}
 {{with .Job.RecordingIdentityDraft}}
@@ -16,11 +19,12 @@
 <section class="panel" id="recording-identity" aria-labelledby="recording-identity-title">
   <h2 id="recording-identity-title">Draft one exact recording and edition identity</h2>
   <p id="recording-identity-help">This separate action saves an UNAPPROVED draft and valid core review edits only. Both processing approval paths revalidate a saved draft before promoting its identity evidence. Other buttons never save these choices.</p>
-  <p>Observed media do not independently prove complete physical-edition inventory. Cite actual edition material and explain every medium and position independently. No evidence address is fetched.</p>
+  <p>Discard any unapproved manual release date separately before saving or discarding this identity draft.</p>
+<p>Observed media do not independently prove complete physical-edition inventory. Cite actual edition material and explain every medium and position independently. No evidence address is fetched.</p>
   <p>No title, artist, original-credit, outgoing identifier, release membership, approval, file or queue changes. Source and output checks remain required. Written evidence has a 2,000-byte limit per field.</p>
   {{if .Job.RecordingIdentityDraft}}
-  <p>Explicit discard is required before replacement. Reselection, a new inspection attempt, a new accepted search list, source change, identity decision or Skip clears this draft.</p>
-  <div class="consent"><input class="form-check-input" type="checkbox" id="recording-identity-discard-accept" name="recording_identity_discard_accept" value="yes"><label class="form-check-label" for="recording-identity-discard-accept">Discard only this unapproved recording identity draft and save my valid core edits. Nothing is approved.</label></div>
+  <p>Explicit discard is required before replacement. Reselection, a new inspection attempt, a new accepted search list, source change, identity decision or Skip clears this draft and its unapproved recording genre observation.</p>
+  <div class="consent"><input class="form-check-input" type="checkbox" id="recording-identity-discard-accept" name="recording_identity_discard_accept" value="yes"><label class="form-check-label" for="recording-identity-discard-accept">Discard this unapproved identity draft, its recording genre observation and its conditional choices, including any album-title or album-artist conversion and release date choice. Any conditional track-title conversion is also removed. Save my valid core edits. Nothing is approved.</label></div>
   <button class="btn btn-secondary" name="recording_identity_discard" value="{{.Job.RecordingIdentityDiscardToken}}" formaction="/review/recordings/identity" formnovalidate aria-describedby="recording-identity-help">Discard unapproved recording identity draft</button>
   {{else}}
   {{with .Job.RecordingIdentityProblem}}<p class="warn">{{.}}</p>{{end}}
@@ -29,7 +33,7 @@
   <label class="form-label" for="recording-identity-track">Exact saved release-track occurrence</label>
   <select class="form-select" id="recording-identity-track" name="recording_identity_track" aria-describedby="recording-identity-help">
     <option value="">Choose one occurrence explicitly</option>
-    {{range .Job.RecordingIdentityPositions}}<option value="{{.ReleaseTrack}}" {{if eq $.RecordingTrack .ReleaseTrack}}selected{{end}}>Disc {{.Disc}}, track {{.Track}}/{{.Tracks}}: {{.Title}}; {{.ReleaseTrack}}; {{if .Millis}}{{.Millis}} milliseconds{{else}}unknown duration{{end}}</option>{{end}}
+    {{range .Job.RecordingIdentityPositions}}<option value="{{.ReleaseTrack}}" {{if eq $.RecordingTrack .ReleaseTrack}}selected{{end}}>Disc {{.Disc}}, track {{.Track}}/{{.Tracks}}: {{.Title}}; {{.ReleaseTrack}}; {{if .Supplied}}{{.Millis}} milliseconds{{else}}unknown duration{{end}}</option>{{end}}
   </select>
   {{with .RecordingTrack}}<p class="value">Submitted release-track choice: {{.}}</p>{{end}}
   <label class="form-label" for="recording-identity-note">Independent source recording, performance and position evidence</label>
@@ -88,6 +92,13 @@
   <p>Provenance: the exact saved MusicBrainz recording and successful release inspection, with independent administrator evidence. Retained search results do not create new consent. Earlier approved evidence stays separate.</p>
 {{end}}
 
+{{define "recording-identity-native-response"}}
+ {{with .Inspection.Preview}}
+  {{if .Native}}<details><summary>Original MusicBrainz release response</summary><p>This is saved provider evidence. It grants no new authority.</p><pre class="value">{{.NativeText}}</pre></details>
+  {{else}}<p>The original MusicBrainz release response was not retained for this earlier inspection.</p>{{end}}
+ {{end}}
+{{end}}
+
 {{define "accepted-recording-identity"}}
 <section class="panel" aria-label="Saved approved recording identity evidence">
  <h2>Saved approved recording and edition identity</h2>
@@ -95,6 +106,7 @@
  <p>Identity evidence approves no title, artist, original credits, relationship values, classical mapping or outgoing identifier tags. A published exact-source relationship lookup needs separate field review. Completed import and processing need separate approval for each source.</p>
  {{template "recording-identity-evidence" .}}
  <p>Observed media do not prove physical-edition completeness. The independent edition material and inventory notes supply the administrator's attestation.</p>
+ {{template "recording-identity-native-response" .}}
  <details><summary>Complete saved selected recording and successful inspection evidence</summary><pre class="value">{{.EvidenceJSON}}</pre></details>
 </section>
 {{end}}
@@ -106,6 +118,7 @@
  <p>It grants no title, artist, original-credit, relationship, classical mapping or outgoing identifier permission.</p>
  {{template "recording-identity-evidence" .}}
  <p>Provider observations do not independently prove physical-edition completeness.</p>
+ {{template "recording-identity-native-response" .}}
  <details><summary>Complete frozen recording identity evidence</summary><pre class="value">{{.EvidenceJSON}}</pre></details>
 </section>
 {{end}}

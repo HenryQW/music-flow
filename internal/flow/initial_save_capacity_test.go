@@ -59,9 +59,12 @@ func initialFillRaw(t *testing.T, s *Store, size int) {
 	for i := 0; size > 0; i++ {
 		id++
 		n := min(size, MaxInitialRecordBytes)
-		body := fmt.Sprintf(`{"ID":%d,"future":{"evidence":""}}`, id)
+		// Saved jobs carry their SQL source in the body; group checks refuse a
+		// peer whose two sources disagree.
+		source := fmt.Sprintf("unselected-%d", i)
+		body := fmt.Sprintf(`{"ID":%d,"Source":%q,"future":{"evidence":""}}`, id, source)
 		body += strings.Repeat(" ", n-len(body))
-		if _, err := s.db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", id, fmt.Sprintf("unselected-%d", i), body); err != nil {
+		if _, err := s.db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", id, source, body); err != nil {
 			t.Fatal(err)
 		}
 		size -= n

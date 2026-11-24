@@ -93,7 +93,8 @@ func TestCollectionTextRevalidationOriginDirections(t *testing.T) {
 	}{
 		{"ordinary selection identical numeric list", true, false, true},
 		{"numeric list still checks wrapper", true, true, false},
-		{"legacy ordinary identifiers stay chosen", false, false, true},
+		{"ordinary selection unchanged search row", false, false, true},
+		{"ordinary selection changed search row", false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := testStore(t)
@@ -113,6 +114,7 @@ func TestCollectionTextRevalidationOriginDirections(t *testing.T) {
 			if j.Selected.Origin != "" {
 				t.Fatal("fixture is not an ordinary selection")
 			}
+			saved := *j.Selected
 			if tc.numeric {
 				if tc.wrapper {
 					body.Store(strings.Replace(collectionTextEvidenceBody, `"collectionName":"Wrapper album"`, `"collectionName":"Changed wrapper"`, 1))
@@ -121,14 +123,19 @@ func TestCollectionTextRevalidationOriginDirections(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				body.Store(strings.Replace(collectionTextEvidenceBody, `"trackName":"Manual title"`, `"trackName":"Different ordinary title"`, 1))
+				if !tc.chosen {
+					body.Store(strings.Replace(collectionTextEvidenceBody, `"trackName":"Manual title"`, `"trackName":"Different ordinary title"`, 1))
+				}
 				if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: "HK", By: "artist", Fresh: true}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			j = mustJob(t, s)
 			if j.CandidateChosen(j.Lookup.Candidates[0]) != tc.chosen {
-				t.Fatal("numeric evidence comparison or legacy identifier behavior changed")
+				t.Fatal("chosen status did not match the current candidate evidence")
+			}
+			if !reflect.DeepEqual(j.Selected, &saved) || j.Approved != nil {
+				t.Fatal("comparison changed the earlier selection or granted approval")
 			}
 		})
 	}
@@ -205,7 +212,7 @@ func TestCollectionTextRevalidationActionAndApprovals(t *testing.T) {
 				t.Fatal(err)
 			}
 			current = mustJob(t, s)
-			if nativeCalls.Load() != calls+1 || current.Selected.Title != "Changed title" || current.Selected.Artist != "Changed artist" || current.Selected.CollectionAlbum != "Raw song album" || current.Selected.Origin != collectionOrigin || current.DraftITunesTitle != nil || current.DraftITunesArtist != nil || current.Approved != nil || current.State != "review" || !current.CandidateChosen(current.Lookup.Candidates[0]) || !reflect.DeepEqual(before.Lookup.Collection, current.Lookup.Collection) {
+			if nativeCalls.Load() != calls+1 || current.Selected.Title != "Changed title" || current.Selected.Artist != "Changed artist" || current.Selected.CollectionAlbum != "Raw song album" || current.Selected.Origin != "" || current.Selected.Integrity != "" || current.Lookup.CollectionSelectionIntegrity != "" || current.DraftITunesTitle != nil || current.DraftITunesArtist != nil || current.Approved != nil || current.State != "review" || !current.CandidateChosen(current.Lookup.Candidates[0]) || !reflect.DeepEqual(before.Lookup.Collection, current.Lookup.Collection) {
 				t.Fatal("successful native revalidation did not independently refresh the exact text candidate")
 			}
 			order := strings.Join(s.Settings().Priority, "|")
@@ -335,10 +342,522 @@ func TestCollectionTextRevalidationNativeDiffersFromSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	j = mustJob(t, s)
-	if j.Selected.Title != "Newer native title" || j.DraftITunesTitle != nil || j.DraftITunesArtist != nil {
-		t.Fatal("native response did not update evidence separately from field consent")
+	if !reflect.DeepEqual(before.Selected, j.Selected) || !reflect.DeepEqual(before.DraftITunesTitle, j.DraftITunesTitle) || !reflect.DeepEqual(before.DraftITunesArtist, j.DraftITunesArtist) || !strings.Contains(j.Lookup.Failure, "release details differ from the displayed result") {
+		t.Fatal("mismatched native response replaced the selected song or its independent reviews")
 	}
 	if j.CandidateChosen(j.Lookup.Candidates[0]) {
-		t.Fatal("a successful native response with different song text reverted to identifier-only Chosen")
+		t.Fatal("a different search row was marked chosen")
+	}
+}
+
+func TestOrdinaryChangedCandidateRechecksWithoutLosingChoices(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	collectionTextSentinel(t, s)
+	changed := strings.Replace(collectionTextEvidenceBody, `"trackName":"Manual title"`, `"trackName":"Changed title"`, 1)
+	var searchChanged atomic.Bool
+	var nativeMode, nativeCalls atomic.Int32
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search" {
+			if searchChanged.Load() {
+				fmt.Fprint(w, changed)
+			} else {
+				fmt.Fprint(w, collectionTextEvidenceBody)
+			}
+			return
+		}
+		nativeCalls.Add(1)
+		switch nativeMode.Load() {
+		case 1:
+			w.WriteHeader(http.StatusForbidden)
+		case 2:
+			fmt.Fprint(w, changed)
+		case 3:
+			fmt.Fprint(w, strings.Replace(changed, `"results":[`, `"results":[{"wrapperType":"collection","collectionId":20,"collectionName":"Other wrapper","artistName":"Other artist","trackCount":1},`, 1))
+		default:
+			fmt.Fprint(w, collectionTextEvidenceBody)
+		}
+	})
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: "HK", By: "artist"}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	order := strings.Join(s.Settings().Priority, "|")
+	if err := s.ReviewITunesTitle(j.ID, j.Revision, nil, order, "Independent title", true); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.ReviewITunesArtist(j.ID, j.Revision, map[string]string{ArtistOrderField: order}, "Independent artist", true); err != nil {
+		t.Fatal(err)
+	}
+	before := mustJob(t, s)
+	files := collectionTextState(t, s)
+	searchChanged.Store(true)
+	if err := s.Lookup(t.Context(), before.ID, before.Revision, nil, Query{Store: "HK", By: "artist", Fresh: true}); err != nil {
+		t.Fatal(err)
+	}
+	current := mustJob(t, s)
+	if current.CandidateChosen(current.Lookup.Candidates[0]) || nativeCalls.Load() != 1 {
+		t.Fatal("changed ordinary row was chosen or automatically rechecked")
+	}
+	for _, mode := range []int32{1, 0, 3} {
+		nativeMode.Store(mode)
+		calls := nativeCalls.Load()
+		if err := s.Select(t.Context(), current.ID, current.Revision, nil, 30); err != nil {
+			t.Fatal(err)
+		}
+		current = mustJob(t, s)
+		if nativeCalls.Load() != calls+1 || current.Lookup.Failure == "" || !reflect.DeepEqual(before.Selected, current.Selected) || !reflect.DeepEqual(before.DraftITunesTitle, current.DraftITunesTitle) || !reflect.DeepEqual(before.DraftITunesArtist, current.DraftITunesArtist) {
+			t.Fatalf("mode %d reused stale release evidence or lost saved decisions", mode)
+		}
+		if mode == 0 && !strings.Contains(current.Lookup.Failure, "release details differ from the displayed result") {
+			t.Fatal("mismatched release evidence did not explain the refusal", current.Lookup.Failure)
+		}
+	}
+	nativeMode.Store(2)
+	if err := s.Select(t.Context(), current.ID, current.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	current = mustJob(t, s)
+	if !current.CandidateChosen(current.Lookup.Candidates[0]) || current.Selected.Title != "Changed title" || current.DraftITunesTitle != nil || current.DraftITunesArtist != nil || current.Approved != nil {
+		t.Fatal("successful explicit recheck did not replace selection and require fresh field reviews")
+	}
+	after := collectionTextState(t, s)
+	if after.source != files.source || after.output != files.output {
+		t.Fatal("candidate recheck changed source or unrelated output")
+	}
+}
+
+func TestOrdinarySelectionWithoutUniqueEvidenceRechecks(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	var refuse atomic.Bool
+	var nativeCalls atomic.Int32
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/lookup" {
+			nativeCalls.Add(1)
+			if refuse.Load() {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+		}
+		fmt.Fprint(w, collectionTextEvidenceBody)
+	})
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: "HK", By: "artist"}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	order := strings.Join(s.Settings().Priority, "|")
+	if err := s.ReviewITunesTitle(j.ID, j.Revision, nil, order, "Independent title", true); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.ReviewITunesArtist(j.ID, j.Revision, map[string]string{ArtistOrderField: order}, "Independent artist", true); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	j.Selected.UniqueTrack = false // A saved earlier selection without unique-track evidence.
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	before := mustJob(t, s)
+	refuse.Store(true)
+	if err := s.Select(t.Context(), before.ID, before.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	after := mustJob(t, s)
+	if nativeCalls.Load() != 2 || after.Lookup.Failure == "" || !reflect.DeepEqual(before.Selected, after.Selected) || !reflect.DeepEqual(before.DraftITunesTitle, after.DraftITunesTitle) || !reflect.DeepEqual(before.DraftITunesArtist, after.DraftITunesArtist) || after.Approved != nil {
+		t.Fatal("missing unique-track evidence reused a cached release or lost the saved reviews")
+	}
+}
+
+func TestNumericCandidateRecheckRejectsChangedWrapper(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	var body atomic.Value
+	body.Store(collectionTextEvidenceBody)
+	var calls atomic.Int32
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		fmt.Fprint(w, body.Load().(string))
+	})
+	before := collectionNullSelected(t, s, j)
+	displayed := strings.Replace(collectionTextEvidenceBody, `"collectionName":"Wrapper album"`, `"collectionName":"Displayed wrapper"`, 1)
+	body.Store(displayed)
+	if err := discover(t, s, before, true); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if j.CandidateChosen(j.Lookup.Candidates[0]) {
+		t.Fatal("changed numeric wrapper was marked chosen")
+	}
+	body.Store(strings.Replace(displayed, `"collectionName":"Displayed wrapper"`, `"collectionName":"Later wrapper"`, 1))
+	previousCalls := calls.Load()
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if calls.Load() != previousCalls+1 || !strings.Contains(j.Lookup.Failure, "release details differ from the displayed result") || !reflect.DeepEqual(before.Selected, j.Selected) || !reflect.DeepEqual(before.DraftITunesTitle, j.DraftITunesTitle) || !reflect.DeepEqual(before.DraftITunesArtist, j.DraftITunesArtist) {
+		t.Fatal("later wrapper replaced the displayed evidence or cleared separate reviews")
+	}
+	body.Store(displayed)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if !j.CandidateChosen(j.Lookup.Candidates[0]) || j.Selected.Album != "Displayed wrapper" || j.DraftITunesTitle != nil || j.DraftITunesArtist != nil || j.Approved != nil {
+		t.Fatal("matching numeric recheck did not replace the selection for separate field reviews")
+	}
+}
+
+func TestNumericCandidateSelectionRejectsChangedDisplayedEvidence(t *testing.T) {
+	for _, change := range []string{"song", "wrapper"} {
+		t.Run(change, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			j := collectionNullReview(t, s)
+			j.Proposed.Tags["TRACKNUMBER"] = []string{"1/2"}
+			if err := s.save(&j); err != nil {
+				t.Fatal(err)
+			}
+			const original = `{"resultCount":3,"results":[{"wrapperType":"collection","collectionId":20,"collectionName":"Wrapper album","artistName":"Album artist","trackCount":2},{"wrapperType":"track","kind":"song","trackId":30,"collectionId":20,"trackName":"Manual title","artistName":"Manual artist","collectionName":"Song album","discNumber":1,"discCount":1,"trackNumber":1,"trackCount":2,"trackTimeMillis":1000},{"wrapperType":"track","kind":"song","trackId":31,"collectionId":20,"trackName":"Other title","artistName":"Other artist","collectionName":"Song album","discNumber":1,"discCount":1,"trackNumber":2,"trackCount":2,"trackTimeMillis":1000}]}`
+			var body atomic.Value
+			body.Store(original)
+			var calls atomic.Int32
+			collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				fmt.Fprint(w, body.Load().(string))
+			})
+			before := collectionNullSelected(t, s, j)
+			if err := s.Catalogue.ForgetAlbum("HK", 20); err != nil {
+				t.Fatal(err)
+			}
+			if change == "song" {
+				body.Store(strings.Replace(original, `"trackName":"Other title"`, `"trackName":"Unseen title"`, 1))
+			} else {
+				body.Store(strings.Replace(original, `"collectionName":"Wrapper album"`, `"collectionName":"Unseen wrapper"`, 1))
+			}
+			previousCalls := calls.Load()
+			if err := s.Select(t.Context(), before.ID, before.Revision, nil, 31); err != nil {
+				t.Fatal(err)
+			}
+			j = mustJob(t, s)
+			if calls.Load() != previousCalls+1 || !strings.Contains(j.Lookup.Failure, "release details differ from the displayed result") || !reflect.DeepEqual(before.Selected, j.Selected) || !reflect.DeepEqual(before.DraftITunesTitle, j.DraftITunesTitle) || !reflect.DeepEqual(before.DraftITunesArtist, j.DraftITunesArtist) {
+				t.Fatal("changed numeric evidence replaced the selected track or its separate reviews")
+			}
+			body.Store(original)
+			if err := s.Select(t.Context(), j.ID, j.Revision, nil, 31); err != nil {
+				t.Fatal(err)
+			}
+			j = mustJob(t, s)
+			if j.Selected.TrackID != 31 || j.DraftITunesTitle != nil || j.DraftITunesArtist != nil || j.Approved != nil {
+				t.Fatal("matching explicit choice did not replace the track for separate review")
+			}
+		})
+	}
+}
+
+func TestFirstTextCandidateRejectsDifferentReleaseSong(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+		body := collectionTextEvidenceBody
+		if r.URL.Path == "/lookup" {
+			body = strings.Replace(body, `"trackName":"Manual title"`, `"trackName":"Unseen release title"`, 1)
+		}
+		fmt.Fprint(w, body)
+	})
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: "HK", By: "artist"}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if j.Selected != nil || j.Approved != nil || !strings.Contains(j.Lookup.Failure, "release details differ from the displayed result") {
+		t.Fatal("first selection accepted song evidence that was not displayed")
+	}
+}
+
+func TestTextSelectionAfterNumericUsesDisplayedOrigin(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	var changed atomic.Bool
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+		body := collectionTextEvidenceBody
+		if changed.Load() {
+			body = strings.Replace(body, `"trackId":30`, `"trackId":31`, 1)
+			body = strings.Replace(body, `?i=30`, `?i=31`, 1)
+		}
+		fmt.Fprint(w, body)
+	})
+	before := collectionNullSelected(t, s, j)
+	changed.Store(true)
+	if err := s.Lookup(t.Context(), before.ID, before.Revision, nil, Query{Store: "HK", By: "artist", Fresh: true}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if j.Lookup.Origin != "" || len(j.Lookup.Candidates) != 1 || j.Lookup.Candidates[0].TrackID != 31 {
+		t.Fatal("fixture did not create an ordinary search after a numeric selection")
+	}
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 31); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if j.Selected == nil || j.Selected.TrackID != 31 || j.Selected.Origin != "" || j.Selected.Integrity != "" || !strings.Contains(j.Message, "Candidate chosen from the saved search") {
+		t.Fatal("selection did not identify the displayed text-search origin:", j.Message)
+	}
+	if j.Lookup.Collection == nil {
+		t.Fatal("earlier numeric collection evidence was lost")
+	}
+	if err := j.checkCollectionEvidence(); err != nil {
+		t.Fatal("numeric integrity was not retained:", err)
+	}
+}
+
+func TestFirstTextCandidateAcceptsUnspecifiedOptionalFields(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	withoutOptional := strings.NewReplacer(
+		`"trackName":"Manual title"`, `"trackName":""`,
+		`"discNumber":1`, `"discNumber":0`,
+		`"discCount":1`, `"discCount":0`,
+		`"trackNumber":1`, `"trackNumber":0`,
+		`"trackCount":1,"trackTimeMillis"`, `"trackCount":0,"trackTimeMillis"`,
+		`"trackTimeMillis":1000`, `"trackTimeMillis":0`,
+		`"trackViewUrl":"https://music.apple.com/hk/album/song/20?i=30"`, `"trackViewUrl":""`,
+		`"collectionViewUrl":"https://music.apple.com/hk/album/song/20"`, `"collectionViewUrl":""`,
+		`"releaseDate":"2020-01-01T00:00:00Z"`, `"releaseDate":""`,
+	).Replace(collectionTextEvidenceBody)
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+		body := collectionTextEvidenceBody
+		if r.URL.Path == "/search" {
+			body = withoutOptional
+		}
+		fmt.Fprint(w, body)
+	})
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: "HK", By: "artist"}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if j.Selected == nil || !j.CandidateChosen(j.Lookup.Candidates[0]) || j.Approved != nil {
+		t.Fatal("missing search fields blocked a compatible release selection:", j.Lookup.Failure)
+	}
+}
+
+func TestDifferentOrdinaryCandidateRejectsAmbiguousRelease(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	var changed atomic.Bool
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+		body := collectionTextEvidenceBody
+		if changed.Load() {
+			body = strings.ReplaceAll(body, `"collectionId":20`, `"collectionId":21`)
+			body = strings.Replace(body, `"trackId":30`, `"trackId":31`, 1)
+			body = strings.Replace(body, `?i=30`, `?i=31`, 1)
+			if r.URL.Path == "/lookup" {
+				body = strings.Replace(body, `{"wrapperType":"track"`, `{"wrapperType":"collection","collectionId":21,"collectionName":"Second wrapper","artistName":"Album artist","trackCount":1},{"wrapperType":"track"`, 1)
+			}
+		}
+		fmt.Fprint(w, body)
+	})
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: "HK", By: "artist"}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	order := strings.Join(s.Settings().Priority, "|")
+	if err := s.ReviewITunesTitle(j.ID, j.Revision, nil, order, "Original title evidence", true); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.ReviewITunesArtist(j.ID, j.Revision, map[string]string{ArtistOrderField: order}, "Original artist evidence", true); err != nil {
+		t.Fatal(err)
+	}
+	before := mustJob(t, s)
+	changed.Store(true)
+	if err := s.Lookup(t.Context(), before.ID, before.Revision, nil, Query{Store: "HK", By: "artist", Fresh: true}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 31); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if !strings.Contains(j.Lookup.Failure, "ambiguous") || !reflect.DeepEqual(before.Selected, j.Selected) || !reflect.DeepEqual(before.DraftITunesTitle, j.DraftITunesTitle) || !reflect.DeepEqual(before.DraftITunesArtist, j.DraftITunesArtist) {
+		t.Fatal("ambiguous replacement changed the selected track or its separate reviews:", j.Lookup.Failure)
+	}
+}
+
+func TestFirstTextSelectionRejectsAmbiguousRelease(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+		body := collectionTextEvidenceBody
+		if r.URL.Path == "/lookup" {
+			body = strings.Replace(body, `{"wrapperType":"track"`, `{"wrapperType":"collection","collectionId":20,"collectionName":"Second wrapper","artistName":"Album artist","trackCount":1},{"wrapperType":"track"`, 1)
+		}
+		fmt.Fprint(w, body)
+	})
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: "HK", By: "artist"}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if j.Selected != nil || j.Approved != nil || !strings.Contains(j.Lookup.Failure, "ambiguous") {
+		t.Fatal("first selection accepted an ambiguous collection wrapper:", j.Lookup.Failure)
+	}
+}
+
+func TestSuccessfulSelectionSupersedesEarlierFailure(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	var refused, failSearch atomic.Bool
+	refused.Store(true)
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+		if (r.URL.Path == "/lookup" && refused.Load()) || (r.URL.Path == "/search" && failSearch.Load()) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		fmt.Fprint(w, collectionTextEvidenceBody)
+	})
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: "HK", By: "artist"}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	failure := j.Lookup.Failure
+	if status, _ := j.itunesAttempt(); status != "failed" || !strings.Contains(failure, "403") {
+		t.Fatal("fixture did not record the refused selection:", status, failure)
+	}
+	refused.Store(false)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	status, detail := j.itunesAttempt()
+	if j.Selected == nil || status != "succeeded" || detail != "" || j.Lookup.Failure != failure || j.Approved != nil {
+		t.Fatal("successful retry did not supersede the earlier recorded failure:", status, detail)
+	}
+	failSearch.Store(true)
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: "HK", By: "artist", Fresh: true}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	status, detail = j.itunesAttempt()
+	if status != "failed" || !strings.Contains(detail, "403") || j.Selected == nil || j.Approved != nil {
+		t.Fatal("a later failed search did not supersede the successful selection:", status, detail)
+	}
+	// Historical failures can lack a timestamp. A separate numeric attempt
+	// does not prove whether that failure happened before or after it.
+	lookup := *j.Lookup
+	lookup.FailedAt = time.Time{}
+	lookup.Failure = "Historical provider failure without a timestamp"
+	lookup.Collection = &CollectionAttempt{Source: j.Source, SourceHash: j.SourceHash, Number: 1, Store: "HK", ID: 20, At: j.Selected.At.Add(time.Second), Status: "candidates observed; completeness not established"}
+	lookup.CollectionIntegrity = lookup.Collection.reference()
+	j.Lookup = &lookup
+	if err := j.checkCollectionEvidence(); err != nil {
+		t.Fatal(err)
+	}
+	outcome := j.resolveTitles([]string{"iTunes"}, j.Shown).Outcomes[0]
+	if outcome.Attempt != "failed" || outcome.Failure != lookup.Failure {
+		t.Fatal("un-timed failure was hidden by the separate numeric attempt:", outcome.Attempt, outcome.Failure)
+	}
+}
+
+func TestNumericCandidateRequiresExactObservedSong(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	var body atomic.Value
+	body.Store(collectionTextEvidenceBody)
+	collectionProvider(t, s, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body.Load().(string)) })
+	before := collectionNullSelected(t, s, j)
+	body.Store(strings.Replace(collectionTextEvidenceBody, `"trackName":"Manual title"`, `"trackName":""`, 1))
+	if err := discover(t, s, before, true); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if j.Lookup.Origin != collectionOrigin || j.Lookup.Candidates[0].Title != "" || j.CandidateChosen(j.Lookup.Candidates[0]) {
+		t.Fatal("a numeric row with missing title was marked as the earlier complete selection")
+	}
+	body.Store(collectionTextEvidenceBody)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if !strings.Contains(j.Lookup.Failure, "differ") || !reflect.DeepEqual(j.Selected, before.Selected) || !reflect.DeepEqual(j.DraftITunesTitle, before.DraftITunesTitle) || !reflect.DeepEqual(j.DraftITunesArtist, before.DraftITunesArtist) {
+		t.Fatal("a different numeric confirmation replaced the saved selection or reviews:", j.Lookup.Failure)
+	}
+}
+
+func TestTextSelectionWithNumericHistoryStaysWithinLimit(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := collectionNullReview(t, s)
+	collectionTextSentinel(t, s)
+	var first atomic.Bool
+	first.Store(true)
+	link := "https://music.apple.com/" + strings.Repeat("x", MaxInitialRecordBytes)
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/lookup" && first.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		body := collectionTextEvidenceBody
+		if r.URL.Path == "/search" {
+			body = strings.Replace(body, `"trackViewUrl":"https://music.apple.com/hk/album/song/20?i=30"`, `"trackViewUrl":""`, 1)
+		} else {
+			body = strings.Replace(body, `"trackViewUrl":"https://music.apple.com/hk/album/song/20?i=30"`, `"trackViewUrl":"`+link+`"`, 1)
+		}
+		fmt.Fprint(w, body)
+	})
+	if err := discover(t, s, j, false); err == nil {
+		t.Fatal("fixture did not record the refused numeric attempt")
+	}
+	j = mustJob(t, s)
+	if j.Lookup.Collection == nil || j.Lookup.Collection.Status != "failed" {
+		t.Fatal("numeric failure was not retained")
+	}
+	first.Store(false)
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: "HK", By: "artist"}); err != nil {
+		t.Fatal(err)
+	}
+	before := mustJob(t, s)
+	err := s.Select(t.Context(), before.ID, before.Revision, nil, 30)
+	after := collectionTextState(t, s)
+	if err == nil || after.job.Selected != nil || after.job.Approved != nil || len(after.raw) > MaxInitialRecordBytes || !reflect.DeepEqual(before.Lookup.Collection, after.job.Lookup.Collection) {
+		t.Fatal("oversized text selection with retained numeric evidence was saved:", err)
 	}
 }

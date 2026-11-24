@@ -32,7 +32,9 @@ func TestRecordingRelationshipCapacity(t *testing.T) {
 				}
 				j.Message = strings.Repeat("x", MaxInitialRecordBytes-len(body)-gap)
 			}
-			if err := s.save(&j); err != nil {
+			if boundary == "current-job" {
+				saveLegacyOversizedRecording(t, s, &j)
+			} else if err := s.save(&j); err != nil {
 				t.Fatal(err)
 			}
 			before := initialRawState(t, s)

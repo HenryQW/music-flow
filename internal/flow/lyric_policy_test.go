@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -31,6 +32,39 @@ func lyricPolicyFixture(t *testing.T) (*Store, func() *Store, Job) {
 		t.Fatal(e)
 	}
 	return s, reopen, j
+}
+
+func TestLyricPolicyRejectsUnsupportedInspectionEvidence(t *testing.T) {
+	s, _, j := lyricPolicyFixture(t)
+	defer s.Close()
+	observed := inspectObservation(t, s, pickObservation(t, s, searchObservation(t, s, recordingSearchJob(t, s)), mbRecording))
+	search, err := json.Marshal(observed.RecordingSearch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE jobs SET body=json_set(body, '$.RecordingSearch', json(?), '$.FutureInspectionEvidence', 1) WHERE id=?`, string(search), j.ID); err != nil {
+		t.Fatal(err)
+	}
+	var before string
+	if err = s.db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Get(j.ID); err == nil {
+		t.Fatal("unsupported inspection evidence was not protected")
+	}
+	p, previewErr := s.PreviewLyricPolicy(j.ID)
+	if previewErr == nil && p.Blocked == "" {
+		if err = s.ConfirmLyricPolicy(j.ID, j.Revision, p.Token, true); err == nil {
+			t.Error("lyric policy confirmation accepted unsupported inspection evidence")
+		}
+	}
+	var after string
+	if err = s.db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&after); err != nil || after != before {
+		t.Fatal("lyric policy changed protected evidence", err)
+	}
+	if previewErr == nil && p.Blocked == "" {
+		t.Fatal("lyric policy preview accepted unsupported inspection evidence")
+	}
 }
 
 func TestLyricPolicyConfirmationPreserves(t *testing.T) {

@@ -2,26 +2,31 @@
 <section class="panel lookup" id="recording-search" aria-labelledby="recording-search-title">
   <div class="panel-head">
     <h2 id="recording-search-title">Discover MusicBrainz recordings</h2>
-    <p>Search the literal Title and Artists entered in Metadata below. Each field must contain 1 to 300 bytes.</p>
+    <p>Search by the literal Title and Artists in Metadata, an eligible imported recording identifier, or eligible saved fingerprint identifiers. Title and artist searches need 1 to 300 bytes per field.</p>
     <p id="recording-search-help">Results are UNAPPROVED discovery evidence, not an identity, edition or original-credit decision. Search selects and verifies nothing. Selection below permits observation only. Nested release data is ignored. No tags, files or queue change.</p>
   </div>
   <div class="lookup-body">
+    <p><a href="/review/recordings/identifiers?id={{.Job.ID}}">Review candidates from imported MusicBrainz identifiers</a>. Save unsaved Review edits before leaving this page.</p>
     <button class="btn btn-secondary" id="recording-search-button" name="recording_search" value="{{.Job.SourceHash}}" formaction="/review/recordings" formnovalidate aria-describedby="recording-search-help recording-search-limits" data-busy="Searching MusicBrainz…">Search MusicBrainz recordings</button>
-    <p class="hint" id="recording-search-limits">This saves core review edits and the identity note unapproved before the request. Other form choices remain unsaved. Each request asks afresh for at most 25 recordings. All MusicBrainz requests share one-second pacing.</p>
+    {{if .Job.FingerprintRecordingIDs}}<button class="btn btn-secondary" id="recording-fingerprint-button" name="recording_fingerprint" value="{{.Job.SourceHash}}" formaction="/review/recordings" formnovalidate aria-describedby="recording-fingerprint-help recording-search-limits" data-busy="Searching MusicBrainz…">Search MusicBrainz using saved fingerprint identifiers</button>
+    <p class="hint" id="recording-fingerprint-help">This sends the saved AcoustID recording identifiers to MusicBrainz. The saved fingerprint describes the last scanned source version; the file may have changed since then. Similar audio does not establish identity or choose between recordings.</p>{{else if .Job.AcoustID}}<p class="hint">Fingerprint search needs saved evidence for this source with 1 to 25 valid recording identifiers.</p>{{end}}
+    {{with .Job.ImportedRecordingID}}<p id="recording-imported-help">The imported tag is untrusted. This action sends exactly this recording identifier to MusicBrainz: <span class="path">{{.}}</span>. It sends no title or artist. The source may have changed since its last scan. The result does not confirm identity or completed import.</p>
+    <button class="btn btn-secondary" id="recording-imported-button" name="recording_imported" value="{{$.Job.SourceHash}}:{{.}}:{{$.IdentifierSnapshot}}" formaction="/review/recordings" formnovalidate aria-describedby="recording-imported-help recording-search-limits" data-busy="Searching MusicBrainz…">Send this imported recording identifier to MusicBrainz</button>{{end}}
+    <p class="hint" id="recording-search-limits">This saves core review edits and the identity note unapproved before the request. Other form choices remain unsaved. Discard any unapproved manual release date separately before searching. A successful nonempty search clears the earlier recording selection, identity decision, unapproved recording genre observation, conditional album-title or album-artist conversion and provider release date choice. Any conditional track-title conversion is also removed. Each request asks afresh for at most 25 recordings. All MusicBrainz requests share one-second pacing.</p>
     {{with .Job.RecordingSearch}}
-    <p role="status">Attempt {{.Number}}: {{.Status}}. Title: {{.Title}}. Artist: {{.Artist}}. {{.AttemptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
+    <p role="status">Attempt {{.Number}}: {{.Status}}. {{if .Method}}Method: {{.Method}}. {{end}}{{with .ImportedID}}Identifier: {{.}}. {{end}}Title: {{.Title}}. Artist: {{.Artist}}. {{.AttemptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
     {{if eq .Status "incomplete"}}<p class="warn">This attempt has not completed. It can have stopped or become stale. Search again for the current review.</p>{{end}}
     {{with .Failure}}<p class="warn">Search failed: {{.}}</p>{{end}}
     {{if eq .Status "empty"}}<p>No recordings returned for this attempt.</p>{{end}}
     {{if .Results}}
     {{if ne .Status "results"}}<p><strong>Retained older results, not results of this attempt.</strong></p>{{end}}
-    <p>Unapproved list for Title: {{.ResultTitle}}. Artist: {{.ResultArtist}}. Received {{.ResultAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. Search order proves no identity.</p>
-    <p id="recording-selection-help">Selection sends no request and grants no identity authority. Reselection clears this path's earlier release observation.</p>
+    <p>Unapproved list{{if .ResultMethod}} from {{.ResultMethod}}{{end}}{{with .ResultImportedID}} for imported identifier {{.}}{{end}} for Title: {{.ResultTitle}}. Artist: {{.ResultArtist}}. Received {{.ResultAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. Search order proves no identity.</p>
+    <p id="recording-selection-help">Selection sends no request and grants no identity authority. Any conditional track-title conversion is also removed. Discard any unapproved manual release date separately before reselection. Reselection clears this path's earlier release observation, identity decision, recording genre observation, conditional album-title or album-artist conversion and provider release date choice.</p>
     <ol class="candidates" role="list">
       {{range .Results}}<li>
         <p><strong>{{.Title}}</strong>{{if .Artist}}. Recorded artist credit: {{.Artist}}{{else}}. Recorded artist credit not supplied{{end}}.</p>
         {{with .Duration}}<p>Duration: {{.}}.</p>{{end}}{{with .Disambiguation}}<p>Disambiguation: {{.}}</p>{{end}}
-        <p class="path">Recording identifier: {{.ID}}</p><p><a href="{{.Link}}" rel="noreferrer">Recording in MusicBrainz<span class="visually-hidden">: {{.Title}}</span></a></p>
+        <p class="path">Recording identifier: {{.ID}}</p><p>{{$.Job.RecordingFingerprintComparison .ID}}</p><p><a href="{{.Link}}" rel="noreferrer">Recording in MusicBrainz<span class="visually-hidden">: {{.Title}}</span></a></p>
         <button class="btn btn-secondary" id="recording-pick-{{.ID}}" name="recording_pick" value="{{$search.ResultToken}}:{{.ID}}" formaction="/review/recordings/select" formnovalidate aria-describedby="recording-selection-help">Select recording for observation<span class="visually-hidden">: {{.Title}}, {{.ID}}</span></button>
       </li>{{end}}
     </ol>

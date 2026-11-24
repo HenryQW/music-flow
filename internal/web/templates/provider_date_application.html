@@ -1,0 +1,39 @@
+{{define "provider-date-application"}}
+{{$page := .ProviderDateApplication}}
+<section class="panel">
+  <h1>Apply a MusicBrainz release date</h1>
+  <p>This separate choice applies only DATE to eligible approved members. It does not approve identity or import.</p>
+  <p>Changed published members are queued for processing. Their existing output stays until a validated replacement is ready. Skipped and failed members stay in their current state.</p>
+  <p>Manual corrections, earlier reviewed DATE choices and values with unknown or higher-priority provenance remain protected. An unapproved member does not change.</p>
+  <p><a href="/release/date-observation?release={{$page.Release}}">Choose a retained observation</a></p>
+</section>
+{{with $page.Preview}}
+<section class="panel" id="preview" aria-labelledby="provider-date-preview">
+  <h2 id="provider-date-preview">DATE application preview</h2>
+  <p>MusicBrainz release <span class="value">{{.Evidence.Release}}</span> · date <span class="value">{{.Evidence.Date}}</span> · precision {{.Evidence.Precision}} · observation generation {{.Evidence.Generation}}.</p>
+  <p>Request consent: {{.Evidence.ConsentedAt}} · observed: {{.Evidence.ObservedAt}} · previewed: {{.At}}.</p>
+  <details><summary>Original retained MusicBrainz response</summary><pre>{{.Evidence.Response}}</pre></details>
+  {{if $page.Blocked}}<p role="alert">This preview cannot be applied: {{$page.Blocked}}</p>{{else}}
+  <table class="table"><caption>Current DATE and effect for every member</caption><thead><tr><th scope="col">Member</th><th scope="col">Current DATE</th><th scope="col">Current source</th><th scope="col">Effect</th></tr></thead><tbody>
+    {{range $page.Rows}}<tr><th scope="row">{{.Job.Source}}</th><td>{{index .Current "DATE"}}</td><td>{{index .Sources "DATE"}}</td><td>{{.Effect}}</td></tr>{{end}}
+  </tbody></table>
+  <form method="post" action="/release/date-application/apply">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="preview" value="{{.Number}}">
+    <div class="form-check"><input class="form-check-input" type="checkbox" id="provider-date-apply-consent" name="consent" value="yes" required><label class="form-check-label" for="provider-date-apply-consent">I consent to apply this MusicBrainz DATE to the eligible approved members shown above.</label></div>
+    <button type="submit" class="btn btn-primary">Apply this DATE</button>
+  </form>
+  {{end}}
+</section>
+{{else}}<section class="panel"><h2>DATE application preview</h2><p>No current preview. Choose a retained observation to create one.</p></section>{{end}}
+<section class="panel" aria-labelledby="provider-date-decisions">
+  <h2 id="provider-date-decisions">Saved DATE application decisions</h2>
+  {{range $page.Decisions}}
+  <article>
+    <h3>MusicBrainz DATE {{.Evidence.Date}} · {{.Evidence.Precision}}</h3>
+    <p>Release <span class="value">{{.Evidence.Release}}</span> · observation generation {{.Evidence.Generation}} · previewed {{.PreviewedAt}} · application consent {{.ConsentedAt}}.</p>
+    <ul>{{range .Members}}<li>Member {{.ID}} · prior DATE {{if .Before}}{{range .Before}}<span class="value">{{.}}</span> {{end}}{{else}}empty{{end}} · prior source {{if .Source}}{{.Source}}{{else}}not recorded{{end}} · {{if .Applied}}DATE applied{{else}}unchanged{{end}}</li>{{end}}</ul>
+    <details><summary>Original retained MusicBrainz response and observation members</summary><p>Request consent {{.Evidence.ConsentedAt}} · observed {{.Evidence.ObservedAt}}.</p><ul>{{range .Evidence.Members}}<li>{{.Source}} · revision {{.Revision}} · source hash {{.SourceHash}} · saved record hash {{.BodyHash}} · {{if .Approved}}approved{{else}}not approved{{end}}</li>{{end}}</ul><pre>{{.Evidence.Response}}</pre></details>
+  </article>
+  {{else}}<p>No MusicBrainz DATE has been applied.</p>{{end}}
+</section>
+{{end}}

@@ -95,7 +95,7 @@ func TestUnauthorizedMutationsAndSession(t *testing.T) {
 	if w.Code != 403 || store.Settings().Profile != 0 {
 		t.Fatal("cross-origin mutation accepted")
 	}
-	w = request("POST", "/settings", url.Values{"csrf": {csrf}, "profile": {"1"}, "paused": {"yes"}}, cookies, "http://localhost:8080")
+	w = request("POST", "/settings", url.Values{"csrf": {csrf}, "profile": {"1"}, "paused": {"yes"}, "settings_version": {store.Settings().SettingsVersion()}}, cookies, "http://localhost:8080")
 	if w.Code != 303 || store.Settings().Profile != 1 || !store.Settings().Paused {
 		t.Fatal("authorized settings not saved")
 	}
@@ -104,24 +104,24 @@ func TestUnauthorizedMutationsAndSession(t *testing.T) {
 	reversed := slices.Clone(saved)
 	slices.Reverse(reversed)
 	for _, order := range [][]string{saved[1:], append(slices.Clone(saved[1:]), saved[1]), append(slices.Clone(saved[1:]), "Injected source")} {
-		w = request("POST", "/settings/priority", url.Values{"csrf": {csrf}, "order": order}, cookies, "")
+		w = request("POST", "/settings/priority", url.Values{"csrf": {csrf}, "order": order, "priority_version": {store.Settings().PriorityVersion()}}, cookies, "")
 		if w.Code != 400 || !slices.Equal(store.Settings().Priority, saved) {
 			t.Fatalf("invalid order %v: %d", order, w.Code)
 		}
 	}
 	// The form used without JavaScript moves one listed source to a position from 1 to 6.
 	for _, move := range [][2]string{{saved[0], "0"}, {saved[0], "7"}, {saved[0], "first"}, {"Injected source", "1"}} {
-		w = request("POST", "/settings/priority", url.Values{"csrf": {csrf}, "order": saved, "move": {move[0]}, "to": {move[1]}}, cookies, "")
+		w = request("POST", "/settings/priority", url.Values{"csrf": {csrf}, "order": saved, "move": {move[0]}, "to": {move[1]}, "priority_version": {store.Settings().PriorityVersion()}}, cookies, "")
 		if w.Code != 400 || !slices.Equal(store.Settings().Priority, saved) {
 			t.Fatalf("invalid move %v: %d", move, w.Code)
 		}
 	}
-	w = request("POST", "/settings/priority", url.Values{"csrf": {csrf}, "order": saved, "move": {saved[5]}, "to": {"2"}}, cookies, "")
+	w = request("POST", "/settings/priority", url.Values{"csrf": {csrf}, "order": saved, "move": {saved[5]}, "to": {"2"}, "priority_version": {store.Settings().PriorityVersion()}}, cookies, "")
 	moved := []string{saved[0], saved[5], saved[1], saved[2], saved[3], saved[4]}
 	if w.Code != 303 || !slices.Equal(store.Settings().Priority, moved) {
 		t.Fatalf("move to position not saved: %d %v", w.Code, store.Settings().Priority)
 	}
-	w = request("POST", "/settings/priority", url.Values{"csrf": {csrf}, "order": reversed, "move": {""}, "to": {"1"}}, cookies, "")
+	w = request("POST", "/settings/priority", url.Values{"csrf": {csrf}, "order": reversed, "move": {""}, "to": {"1"}, "priority_version": {store.Settings().PriorityVersion()}}, cookies, "")
 	if w.Code != 303 || !slices.Equal(store.Settings().Priority, reversed) || store.Settings().Profile != 1 || !store.Settings().Paused {
 		t.Fatal("valid order not saved, or other settings changed")
 	}
@@ -613,6 +613,41 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 	if w.Code != 200 || len(options) != 2 || options[1] != want {
 		t.Fatalf("target options: status %d, got %q, want %q", w.Code, options, want)
 	}
+	validHash := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, sourceHash, approvedHash string
+		match                          bool
+	}{
+		{"matching", validHash, validHash, true},
+		{"uppercase matching", strings.ToUpper(validHash), strings.ToUpper(validHash), true},
+		{"different", validHash, strings.Repeat("b", 64), false},
+		{"different spelling", validHash, strings.ToUpper(validHash), false},
+		{"missing", "", "", false},
+		{"short", "abcd", "abcd", false},
+		{"invalid hex", strings.Repeat("z", 64), strings.Repeat("z", 64), false},
+		{"too long", validHash + "a", validHash + "a", false},
+	} {
+		t.Run("saved digest "+tc.name, func(t *testing.T) {
+			setBody(1, bodies[0][:len(bodies[0])-1]+`,"SourceHash":`+strconv.Quote(tc.sourceHash)+`}`)
+			setBody(5, bodies[4][:len(bodies[4])-1]+`,"SourceHash":"different current source","ApprovedSourceHash":`+strconv.Quote(tc.approvedHash)+`}`)
+			setBody(2, bodies[1][:len(bodies[1])-1]+`,"SourceHash":`+strconv.Quote(tc.sourceHash)+`,"ApprovedSourceHash":"different approved source"}`)
+			w := request("GET", "/review?id=1", nil)
+			options := selectPattern.FindStringSubmatch(w.Body.String())
+			expected := want
+			if tc.match {
+				expected = strings.Replace(expected, `old/empty-approved.flac</option>`, `old/empty-approved.flac · Saved bytes match</option>`, 1)
+			}
+			if w.Code != 200 || len(options) != 2 || options[1] != expected {
+				t.Fatalf("target options: status %d, got %q, want %q", w.Code, options, expected)
+			}
+			if !strings.Contains(w.Body.String(), "They may have changed since then. Review the recording and edition before linking.") {
+				t.Fatal("missing saved digest limitation")
+			}
+		})
+	}
+	setBody(1, bodies[0])
+	setBody(2, bodies[1])
+	setBody(5, bodies[4])
 	for _, state := range []string{"held", "queued", "active", "review", "replaced", "unknown"} {
 		setBody(7, strings.Replace(bodies[6], "skipped", state, -1))
 		w := request("GET", "/review?id=1", nil)
@@ -622,7 +657,7 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 		}
 	}
 	setBody(7, bodies[6])
-	for _, change := range []string{`"State":"held"`, `"State":"queued"`, `"State":"active"`, `"State":"published"`, `"State":"skipped"`, `"State":"replaced"`, `"Pending":{}`, `"Approved":{}`, `"Approved":{},"NewIdentity":"new"`, `"Release":{"ID":1}`} {
+	for _, change := range []string{`"State":"held"`, `"State":"queued"`, `"State":"active"`, `"State":"published"`, `"State":"skipped"`, `"State":"replaced"`, `"Approved":{}`, `"Approved":{},"NewIdentity":"new"`, `"Release":{"ID":1}`} {
 		t.Run(change, func(t *testing.T) {
 			setBody(1, bodies[0][:len(bodies[0])-1]+","+change+"}")
 			w := request("GET", "/review?id=1", nil)
@@ -630,6 +665,11 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 				t.Fatal("ineligible source offered link targets", w.Code)
 			}
 		})
+	}
+	// An incomplete journal is protected evidence; the detail read refuses it.
+	setBody(1, bodies[0][:len(bodies[0])-1]+`,"Pending":{}}`)
+	if w := request("GET", "/review?id=1", nil); w.Code != http.StatusInternalServerError || selectPattern.MatchString(w.Body.String()) {
+		t.Fatal("unsupported journal was exposed to link review", w.Code)
 	}
 	setBody(1, bodies[0])
 	w = request("GET", "/review", nil)
@@ -1232,7 +1272,7 @@ func TestReleaseAssociationNeedsConsent(t *testing.T) {
 	csrf := csrfPattern.FindStringSubmatch(page)[1]
 	for i, chosen := range [][]string{{"1"}, {"1", "2"}} {
 		page = request("GET", "/release?"+url.Values{"track": chosen}.Encode(), nil).Body.String()
-		if !strings.Contains(page, "Song &lt;CD1&gt;") || !strings.Contains(page, "completeness of the release is unknown") || !strings.Contains(page, `name="identity"`) || regexp.MustCompile(`<input[^>]*\schecked(?:\s|>)`).MatchString(page) {
+		if !strings.Contains(page, "Song &lt;CD1&gt;") || !strings.Contains(page, "If you save this association, the compared tracks would have this coverage:") || !strings.Contains(page, "completeness of the release is unknown") || !strings.Contains(page, `name="identity"`) || regexp.MustCompile(`<input[^>]*\schecked(?:\s|>)`).MatchString(page) {
 			t.Fatal("comparison lacks escaped titles, unknown completeness or unchecked identity consent")
 		}
 		seen := regexp.MustCompile(`name="seen" value="(\d+:\d+)"`).FindAllStringSubmatch(page, -1)

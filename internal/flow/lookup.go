@@ -7,10 +7,33 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 )
+
+// LookupDisplayMessage removes an ordinal that historical lookup records did
+// not bind to their candidate evidence. Stored messages stay unchanged.
+func LookupDisplayMessage(message string) string {
+	if !strings.HasPrefix(message, "Lookup ") {
+		return message
+	}
+	number, rest, ok := strings.Cut(strings.TrimPrefix(message, "Lookup "), " in the iTunes ")
+	if !ok {
+		return message
+	}
+	digits := strings.TrimPrefix(number, "-")
+	if digits == "" {
+		return message
+	}
+	for _, digit := range digits {
+		if digit < '0' || digit > '9' {
+			return message
+		}
+	}
+	return "Lookup in the iTunes " + rest
+}
 
 // Query is one user-requested lookup: the storefront, whether the title is
 // paired with the artist or the album, and whether to bypass cached results.
@@ -25,21 +48,62 @@ const (
 	SimplifiedChineseStores  = "simplified-chinese"
 	TraditionalChineseStores = "traditional-chinese"
 	JapaneseStores           = "japanese"
+	EnglishStores            = "english"
 )
+
+func lookupField(store, by string) (string, error) {
+	if store != SimplifiedChineseStores && store != TraditionalChineseStores && store != JapaneseStores && store != EnglishStores && !slices.ContainsFunc(Stores, func(x struct{ Code, Name string }) bool { return x.Code == store }) {
+		return "", errors.New("choose a listed iTunes storefront")
+	}
+	other := map[string]string{"artist": "ARTIST", "album": "ALBUM"}[by]
+	if other == "" {
+		return "", errors.New("search by title and artist, or by title and album")
+	}
+	return other, nil
+}
 
 // Lookup searches iTunes for an unapproved review. The submitted draft is
 // saved first, the request runs without the store lock, and the result is
 // saved only if the review and source version are unchanged. A provider
 // failure is saved beside earlier results and returns no error.
 func (s *Store) Lookup(ctx context.Context, id int64, rev int, draft map[string]string, q Query) error {
-	if q.Store != SimplifiedChineseStores && q.Store != TraditionalChineseStores && q.Store != JapaneseStores && !slices.ContainsFunc(Stores, func(x struct{ Code, Name string }) bool { return x.Code == q.Store }) {
-		return errors.New("choose a listed iTunes storefront")
+	return s.lookup(ctx, id, rev, draft, q, false, false)
+}
+
+// LookupSearchVariant consumes the current matching preview after explicit confirmation.
+func (s *Store) LookupSearchVariant(ctx context.Context, id int64, rev int, draft map[string]string, q Query, confirmed bool) error {
+	return s.lookup(ctx, id, rev, draft, q, true, confirmed)
+}
+
+func (s *Store) lookup(ctx context.Context, id int64, rev int, draft map[string]string, q Query, variant, confirmed bool) error {
+	other, e := lookupField(q.Store, q.By)
+	if e != nil {
+		return e
 	}
-	other := map[string]string{"artist": "ARTIST", "album": "ALBUM"}[q.By]
-	if other == "" {
-		return errors.New("search by title and artist, or by title and album")
+	if variant && !confirmed {
+		return errors.New("confirm the displayed search variant")
 	}
-	var term string
+	var used *SearchVariantPreview
+	var term, searchTitle, searchOther string
+	var tracked bool
+	stores := []string{q.Store}
+	switch q.Store {
+	case SimplifiedChineseStores:
+		stores = []string{"CN", "HK", "TW"}
+	case TraditionalChineseStores:
+		stores = []string{"TW", "HK", "CN"}
+	case JapaneseStores:
+		stores = []string{"JP", "US", "GB"}
+	case EnglishStores:
+		stores = []string{"US", "GB"}
+	}
+	var attempts []LookupAttempt
+	if len(stores) > 1 {
+		for _, store := range stores {
+			attempts = append(attempts, LookupAttempt{Store: store, Status: "not attempted"})
+		}
+	}
+	const capacityFailure = "Search result exceeded the saved-job limit; no result accepted."
 	j, e := s.beginReview(id, rev, draft, func(j *Job) error {
 		if err := j.checkCollectionEvidence(); err != nil {
 			return err
@@ -50,13 +114,63 @@ func (s *Store) Lookup(ctx context.Context, id int64, rev int, draft map[string]
 			}
 		}
 		j.Query = &Query{Store: q.Store, By: q.By}
-		title, with := words(j.Shown("TITLE")), words(j.Shown(other))
+		title, with := j.Shown("TITLE"), j.Shown(other)
+		if variant {
+			p := j.SearchVariantPreview
+			if p == nil || p.Revision != rev || p.Source != j.Source || p.SourceHash != j.SourceHash || p.Store != q.Store || p.By != q.By || !reflect.DeepEqual(p.Draft, draft) || len(p.Fields) == 0 || len(p.Fields) > 2 {
+				return errors.New("search preview does not match this review and submitted draft; preview again")
+			}
+			config, ok := searchConversion(p.Direction)
+			if !ok {
+				return errors.New("search preview direction is invalid; preview again")
+			}
+			if p.Title.Original != title || p.Other.Original != with {
+				return errors.New("search preview terms changed; preview again")
+			}
+			for field, v := range p.Fields {
+				if (field != "TITLE" && field != other) || v.Original != j.Shown(field) || v.Source != j.Source || v.SourceHash != j.SourceHash || v.Converted == "" || v.ConfigSHA256 != config.configHash || v.PhraseSHA256 != config.phraseHash || v.CharacterSHA256 != config.characterHash {
+					return errors.New("search preview fields or converter identity changed; preview again")
+				}
+				if field == "TITLE" {
+					title = v.Converted
+				} else {
+					with = v.Converted
+				}
+			}
+			if title != p.Title.Search || with != p.Other.Search {
+				return errors.New("search preview conversion changed; preview again")
+			}
+			used = p
+		}
+		title, with = words(title), words(with)
 		if title == "" || with == "" {
 			return fmt.Errorf("enter the title and %s to search by", strings.ToLower(fieldName[other]))
 		}
+		searchTitle, searchOther = title, with
 		term = title + " " + with
 		if len(term) > 300 {
 			return errors.New("the title and search field are too long to search")
+		}
+		tracked = variant || (j.SearchAttempt != nil && (j.SearchAttempt.Variant != nil || j.SearchAttempt.VariantRelated)) || (j.Lookup != nil && j.Lookup.Variant != nil)
+		if tracked {
+			n := 1
+			if j.Lookup != nil {
+				n = j.Lookup.Number + 1
+			}
+			if j.SearchAttempt != nil && j.SearchAttempt.Number >= n {
+				n = j.SearchAttempt.Number + 1
+			}
+			j.SearchAttempt = &TextSearchAttempt{Number: n, Store: q.Store, By: q.By, Title: title, Other: with, Status: "incomplete", Fresh: q.Fresh, VariantRelated: true, Variant: used, At: time.Now().UTC()}
+			// Reserve room for a bounded refusal or interrupted guided search.
+			reserved := *j
+			attempt := *j.SearchAttempt
+			attempt.Status, attempt.Failure = "failed", capacityFailure
+			attempt.Attempts = append([]LookupAttempt(nil), attempts...)
+			for i := range attempt.Attempts {
+				attempt.Attempts[i].Status = "candidates returned"
+			}
+			reserved.SearchAttempt = &attempt
+			return checkRecordingObservationSize(reserved)
 		}
 		return nil
 	})
@@ -70,31 +184,21 @@ func (s *Store) Lookup(ctx context.Context, id int64, rev int, draft map[string]
 		return e
 	}
 	defer done()
-	if j.hasCollectionEvidence() {
-		if e = s.recheckLookup(id, j); e != nil {
-			return e
-		}
+	if e = s.recheckLookup(id, j); e != nil {
+		return e
 	}
 	seconds, e := s.duration(ctx, j)
 	if e != nil {
 		return e
 	}
-	stores := []string{q.Store}
-	var attempts []LookupAttempt
-	switch q.Store {
-	case SimplifiedChineseStores:
-		stores = []string{"CN", "HK", "TW"}
-	case TraditionalChineseStores:
-		stores = []string{"TW", "HK", "CN"}
-	case JapaneseStores:
-		stores = []string{"JP", "US", "GB"}
-	}
-	if len(stores) > 1 {
-		for _, store := range stores {
-			attempts = append(attempts, LookupAttempt{Store: store, Status: "not attempted"})
-		}
-	}
 	check := func() error { return s.recheckLookup(id, j) }
+	recordInterrupted := func(current *Job) error {
+		current.SearchAttempt.Attempts = attempts
+		if err := checkRecordingObservationSize(*current); err != nil {
+			return err
+		}
+		return s.save(current)
+	}
 	ctx = context.WithValue(ctx, providerRequestCheckKey{}, check)
 	var found []Candidate
 	var skipped int
@@ -107,6 +211,20 @@ func (s *Store) Lookup(ctx context.Context, id int64, rev int, draft map[string]
 		store = country
 		found, skipped, err = s.Catalogue.Search(ctx, country, term, q.Fresh)
 		if e = ctx.Err(); e != nil {
+			if tracked && i > 0 {
+				s.mu.Lock()
+				current, saveErr := s.current(id, j)
+				if saveErr == nil {
+					saveErr = s.checkTitleSource(current)
+				}
+				if saveErr == nil {
+					saveErr = recordInterrupted(&current)
+				}
+				s.mu.Unlock()
+				if saveErr != nil {
+					return errors.Join(e, saveErr)
+				}
+			}
 			return e
 		}
 		if len(attempts) > 0 {
@@ -124,6 +242,7 @@ func (s *Store) Lookup(ctx context.Context, id int64, rev int, draft map[string]
 		}
 	}
 
+	jBeforeCompletion := j
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, e = s.current(id, j)
@@ -134,6 +253,11 @@ func (s *Store) Lookup(ctx context.Context, id int64, rev int, draft map[string]
 		return e
 	}
 	if e = ctx.Err(); e != nil {
+		if tracked && len(attempts) > 0 {
+			if saveErr := recordInterrupted(&j); saveErr != nil {
+				return errors.Join(e, saveErr)
+			}
+		}
 		return e
 	}
 	j.Duration = seconds
@@ -141,28 +265,92 @@ func (s *Store) Lookup(ctx context.Context, id int64, rev int, draft map[string]
 	if j.Lookup != nil {
 		n = j.Lookup.Number + 1
 	}
-	how := fmt.Sprintf("Lookup %d in the iTunes %s storefront by title and %s", n, store, q.By)
+	if tracked {
+		n = j.SearchAttempt.Number
+	} else if j.SearchAttempt != nil && j.SearchAttempt.Separate && j.SearchAttempt.Number >= n {
+		n = j.SearchAttempt.Number + 1
+	}
+	// The result save advances the review revision once. Use that saved
+	// revision rather than the unsealed lookup number to distinguish events.
+	how := fmt.Sprintf("Lookup in the iTunes %s storefront by title and %s (review revision %d)", store, q.By, j.Revision+1)
 	if q.Fresh {
 		how += ", cache bypassed"
+	}
+	if tracked {
+		j.SearchAttempt.Attempts = attempts
+		switch {
+		case err != nil:
+			j.SearchAttempt.Status = "failed"
+		case len(found) == 0:
+			j.SearchAttempt.Status = "empty"
+		default:
+			j.SearchAttempt.Status = "candidates returned"
+		}
+	}
+	retainedNumeric := j.Lookup != nil && j.Lookup.Origin == collectionOrigin
+	previousAttempt := j.SearchAttempt
+	listNumber := 0
+	if j.Lookup != nil {
+		listNumber = j.Lookup.Number
 	}
 	if e = failed(&j, n, how, err); e != nil {
 		return e
 	}
-	if err == nil {
+	if err != nil && (tracked || retainedNumeric) {
+		if tracked {
+			j.SearchAttempt.Failure = j.Lookup.Failure
+		} else {
+			j.SearchAttempt = &TextSearchAttempt{Number: n, Store: q.Store, By: q.By, Title: searchTitle, Other: searchOther, Status: "failed", Failure: j.Lookup.Failure, Fresh: q.Fresh, Separate: true, At: time.Now().UTC(), Attempts: attempts}
+		}
+		if len(j.Lookup.Candidates) > 0 {
+			j.Lookup.Number = listNumber
+		}
+	}
+	retainedEmpty := err == nil && len(found) == 0 && j.Lookup != nil && tracked
+	if err == nil && !retainedEmpty {
 		var collection *CollectionAttempt
 		var collectionIntegrity, selectionIntegrity string
 		if j.Lookup != nil {
 			collection, collectionIntegrity, selectionIntegrity = j.Lookup.Collection, j.Lookup.CollectionIntegrity, j.Lookup.CollectionSelectionIntegrity
 		}
 		rank(found, j, q.By, seconds)
-		j.Lookup = &Lookup{Number: n, SourceHash: j.SourceHash, Store: store, By: q.By, At: time.Now().UTC(), Fresh: q.Fresh, Candidates: found, Skipped: skipped, Collection: collection, CollectionIntegrity: collectionIntegrity, CollectionSelectionIntegrity: selectionIntegrity}
+		j.Lookup = &Lookup{Number: n, SourceHash: j.SourceHash, Store: store, By: q.By, At: time.Now().UTC(), Fresh: q.Fresh, Candidates: found, Skipped: skipped, Variant: used, Collection: collection, CollectionIntegrity: collectionIntegrity, CollectionSelectionIntegrity: selectionIntegrity}
 		j.Message = fmt.Sprintf("%s: %d candidates. Choose the matching release, or enter the fields manually.", how, len(found))
 		if len(found) == 0 {
 			j.Message = how + ": no songs found. Check the title, try another storefront or search field, or enter the fields manually."
 		}
 	}
-	if j.Lookup != nil {
+	if retainedEmpty {
+		j.Lookup.Failure = ""
+		j.Lookup.FailedAt = time.Time{}
+		j.Message = how + ": no songs found. Earlier candidates and your edits are kept."
+	}
+	if j.Lookup != nil && !(err != nil && retainedNumeric) && (!tracked || (err == nil && !retainedEmpty)) {
 		j.Lookup.Attempts = attempts
+	}
+	if err != nil && retainedNumeric && !tracked && checkNumericReviewSize(j) != nil {
+		// Keep the ordinary numeric-backed capacity boundary if the optional
+		// separate failure observation cannot fit.
+		j.SearchAttempt = previousAttempt
+	}
+	if tracked {
+		if e = checkRecordingObservationSize(j); e != nil {
+			// Reload the reserved state so no unaccepted provider data is saved.
+			current, reloadErr := s.current(id, jBeforeCompletion)
+			if reloadErr != nil {
+				return errors.Join(e, reloadErr)
+			}
+			current.SearchAttempt.Status = "failed"
+			current.SearchAttempt.Failure = capacityFailure
+			current.SearchAttempt.Attempts = attempts
+			if saveErr := checkRecordingObservationSize(current); saveErr != nil {
+				return errors.Join(e, saveErr)
+			}
+			if saveErr := s.save(&current); saveErr != nil {
+				return errors.Join(e, saveErr)
+			}
+			return e
+		}
 	}
 	if e = checkNumericReviewSize(j); e != nil {
 		return e
@@ -174,7 +362,7 @@ func (s *Store) Lookup(ctx context.Context, id int64, rev int, draft map[string]
 // Imported edition fields and drafted manual corrections stay in place.
 func (s *Store) Select(ctx context.Context, id int64, rev int, draft map[string]string, track int64) error {
 	var picked Candidate
-	j, e := s.beginReview(id, rev, draft, func(j *Job) error {
+	j, e := s.beginSelectionReview(id, rev, draft, func(j *Job) error {
 		if j.Lookup == nil || j.Lookup.SourceHash != j.SourceHash {
 			return errors.New("find metadata before choosing a candidate")
 		}
@@ -213,8 +401,10 @@ func (s *Store) Select(ctx context.Context, id int64, rev int, draft map[string]
 	defer done()
 	before := j.CollectionDiscoveryToken()
 	collectionRequest := j.Lookup.Origin == collectionOrigin
-	// A text list cannot refresh a retained numeric choice from older cache.
 	numericTransition := !collectionRequest && j.Selected != nil && j.Selected.Origin == collectionOrigin
+	selected := j.Selection()
+	// A replacement or incomplete earlier selection needs a fresh release check.
+	rechecking := selected != nil && (!selected.Is(picked) || !j.CandidateChosen(picked) || !selected.UniqueTrack)
 	check := func() error {
 		if e := s.recheckLookup(id, j); e != nil {
 			return e
@@ -234,13 +424,19 @@ func (s *Store) Select(ctx context.Context, id int64, rev int, draft map[string]
 		return e
 	}
 	ctx = context.WithValue(ctx, providerRequestCheckKey{}, check)
-	if collectionRequest || numericTransition {
-		ctx = context.WithValue(ctx, collectionResponseKey{}, picked.CollectionID)
-	}
-	release, err := s.Catalogue.Album(ctx, picked.Store, picked.CollectionID, numericTransition)
+	// Every selected release must have one unambiguous collection wrapper.
+	ctx = context.WithValue(ctx, collectionResponseKey{}, picked.CollectionID)
+	release, err := s.Catalogue.Album(ctx, picked.Store, picked.CollectionID, numericTransition || rechecking)
 	var chosen Selection
 	if err == nil {
 		chosen, err = confirm(picked, release)
+		mismatch := err == nil && !chosen.matchesCandidate(picked, !collectionRequest)
+		if err == nil && collectionRequest {
+			mismatch = mismatch || chosen.Album != j.Lookup.CollectionTitle || chosen.AlbumArtist != j.Lookup.CollectionArtist || chosen.Total != j.Lookup.CollectionTracks || chosen.Listed != len(j.Lookup.Candidates)
+		}
+		if mismatch {
+			err = &ProviderError{"The release details differ from the displayed result. Search again before choosing it."}
+		}
 	}
 	var provider *ProviderError
 	if errors.As(err, &provider) {
@@ -270,7 +466,12 @@ func (s *Store) Select(ctx context.Context, id int64, rev int, draft map[string]
 	}
 	if err == nil {
 		chosen.SourceHash, chosen.At = j.SourceHash, time.Now().UTC()
-		if collectionRequest || numericTransition {
+		chosen.SearchVariant = j.Lookup.Variant
+		if chosen.SearchVariant != nil {
+			searchResult := picked
+			chosen.SearchResult = &searchResult
+		}
+		if collectionRequest {
 			chosen.Origin = collectionOrigin
 			chosen.Integrity = selectionIntegrity(chosen)
 		}
@@ -282,10 +483,17 @@ func (s *Store) Select(ctx context.Context, id int64, rev int, draft map[string]
 		// A new selection needs its own exact original-title decision. Keep the
 		// old displayed resolution until an explicit resolve, so text stays stable.
 		j.DraftITunesTitle, j.DraftITunesArtist = nil, nil
-		j.Message = fmt.Sprintf("Candidate chosen from lookup %d: iTunes track %d in release %d (%s storefront). Check imported edition fields and the separate title and artist reviews before approval.",
-			j.Lookup.Number, chosen.TrackID, chosen.CollectionID, chosen.Store)
+		origin := "the saved search"
+		if collectionRequest {
+			origin = "the saved numeric collection"
+		}
+		j.Message = fmt.Sprintf("Candidate chosen from %s: iTunes track %d in release %d (%s storefront). Check imported edition fields and the separate title and artist reviews before approval.",
+			origin, chosen.TrackID, chosen.CollectionID, chosen.Store)
 	}
-	if collectionRequest || numericTransition {
+	if e = checkNumericReviewSize(j); e != nil {
+		return e
+	}
+	if j.Lookup.Variant != nil || (j.Selected != nil && j.Selected.SearchVariant != nil) {
 		if e = checkRecordingObservationSize(j); e != nil {
 			return e
 		}
@@ -299,9 +507,32 @@ var fieldName = map[string]string{"ARTIST": "Artist", "ALBUM": "Album"}
 // controls before any network request, so they survive a failed or slow
 // lookup. A rejected check saves nothing.
 func (s *Store) beginReview(id int64, rev int, draft map[string]string, check func(*Job) error) (Job, error) {
+	return s.beginReviewMode(id, rev, draft, check, false, false)
+}
+
+// beginReviewExact rejects an intervening write to the saved job, even when
+// another writer leaves its revision unchanged.
+func (s *Store) beginReviewExact(id int64, rev int, draft map[string]string, check func(*Job) error) (Job, error) {
+	return s.beginReviewMode(id, rev, draft, check, false, true)
+}
+
+// A guided selection saves its draft before a provider request, under the
+// same bounded-record check used for its later selection evidence.
+func (s *Store) beginSelectionReview(id int64, rev int, draft map[string]string, check func(*Job) error) (Job, error) {
+	return s.beginReviewMode(id, rev, draft, check, true, false)
+}
+
+func (s *Store) beginReviewMode(id int64, rev int, draft map[string]string, check func(*Job) error, deferGuidedSelection, exactBody bool) (Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, e := s.get(id)
+	var j Job
+	var body string
+	var e error
+	if exactBody {
+		j, body, e = s.getWithBody(id)
+	} else {
+		j, e = s.get(id)
+	}
 	if e != nil {
 		return j, e
 	}
@@ -320,8 +551,17 @@ func (s *Store) beginReview(id int64, rev int, draft map[string]string, check fu
 	if e = checkNumericReviewSize(j); e != nil {
 		return j, e
 	}
+	if deferGuidedSelection && ((j.Lookup != nil && j.Lookup.Variant != nil) || (j.Selected != nil && j.Selected.SearchVariant != nil)) {
+		if e = checkRecordingObservationSize(j); e != nil {
+			return j, e
+		}
+	}
 	// Save before returning: the result must carry the saved revision.
-	e = s.save(&j)
+	if exactBody {
+		e = s.saveIfBody(&j, body)
+	} else {
+		e = s.save(&j)
+	}
 	return j, e
 }
 
@@ -449,6 +689,10 @@ func rank(found []Candidate, j Job, by string, seconds float64) {
 	}
 	slices.SortStableFunc(found, func(a, b Candidate) int { return cmp.Compare(score(b), score(a)) })
 }
+
+// NormalizedSearchTerm returns the exact text used for one iTunes search field.
+func NormalizedSearchTerm(s string) string { return words(s) }
+
 func words(s string) string { return strings.Join(strings.Fields(s), " ") }
 func same(a, b string) bool { return words(a) != "" && strings.EqualFold(words(a), words(b)) }
 
@@ -474,9 +718,19 @@ func (s *Store) snapshot(ctx context.Context, j Job, prefix string, use func(dir
 	if e != nil {
 		return e
 	}
-	defer os.RemoveAll(dir)
 	p := filepath.Join(dir, "source"+strings.ToLower(filepath.Ext(j.Source)))
-	hash, e := copySource(s.input, j.Source, p)
+	created := false
+	defer func() {
+		if created {
+			if err := os.Remove(p); err != nil {
+				logPrivateStagingRemoval("metadata", dir, err)
+			}
+		}
+		if err := os.Remove(dir); err != nil {
+			logPrivateStagingRemoval("metadata", dir, err)
+		}
+	}()
+	hash, created, e := copySourceTracked(ctx, s.input, j.Source, p)
 	if e != nil {
 		return e
 	}

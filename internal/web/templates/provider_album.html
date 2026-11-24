@@ -1,0 +1,90 @@
+{{define "provider-album"}}
+{{$page := .ProviderAlbum}}
+<section class="panel">
+  <h1>Refresh the MusicBrainz release title</h1>
+  <p><a href="/release/album-artist-refresh?release={{$page.Release}}">Review the release album artist separately</a></p>
+  <p>Observation does not establish identity, approve import or authorize processing.</p>
+  <p>Applying a preview queues changed published members. Existing output stays until a validated replacement is ready. Skipped and failed members stay in their current state.</p>
+  <p>Each approved member must have separately accepted recording and edition evidence. The complete fresh release layout must match.</p>
+  <p>Only MusicBrainz is queried here. Other providers are unqueried by this feature. The request requires MusicBrainz first in the configured source order.</p>
+  <p>Current source order: {{range $page.Order}}<span class="value">{{.}}</span> {{end}}</p>
+  <h2>Current members</h2>
+  {{if $page.Members}}<ul>{{range $page.Members}}<li><span class="value">{{.Source}}</span> · revision {{.Revision}} · {{if .Approved}}approved{{else}}not approved{{end}}</li>{{end}}</ul>{{else}}<p>Current membership is unavailable or empty.</p>{{end}}
+  {{if $page.RequestBlocked}}<p role="alert">A new request is blocked: {{$page.RequestBlocked}}</p>{{end}}
+</section>
+{{if not $page.Latest}}<section class="panel"><h2>Latest request</h2><p>MusicBrainz is unqueried for this release by this feature.</p></section>{{end}}
+{{with $page.Latest}}
+<section class="panel" aria-labelledby="album-latest">
+  <h2 id="album-latest">Latest request</h2>
+  <p>Request {{.Number}} · {{if $page.Interrupted}}interrupted by restart or incomplete save{{else if eq .Status "pending"}}in progress{{else}}{{.Status}}{{end}}.</p>
+  {{if .Failure}}<p>Reason: {{.Failure}}</p>{{end}}
+  {{if eq .Status "observed"}}<p>MusicBrainz release <span class="value">{{.Release}}</span> · title <span class="value">{{.Title}}</span>.</p>{{end}}
+  <p>Request consent: {{.ConsentedAt}}{{if .ObservedAt.IsZero}}{{else}} · completed: {{.ObservedAt}}{{end}}.</p>
+  {{if .Response}}<details><summary>Retained native response</summary><pre>{{.NativeResponse}}</pre></details>{{end}}
+  {{if and (eq .Status "observed") (not $page.RequestBlocked)}}
+  <form method="post" action="/release/album-refresh/preview">
+    <h3>Review this title before preview</h3>
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="attempt" value="{{.Number}}">
+    <label for="album-title-note">Written evidence for the original release title and credit</label>
+    <textarea class="form-control" id="album-title-note" name="title_note" maxlength="2000" required></textarea>
+    <div class="form-check"><input class="form-check-input" type="checkbox" id="album-title-consent" name="title_consent" value="yes" required><label class="form-check-label" for="album-title-consent">I confirm this title is the original release title and credit.</label></div>
+    <label for="album-nonmixed-note">Written evidence that this is not a mixed-language release</label>
+    <textarea class="form-control" id="album-nonmixed-note" name="nonmixed_note" maxlength="2000" required></textarea>
+    <div class="form-check"><input class="form-check-input" type="checkbox" id="album-nonmixed-consent" name="nonmixed_consent" value="yes" required><label class="form-check-label" for="album-nonmixed-consent">I confirm this is not a mixed-language release.</label></div>
+    <button type="submit" class="btn btn-secondary">Preview ALBUM changes</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+{{if and (not $page.RequestBlocked) (or (not $page.Latest) (ne $page.Latest.Status "pending") $page.Interrupted)}}
+<form class="panel" method="post" action="/release/album-refresh/observe">
+  <h2>Request a fresh observation</h2>
+  <p>MusicBrainz receives the accepted release identifier. This request changes no metadata.</p>
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="snapshot" value="{{$page.Token}}">
+  <div class="form-check"><input class="form-check-input" type="checkbox" id="album-request-consent" name="consent" value="yes" required><label class="form-check-label" for="album-request-consent">I consent to this MusicBrainz request.</label></div>
+  <button type="submit" class="btn btn-primary">Request release title</button>
+</form>
+{{end}}
+{{with $page.Preview}}
+<section class="panel" id="preview" aria-labelledby="album-preview">
+  <h2 id="album-preview">ALBUM application preview</h2>
+  <p>Proposed title: <span class="value">{{.Attempt.Title}}</span> · request {{.AttemptID}} · previewed {{.At}}.</p>
+  <p>Original title evidence: {{.TitleNote}} · consent {{.TitleAt}}.</p>
+  <p>Non-mixed evidence: {{.NonMixedNote}} · consent {{.NonMixedAt}}.</p>
+  <p>Manual and earlier reviewed titles remain protected. Unapproved and equal-value members do not change.</p>
+  {{if $page.Blocked}}<p role="alert">This preview cannot be applied: {{$page.Blocked}}</p>{{else}}
+  <table class="table"><caption>Current ALBUM and effect for every member</caption><thead><tr><th scope="col">Member</th><th scope="col">Current ALBUM</th><th scope="col">Current source</th><th scope="col">Effect</th></tr></thead><tbody>
+    {{range $page.Rows}}<tr><th scope="row">{{.Job.Source}}</th><td>{{index .Current "ALBUM"}}</td><td>{{index .Sources "ALBUM"}}</td><td>{{.Effect}}</td></tr>{{end}}
+  </tbody></table>
+  <form method="post" action="/release/album-refresh/apply">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="preview" value="{{.Number}}">
+    <div class="form-check"><input class="form-check-input" type="checkbox" id="album-apply-consent" name="consent" value="yes" required><label class="form-check-label" for="album-apply-consent">I consent to apply this title to the eligible approved members shown above.</label></div>
+    <button type="submit" class="btn btn-primary">Apply this ALBUM</button>
+  </form>
+  {{end}}
+</section>
+{{else}}<section class="panel"><h2>ALBUM application preview</h2><p>No current preview.</p></section>{{end}}
+{{with $page.Previews}}
+<section class="panel" aria-labelledby="album-previews"><h2 id="album-previews">Saved preview evidence</h2>
+  {{range .}}<article><h3>Preview {{.Number}} · request {{.AttemptID}}</h3><p>Original title evidence: {{.TitleNote}} · consent {{.TitleAt}}.</p><p>Non-mixed evidence: {{.NonMixedNote}} · consent {{.NonMixedAt}}.</p></article>{{end}}
+</section>
+{{end}}
+<section class="panel" aria-labelledby="album-decisions">
+  <h2 id="album-decisions">Saved application decisions</h2>
+  {{range $page.Decisions}}
+  <article>
+    <h3>MusicBrainz ALBUM <span class="value">{{.Review.Attempt.Title}}</span></h3>
+    <p>Request {{.Review.AttemptID}} · preview {{.Preview}} · application consent {{.ConsentedAt}}.</p>
+    <p>Original title evidence: {{.Review.TitleNote}} · consent {{.Review.TitleAt}}.</p>
+    <p>Non-mixed evidence: {{.Review.NonMixedNote}} · consent {{.Review.NonMixedAt}}.</p>
+    <ul>{{range .Members}}<li>Member {{.ID}} · prior ALBUM {{if .Before}}{{range .Before}}<span class="value">{{.}}</span> {{end}}{{else}}empty{{end}} · prior source {{if .Source}}{{.Source}}{{else}}not recorded{{end}} · {{if .Applied}}applied{{else}}unchanged{{end}}</li>{{end}}</ul>
+    <details><summary>Retained native response</summary><pre>{{.Review.Attempt.NativeResponse}}</pre></details>
+  </article>
+  {{else}}<p>No MusicBrainz ALBUM has been applied by this feature.</p>{{end}}
+</section>
+{{with $page.Attempts}}
+<section class="panel" aria-labelledby="album-attempts"><h2 id="album-attempts">Saved request history</h2>
+  {{range .}}<article><h3>Request {{.Number}} · {{.Status}}</h3><p>Consent {{.ConsentedAt}} · {{if .Failure}}{{.Failure}}{{else if .Title}}title <span class="value">{{.Title}}</span>{{else}}no title saved{{end}}.</p>{{if .Response}}<details><summary>Retained native response</summary><pre>{{.NativeResponse}}</pre></details>{{end}}</article>{{end}}
+</section>
+{{end}}
+{{end}}

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,6 +11,21 @@ import (
 
 	"github.com/HenryQW/music-flow/internal/flow"
 )
+
+// identifierSnapshot binds restored choices to the tag values and evidence
+// displayed in the form, including the imported side of optional tags.
+func identifierSnapshot(j flow.Job) (string, error) {
+	data, err := json.Marshal(struct {
+		Identifiers []flow.IdentifierTag
+		Optional    []flow.OptionalTag
+	}{j.IdentifierTags(), j.OptionalTags()})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+func (p Page) IdentifierSnapshot() (string, error) { return identifierSnapshot(p.Job) }
 
 // relationshipInputs keeps valid inputs only in the returned form, never in
 // saved metadata. Only the exact revision returned by this action can retain
@@ -47,8 +64,13 @@ func (s *Server) relationshipInputs(r *http.Request, before flow.Job, p *Page, e
 		sourceKey = "recording_pick"
 	} else if r.URL.Path == "/review/recordings/release" {
 		sourceKey = "recording_inspect"
+	} else if r.URL.Path == "/review/lrclib" {
+		sourceKey = "lrclib_search"
 	} else if r.URL.Path == "/review/recordings" {
 		sourceKey = "recording_search"
+		if len(r.PostForm["recording_imported"]) > 0 {
+			sourceKey = "recording_imported"
+		}
 	} else if r.URL.Path == "/review/release-values" {
 		sourceKey = "release_source"
 		checkReview = s.store.CheckRelationshipReview
@@ -59,8 +81,17 @@ func (s *Server) relationshipInputs(r *http.Request, before flow.Job, p *Page, e
 	} else if r.URL.Path == "/review/itunes-artist/discard" {
 		sourceKey = "itunes_artist_source"
 	}
-	recording := strings.HasPrefix(sourceKey, "recording_") || recordingObservationRequest(r.URL.Path)
+	recording := strings.HasPrefix(sourceKey, "recording_") || sourceKey == "lrclib_search" || recordingObservationRequest(r.URL.Path)
 	sourceBound := before.SourceHash == r.PostForm.Get(sourceKey)
+	if sourceKey == "recording_imported" {
+		parts := strings.Split(r.PostForm.Get(sourceKey), ":")
+		id := before.ImportedRecordingID()
+		beforeTags, beforeErr := identifierSnapshot(before)
+		currentTags, currentErr := identifierSnapshot(p.Job)
+		sourceBound = len(parts) == 3 && id != "" && id == p.Job.ImportedRecordingID() &&
+			parts[0] == before.SourceHash && parts[1] == id && beforeErr == nil && currentErr == nil &&
+			parts[2] == beforeTags && parts[2] == currentTags
+	}
 	if sourceKey == "track_artist_save" {
 		sourceBound = before.TrackArtistToken() != "" && before.TrackArtistToken() == r.PostForm.Get(sourceKey)
 	}
