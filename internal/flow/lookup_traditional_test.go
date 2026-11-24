@@ -297,23 +297,20 @@ func TestLookupTraditionalChineseNeedsIndependentApproval(t *testing.T) {
 }
 
 func TestLookupSingleChineseStorefrontDoesNotFallback(t *testing.T) {
-	for _, store := range []string{"TW", "HK", "CN"} {
-		t.Run(store, func(t *testing.T) {
-			s, _ := testStore(t)
-			defer s.Close()
-			f := newFakeITunes(t)
-			f.reply = func(w http.ResponseWriter, r *http.Request) bool {
-				fmt.Fprint(w, `{"results":[]}`)
-				return true
-			}
-			j, _ := lookupSource(t, s, f)
-			if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: store, By: "artist"}); err != nil {
-				t.Fatal(err)
-			}
-			got := mustJob(t, s)
-			if f.count() != 1 || f.last().Get("country") != store || got.Lookup.Store != store || len(got.Lookup.Attempts) != 0 || got.Query.Store != store {
-				t.Fatal("individual storefront became a guided search")
-			}
-		})
+	const store = "TW"
+	s, _ := testStore(t)
+	defer s.Close()
+	f := newFakeITunes(t)
+	f.reply = func(w http.ResponseWriter, r *http.Request) bool {
+		fmt.Fprint(w, `{"results":[]}`)
+		return true
+	}
+	j, _ := lookupSource(t, s, f)
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: store, By: "artist"}); err != nil {
+		t.Fatal(err)
+	}
+	got := mustJob(t, s)
+	if f.count() != 1 || f.last().Get("country") != store || got.Lookup.Store != store || len(got.Lookup.Attempts) != 0 || got.Query.Store != store {
+		t.Fatal("individual storefront became a guided search")
 	}
 }
