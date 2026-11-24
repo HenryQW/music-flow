@@ -826,6 +826,10 @@ func (s *Store) checkInitial(p *InitialPreview, jobs []Job, snapshots map[int64]
 	}
 	composers, err := s.initialComposersObserved(jobs, seen, observations)
 	if err != nil {
+		// A saved preview could only have observed valid composer evidence.
+		if errors.As(err, new(composerDecodeError)) || errors.As(err, new(composerInvalidError)) {
+			return nil, fmt.Errorf("%w: %w", errInitialComposerChanged, err)
+		}
 		return nil, err
 	}
 	if err = s.checkInitialState(p, jobs, composers); err != nil {
@@ -1014,10 +1018,10 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 				if err := checkInitialComposersFrom(tx, relevant); err != nil {
 					return err
 				}
-				// Preserve accepted-mapping diagnostics when the reads fit. A record
-				// that no longer decodes changed after preview; keep the decoder cause.
+				// Preserve accepted-mapping diagnostics when the reads fit. Keep
+				// the cause if changed composer evidence is no longer valid.
 				if err := guardClassicalSave(tx, updated...); err != nil {
-					if errors.As(err, new(composerDecodeError)) {
+					if errors.As(err, new(composerDecodeError)) || errors.As(err, new(composerInvalidError)) {
 						return fmt.Errorf("%w: %w", errInitialComposerChanged, err)
 					}
 					return err

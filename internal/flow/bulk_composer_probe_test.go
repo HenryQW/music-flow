@@ -284,12 +284,13 @@ func TestBulkComposerWriterGapProbe(t *testing.T) {
 					// A draft that no longer decodes changed after preview. Keep the
 					// decoder error for logs behind the stale-review refusal.
 					var syntax *json.SyntaxError
-					if !errors.Is(err, errInitialComposerChanged) || !strings.HasPrefix(err.Error(), errInitialComposerChanged.Error()+": ") || tc.action == "blob-malformed" && !errors.As(err, &syntax) {
+					var decode composerDecodeError
+					if !errors.Is(err, errInitialComposerChanged) || !errors.As(err, &decode) || !strings.HasPrefix(err.Error(), errInitialComposerChanged.Error()+": ") || tc.action == "blob-malformed" && !errors.As(err, &syntax) {
 						t.Errorf("expected stale composer diagnostic with decoder cause, got %v", err)
 					}
 				case "blob-unsupported":
-					if err.Error() != "unsupported composer record version or revision" {
-						t.Errorf("expected unsupported composer diagnostic, got %v", err)
+					if !errors.Is(err, errInitialComposerChanged) || !strings.Contains(err.Error(), "unsupported composer record version or revision") {
+						t.Errorf("expected stale composer diagnostic with unsupported-record cause, got %v", err)
 					}
 				}
 			}
@@ -306,6 +307,46 @@ func TestBulkComposerWriterGapProbe(t *testing.T) {
 				t.Errorf("refusal changed complete jobs, preview or history tables")
 			}
 			t.Logf("refused: %v; complete jobs, preview and history unchanged", err)
+		})
+	}
+}
+
+func TestBulkComposerInvalidBeforeApply(t *testing.T) {
+	for _, tc := range []struct{ name, body, cause string }{
+		{"malformed", "{broken", "invalid character 'b' looking for beginning of value"},
+		{"truncated", `{"Version":1`, "unexpected end of JSON input"},
+		{"unsupported", `{"Version":99}`, "unsupported composer record version or revision"},
+		{"missing layout", `{"Version":1,"Revision":1}`, "saved composer review lacks its layout or position record"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			j := composerFixture(t, s)
+			completeComposerDraft(t, s, j)
+			j = prepareInitial(t, s, jobAt(t, s, j.Source), initialInput(jobAt(t, s, j.Source)))
+			number, err := s.PreviewInitial(revisions(j))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec("UPDATE release_composers SET body=? WHERE release=?", tc.body, j.Release.ID); err != nil {
+				t.Fatal(err)
+			}
+			tables := []string{"jobs", "history", "initial_previews"}
+			before := make([]string, len(tables))
+			for i, table := range tables {
+				before[i] = initialPreviewTableSnapshot(t, s.db, table)
+			}
+			err = s.ApplyInitial(number, true)
+			var syntax *json.SyntaxError
+			var decode composerDecodeError
+			if !errors.Is(err, errInitialComposerChanged) || !strings.Contains(err.Error(), tc.cause) || tc.name == "malformed" && (!errors.As(err, &syntax) || !errors.As(err, &decode)) {
+				t.Errorf("expected stale composer refusal with original cause, got %v", err)
+			}
+			for i, table := range tables {
+				if got := initialPreviewTableSnapshot(t, s.db, table); got != before[i] {
+					t.Errorf("refusal changed %s", table)
+				}
+			}
 		})
 	}
 }
