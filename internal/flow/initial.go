@@ -883,7 +883,9 @@ func (s *Store) Initial() (InitialPage, error) {
 // checkInitialGroups compares the exact bodies and sources of all observed and
 // current peers in the selected releases and unassociated folders. SQL and body
 // paths both count, so a mismatched source cannot conceal an entering peer.
-func checkInitialGroups(before, current []Job, old, now map[int64]initialRecipientSnapshot, rows []InitialMember) error {
+// An unchanged peer whose SQL and body sources disagree gets the membership
+// refusal of ordinary approval, not a stale-review refusal.
+func checkInitialGroups(q interface{ QueryRow(string, ...any) *sql.Row }, before, current []Job, old, now map[int64]initialRecipientSnapshot, rows []InitialMember) error {
 	releases := make(map[int64]bool)
 	folders := make(map[[32]byte]bool)
 	for _, row := range rows {
@@ -902,11 +904,7 @@ func checkInitialGroups(before, current []Job, old, now map[int64]initialRecipie
 	changed := errors.New("a track changed during review; preview again")
 	check := func(jobs []Job, own, other map[int64]initialRecipientSnapshot) error {
 		for _, j := range jobs {
-			snapshot := own[j.ID]
-			if !relevant(j, snapshot) {
-				continue
-			}
-			if sha256.Sum256([]byte(j.Source)) != snapshot.source || snapshot != other[j.ID] {
+			if snapshot := own[j.ID]; relevant(j, snapshot) && snapshot != other[j.ID] {
 				return changed
 			}
 		}
@@ -915,7 +913,21 @@ func checkInitialGroups(before, current []Job, old, now map[int64]initialRecipie
 	if err := check(before, old, now); err != nil {
 		return err
 	}
-	return check(current, now, old)
+	if err := check(current, now, old); err != nil {
+		return err
+	}
+	// Every relevant peer is now unchanged, so current covers the observed set.
+	for _, j := range current {
+		if snapshot := now[j.ID]; relevant(j, snapshot) && sha256.Sum256([]byte(j.Source)) != snapshot.source {
+			// The writer-locked read admitted this source within its size limit.
+			var source string
+			if err := q.QueryRow("SELECT source FROM jobs WHERE id=?", j.ID).Scan(&source); err != nil {
+				return err
+			}
+			return fmt.Errorf("job %d source %q: %w", j.ID, source, errJobMembership)
+		}
+	}
+	return nil
 }
 
 // ApplyInitial commits selected approvals, queue states, History and preview
@@ -970,7 +982,7 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 		if err != nil {
 			return err
 		}
-		if err := checkInitialGroups(jobs, currentJobs, snapshots, currentSnapshots, rows); err != nil {
+		if err := checkInitialGroups(tx, jobs, currentJobs, snapshots, currentSnapshots, rows); err != nil {
 			return err
 		}
 		var latest int64
@@ -1002,8 +1014,12 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 				if err := checkInitialComposersFrom(tx, relevant); err != nil {
 					return err
 				}
-				// Preserve accepted-mapping diagnostics when the reads fit.
+				// Preserve accepted-mapping diagnostics when the reads fit. A record
+				// that no longer decodes changed after preview; keep the decoder cause.
 				if err := guardClassicalSave(tx, updated...); err != nil {
+					if errors.As(err, new(composerDecodeError)) {
+						return fmt.Errorf("%w: %w", errInitialComposerChanged, err)
+					}
 					return err
 				}
 				return errInitialComposerChanged

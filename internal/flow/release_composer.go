@@ -99,6 +99,13 @@ type composerObservations map[int64]composerObservation
 
 var errInitialComposerChanged = errors.New("release composer record changed; preview again")
 
+// composerDecodeError marks saved bytes that do not decode as a composer
+// record. It keeps the decoder message and identity for every caller.
+type composerDecodeError struct{ err error }
+
+func (e composerDecodeError) Error() string { return e.err.Error() }
+func (e composerDecodeError) Unwrap() error { return e.err }
+
 func (observations composerObservations) record(release int64, raw sql.NullString) error {
 	if observations == nil {
 		return nil
@@ -141,12 +148,12 @@ func composerRecordObserved(q interface{ QueryRow(string, ...any) *sql.Row }, re
 		return p, err
 	}
 	if err = reviewJSONBounds([]byte(raw.String)); err != nil {
-		return p, err
+		return p, composerDecodeError{err}
 	}
 	d := json.NewDecoder(strings.NewReader(raw.String))
 	d.DisallowUnknownFields()
 	if err = d.Decode(&p); err != nil {
-		return p, err
+		return p, composerDecodeError{err}
 	}
 	if p.Version != 1 || p.Revision < 1 {
 		return p, errors.New("unsupported composer record version or revision")

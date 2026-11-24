@@ -22,9 +22,10 @@ The fix is integrated in `internal/flow/initial.go`, `internal/flow/release_comp
 - Two synthetic writers reproduced diagnostic reads above the 8,388,608-byte aggregate limit: nine records, then a release with ID 0, each transferred 9,437,184 bytes (`/tmp/music-flow-composer-capacity-red.log`, `/tmp/music-flow-composer-zero-red.log`). A writer-locked size check now admits every old and proposed release before the mapping guard reads it. The overflow transfers zero bytes; the exact limit passes (`/tmp/music-flow-composer-zero-final.log`).
 - Independent review found no remaining P0 to P2 issue. Integrated focused tests and `go vet -p=1 ./...` passed `/tmp/music-flow-composer-main-20261124.log`.
 - The full offline flow and web run on the integrated candidate is recorded in `docs/BULK-APPROVAL-GROUP-PLAN.md`.
+- P3 fixed: a draft replaced by malformed or truncated JSON before application gets the stale refusal "release composer record changed; preview again". The decoder error follows it for logs. The refusal changes no job, History or preview. Red: `/tmp/music-flow-p3-diagnostics-run.RY1g1o/red.log`. Green: `/tmp/music-flow-p3-diagnostics-run.RY1g1o/green.log`, `/tmp/music-flow-p3-diagnostics-run.RY1g1o/focused-commit-check.log`.
 
 ## Remaining gaps
 
-- P3: a draft replaced by malformed JSON before application is refused without change, but the user sees a bare JSON error, not "preview again".
+- A draft replaced by an unsupported record version still gets "unsupported composer record version or revision", not "preview again".
 - The composer recheck and the mapping guard can each transfer up to 8 MiB in one transaction; the limit applies to each pass.
 - Identical restoration and same-identifier recreation remain undetectable.

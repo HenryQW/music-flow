@@ -85,6 +85,7 @@ func TestBulkComposerWriterGapProbe(t *testing.T) {
 		{"binary draft unchanged", false, "blob-unchanged"},
 		{"binary draft changed", false, "blob-change"},
 		{"malformed binary replacement", false, "blob-malformed"},
+		{"truncated binary replacement", false, "blob-truncated"},
 		{"unsupported binary replacement", false, "blob-unsupported"},
 		{"draft changed evidence", false, "change"},
 		{"draft changed same length", false, "same-length"},
@@ -188,6 +189,8 @@ func TestBulkComposerWriterGapProbe(t *testing.T) {
 					result, e = other.Exec("UPDATE release_composers SET body=? WHERE release=?", []byte(replacement), j.Release.ID)
 				case "blob-malformed":
 					result, e = other.Exec("UPDATE release_composers SET body=? WHERE release=?", []byte("{broken"), j.Release.ID)
+				case "blob-truncated":
+					result, e = other.Exec("UPDATE release_composers SET body=? WHERE release=?", []byte(`{"Version":1`), j.Release.ID)
 				case "blob-unsupported":
 					result, e = other.Exec("UPDATE release_composers SET body=? WHERE release=?", []byte(`{"Version":99}`), j.Release.ID)
 				case "remove":
@@ -277,10 +280,12 @@ func TestBulkComposerWriterGapProbe(t *testing.T) {
 					if !errors.Is(err, ErrInitialCapacity) {
 						t.Errorf("expected composer capacity diagnostic, got %v", err)
 					}
-				case "blob-malformed":
+				case "blob-malformed", "blob-truncated":
+					// A draft that no longer decodes changed after preview. Keep the
+					// decoder error for logs behind the stale-review refusal.
 					var syntax *json.SyntaxError
-					if !errors.As(err, &syntax) {
-						t.Errorf("expected malformed composer diagnostic, got %v", err)
+					if !errors.Is(err, errInitialComposerChanged) || !strings.HasPrefix(err.Error(), errInitialComposerChanged.Error()+": ") || tc.action == "blob-malformed" && !errors.As(err, &syntax) {
+						t.Errorf("expected stale composer diagnostic with decoder cause, got %v", err)
 					}
 				case "blob-unsupported":
 					if err.Error() != "unsupported composer record version or revision" {

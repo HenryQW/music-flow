@@ -1105,6 +1105,8 @@ func (s *Store) list() ([]Job, error) {
 	return jobs, rows.Err()
 }
 
+var errJobMembership = errors.New("cannot determine job membership")
+
 // reviewJob reads unambiguous membership before using a job in a review.
 func reviewJob(id int64, source, body string, j Job, release int64, affected bool) (Job, error) {
 	raw := []byte(body)
@@ -1121,7 +1123,7 @@ func reviewJob(id int64, source, body string, j Job, release int64, affected boo
 		return Job{}, fmt.Errorf("stored job identifier %d does not match row key %d", j.ID, id)
 	}
 	if j.Source == "" || j.Source != source || j.Release != nil && j.Release.ID <= 0 {
-		return Job{}, errors.New("cannot determine job membership")
+		return Job{}, errJobMembership
 	}
 	var fields struct{ Release json.RawMessage }
 	if err := json.Unmarshal(raw, &fields); err != nil {

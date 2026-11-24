@@ -324,8 +324,13 @@ func testApprovalTransactionSnapshots(t *testing.T, cases []approvalSnapshotCase
 			if e := s.db.QueryRow("SELECT source, body FROM jobs WHERE id=?", b.ID).Scan(&peerSourceAfter, &peerAfter); e != nil || peerAfter != peerBody || peerSourceAfter != peerSource {
 				t.Fatalf("stale approval changed another job: %v", e)
 			}
-			if (tc.action == "peer-approved-body" || strings.HasPrefix(tc.action, "peer-recreate-")) && !strings.Contains(err.Error(), "a track changed during review; preview again") {
+			if (tc.action == "peer-approved-body" || strings.HasPrefix(tc.action, "peer-recreate-") || tc.bulk && tc.action == "peer-source") && !strings.Contains(err.Error(), "a track changed during review; preview again") {
 				t.Fatalf("peer change failed for another reason: %v", err)
+			}
+			// Sources that already disagree did not change during review. Bulk
+			// approval gives the membership refusal that ordinary approval gives.
+			if want := fmt.Sprintf("job %d source %q: cannot determine job membership", b.ID, peerSource); tc.bulk && tc.action == "peer-pre-source" && (err.Error() != want || !errors.Is(err, errJobMembership)) {
+				t.Fatalf("pre-existing peer source mismatch: got %v, want %s", err, want)
 			}
 			if savedRaw(t, s, historyQuery) != historyBefore {
 				t.Fatal("stale approval changed history")
