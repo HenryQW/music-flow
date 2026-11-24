@@ -22,6 +22,7 @@
       {{- $refreshLyrics := and (eq .Title "Lyrics") (not .Job.Fresh)}}
       <a href="/jobs" {{if eq .Title "Jobs"}}aria-current="page"{{else if or (eq .Title "History") (eq .Title "Instrumental status") (eq .Title "Outputs") (eq .Title "Archive held journal") (eq .Title "Lyric content policy") (eq .Title "Refresh") (eq .Title "Identifiers") (eq .Title "Releases") (eq .Title "Release layout") (eq .Title "Release") (eq .Title "Leave") (eq .Title "Correct release") $refreshLyrics}}aria-current="true"{{end}}>{{template "icon" "jobs"}}Jobs</a>
       <a href="/review" {{if eq .Title "Review"}}aria-current="page"{{else if or (eq .Title "Reviewed initial library") (eq .Title "Initial member") (eq .Title "Link") (eq .Title "Cancel source link") (and (eq .Title "Lyrics") (not $refreshLyrics))}}aria-current="true"{{end}}>{{template "icon" "review"}}Review</a>
+      <a href="/scan-recovery" {{if eq .Title "Scan recovery"}}aria-current="page"{{end}}>{{template "icon" "jobs"}}Scan recovery</a>
       <a href="/settings" {{if eq .Title "Settings"}}aria-current="page"{{end}}>{{template "icon" "settings"}}Settings</a>
     </nav>
     <form method="post" action="/logout" class="signout">
@@ -36,7 +37,7 @@
       {{- else if eq .Title "Instrumental status"}}
       <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Instrumental status of {{(track .Job).File}}</span></nav>
       {{- else if eq .Title "History"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">History of {{(track .Job).File}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">{{if .HistoryJobUnavailable}}History of job {{.Job.ID}}{{else}}History of {{(track .Job).File}}{{end}}</span></nav>
       {{- else if eq .Title "Outputs"}}
       <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Outputs of {{(track .Job).File}}</span></nav>
       {{- else if eq .Title "Refresh"}}
@@ -113,7 +114,7 @@
       {{- if .Notice}}
       <div class="alert alert-notice" role="status">{{template "icon" "check"}}<p>{{.Notice}}</p></div>
       {{- end}}
-      {{if eq .Title "Refresh iTunes album"}}{{template "itunes-album-refresh" .}}{{else if eq .Title "Refresh MusicBrainz album artist"}}{{template "provider-album-artist" .}}{{else if eq .Title "Refresh MusicBrainz album"}}{{template "provider-album" .}}{{else if eq .Title "Observe release date"}}{{template "provider-date-observation" .}}{{else if eq .Title "Apply MusicBrainz date"}}{{template "provider-date-application" .}}{{else if eq .Title "Convert Chinese genre"}}{{template "published-chinese-genre" .}}{{else if eq .Title "Review iTunes date"}}{{template "itunes-date-review" .}}{{else if eq .Title "Review iTunes album artist"}}{{template "itunes-album-artist-review" .}}{{else if eq .Title "Review iTunes album"}}{{template "itunes-album-review" .}}{{else if eq .Title "Tracklist evidence"}}{{template "tracklist-evidence" .}}{{else if eq .Title "iTunes edition eligibility"}}{{template "itunes-edition-eligibility" .}}{{else if eq .Title "iTunes collection observation"}}{{template "itunes-collection-observation" .}}{{else if eq .Title "Review first date"}}{{template "first-date" .}}{{else if eq .Title "Review first genre"}}{{template "first-genre" .}}{{else if eq .Title "Convert first genre"}}{{template "first-chinese-genre" .}}{{else if eq .Title "Convert first album title"}}{{template "first-chinese-album-title" .}}{{else if eq .Title "Convert first album artist"}}{{template "first-chinese-album-artist" .}}{{else if eq .Title "Convert first artist"}}{{template "first-chinese-artist" .}}{{else if eq .Title "Convert Chinese artist"}}{{template "chinese-artist" .}}{{else if eq .Title "Convert first title"}}{{template "first-chinese-title" .}}{{else if eq .Title "Convert Chinese title"}}{{template "chinese-title" .}}{{else if eq .Title "Collection discovery"}}{{template "collection-discovery" .}}{{else if eq .Title "Initial member"}}{{template "initial-detail" .}}{{else if eq .Title "Reviewed initial library"}}{{template "initial" .}}{{else if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else if eq .Title "Outputs"}}{{template "outputs" .}}{{else if eq .Title "Archive held journal"}}{{template "journal-recovery" .}}{{else if eq .Title "Lyric content policy"}}{{template "lyric-policy" .}}{{else if eq .Title "Link"}}{{template "link" .}}{{else if eq .Title "Cancel source link"}}{{template "cancel-link" .}}{{else if eq .Title "Refresh"}}{{template "refresh" .}}{{else if eq .Title "Identifiers"}}{{template "identifiers-page" .}}{{else if eq .Title "Instrumental status"}}{{template "instrumental" .}}{{else if eq .Title "Lyrics"}}{{template "lyrics" .}}{{else if eq .Title "Classical mapping"}}{{template "classical-mapping" .}}{{else if eq .Title "Release composers"}}{{template "release-composers" .}}{{else if eq .Title "Release layout"}}{{template "release-layout" .}}{{else if eq .Title "Releases"}}{{template "releases" .}}{{else if eq .Title "Release"}}{{template "release" .}}{{else if eq .Title "Leave"}}{{template "leave" .}}{{else if eq .Title "Correct genre"}}{{template "genre-correction" .}}{{else if eq .Title "Correct title and artists"}}{{template "track-correction" .}}{{else if eq .Title "Correct release"}}{{template "correction" .}}{{else}}{{template "settings" .}}{{end}}
+      {{if eq .Title "Refresh iTunes album"}}{{template "itunes-album-refresh" .}}{{else if eq .Title "Refresh MusicBrainz album artist"}}{{template "provider-album-artist" .}}{{else if eq .Title "Refresh MusicBrainz album"}}{{template "provider-album" .}}{{else if eq .Title "Observe release date"}}{{template "provider-date-observation" .}}{{else if eq .Title "Apply MusicBrainz date"}}{{template "provider-date-application" .}}{{else if eq .Title "Convert Chinese genre"}}{{template "published-chinese-genre" .}}{{else if eq .Title "Review iTunes date"}}{{template "itunes-date-review" .}}{{else if eq .Title "Review iTunes album artist"}}{{template "itunes-album-artist-review" .}}{{else if eq .Title "Review iTunes album"}}{{template "itunes-album-review" .}}{{else if eq .Title "Tracklist evidence"}}{{template "tracklist-evidence" .}}{{else if eq .Title "iTunes edition eligibility"}}{{template "itunes-edition-eligibility" .}}{{else if eq .Title "iTunes collection observation"}}{{template "itunes-collection-observation" .}}{{else if eq .Title "Review first date"}}{{template "first-date" .}}{{else if eq .Title "Review first genre"}}{{template "first-genre" .}}{{else if eq .Title "Convert first genre"}}{{template "first-chinese-genre" .}}{{else if eq .Title "Convert first album title"}}{{template "first-chinese-album-title" .}}{{else if eq .Title "Convert first album artist"}}{{template "first-chinese-album-artist" .}}{{else if eq .Title "Convert first artist"}}{{template "first-chinese-artist" .}}{{else if eq .Title "Convert Chinese artist"}}{{template "chinese-artist" .}}{{else if eq .Title "Convert first title"}}{{template "first-chinese-title" .}}{{else if eq .Title "Convert Chinese title"}}{{template "chinese-title" .}}{{else if eq .Title "Collection discovery"}}{{template "collection-discovery" .}}{{else if eq .Title "Initial member"}}{{template "initial-detail" .}}{{else if eq .Title "Reviewed initial library"}}{{template "initial" .}}{{else if eq .Title "Scan recovery"}}{{template "scan-recovery" .}}{{else if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else if eq .Title "Outputs"}}{{template "outputs" .}}{{else if eq .Title "Archive held journal"}}{{template "journal-recovery" .}}{{else if eq .Title "Lyric content policy"}}{{template "lyric-policy" .}}{{else if eq .Title "Link"}}{{template "link" .}}{{else if eq .Title "Cancel source link"}}{{template "cancel-link" .}}{{else if eq .Title "Refresh"}}{{template "refresh" .}}{{else if eq .Title "Identifiers"}}{{template "identifiers-page" .}}{{else if eq .Title "Instrumental status"}}{{template "instrumental" .}}{{else if eq .Title "Lyrics"}}{{template "lyrics" .}}{{else if eq .Title "Classical mapping"}}{{template "classical-mapping" .}}{{else if eq .Title "Release composers"}}{{template "release-composers" .}}{{else if eq .Title "Release layout"}}{{template "release-layout" .}}{{else if eq .Title "Releases"}}{{template "releases" .}}{{else if eq .Title "Release"}}{{template "release" .}}{{else if eq .Title "Leave"}}{{template "leave" .}}{{else if eq .Title "Correct genre"}}{{template "genre-correction" .}}{{else if eq .Title "Correct title and artists"}}{{template "track-correction" .}}{{else if eq .Title "Correct release"}}{{template "correction" .}}{{else}}{{template "settings" .}}{{end}}
     </div>
     <footer class="foot">Manual-import milestone, not the full first release. Sources stay read-only; only approved, validated copies enter the library.</footer>
   </main>
@@ -1023,7 +1024,28 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
 <p class="item-message">Automatic retry {{.Count}} of 3. Not before <time datetime="{{.Due.UTC.Format "2006-01-02T15:04:05.000Z"}}">{{.Due.UTC.Format "2006-01-02 15:04:05"}} UTC (Coordinated Universal Time)</time>. Cause: {{.Cause}}. Pause prevents starts.</p>
 {{end}}{{if and .Retry .Pending}}<p class="item-message">A publication journal is pending. Cancellation is not available; recovery must finish first.</p>{{end}}{{end}}{{end}}
 
-{{define "history"}}{{$t := track .Job}}
+{{define "release-correction-notes"}}{{if or .CorrectionNotes.Notes .CorrectionNotes.Current .CorrectionNotesError}}
+<section class="panel" aria-labelledby="release-correction-notes-title">
+  <h2 id="release-correction-notes-title">Release correction notes</h2>
+  {{- if .CorrectionNotesError}}<div class="callout">{{template "icon" "info"}}<p>{{.CorrectionNotesError}}</p></div>{{end}}
+  {{- with .CorrectionNotes}}{{with .Current}}
+  <p>Current saved correction observation:</p>
+  <p class="value">{{.Note}}</p><p>Release {{.Release}} · {{range $i, $f := .Fields}}{{if $i}}, {{end}}{{label $f}}{{end}} · {{.At.UTC.Format "2006-01-02 15:04"}} UTC. Current source version: <span class="path">{{.SourceHash}}</span>.</p>
+  {{- end}}{{if .Notes}}
+  <p>Original-credit notes from release corrections of this job, newest first. Each note is evidence for the values approved at its time. It does not prove later values or another source.</p>
+  <ol>
+    {{- range .Notes}}
+    <li><p class="value">{{.Note}}</p><p>{{if eq .Kind "prior"}}Kept from the saved job before a later change{{else}}Approved with correction preview {{.Preview}}{{end}} · Release {{.Release}} · {{range $i, $f := .Fields}}{{if $i}}, {{end}}{{label $f}}{{end}} · {{.At.UTC.Format "2006-01-02 15:04"}} UTC. Source version when kept: <span class="path">{{.SourceHash}}</span>.</p></li>
+    {{- end}}
+  </ol>
+  {{- end}}
+  {{- if .More}}<p><a href="/history?id={{$.Job.ID}}&amp;before={{.NextBefore}}&amp;lifetime={{.Lifetime}}{{with .NextLow}}&amp;low={{.}}{{end}}{{with .Damaged}}&amp;damaged={{.}}{{end}}#release-correction-notes-title">Older notes</a></p>{{end}}
+  {{- end}}
+</section>
+{{- end}}{{end}}
+
+{{define "history"}}
+{{if .HistoryJobUnavailable}}<h1>History of job {{.Job.ID}}</h1>{{else}}{{$t := track .Job}}
 <section class="track-head" aria-labelledby="track-title">
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">{{$t.Title}}</h1>
@@ -1049,13 +1071,17 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
 {{with .Job.AcceptedITunesEdition}}<section class="panel"><h2>Approved iTunes edition eligibility</h2>{{template "itunes-edition-evidence" .}}</section>{{end}}
 {{range .Job.HistoricalITunesEditions}}<section class="panel"><h2>Earlier iTunes edition eligibility</h2><p>This earlier decision does not authorize the current source.</p>{{template "itunes-edition-evidence" .}}</section>{{end}}
 {{template "saved-roles" .Job}}
+{{end}}
+{{template "release-correction-notes" .}}
+{{if not .HistoryJobUnavailable}}
 {{with .Job.Title}}{{if .Authority}}<section class="panel" aria-labelledby="saved-published-title"><h2 id="saved-published-title">Separately approved original title</h2>{{if .Origin}}{{template "conditional-title-evidence" .}}{{end}}<p class="value">{{.Evidence.TrackTitle}}</p><p class="value">Original-title evidence: {{.Note}}</p><p>Title consent: {{.At.UTC.Format "2006-01-02 15:04"}} UTC. Evidence source version: <span class="path">{{.Evidence.SourceHash}}</span>.</p><p>Accepted identity reference for the lookup only: <span class="value">{{.Authority}}</span>.</p><p>This retained title decision does not approve other fields or a new source.</p></section>{{end}}{{end}}
+{{end}}
 <section class="history" aria-labelledby="history-title">
   <div class="list-head">
     <h2 id="history-title">History</h2>
     <p class="list-summary">{{len .History}} event{{if ne (len .History) 1}}s{{end}}{{if .Job.Attempt}} · {{.Job.Attempt}} worker attempt{{if ne .Job.Attempt 1}}s{{end}}{{end}} · Times in UTC</p>
   </div>
-  {{- if not .Job.FullHistory}}
+  {{- if and (not .HistoryJobUnavailable) (not .Job.FullHistory)}}
   <div class="callout">{{template "icon" "info"}}<p>Earlier history is unavailable. This track was imported before Music Flow recorded job history, so only later events appear and attempts are counted from then.</p></div>
   {{- end}}
   {{- if .History}}
@@ -1703,7 +1729,7 @@ changes nothing; approval applies exactly the previewed values. */}}
   <div>
     <label for="note" class="form-label">Original-credit evidence</label>
     <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="correction-note-help" required>{{$.Note}}</textarea>
-    <p id="correction-note-help" class="hint">Record the documented original credits you checked, such as the release material. It is saved with each corrected member, not in History.</p>
+    <p id="correction-note-help" class="hint">Record the documented original credits you checked, such as the release material. It is saved with each corrected member, and every earlier note stays on the member's History page.</p>
   </div>
   <div class="form-check consent"><input class="form-check-input" id="correction-accept" name="accept" value="yes" type="checkbox" required><label class="form-check-label" for="correction-accept">Documented original credits of this exact release support these values for every listed member.</label></div>
   <div class="form-actions"><button class="btn btn-primary" id="correction-button">Approve correction and queue</button><a class="btn btn-secondary" href="/releases">Cancel</a></div>

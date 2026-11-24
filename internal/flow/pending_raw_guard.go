@@ -85,6 +85,10 @@ func checkJournalEvidence(raw []byte) error {
 // Replace only the top-level value, leaving all other evidence untouched for
 // the diagnostic. In particular, an array is replaced as a whole.
 func maskPendingJournal(raw []byte) ([]byte, error) {
+	return maskTopLevelField(raw, "Pending")
+}
+
+func maskTopLevelField(raw []byte, name string) ([]byte, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	token, err := d.Token()
 	if err != nil || token != json.Delim('{') {
@@ -100,7 +104,7 @@ func maskPendingJournal(raw []byte) ([]byte, error) {
 		if err = d.Decode(&value); err != nil {
 			return nil, err
 		}
-		if !strings.EqualFold(key.(string), "Pending") {
+		if !strings.EqualFold(key.(string), name) {
 			continue
 		}
 		end := int(d.InputOffset())

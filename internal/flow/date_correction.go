@@ -140,18 +140,22 @@ func (s *Store) PreviewDateCorrection(release int64, value string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	jobs, err := s.list()
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	tracks := members(jobs, release)
+	defer tx.Rollback()
+	tracks, _, lifetimes, err := previewMembers(tx, release)
+	if err != nil {
+		return err
+	}
 	if len(tracks) == 0 || shared(tracks) == nil {
 		return errors.New("the release needs an approved member")
 	}
-	if err = s.dateCorrectionRaw(tracks); err != nil {
+	if err = s.dateCorrectionRawContextUsing(tx, context.Background(), tracks); err != nil {
 		return err
 	}
-	p := CorrectionPreview{Mode: "date", Tags: map[string][]string{"DATE": {value}}, Seen: map[int64]int{}, At: time.Now().UTC()}
+	p := CorrectionPreview{Mode: "date", Tags: map[string][]string{"DATE": {value}}, Seen: map[int64]int{}, Lifetimes: lifetimes, At: time.Now().UTC()}
 	for _, j := range tracks {
 		p.Seen[j.ID] = j.Revision
 	}
@@ -159,11 +163,6 @@ func (s *Store) PreviewDateCorrection(release int64, value string) error {
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	if _, err = tx.Exec("DELETE FROM release_previews WHERE release=?", release); err != nil {
 		return err
 	}

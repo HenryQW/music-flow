@@ -1,0 +1,40 @@
+{{define "scan-recovery"}}
+<section class="approve" aria-label="Private scan recovery">
+  <p>Unresolved private scan copies hold scans. Evidence comes from the database and does not prove staging ownership.</p>
+  <p>Stop all other processes that write the database or staging. Advisory locks do not stop other writers. Keep every staging entry, including publication journals and retained evidence.</p>
+  <p>Unresolved intents: {{.ScanRecovery.Total}}. The list shows up to 100 records.</p>
+  <ul>{{range .ScanRecovery.Intents}}<li>Intent {{.ID}}{{if .Active}} (active){{end}}: <a href="/scan-recovery?id={{.ID}}{{if $.ScanRecovery.HasAfter}}&amp;after={{$.ScanRecovery.After}}{{end}}">Review evidence</a></li>{{else}}<li>No intents on this page.</li>{{end}}</ul>
+  <nav aria-label="Intent pages">{{if .ScanRecovery.HasAfter}}<a href="/scan-recovery">First intents</a>{{end}} {{if .ScanRecovery.HasNext}}<a href="/scan-recovery?after={{.ScanRecovery.NextAfter}}">Next intents</a>{{end}}</nav>
+  <h2>Held Lidarr reports</h2>
+  {{if .InvalidLidarrError}}<p>Held reports could not be read. Reload this page to retry.</p>{{else}}
+  <ul>{{range .InvalidLidarrReports}}<li>Report {{.ID}}: <a href="/scan-recovery?report={{.ID}}">Review evidence</a></li>{{else}}<li>No invalid reports in this page.</li>{{end}}</ul>
+  {{with .InvalidLidarrNext}}<a href="/scan-recovery?reports-after={{.}}">Next report page</a>{{end}}
+  {{end}}
+  {{with .InvalidLidarrPreview}}
+  <section aria-label="Held report evidence">
+    <h2>Report {{.ID}}</h2>
+    <p>Path bytes ({{.PathClass}}): {{.Path}}</p><p>Stored body bytes: {{.Size}} ({{.BodyClass}}). {{if .Oversized}}This report exceeds the recovery limit or uses an unsupported storage class. It stays held. Keep it for offline diagnosis.{{else}}The path and body show the complete bytes as quoted strings.{{end}}</p>
+    <pre class="scan-evidence">{{.Evidence}}</pre>
+    {{if not .Oversized}}<form method="post" action="/scan-recovery" class="panel approve-panel">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="preview" value="{{$.ScanPreviewToken}}">
+      <div class="form-check consent"><input class="form-check-input" id="report-accept" type="checkbox" name="accept" value="yes" required><label class="form-check-label" for="report-accept">I reviewed the report evidence. Save it in the recovery audit and remove the held report.</label></div>
+      <button class="btn btn-primary">Acknowledge report</button>
+    </form>{{end}}
+  </section>{{end}}
+  {{with .ScanPreview}}
+  <section aria-labelledby="scan-evidence-title">
+    <h2 id="scan-evidence-title">Evidence for intent {{.ID}}</h2>
+    <p>Stored bytes: {{.Size}}. {{if not .Valid}}This record is unidentified.{{end}}{{if .Active}} This scan is active; acknowledgement must wait.{{end}}</p>
+    <p>Text preview of the first bytes:</p><pre class="scan-evidence">{{.Evidence}}</pre>
+    <p>Exact bytes in hexadecimal, offsets {{.Offset}} through {{.End}} (end excluded):</p>
+    <pre class="scan-evidence">{{.HexPage}}</pre>
+    <nav aria-label="Evidence pages">{{if .HasPrevious}}<a href="/scan-recovery?proof={{$.ScanPreviewToken}}&amp;offset={{.Previous}}{{if $.ScanRecovery.HasAfter}}&amp;after={{$.ScanRecovery.After}}{{end}}">Previous bytes</a>{{end}} {{if .HasNext}}<a href="/scan-recovery?proof={{$.ScanPreviewToken}}&amp;offset={{.Next}}{{if $.ScanRecovery.HasAfter}}&amp;after={{$.ScanRecovery.After}}{{end}}">Next bytes</a>{{end}}</nav>
+  </section>
+  <form method="post" action="/scan-recovery" class="panel approve-panel">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="preview" value="{{$.ScanPreviewToken}}">{{if $.ScanRecovery.HasAfter}}<input type="hidden" name="after" value="{{$.ScanRecovery.After}}">{{end}}
+    <div class="form-check consent"><input class="form-check-input" id="scan-accept" type="checkbox" name="accept" value="yes" required><label class="form-check-label" for="scan-accept">I understand that acknowledgement leaves the scan copy and every other staging entry in place.</label></div>
+    <button class="btn btn-primary" {{if .Active}}disabled{{end}}>Acknowledge evidence</button>
+  </form>
+  {{end}}
+</section>
+{{end}}

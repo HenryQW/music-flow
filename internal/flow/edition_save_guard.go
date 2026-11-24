@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -541,6 +542,17 @@ func guardEditionSaves(tx *sql.Tx, jobs ...*Job) error {
 		}
 		if err = checkEditionSaveSize(*j); err != nil {
 			return err
+		}
+		// Capture the stored note only after all raw-evidence checks pass.
+		// The surrounding save transaction holds the SQLite writer lock.
+		if before.Correction != nil && !reflect.DeepEqual(before.Correction, j.Correction) {
+			lifetime, err := jobLifetime(tx, before.ID)
+			if err != nil {
+				return err
+			}
+			if err = retainCorrectionNote(tx, lifetime, before, before.Correction, time.Now().UTC()); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

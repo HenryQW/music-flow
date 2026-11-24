@@ -16,7 +16,7 @@
       <td><form method="post" action="/notifications/lidarr/action">
         <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}">
         {{if .CanRetry}}<button class="btn btn-sm btn-secondary" id="hint-retry-{{.ID}}" name="action" value="retry">Retry observation<span class="visually-hidden"> for {{.ReportedPath}}</span></button>{{end}}
-        <button class="btn btn-sm btn-secondary" id="hint-dismiss-{{.ID}}" name="action" value="dismiss">Dismiss<span class="visually-hidden"> {{.ReportedPath}}</span></button>
+        {{if not .Invalid}}<button class="btn btn-sm btn-secondary" id="hint-dismiss-{{.ID}}" name="action" value="dismiss">Dismiss<span class="visually-hidden"> {{.ReportedPath}}</span></button>{{end}}
       </form></td>
     </tr>{{end}}</tbody>
   </table></div>

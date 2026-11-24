@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -28,78 +29,164 @@ func main() {
 	}
 }
 func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return runContext(ctx, flow.OpenWhenReady)
+}
+
+type storeOpener func(string, string, string, func() error) (*flow.Store, error)
+type startupResult struct {
+	store   *flow.Store
+	handler http.Handler
+	err     error
+}
+
+// The gate prevents a delayed root lookup from starting storage writes after
+// shutdown. Once writes are admitted, shutdown waits for startup to finish.
+type startupAdmission struct {
+	mu                sync.Mutex
+	stopped, admitted bool
+}
+
+func (a *startupAdmission) admit() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.stopped {
+		return context.Canceled
+	}
+	a.admitted = true
+	return nil
+}
+func (a *startupAdmission) stop() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopped = true
+	return a.admitted
+}
+
+func runContext(ctx context.Context, open storeOpener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	passwordFile := os.Getenv("MUSIC_FLOW_PASSWORD_FILE")
 	if passwordFile == "" {
 		return errors.New("MUSIC_FLOW_PASSWORD_FILE must name a mounted administrator password file")
 	}
-	password, e := os.ReadFile(passwordFile)
+	passwordBytes, e := os.ReadFile(passwordFile)
 	if e != nil {
 		return errors.New("cannot read administrator password file")
 	}
+	password := strings.TrimSpace(string(passwordBytes))
+	clear(passwordBytes)
 	lidarr, e := web.LoadLidarrConfig(os.Getenv("MUSIC_FLOW_LIDARR_PASSWORD_FILE"), os.Getenv("MUSIC_FLOW_LIDARR_INPUT_PREFIX"))
 	if e != nil {
-		clear(password)
 		return e
 	}
-	store, e := flow.Open(env("MUSIC_FLOW_DATA", "/data"), env("MUSIC_FLOW_INPUT", "/input"), env("MUSIC_FLOW_OUTPUT", "/output"))
+	origin := env("MUSIC_FLOW_ORIGIN", "http://localhost:8080")
+	status, e := web.NewStartupStatus(password, origin)
 	if e != nil {
 		return e
 	}
-	defer store.Close()
-	// The AcoustID key is optional: without it, fingerprint lookup shows its
-	// setup state and sends nothing. A named file that cannot be used stops startup.
-	if keyFile := os.Getenv("MUSIC_FLOW_ACOUSTID_KEY_FILE"); keyFile != "" {
-		key, e := os.ReadFile(keyFile)
-		if e != nil {
-			return errors.New("cannot read AcoustID application key file")
-		}
-		e = store.AcoustID.SetKey(strings.TrimSpace(string(key)))
-		clear(key)
-		if e != nil {
-			return e
-		}
-	}
-	handler, e := web.New(store, strings.TrimSpace(string(password)), env("MUSIC_FLOW_ORIGIN", "http://localhost:8080"), lidarr)
-	clear(password)
+	data, input, output := env("MUSIC_FLOW_DATA", "/data"), env("MUSIC_FLOW_INPUT", "/input"), env("MUSIC_FLOW_OUTPUT", "/output")
+	keyFile := os.Getenv("MUSIC_FLOW_ACOUSTID_KEY_FILE")
+	server := &http.Server{Addr: env("MUSIC_FLOW_LISTEN", ":8080"), Handler: status, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	listener, e := net.Listen("tcp", server.Addr)
 	if e != nil {
 		return e
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	server := &http.Server{Addr: env("MUSIC_FLOW_LISTEN", ":8080"), Handler: handler, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
-	worker := make(chan error, 1)
-	go func() { worker <- store.Run(ctx) }()
-	discovery := make(chan error, 1)
-	go func() { discovery <- store.Discover(ctx) }()
 	serving := make(chan error, 1)
-	go func() { serving <- server.ListenAndServe() }()
-	log.Print("Music Flow started; manual approval required; provider lookups run only on request")
-	select {
-	case <-ctx.Done():
-	case e = <-worker:
-		stop()
-		worker = nil
-	case e = <-discovery:
-		stop()
-		discovery = nil
-	case e = <-serving:
-		stop()
+	go func() { serving <- server.Serve(listener) }()
+	admission := &startupAdmission{}
+	started := make(chan startupResult, 1)
+	go func() {
+		store, err := open(data, input, output, admission.admit)
+		if err != nil {
+			started <- startupResult{err: err}
+			return
+		}
+		if keyFile != "" {
+			key, readErr := os.ReadFile(keyFile)
+			if readErr != nil {
+				store.Close()
+				started <- startupResult{err: errors.New("cannot read AcoustID application key file")}
+				return
+			}
+			err = store.AcoustID.SetKey(strings.TrimSpace(string(key)))
+			clear(key)
+			if err != nil {
+				store.Close()
+				started <- startupResult{err: err}
+				return
+			}
+		}
+		handler, err := web.New(store, password, origin, lidarr)
+		if err != nil {
+			store.Close()
+			started <- startupResult{err: err}
+			return
+		}
+		started <- startupResult{store: store, handler: handler}
+	}()
+	var store *flow.Store
+	var worker, discovery <-chan error
+	var resultErr error
+	startupPending := true
+loop:
+	for {
+		select {
+		case <-ctx.Done():
+			break loop
+		case result := <-started:
+			startupPending = false
+			started = nil
+			if result.err != nil {
+				status.Fail(result.err)
+				log.Printf("startup held: %v", result.err)
+				continue
+			}
+			store = result.store
+			if ctx.Err() != nil {
+				break loop
+			}
+			workerCh, discoveryCh := make(chan error, 1), make(chan error, 1)
+			worker, discovery = workerCh, discoveryCh
+			go func() { workerCh <- store.Run(ctx) }()
+			go func() { discoveryCh <- store.Discover(ctx) }()
+			status.Activate(result.handler)
+			log.Print("Music Flow started; manual approval required; provider lookups run only on request")
+		case resultErr = <-worker:
+			worker = nil
+			break loop
+		case resultErr = <-discovery:
+			discovery = nil
+			break loop
+		case resultErr = <-serving:
+			break loop
+		}
 	}
-	// Request contexts are cancelled above. Wait for handlers, discovery and
-	// publication before closing the roots or database they still use.
+	admitted := admission.stop()
+	cancel()
 	shutdownErr := server.Shutdown(context.Background())
+	if startupPending && admitted {
+		result := <-started
+		if result.store != nil {
+			result.store.Close()
+		}
+	}
 	if discovery != nil {
-		if discoveryErr := <-discovery; e == nil {
-			e = discoveryErr
+		if err := <-discovery; resultErr == nil {
+			resultErr = err
 		}
 	}
 	if worker != nil {
-		if workerErr := <-worker; e == nil {
-			e = workerErr
+		if err := <-worker; resultErr == nil {
+			resultErr = err
 		}
 	}
-	if e != nil && !errors.Is(e, http.ErrServerClosed) {
-		return e
+	if store != nil {
+		store.Close()
+	}
+	if resultErr != nil && !errors.Is(resultErr, http.ErrServerClosed) {
+		return resultErr
 	}
 	return shutdownErr
 }

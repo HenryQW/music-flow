@@ -313,3 +313,45 @@ func TestLegacyChineseHistoryWithoutPriorCorrection(t *testing.T) {
 		})
 	}
 }
+
+// Recreating a job with identical bytes does not give a preview authority over
+// the new lifetime, even when it happens just before the writer lock.
+func TestReleaseCorrectionRejectsIdenticalJobReplacement(t *testing.T) {
+	s, _ := testStore(t)
+	defer func() { s.Close() }()
+	_, target := linkPair(t, s)
+	tags := map[string][]string{"ALBUM": {"Changed album"}, "ALBUMARTIST": {"Artist"}}
+	n := preview(t, s, tags)
+	body := recoveryBody(t, s, target.ID)
+	path := filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite")
+	other, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	base, err := sqlite.NewConnector(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrote := false
+	wrapped := sql.OpenDB(albumGapConnector{Connector: base, beforeBegin: func() error {
+		_, err := other.Exec("INSERT OR REPLACE INTO jobs(id,source,body) VALUES(?,?,?)", target.ID, target.Source, body)
+		wrote = err == nil
+		return err
+	}})
+	wrapped.SetMaxOpenConns(1)
+	originalDB := s.db
+	defer originalDB.Close()
+	s.db = wrapped
+	err = s.ApplyCorrection(1, n, tags, "New evidence")
+	if !wrote || err == nil {
+		t.Fatalf("identical replacement accepted: wrote=%t, error=%v", wrote, err)
+	}
+	if got := recoveryBody(t, s, target.ID); got != body {
+		t.Fatal("replacement was overwritten")
+	}
+	var count int
+	if err := s.db.QueryRow("SELECT count(*) FROM release_previews WHERE id=?", n).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("preview consumed: %d %v", count, err)
+	}
+}

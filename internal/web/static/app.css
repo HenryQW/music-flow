@@ -754,3 +754,5 @@ textarea.form-control { min-height: 36px; resize: vertical; field-sizing: conten
     scroll-behavior: auto !important;
   }
 }
+
+.scan-evidence { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }

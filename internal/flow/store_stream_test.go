@@ -348,6 +348,24 @@ func TestStartupSkipMigrationSurvivesHoldSaveFailure(t *testing.T) {
 	}
 }
 
+func replaceSyntheticJob(t *testing.T, db *sql.DB, oldID, newID int64, source, body string) {
+	t.Helper()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM jobs WHERE id=?", oldID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("INSERT INTO jobs(id, source, body) VALUES(?, ?, ?)", newID, source, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestJobIDMismatchPrecedesRecoveryAndQueue(t *testing.T) {
 	for _, operation := range []string{"recovery", "queue"} {
 		for _, corrupt := range []struct {
@@ -370,9 +388,7 @@ func TestJobIDMismatchPrecedesRecoveryAndQueue(t *testing.T) {
 				bad, other := jobs[corrupt.index], jobs[1-corrupt.index]
 				raw := recoveryBody(t, s, bad.ID)
 				raw = strings.Replace(raw, fmt.Sprintf(`"ID":%d`, bad.ID), fmt.Sprintf(`"ID":%d`, other.ID), 1)
-				if _, e := s.db.Exec("UPDATE jobs SET id=?, body=? WHERE id=?", corrupt.rowKey, raw, bad.ID); e != nil {
-					t.Fatal(e)
-				}
+				replaceSyntheticJob(t, s.db, bad.ID, corrupt.rowKey, bad.Source, raw)
 				keys := []int64{jobs[0].ID, jobs[1].ID}
 				keys[corrupt.index] = corrupt.rowKey
 				before := []string{recoveryBody(t, s, keys[0]), recoveryBody(t, s, keys[1])}

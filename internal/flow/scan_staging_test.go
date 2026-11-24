@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScanStagingNamesAndLimits(t *testing.T) {
@@ -284,11 +285,116 @@ func TestScanStagingStartupDatabaseFailure(t *testing.T) {
 		store.Close()
 		t.Fatal("corrupt database accepted")
 	}
-	if err == nil || !strings.Contains(messages.String(), "1 scan-*, check-*, lookup-* or fingerprint-* names found") || !strings.Contains(messages.String(), "1 job-* names found") || !strings.Contains(messages.String(), "Do not remove publication staging") || strings.Contains(messages.String(), "has not yet been checked") {
-		t.Fatalf("startup: error=%v log=%q", err, messages.String())
+	logged := messages.String()
+	if err == nil || !strings.Contains(logged, "private staging has not yet been checked") || !strings.Contains(logged, "1 scan-*, check-*, lookup-* or fingerprint-* names found; 1 job-* names found; incomplete: false") || !strings.Contains(logged, "Do not remove publication staging") {
+		t.Fatalf("startup: error=%v log=%q", err, logged)
 	}
-	if _, err := os.Stat(filepath.Join(output, ".staging", "scan-old")); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"scan-old", "job-1-old"} {
+		if _, err := os.Stat(filepath.Join(output, ".staging", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestScanStagingStartupIncompleteBeforeDatabaseFailure(t *testing.T) {
+	for _, kind := range []string{"missing", "unreadable", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			if kind == "unreadable" && os.Geteuid() == 0 {
+				t.Skip("permission check requires a non-root user")
+			}
+			base := t.TempDir()
+			data, input, output := filepath.Join(base, "data"), filepath.Join(base, "input"), filepath.Join(base, "output")
+			for _, dir := range []string{data, input, output} {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stage := filepath.Join(output, ".staging")
+			if kind == "unreadable" {
+				if err := os.Mkdir(stage, 0000); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(stage, 0700) })
+			} else if kind == "symlink" {
+				if err := os.Symlink(input, stage); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(data, "music-flow.sqlite"), []byte("not a database"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var messages bytes.Buffer
+			old := log.Writer()
+			log.SetOutput(&messages)
+			defer log.SetOutput(old)
+			store, err := Open(data, input, output)
+			if store != nil {
+				store.Close()
+				t.Fatal("corrupt database accepted")
+			}
+			if err == nil || !strings.Contains(messages.String(), "0 job-* names found; incomplete: true") {
+				t.Fatalf("startup: error=%v log=%q", err, messages.String())
+			}
+			info, statErr := os.Lstat(stage)
+			if kind == "missing" && !os.IsNotExist(statErr) || kind == "unreadable" && (statErr != nil || !info.IsDir() || info.Mode().Perm() != 0) || kind == "symlink" && (statErr != nil || info.Mode()&os.ModeSymlink == 0) {
+				t.Fatalf("inventory changed staging: %v %v", info, statErr)
+			}
+		})
+	}
+}
+
+func TestScanStagingStartupStallRetainsOwnership(t *testing.T) {
+	base := t.TempDir()
+	data, input, output := filepath.Join(base, "data"), filepath.Join(base, "input"), filepath.Join(base, "output")
+	for _, dir := range []string{data, input, output} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	old := scanStartupStaging
+	scanStartupStaging = func(s *Store) ScanStagingStatus {
+		close(entered)
+		<-release
+		return s.ScanStaging()
+	}
+	defer func() { scanStartupStaging = old }()
+	finished := make(chan error, 1)
+	go func() {
+		s, err := OpenWhenReady(data, input, output, func() error { return nil })
+		if s != nil {
+			s.Close()
+		}
+		finished <- err
+	}()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+			<-finished
+		}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("inventory did not start")
+	}
+	if _, err := os.Stat(filepath.Join(data, "music-flow.sqlite")); !os.IsNotExist(err) {
+		t.Fatalf("database opened before inventory: %v", err)
+	}
+	if s, err := OpenWhenReady(data, input, output, func() error { return nil }); err == nil {
+		s.Close()
+		t.Fatal("startup released its ownership during inventory")
+	}
+	close(release)
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup did not resume")
 	}
 }
 

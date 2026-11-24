@@ -143,12 +143,17 @@ func (s *Store) previewChineseReleaseConversion(ctx context.Context, release int
 		s.mu.Unlock()
 		return fmt.Errorf("cannot retire earlier preview; it may remain active: %w", err)
 	}
-	jobs, err := s.list()
+	tx, err := s.db.Begin()
 	if err != nil {
 		s.mu.Unlock()
 		return err
 	}
-	tracks := members(jobs, release)
+	defer tx.Rollback()
+	tracks, bodies, lifetimes, err := previewMembers(tx, release)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	current := shared(tracks)
 	if field == "ALBUMARTIST" {
 		if displayed == "" || displayed != albumArtistFormSnapshot(tracks) {
@@ -164,7 +169,7 @@ func (s *Store) previewChineseReleaseConversion(ctx context.Context, release int
 		s.mu.Unlock()
 		return errors.New("conversion requires approved album values; album conversion requires exactly one")
 	}
-	p := CorrectionPreview{Tags: maps.Clone(current), Seen: map[int64]int{}, At: time.Now().UTC(), Pending: true}
+	p := CorrectionPreview{Tags: maps.Clone(current), Seen: map[int64]int{}, Lifetimes: lifetimes, At: time.Now().UTC(), Pending: true}
 	for _, j := range tracks {
 		p.Seen[j.ID] = j.Revision
 	}
@@ -175,16 +180,15 @@ func (s *Store) previewChineseReleaseConversion(ctx context.Context, release int
 	var number int64
 	if err == nil {
 		var row sql.Result
-		row, err = s.db.Exec("INSERT INTO release_previews(release, body) VALUES(?, ?)", release, string(body))
+		row, err = tx.Exec("INSERT INTO release_previews(release, body) VALUES(?, ?)", release, string(body))
 		if err == nil {
 			number, err = row.LastInsertId()
-			if err != nil {
-				_, cleanupErr := s.db.Exec("DELETE FROM release_previews WHERE release=?", release)
-				if cleanupErr != nil {
-					err = errors.Join(err, fmt.Errorf("cannot clear conversion request: %w", cleanupErr))
-				}
-			}
+
 		}
+	}
+	reservationBody := string(body)
+	if err == nil {
+		err = tx.Commit()
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -260,7 +264,7 @@ func (s *Store) previewChineseReleaseConversion(ctx context.Context, release int
 	if latest == nil || latest.Number != number || !latest.Pending {
 		return errors.New("conversion request was superseded; preview again")
 	}
-	jobs, err = s.list()
+	jobs, err := s.list()
 	if err != nil {
 		return err
 	}
@@ -287,8 +291,18 @@ func (s *Store) previewChineseReleaseConversion(ctx context.Context, release int
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	_, err = s.db.Exec("UPDATE release_previews SET body=? WHERE release=? AND id=?", string(body), release, number)
-	return err
+	finish, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer finish.Rollback()
+	if err = checkCorrectionSnapshot(finish, bodies, release, number, reservationBody); err != nil {
+		return err
+	}
+	if _, err = finish.Exec("UPDATE release_previews SET body=? WHERE release=? AND id=?", string(body), release, number); err != nil {
+		return err
+	}
+	return finish.Commit()
 }
 
 // ApplyChineseAlbumConversion requires original-credit evidence and explicit

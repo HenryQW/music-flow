@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -493,13 +494,16 @@ type Settings struct {
 	SettingsEpoch uint64
 }
 type Store struct {
+	startupDone           chan struct{}
+	startupErr            error // Published before startupDone closes.
 	mu                    sync.Mutex
 	scanMu                sync.Mutex
-	lidarrCleanupFailure  error // Unpersisted evidence held only for this Store, protected by mu.
-	lidarrCleanupFailed   chan struct{}
+	scanWake              chan struct{}  // Wakes scheduled discovery after a scan intent acknowledgement.
+	activeScanIntent      atomic.Int64   // Intent of the scan copy that this process is inspecting now.
 	lidarrInspections     map[int64]bool // Active report IDs, protected by mu.
 	discovery             Discovery
 	db                    *sql.DB
+	scanRecoveryDB        *sql.DB
 	input, output         *os.Root
 	inputAnchor           *os.File // Retained before access loss for confined source audit witnesses.
 	InputPath, OutputPath string
@@ -523,13 +527,30 @@ type Store struct {
 	albumRequests map[int64]int64
 }
 
-func Open(data, input, output string) (_ *Store, err error) {
-	stagingChecked := false
-	defer func() {
-		if err != nil && !stagingChecked {
-			log.Print("private staging has not yet been checked; leftovers may exist. Stop the service before inspection.")
-		}
-	}()
+func Open(data, input, output string) (*Store, error) {
+	return openStore(data, input, output, false, nil)
+}
+
+// OpenForRecovery makes scan recovery available while startup output checks run.
+// All service entry points must reject work until StartupValidationError is nil.
+func OpenForRecovery(data, input, output string) (*Store, error) {
+	return openStore(data, input, output, true, nil)
+}
+
+// OpenWhenReady calls admit after root separation is checked and before any
+// storage writes. It returns only after startup validation has completed.
+func OpenWhenReady(data, input, output string, admit func() error) (*Store, error) {
+	return openStoreGuarded(data, input, output, false, nil, admit)
+}
+
+func openStore(data, input, output string, asynchronous bool, beforeValidation func() error) (*Store, error) {
+	return openStoreGuarded(data, input, output, asynchronous, beforeValidation, nil)
+}
+
+var scanStartupStaging = (*Store).ScanStaging
+
+func openStoreGuarded(data, input, output string, asynchronous bool, beforeValidation, admit func() error) (_ *Store, err error) {
+	log.Print("private staging has not yet been checked; leftovers may exist. Stop the service before inspection. Do not remove publication staging; it may contain journal or retained evidence.")
 	paths := []string{data, input, output}
 	for i, p := range paths {
 		a, e := filepath.Abs(p)
@@ -550,23 +571,8 @@ func Open(data, input, output string) (_ *Store, err error) {
 			}
 		}
 	}
-	for _, p := range []string{paths[0], paths[2]} {
-		if e := os.MkdirAll(p, 0750); e != nil {
-			return nil, e
-		}
-	}
-	s := &Store{InputPath: paths[1], OutputPath: paths[2], settings: Settings{Priority: slices.Clone(defaultPriorityOrder)}, lidarrCleanupFailed: make(chan struct{})}
+	s := &Store{InputPath: paths[1], OutputPath: paths[2], settings: Settings{Priority: slices.Clone(defaultPriorityOrder)}, scanWake: make(chan struct{}, 1)}
 	fail := func(e error) (*Store, error) { s.Close(); return nil, e }
-	for _, p := range []string{paths[0], paths[2]} {
-		f, e := os.OpenFile(filepath.Join(p, ".music-flow.lock"), os.O_CREATE|os.O_RDWR, 0600)
-		if e != nil {
-			return fail(e)
-		}
-		s.locks = append(s.locks, f)
-		if e = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); e != nil {
-			return fail(errors.New("another process owns the data or output root"))
-		}
-	}
 	var e error
 	s.input, e = os.OpenRoot(paths[1])
 	if e != nil {
@@ -579,37 +585,32 @@ func Open(data, input, output string) (_ *Store, err error) {
 	if e != nil {
 		return fail(fmt.Errorf("anchor input root: %w", e))
 	}
+	if admit != nil {
+		if e := admit(); e != nil {
+			return fail(e)
+		}
+	}
+	for _, p := range []string{paths[0], paths[2]} {
+		if e := os.MkdirAll(p, 0750); e != nil {
+			return fail(e)
+		}
+	}
+	for _, p := range []string{paths[0], paths[2]} {
+		f, e := os.OpenFile(filepath.Join(p, ".music-flow.lock"), os.O_CREATE|os.O_RDWR, 0600)
+		if e != nil {
+			return fail(e)
+		}
+		s.locks = append(s.locks, f)
+		if e = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); e != nil {
+			return fail(errors.New("another process owns the data or output root"))
+		}
+	}
 	s.output, e = os.OpenRoot(paths[2])
 	if e != nil {
 		return fail(e)
 	}
-	for _, p := range []string{".staging", "library"} {
-		mode := fs.FileMode(0755)
-		if p == ".staging" {
-			mode = 0700
-		}
-		if e = s.output.MkdirAll(p, mode); e != nil {
-			return fail(e)
-		}
-		info, e := s.output.Lstat(p)
-		if e != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fail(errors.New("staging and library must be real directories"))
-		}
-	}
-	a, e := s.output.Stat(".staging")
-	if e != nil {
-		return fail(e)
-	}
-	b, e := s.output.Stat("library")
-	if e != nil {
-		return fail(e)
-	}
-	if a.Sys().(*syscall.Stat_t).Dev != b.Sys().(*syscall.Stat_t).Dev {
-		return fail(errors.New("staging and library must share one filesystem"))
-	}
 	// Report before opening the database so a database failure cannot hide it.
-	staging := s.ScanStaging()
-	stagingChecked = true
+	staging := scanStartupStaging(s)
 	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
 	s.db, e = sql.Open("sqlite", filepath.Join(paths[0], "music-flow.sqlite"))
 	if e != nil {
@@ -672,7 +673,16 @@ CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY 
 	if e != nil {
 		return fail(e)
 	}
-	if e = s.interruptAlbumPreviews(); e != nil {
+	if _, e = s.db.Exec(correctionLedgerSchema); e != nil {
+		return fail(e)
+	}
+	if e = s.createScanIntentTables(); e != nil {
+		return fail(e)
+	}
+	if e = s.createLidarrRecoveryTables(); e != nil {
+		return fail(e)
+	}
+	if e = s.openScanRecoveryDB(filepath.Join(paths[0], "music-flow.sqlite")); e != nil {
 		return fail(e)
 	}
 	var raw string
@@ -687,10 +697,70 @@ CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY 
 	if e = s.loadDiscovery(); e != nil {
 		return fail(e)
 	}
-	// Validate every job before recovery writes and retain only queue keys.
-	if e = s.initializeQueue(); e != nil {
-		return fail(e)
+	s.startupDone = make(chan struct{})
+	validate := func() {
+		if beforeValidation != nil {
+			s.startupErr = beforeValidation()
+		}
+		if s.startupErr == nil {
+			s.startupErr = s.validateStagingRoots()
+		}
+		if s.startupErr == nil {
+			// Validate every job before other recovery writes. Recovery saves
+			// leave queue markers for the first worker poll.
+			s.startupErr = s.initializeQueue()
+		}
+		if s.startupErr == nil {
+			s.startupErr = s.interruptAlbumPreviews()
+		}
+		if s.startupErr == nil {
+			s.startupErr = s.recoverStartupJobs()
+		}
+		close(s.startupDone)
 	}
+	if asynchronous {
+		go validate()
+	} else {
+		validate()
+		if s.startupErr != nil {
+			return fail(s.startupErr)
+		}
+	}
+
+	return s, nil
+}
+
+func (s *Store) validateStagingRoots() error {
+	for _, p := range []string{".staging", "library"} {
+		mode := fs.FileMode(0755)
+		if p == ".staging" {
+			mode = 0700
+		}
+		if e := s.output.MkdirAll(p, mode); e != nil {
+			return e
+		}
+		info, e := s.output.Lstat(p)
+		if e != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("staging and library must be real directories")
+		}
+	}
+	a, e := s.output.Stat(".staging")
+	if e != nil {
+		return e
+	}
+	b, e := s.output.Stat("library")
+	if e != nil {
+		return e
+	}
+	if a.Sys().(*syscall.Stat_t).Dev != b.Sys().(*syscall.Stat_t).Dev {
+		return errors.New("staging and library must share one filesystem")
+	}
+	return nil
+}
+
+func (s *Store) recoverStartupJobs() error {
+	var raw string
+	var e error
 	// Read one row at a time in the same order. Scan closes each cursor before
 	// save needs the single connection. Use the row key, not the decoded ID.
 	query := "SELECT id, body, (SELECT body_hash FROM edition_capacity_holds WHERE job=jobs.id) FROM jobs ORDER BY id DESC LIMIT 1"
@@ -703,12 +773,12 @@ CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY 
 			break
 		}
 		if e != nil {
-			return fail(e)
+			return e
 		}
 		query, args = "SELECT id, body, (SELECT body_hash FROM edition_capacity_holds WHERE job=jobs.id) FROM jobs WHERE id < ? ORDER BY id DESC LIMIT 1", []any{id}
 		if hold.Valid {
 			if e = checkHoldHash(hold.String); e != nil {
-				return fail(e)
+				return e
 			}
 			if hold.String == editionBodyDigest(raw) {
 				continue
@@ -716,7 +786,7 @@ CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY 
 		}
 		var j Job
 		if e = unmarshalJob([]byte(raw), &j); e != nil {
-			return fail(e)
+			return e
 		}
 		original := j
 		capacityHeld := false
@@ -743,7 +813,7 @@ CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY 
 		if j.State == "skipped" && j.Pending == nil && j.SkippedSourceHash == "" && j.SourceHash != "" {
 			j.SkippedSourceHash = j.SourceHash
 			if e = recoverySave(); e != nil {
-				return fail(e)
+				return e
 			}
 			if capacityHeld {
 				continue
@@ -754,7 +824,7 @@ CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY 
 				j.State = "held"
 				j.Message = err.Error()
 				if e = recoverySave(); e != nil {
-					return fail(e)
+					return e
 				}
 			}
 		}
@@ -762,11 +832,43 @@ CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY 
 			j.State = "queued"
 			j.Message = "Recovered after interruption; saved approval is unchanged."
 			if e = recoverySave(); e != nil {
-				return fail(e)
+				return e
 			}
 		}
 	}
-	return s, nil
+	return nil
+}
+
+// StartupValidationError fails closed until startup recovery succeeds.
+func (s *Store) StartupValidationError() error {
+	if s.startupDone == nil {
+		return nil
+	}
+	select {
+	case <-s.startupDone:
+		if s.startupErr != nil {
+			return fmt.Errorf("startup validation failed: %w", s.startupErr)
+		}
+		return nil
+	default:
+		return errors.New("startup validation is still running; retry shortly")
+	}
+}
+
+func (s *Store) awaitStartup(ctx context.Context) bool {
+	if s.startupDone == nil {
+		return true
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-s.startupDone:
+	}
+	if s.startupErr != nil {
+		<-ctx.Done()
+		return false
+	}
+	return true
 }
 
 // Resolve existing parents before creating anything, so invalid roots cannot
@@ -787,6 +889,12 @@ func resolveRoot(p string) (string, error) {
 }
 
 func (s *Store) Close() {
+	if s.startupDone != nil {
+		<-s.startupDone
+	}
+	if s.scanRecoveryDB != nil {
+		s.scanRecoveryDB.Close()
+	}
 	if s.db != nil {
 		s.db.Close()
 	}
@@ -947,6 +1055,11 @@ func checkPreviewRetirement(j Job) error {
 // saveJobs is the transaction-local save path, including review invalidation
 // and History. The caller must roll back the whole transaction on failure.
 func saveJobs(tx *sql.Tx, jobs ...*Job) error {
+	// Capture any displaced release correction from the stored row while the
+	// writer lock protects both the read and the subsequent job save.
+	if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
+		return err
+	}
 	for _, j := range jobs {
 		if err := checkPreviewRetirement(*j); err != nil {
 			return err
@@ -1162,7 +1275,13 @@ func (s *Store) listWithBodies(release int64, folder string, affected ...int64) 
 }
 
 func (s *Store) listWithGroupBodies(release int64, folder string, includeFolder bool, affected ...int64) ([]Job, map[int64]reviewJobBody, error) {
-	rows, e := s.db.Query("SELECT id, source, body FROM jobs ORDER BY id DESC")
+	return listWithGroupBodiesQuery(s.db, release, folder, includeFolder, affected...)
+}
+
+func listWithGroupBodiesQuery(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, release int64, folder string, includeFolder bool, affected ...int64) ([]Job, map[int64]reviewJobBody, error) {
+	rows, e := q.Query("SELECT id, source, body FROM jobs ORDER BY id DESC")
 	if e != nil {
 		return nil, nil, e
 	}
@@ -2908,6 +3027,9 @@ func (s *Store) Retain(id int64, rev int, seen []string) error {
 	return s.save(&j)
 }
 func (s *Store) Run(ctx context.Context) error {
+	if !s.awaitStartup(ctx) {
+		return nil
+	}
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()
 	for {
@@ -2922,6 +3044,9 @@ func (s *Store) Run(ctx context.Context) error {
 	}
 }
 func (s *Store) ProcessOne(ctx context.Context) (bool, error) {
+	if err := s.StartupValidationError(); err != nil {
+		return false, err
+	}
 	s.mu.Lock()
 	if s.settings.Paused {
 		s.mu.Unlock()

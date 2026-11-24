@@ -1,16 +1,21 @@
 package flow
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"path"
+	"reflect"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const LidarrHintLimit = 1000
+const lidarrHintBodyLimit = 64 << 10
 
 const maxSourceChangeRetries = 3
 const maxMissingSourceRetries = 3
@@ -18,6 +23,7 @@ const maxMissingSourceRetries = 3
 // LidarrHint is the latest report for one reported path, not an event identity.
 // Every delivery requests another observation, even with identical evidence.
 type LidarrHint struct {
+	Invalid                        bool  `json:"-"`
 	ID                             int64 `json:"-"`
 	Revision                       int
 	ManualRevision                 int    `json:",omitempty"`
@@ -53,17 +59,112 @@ type LidarrStatus struct {
 
 func readLidarrHint(row *sql.Row) (LidarrHint, error) {
 	var h LidarrHint
-	var raw string
-	e := row.Scan(&h.ID, &raw)
+	var raw, rowPath string
+	e := row.Scan(&h.ID, &rowPath, &raw)
 	if e == nil {
 		e = decodeLidarrHint(raw, &h)
+	}
+	if e == nil && rowPath != h.ReportedPath {
+		e = errors.New("saved Lidarr report does not match its row path")
 	}
 	return h, e
 }
 
+// foldHintField uses the same Unicode simple folding as encoding/json.
+func foldHintField(name string) string {
+	var out strings.Builder
+	for _, r := range name {
+		least := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next < least {
+				least = next
+			}
+		}
+		out.WriteRune(least)
+	}
+	return out.String()
+}
+
+// savedHintFields preserves unknown fields and refuses ambiguous duplicate keys.
+func savedHintFields(raw string) (map[string]json.RawMessage, error) {
+	if !validJSONUnicode([]byte(raw)) {
+		return nil, errors.New("saved Lidarr report contains invalid Unicode")
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	start, err := dec.Token()
+	if err != nil || start != json.Delim('{') {
+		return nil, errors.New("invalid saved Lidarr report")
+	}
+	fields := make(map[string]json.RawMessage)
+	seen := make(map[string]bool)
+	for dec.More() {
+		token, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := token.(string)
+		if !ok {
+			return nil, errors.New("invalid saved Lidarr report field")
+		}
+		identity := key
+		if folded := foldHintField(key); knownLidarrHintFields[folded] {
+			identity = folded
+		}
+		if seen[identity] {
+			return nil, errors.New("ambiguous saved Lidarr report field")
+		}
+		seen[identity] = true
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, err
+		}
+		fields[key] = value
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if !json.Valid([]byte(raw)) {
+		return nil, errors.New("invalid saved Lidarr report")
+	}
+	return fields, nil
+}
+
+var knownLidarrHintFields = func() map[string]bool {
+	fields := make(map[string]bool)
+	t := reflect.TypeOf(LidarrHint{})
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if field.Tag.Get("json") != "-" {
+			fields[foldHintField(field.Name)] = true
+		}
+	}
+	return fields
+}()
+
 func decodeLidarrHint(raw string, h *LidarrHint) error {
+	if len(raw) > lidarrHintBodyLimit {
+		return errors.New("saved Lidarr report exceeds the size limit")
+	}
+	if _, err := savedHintFields(raw); err != nil {
+		return err
+	}
 	if err := json.Unmarshal([]byte(raw), h); err != nil {
 		return err
+	}
+	if h.Revision < 1 || h.ReportedPath == "" {
+		return errors.New("saved Lidarr report is missing required fields")
+	}
+	if lidarrPath(h.ReportedPath) != nil || lidarrPath(h.Prefix) != nil {
+		return errors.New("saved Lidarr report has an invalid path or prefix")
+	}
+	relative, mapped := strings.CutPrefix(h.ReportedPath, h.Prefix+"/")
+	if mapped && (h.Relative != relative || relative == "" || path.Clean(relative) != relative) || !mapped && (h.Relative != "" || h.State != "unmapped") {
+		return errors.New("saved Lidarr report mapping does not match its reported path")
+	}
+	switch h.State {
+	case "pending", "deferred", "observed", "error", "unmapped", "unsupported":
+	default:
+		return errors.New("invalid persisted Lidarr report state")
 	}
 	if h.SourceChangeFailures < 0 || h.SourceChangeFailures > maxSourceChangeRetries+1 || (h.SourceChangeFailures == maxSourceChangeRetries+1 && h.State != "error" && h.State != "unmapped" && h.State != "unsupported") {
 		return errors.New("invalid persisted Lidarr source-change retry evidence")
@@ -79,9 +180,50 @@ func putLidarrHint(tx *sql.Tx, h LidarrHint) error {
 	if e != nil {
 		return e
 	}
+	if len(b) > lidarrHintBodyLimit {
+		return errors.New("Lidarr report exceeds the size limit")
+	}
+	insert := false
 	if h.ID == 0 {
+		var exists bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM lidarr_hints WHERE id=0 AND path=?)", h.ReportedPath).Scan(&exists); err != nil {
+			return err
+		}
+		insert = !exists
+	}
+	if insert {
 		_, e = tx.Exec("INSERT INTO lidarr_hints(path,body) VALUES(?,?)", h.ReportedPath, string(b))
 	} else {
+		var raw string
+		if e = tx.QueryRow("SELECT CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", h.ID).Scan(&raw); e != nil {
+			return e
+		}
+		if len(raw) > lidarrHintBodyLimit {
+			return errors.New("saved Lidarr report exceeds the size limit")
+		}
+		fields, err := savedHintFields(raw)
+		if err != nil {
+			return err
+		}
+		for name := range fields {
+			if knownLidarrHintFields[foldHintField(name)] {
+				delete(fields, name)
+			}
+		}
+		var current map[string]json.RawMessage
+		if err = json.NewDecoder(bytes.NewReader(b)).Decode(&current); err != nil {
+			return err
+		}
+		for name, value := range current {
+			fields[name] = value
+		}
+		b, e = json.Marshal(fields)
+		if e != nil {
+			return e
+		}
+		if len(b) > lidarrHintBodyLimit {
+			return errors.New("merged Lidarr report exceeds the size limit")
+		}
 		_, e = tx.Exec("UPDATE lidarr_hints SET body=? WHERE id=?", string(b), h.ID)
 	}
 	return e
@@ -100,7 +242,7 @@ func (s *Store) RecordLidarr(report LidarrReport, prefix string) error {
 		}
 		now := time.Now().UTC()
 		for _, f := range report.Files {
-			old, e := readLidarrHint(tx.QueryRow("SELECT id,body FROM lidarr_hints WHERE path=?", f.Path))
+			old, e := readLidarrHint(tx.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE path=?", f.Path))
 			if errors.Is(e, sql.ErrNoRows) {
 				count++
 			} else if e != nil {
@@ -171,18 +313,19 @@ func (s *Store) LidarrStatus() (LidarrStatus, error) {
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return status, e
 	}
-	rows, e := s.db.Query("SELECT id,body FROM lidarr_hints ORDER BY id")
+	rows, e := s.db.Query("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints ORDER BY id LIMIT 1001")
 	if e != nil {
 		return status, e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var h LidarrHint
-		if e = rows.Scan(&h.ID, &raw); e != nil {
+		var reportedPath string
+		if e = rows.Scan(&h.ID, &reportedPath, &raw); e != nil {
 			return status, e
 		}
-		if e = decodeLidarrHint(raw, &h); e != nil {
-			return status, e
+		if e = decodeLidarrHint(raw, &h); e != nil || h.ReportedPath != reportedPath {
+			h = LidarrHint{ID: h.ID, ReportedPath: reportedPath, State: "held", Invalid: true, Problem: "Saved Lidarr report is invalid; its original evidence is held for recovery."}
 		}
 		status.Hints = append(status.Hints, h)
 		status.Counts[h.State]++
@@ -191,7 +334,7 @@ func (s *Store) LidarrStatus() (LidarrStatus, error) {
 }
 
 func (s *Store) lidarrCurrent(h LidarrHint) error {
-	current, e := readLidarrHint(s.db.QueryRow("SELECT id,body FROM lidarr_hints WHERE id=?", h.ID))
+	current, e := readLidarrHint(s.db.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", h.ID))
 	if errors.Is(e, sql.ErrNoRows) {
 		return errHintStale
 	}
@@ -207,7 +350,7 @@ func (s *Store) lidarrCurrent(h LidarrHint) error {
 func (s *Store) LidarrAction(id int64, revision int, action string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h, e := readLidarrHint(s.db.QueryRow("SELECT id,body FROM lidarr_hints WHERE id=?", id))
+	h, e := readLidarrHint(s.db.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", id))
 	if errors.Is(e, sql.ErrNoRows) || (e == nil && h.Revision != revision) {
 		return errors.New("path report changed; reload before retrying")
 	}
@@ -217,6 +360,9 @@ func (s *Store) LidarrAction(id int64, revision int, action string) error {
 	if action == "dismiss" {
 		if s.lidarrInspections[id] {
 			return errors.New("path report inspection is in progress; try dismissing after it finishes")
+		}
+		if e = s.scanIntentNamesReport(id); e != nil {
+			return e
 		}
 		_, e = s.db.Exec("DELETE FROM lidarr_hints WHERE id=?", id)
 		return e
@@ -243,14 +389,15 @@ func (s *Store) drainLidarrHints(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	s.mu.Lock()
-	if s.lidarrCleanupFailure != nil {
-		err := s.lidarrCleanupFailure
+	if err := s.scanHold(); err != nil {
 		s.mu.Unlock()
 		return err
 	}
-	rows, e := s.db.Query(`SELECT id,body FROM lidarr_hints
- WHERE json_extract(body,'$.State') IN ('pending','deferred')
- ORDER BY json_extract(body,'$.Attempted'),id`)
+	if err := s.holdInvalidLidarrReports(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	rows, e := s.db.Query("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints ORDER BY id LIMIT 1001")
 	if e != nil {
 		s.mu.Unlock()
 		return e
@@ -258,25 +405,38 @@ func (s *Store) drainLidarrHints(ctx context.Context) error {
 	var hints []LidarrHint
 	for rows.Next() {
 		var h LidarrHint
-		var raw string
-		if e = rows.Scan(&h.ID, &raw); e != nil {
+		var raw, rowPath string
+		if e = rows.Scan(&h.ID, &rowPath, &raw); e != nil {
 			break
 		}
 		if e = decodeLidarrHint(raw, &h); e != nil {
 			break
 		}
+		if h.ReportedPath != rowPath {
+			e = errors.New("saved Lidarr report does not match its row path")
+			break
+		}
+		if h.State != "pending" && h.State != "deferred" {
+			continue
+		}
 		if !h.MissingRetryDue.IsZero() && time.Now().UTC().Before(h.MissingRetryDue) {
 			continue
 		}
 		hints = append(hints, h)
-		if len(hints) == 16 {
-			break
-		}
 	}
 	if e == nil {
 		e = rows.Err()
 	}
 	rows.Close()
+	sort.Slice(hints, func(i, j int) bool {
+		if hints[i].Attempted.Equal(hints[j].Attempted) {
+			return hints[i].ID < hints[j].ID
+		}
+		return hints[i].Attempted.Before(hints[j].Attempted)
+	})
+	if len(hints) > 16 {
+		hints = hints[:16]
+	}
 	// Admit the whole bounded batch before inspection can block. Delivery
 	// preserves this scheduling progress even when it replaces every selected
 	// revision. Admission changes no evidence, state or report revision.
@@ -300,12 +460,23 @@ func (s *Store) drainLidarrHints(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
+		beforeReservation := h
 		initialReservation := h.MissingRetryDue.IsZero()
 		_, e = s.inspectSource(ctx, h.Relative, strings.ToLower(path.Ext(h.Relative)), &h)
-		if e == nil || e == errMissingRetryExhausted || e == errLidarrCleanupRecorded {
+		if e == nil || e == errMissingRetryExhausted {
 			continue
 		}
-		if errors.Is(e, errLidarrCleanupPersistence) {
+		if errors.Is(e, errScanNotInspected) && !errors.Is(e, errScanNoCopyCreated) {
+			// A hold or uncertain admission refused this inspection. Keep the report; release only
+			// this attempt's own first-open reservation.
+			s.mu.Lock()
+			releaseErr := s.releaseHeldReservation(beforeReservation, h)
+			s.mu.Unlock()
+			return errors.Join(e, releaseErr)
+		}
+		if errors.Is(e, errScanHeld) {
+			// Cleanup failed. Its durable intent holds scans even when the
+			// report could not record the failure.
 			return e
 		}
 		s.mu.Lock()
@@ -351,11 +522,27 @@ func (s *Store) drainLidarrHints(ctx context.Context) error {
 	return nil
 }
 
+// releaseHeldReservation preserves a newer manual decision and restores only the matching reservation.
+func (s *Store) releaseHeldReservation(before, reserved LidarrHint) error {
+	current, err := readLidarrHint(s.db.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", reserved.ID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if current.Revision < reserved.Revision || current.ManualRevision > reserved.Revision || current.ReportedPath != reserved.ReportedPath || current.Prefix != reserved.Prefix || current.Relative != reserved.Relative || current.MissingRetries != reserved.MissingRetries || !current.MissingRetryDue.Equal(reserved.MissingRetryDue) {
+		return nil
+	}
+	current.MissingRetries, current.MissingRetryDue = before.MissingRetries, before.MissingRetryDue
+	return s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, current) })
+}
+
 // reconcileStaleLidarr runs under s.mu and preserves newer manual decisions.
 func (s *Store) reconcileStaleLidarr(ctx context.Context, h LidarrHint, e error, initialReservation bool) error {
 	// A delivery can overtake the first open or a cleanup failure.
 	// Preserve those outcomes without accepting stale observations.
-	latest, readErr := readLidarrHint(s.db.QueryRow("SELECT id,body FROM lidarr_hints WHERE id=?", h.ID))
+	latest, readErr := readLidarrHint(s.db.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", h.ID))
 	if errors.Is(readErr, sql.ErrNoRows) {
 		e = nil
 	} else if readErr != nil {
@@ -436,7 +623,7 @@ var errLidarrCleanupPersistence = errors.New("could not persist Lidarr cleanup f
 
 // recordLidarrCleanupFailure runs under s.mu, which also protects removal.
 func (s *Store) recordLidarrCleanupFailure(h LidarrHint, failure error) error {
-	latest, err := readLidarrHint(s.db.QueryRow("SELECT id,body FROM lidarr_hints WHERE id=?", h.ID))
+	latest, err := readLidarrHint(s.db.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", h.ID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return errors.New("Lidarr report was dismissed before its cleanup failure could be recorded")
 	}
@@ -452,11 +639,6 @@ func (s *Store) recordLidarrCleanupFailure(h LidarrHint, failure error) error {
 	}
 	latest.MissingRetryDue = time.Time{}
 	return s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, latest) })
-}
-
-func hasScanCleanupError(err error) bool {
-	var cleanup scanCleanupError
-	return errors.As(err, &cleanup)
 }
 
 func boundedHintError(e error) string {
