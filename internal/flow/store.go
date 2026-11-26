@@ -524,6 +524,8 @@ type Store struct {
 	QQMusic     *QQMusic
 	coverArt    *coverArtArchive
 	AcoustID    *AcoustID
+	// LidarrQueue is nil when the queue check is not set up.
+	LidarrQueue *LidarrQueue
 	// slots admits at most two on-request metadata jobs at once, whichever
 	// provider they ask, so concurrent requests cannot fill staging, exhaust
 	// processes or queue unbounded provider work.
@@ -685,6 +687,12 @@ CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY 
 		return fail(e)
 	}
 	if _, e = s.db.Exec(correctionLedgerSchema); e != nil {
+		return fail(e)
+	}
+	if _, e = s.db.Exec(automationPolicySchema); e != nil {
+		return fail(e)
+	}
+	if _, e = s.db.Exec(automationDryRunSchema); e != nil {
 		return fail(e)
 	}
 	if e = s.createScanIntentTables(); e != nil {

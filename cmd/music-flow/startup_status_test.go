@@ -51,6 +51,8 @@ func startupFixture(t *testing.T, open storeOpener, release chan struct{}) (stri
 	t.Setenv("MUSIC_FLOW_LIDARR_PASSWORD_FILE", "")
 	t.Setenv("MUSIC_FLOW_LIDARR_INPUT_PREFIX", "")
 	t.Setenv("MUSIC_FLOW_ACOUSTID_KEY_FILE", "")
+	t.Setenv("MUSIC_FLOW_LIDARR_URL", "")
+	t.Setenv("MUSIC_FLOW_LIDARR_API_KEY_FILE", "")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	jar, _ := cookiejar.New(nil)

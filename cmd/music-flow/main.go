@@ -81,6 +81,13 @@ func runContext(ctx context.Context, open storeOpener) error {
 	if e != nil {
 		return e
 	}
+	lidarrQueue, e := flow.NewLidarrQueue(os.Getenv("MUSIC_FLOW_LIDARR_URL"), os.Getenv("MUSIC_FLOW_LIDARR_API_KEY_FILE"))
+	if e != nil {
+		return e
+	}
+	if lidarrQueue == nil {
+		log.Print("Lidarr queue check is not set up: MUSIC_FLOW_LIDARR_URL and MUSIC_FLOW_LIDARR_API_KEY_FILE are unset, so every queue check fails")
+	}
 	origin := env("MUSIC_FLOW_ORIGIN", "http://localhost:8080")
 	status, e := web.NewStartupStatus(password, origin)
 	if e != nil {
@@ -118,6 +125,7 @@ func runContext(ctx context.Context, open storeOpener) error {
 				return
 			}
 		}
+		store.LidarrQueue = lidarrQueue
 		handler, err := web.New(store, password, origin, lidarr)
 		if err != nil {
 			store.Close()

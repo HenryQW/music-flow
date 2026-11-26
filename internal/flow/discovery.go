@@ -110,6 +110,11 @@ func (s *Store) discover(ctx context.Context, interval time.Duration) error {
 		if _, err := s.Scan(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("scheduled discovery: %v", err)
 		}
+		// A dry-run pass records results only; it does nothing when the
+		// policy is off.
+		if _, err := s.EvaluateAutomation(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("automatic-intake dry-run: %v", err)
+		}
 		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
