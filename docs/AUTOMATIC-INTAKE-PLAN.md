@@ -129,3 +129,17 @@ Accepted risk: the Lidarr API key has full access to Lidarr. The administrator a
 VERIFIED in pinned `v3.1.0.4875`: `src/Lidarr.Http/Authentication/ApiKeyAuthenticationHandler.cs` compares one configured `ApiKey` and grants a single `ApiKey` claim with no scope. The key is accepted from the `X-Api-Key` header or the `apikey` query (`AuthenticationBuilderExtensions.cs`). The app sends it only in the header, so it never appears in a URL or log.
 
 Queue read (VERIFIED, `src/Lidarr.Api.V1/Queue/QueueController.cs`, `QueueResource.cs`): `GET /api/v1/queue` is paged and accepts `includeUnknownArtistItems` and `includeAlbum`. Each item has `albumId`, an optional `album` resource, `status`, `trackedDownloadState`, `outputPath` and `title`. The release-group identifier comes from `album.foreignAlbumId`. Rule: request `includeAlbum=true&includeUnknownArtistItems=true`, read every page within a size and page bound. The check fails when any item has no album, or has the release group of the track's release. An unknown-artist item can be the same import, so it blocks every release until it leaves the queue. The app sends GET requests only, but a compromised app could use the key for writes. The key is stored in 1Password with the `NAS` tag and mounted as a file at deployment.
+
+## Live dry-run trial host
+
+Checked on 2026-11-26 with `ssh nas` probes (temporary files in the administrator's home directory on `/volume1`, removed afterwards): the NAS runs DSM 7.4.1 on an Intel Celeron J4125 (x86_64) with Linux kernel 4.4.302, and `/volume1` and `/volume4` are btrfs.
+
+| Kernel feature | NAS result | Effect |
+| --- | --- | --- |
+| `openat2` | `ENOSYS` | The service uses the component walk described in `docs/OPERATIONS.md`. |
+| `renameat2` with `RENAME_NOREPLACE` | Works | First publication of a new file works. |
+| `renameat2` with `RENAME_EXCHANGE` on btrfs | `EINVAL` | Replacing an already-published file fails with `invalid argument` (job state `failed`); nothing is moved. The cause is the kernel: btrfs gained exchange support in Linux 4.7 *(inferred from kernel history, not tested)*. A dry-run publishes nothing; a manual approval that replaces a published file fails the same way, and active mode on this NAS needs a separate decision. |
+
+The image has been checked only on Linux ARM64 until an x86_64 build is checked.
+
+Validation of the fallback (2026-11-26): two independent reviews found no P0 to P2 issue; the follow-up P3 findings are fixed. The full offline suite passed on the exact candidate (1,601 flow tests, web, command, vet), and the whole flow package also passed with `MUSIC_FLOW_TEST_OPEN_FALLBACK=1` before the final text-only fixes. An x86_64 image built and started offline with a synthetic file: `/healthz` returned 200, protected pages redirected to sign-in, and the source hash stayed unchanged. Not checked: a run on the NAS kernel itself, and whether the NAS Docker seccomp profile returns `ENOSYS` (walk) or `EPERM` (no start) for `openat2`.

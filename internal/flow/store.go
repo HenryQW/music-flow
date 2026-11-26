@@ -585,7 +585,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	if e != nil {
 		return fail(e)
 	}
-	if e = checkOpenat2(s.input); e != nil {
+	if e = checkSafeOpen(s.input); e != nil {
 		return fail(e)
 	}
 	s.inputAnchor, e = openConfined(s.input, ".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, true)

@@ -136,7 +136,7 @@ func openConfinedAt(dir *os.File, p string, flags uint64, directory bool) (*os.F
 	if !filepath.IsLocal(p) {
 		return nil, safetyHold{errors.New("path must remain inside its root")}
 	}
-	fd, e := unix.Openat2(int(dir.Fd()), filepath.Clean(p), &unix.OpenHow{
+	fd, e := openNoSymlinks(int(dir.Fd()), filepath.Clean(p), &unix.OpenHow{
 		Flags:   flags,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
 	})
@@ -160,20 +160,26 @@ func openConfinedAt(dir *os.File, p string, flags uint64, directory bool) (*os.F
 	return f, nil
 }
 
-// checkOpenat2 fails fast when the kernel or the container system-call filter
-// does not give the openat2 that openRegular needs. It opens only the root.
-func checkOpenat2(root *os.Root) error {
+// checkSafeOpen fails fast when the container system-call filter refuses the
+// open that openRegular needs. When openat2 reports ENOSYS (the kernel or the
+// seccomp profile lacks it), the component walk of openNoSymlinks is used
+// instead. It opens only the root.
+func checkSafeOpen(root *os.Root) error {
 	dir, e := root.Open(".")
 	if e != nil {
 		return e
 	}
 	defer dir.Close()
-	fd, e := unix.Openat2(int(dir.Fd()), ".", &unix.OpenHow{
+	how := &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_CLOEXEC | unix.O_DIRECTORY,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
-	})
+	}
+	fd, e := openNoSymlinks(int(dir.Fd()), ".", how)
+	if useOpenWalk(e) {
+		fd, e = openNoSymlinks(int(dir.Fd()), ".", how)
+	}
 	if e != nil {
-		return fmt.Errorf("safe file reads need Linux openat2 with RESOLVE_BENEATH and RESOLVE_NO_SYMLINKS (Linux 5.6 or later, permitted by the container seccomp profile): %w", e)
+		return fmt.Errorf("safe file reads need openat2, or an ENOSYS from the kernel or seccomp profile so the per-component walk is used; another refusal stops startup: %w", e)
 	}
 	return unix.Close(fd)
 }
