@@ -121,7 +121,7 @@ func (s *Store) scanHold() error {
 
 // Validate reports once at pass admission, not once per source file.
 func (s *Store) holdInvalidLidarrReports() error {
-	rows, err := s.db.Query("SELECT CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT), CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints LIMIT 1001")
+	rows, err := s.db.Query("SELECT " + lidarrPathRead + ", " + lidarrBodyRead + " FROM lidarr_hints LIMIT 1001")
 	if err != nil {
 		return errors.Join(errScanHeld, err)
 	}

@@ -65,7 +65,7 @@ func (s *Store) dateCorrectionRawContextSnapshot(q albumReadQuery, ctx context.C
 			return err
 		}
 		var raw sql.NullString
-		if err := q.QueryRowContext(ctx, "SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, j.ID).Scan(&raw); err != nil {
+		if err := q.QueryRowContext(ctx, "SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, j.ID).Scan(&raw); err != nil {
 			return err
 		}
 		if !raw.Valid {

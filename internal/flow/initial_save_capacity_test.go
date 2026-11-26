@@ -223,7 +223,7 @@ func TestInitialExactSaveBoundary(t *testing.T) {
 				initialRawSave(t, s, j)
 			} else {
 				var unselected int
-				if err = s.db.QueryRow("SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM jobs WHERE id<>?", j.ID).Scan(&unselected); err != nil {
+				if err = s.db.QueryRow("SELECT coalesce(sum(octet_length(body)),0) FROM jobs WHERE id<>?", j.ID).Scan(&unselected); err != nil {
 					t.Fatal(err)
 				}
 				initialFillRaw(t, s, MaxInitialJobBytes-len(b)-unselected)
@@ -256,10 +256,10 @@ func TestInitialExactSaveBoundary(t *testing.T) {
 				t.Fatal("exact final boundary apply refused", err)
 			}
 			var size int
-			query := "SELECT max(length(CAST(body AS BLOB))) FROM jobs"
+			query := "SELECT max(octet_length(body)) FROM jobs"
 			want := MaxInitialRecordBytes
 			if strings.HasSuffix(bound, "total") {
-				query, want = "SELECT sum(length(CAST(body AS BLOB))) FROM jobs", MaxInitialJobBytes
+				query, want = "SELECT sum(octet_length(body)) FROM jobs", MaxInitialJobBytes
 			}
 			if err = s.db.QueryRow(query).Scan(&size); err != nil || size != want {
 				t.Fatal("projection differed from exact stored bytes", size, want, err)

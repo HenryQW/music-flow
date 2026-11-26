@@ -229,7 +229,7 @@ type editionSupplierQuery interface {
 // Stream one bounded job at a time. The consumer bounds retained authority;
 // never accumulate an unbounded list of complete supplier identities first.
 func visitEditionSuppliers(q editionSupplierQuery, release int64, visit func(editionStoredSupplier) error) error {
-	rows, err := q.Query("SELECT id,CASE WHEN length(CAST(body AS BLOB))<=? THEN body END FROM jobs ORDER BY id DESC", MaxInitialRecordBytes)
+	rows, err := q.Query("SELECT id,CASE WHEN octet_length(body)<=? THEN body END FROM jobs ORDER BY id DESC", MaxInitialRecordBytes)
 	if err != nil {
 		return err
 	}

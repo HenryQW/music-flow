@@ -190,7 +190,7 @@ func TestEditionReuseStoredRecipientAdmission(t *testing.T) {
 					t.Fatal(err)
 				}
 				var stored int
-				if err = s.db.QueryRow("SELECT length(CAST(body AS BLOB)) FROM jobs WHERE id=?", j.ID).Scan(&stored); err != nil || stored != size {
+				if err = s.db.QueryRow("SELECT octet_length(body) FROM jobs WHERE id=?", j.ID).Scan(&stored); err != nil || stored != size {
 					t.Fatal("fixture lacks actual padded SQL bytes", err, stored)
 				}
 				before, queue := editionReviewState(t, s), maps.Clone(s.queued)

@@ -37,7 +37,7 @@ func (s *Store) checkJournalRecovery(j Job) ([]string, error) {
 	// Typed decoding can hide duplicate source or ownership fields. Validate
 	// the complete current job before relying on any of those fields.
 	var raw sql.NullString
-	if err := s.db.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, j.ID).Scan(&raw); err != nil {
+	if err := s.db.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, j.ID).Scan(&raw); err != nil {
 		return nil, err
 	}
 	if !raw.Valid || !validJSONUnicode([]byte(raw.String)) {
@@ -215,7 +215,7 @@ func (s *Store) otherJournalForArchive(j Job) (bool, error) {
 
 func otherJournalForArchiveFrom(q holdQuery, j Job) (bool, error) {
 	rows, err := q.Query(`SELECT other.id, e.key, e.type,
- CASE WHEN e.type='object' AND length(CAST(e.value AS BLOB))<=? THEN e.value END
+ CASE WHEN e.type='object' AND octet_length(e.value)<=? THEN e.value END
  FROM jobs AS other, json_each(other.body) AS e
  WHERE length(e.key)<=256`, MaxInitialRecordBytes)
 	if err != nil {

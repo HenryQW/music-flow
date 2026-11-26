@@ -11,6 +11,29 @@ import (
 	"time"
 )
 
+// journalJSONRange locates the exact root journal value in a serialized job.
+func journalJSONRange(body string) (int, int, error) {
+	dec := json.NewDecoder(strings.NewReader(body))
+	if _, err := dec.Token(); err != nil {
+		return 0, 0, err
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return 0, 0, err
+		}
+		var value json.RawMessage
+		if err = dec.Decode(&value); err != nil {
+			return 0, 0, err
+		}
+		if name, ok := key.(string); ok && strings.EqualFold(name, "Pending") {
+			end := int(dec.InputOffset())
+			return end - len(value), end, nil
+		}
+	}
+	return 0, 0, errors.New("saved journal field is missing")
+}
+
 var errUnsupportedPendingJournal = errors.New("saved publication journal contains unsupported evidence")
 
 type rawJournalReadError struct{ error }
@@ -438,7 +461,7 @@ func checkRawPendingJournalWithSourceLimit(q holdQuery, id int64, raw string, so
 			return source, err
 		}
 		var bounded sql.NullString
-		if err := q.QueryRow("SELECT CASE WHEN length(CAST(source AS BLOB)) <= ? THEN source END FROM jobs WHERE id=?", sourceLimit, id).Scan(&bounded); err != nil {
+		if err := q.QueryRow("SELECT CASE WHEN octet_length(source) <= ? THEN source END FROM jobs WHERE id=?", sourceLimit, id).Scan(&bounded); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", err
 			}

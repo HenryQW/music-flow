@@ -150,7 +150,7 @@ func (s *Store) albumSnapshotUsing(q albumReadQuery, ctx context.Context, releas
 	for i, j := range jobs {
 		// Recheck that the member bytes still match the shared snapshot.
 		var raw sql.NullString
-		if err = q.QueryRowContext(ctx, "SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, j.ID).Scan(&raw); err != nil {
+		if err = q.QueryRowContext(ctx, "SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, j.ID).Scan(&raw); err != nil {
 			return nil, nil, err
 		}
 		if !raw.Valid || fmt.Sprintf("%x", sha256.Sum256([]byte(raw.String))) != members[i].BodyHash {
@@ -358,7 +358,7 @@ func (s *Store) loadAlbumAttempts(release int64) ([]ProviderAlbumAttempt, int, e
 }
 
 func (s *Store) loadAlbumAttemptsUsing(q albumReadQuery, release int64) ([]ProviderAlbumAttempt, int, error) {
-	rows, err := q.Query("SELECT id,CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_album_observations WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
+	rows, err := q.Query("SELECT id,CASE WHEN octet_length(body) <= ? THEN body END FROM release_album_observations WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
 	if err != nil {
 		return nil, 0, err
 	}

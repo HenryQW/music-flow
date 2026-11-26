@@ -247,7 +247,7 @@ func TestCollectionNullEarlierCacheCannotSupplySuccess(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.Replace(collectionBody, `"trackCount":1`, `"trackCount":null`, 1)), &earlier); err != nil {
 		t.Fatal(err)
 	}
-	if err := keep(s.db, "itunes_cache", "numeric-collection:/lookup?"+albumQuery("HK", 20).Encode(), time.Hour, earlier.Results); err != nil {
+	if err := keep(s.db, "itunes_cache", "numeric-collection:/lookup?"+albumQuery("HK", 20).Encode(), time.Now(), time.Hour, earlier.Results); err != nil {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32

@@ -196,10 +196,10 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		t.Fatal("target selection refused", w.Code)
 	}
 	var jobBytes, largest, previewBytes int64
-	if err = db.QueryRow("SELECT sum(length(CAST(body AS BLOB))),max(length(CAST(body AS BLOB))) FROM jobs").Scan(&jobBytes, &largest); err != nil {
+	if err = db.QueryRow("SELECT sum(octet_length(body)),max(octet_length(body)) FROM jobs").Scan(&jobBytes, &largest); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.QueryRow("SELECT length(CAST(body AS BLOB)) FROM initial_previews").Scan(&previewBytes); err != nil {
+	if err = db.QueryRow("SELECT octet_length(body) FROM initial_previews").Scan(&previewBytes); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("preview handler: elapsed=%s job_bytes=%d largest_record=%d preview_bytes=%d artwork_each=%d source_each=%d", time.Since(start), jobBytes, largest, previewBytes, art.Len(), len(payload))
@@ -388,7 +388,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		}
 		var durableNumber int64
 		var durableSize int
-		if err = db.QueryRow("SELECT id,length(CAST(body AS BLOB)) FROM initial_previews").Scan(&durableNumber, &durableSize); err != nil || strconv.FormatInt(durableNumber, 10) != number || durableSize != len(savedPreview)+flow.MaxInitialPreviewBytes {
+		if err = db.QueryRow("SELECT id,octet_length(body) FROM initial_previews").Scan(&durableNumber, &durableSize); err != nil || strconv.FormatInt(durableNumber, 10) != number || durableSize != len(savedPreview)+flow.MaxInitialPreviewBytes {
 			t.Fatal("capacity refusal changed durable preview", err)
 		}
 		if _, err = db.Exec("DELETE FROM jobs WHERE source LIKE 'over-budget-%'"); err != nil {

@@ -66,7 +66,7 @@ func (s *Store) loadProviderAlbumArtistPreviews(release int64) ([]ProviderAlbumA
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query("SELECT id,CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_album_artist_previews WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
+	rows, err := s.db.Query("SELECT id,CASE WHEN octet_length(body) <= ? THEN body END FROM release_album_artist_previews WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -112,7 +112,7 @@ func (s *Store) loadProviderAlbumArtistDecisions(release int64) ([]ProviderAlbum
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_album_artist_applications WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
+	rows, err := s.db.Query("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM release_album_artist_applications WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -47,7 +47,7 @@ type bulkDiagnosticConn struct {
 
 func (c *bulkDiagnosticConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	rows, err := c.albumGapSQLiteConn.QueryContext(ctx, query, args)
-	if err != nil || !*c.active || !strings.Contains(query, "SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_composers") {
+	if err != nil || !*c.active || !strings.Contains(query, "SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM release_composers") {
 		return rows, err
 	}
 	*c.reads++

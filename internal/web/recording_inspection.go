@@ -37,7 +37,7 @@ func recordingObservationFields(r *http.Request, action string) error {
 	ordinary = append(ordinary, recordingTitleOrdinaryFields...)
 	ordinary = append(ordinary, artistOrdinaryFields...)
 	ordinary = append(ordinary, recordingRelationshipOrdinaryFields...)
-	ordinary = append(ordinary, "lrclib_consent")
+	ordinary = append(ordinary, "lrclib_consent", "qqmusic_consent")
 	if action == "recording_relationship_select" {
 		required = append(required, "conditional_relationship_note", "conditional_relationship_accept")
 	}

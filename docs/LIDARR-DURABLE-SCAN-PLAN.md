@@ -256,3 +256,8 @@ Use synthetic files and offline tests for crashes at each state boundary, interr
 ## Boundaries
 
 Do not change deployment, live services or real media. Do not delete unowned staging. This plan does not authorize a production migration.
+
+## Saved report size checks
+
+Saved Lidarr report reads on the main connection used `substr(CAST(body AS BLOB),1,65537)`. SQLite loads the whole value before `substr`: a synthetic 64 MiB row raised peak memory by about 65 MiB, while an `octet_length` check added about 16 kB (`/tmp/music-flow-substr-probe.tB7VDx/probe2.log`). Every report read in `internal/flow/lidarr.go` and scan admission in `internal/flow/scan_intent.go` now checks `octet_length` first. An oversized path or body becomes limit+1 zero bytes, so the same size or path-mismatch refusal follows; saved evidence is unchanged. `TestLidarrReportReadsCheckSizeFirst` failed before the fix with `string or blob too big (18)` under a 1 MiB connection limit and passes after (`/tmp/music-flow-lidarr-bounded-run.DTP3Od/`). The deliberate in-SQLite reads for oversized edition drafts in `internal/flow/edition_recovery.go` are unchanged.
+Independent review found no P0 to P2 issue. Open (P3, *inferred*): `WHERE path=?` lookups and the UNIQUE path check can still read an overflowing index key whole. Such a path can only come from a write outside the app, because the app accepts at most 4,096 path bytes.

@@ -130,7 +130,7 @@ func TestInitialPreviewWriterSnapshot(t *testing.T) {
 				}
 			}
 			var admittedLength int
-			if err := other.QueryRow("SELECT length(CAST(body AS BLOB)) FROM initial_previews WHERE id=?", preview).Scan(&admittedLength); err != nil {
+			if err := other.QueryRow("SELECT octet_length(body) FROM initial_previews WHERE id=?", preview).Scan(&admittedLength); err != nil {
 				t.Fatal(err)
 			}
 			base, err := sqlite.NewConnector(path)

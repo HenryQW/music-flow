@@ -24,8 +24,8 @@ func enterScanRecovery(w http.ResponseWriter) bool {
 	}
 }
 
-func scanRecoveryCursor(values url.Values) (*int64, error) {
-	cursors, ok := values["after"]
+func scanRecoveryCursor(values url.Values, key string) (*int64, error) {
+	cursors, ok := values[key]
 	if !ok {
 		return nil, nil
 	}
@@ -47,25 +47,26 @@ func (s *Server) scanRecovery(w http.ResponseWriter, r *http.Request, csrf strin
 	defer func() { <-scanRecoveryGate }()
 	w.Header().Set("Referrer-Policy", "same-origin")
 	p := Page{Title: "Scan recovery", CSRF: csrf}
-	q := r.URL.Query()
-	after, err := scanRecoveryCursor(q)
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "Invalid recovery query.", http.StatusBadRequest)
+		return
+	}
+	after, err := scanRecoveryCursor(q, "after")
 	if err != nil {
 		http.Error(w, "Invalid intent page.", http.StatusBadRequest)
 		return
 	}
+	reportAfter, err := scanRecoveryCursor(q, "reports-after")
+	if err != nil {
+		http.Error(w, "Invalid report cursor.", http.StatusBadRequest)
+		return
+	}
+	p.InvalidLidarrAfter = reportAfter
 	p.ScanRecovery, err = s.store.ScanRecoveryPage(after)
 	if err != nil {
 		http.Error(w, "Cannot read scan recovery. Scans remain held; investigate the database offline.", http.StatusServiceUnavailable)
 		return
-	}
-	var reportAfter *int64
-	if text := q.Get("reports-after"); text != "" {
-		id, e := strconv.ParseInt(text, 10, 64)
-		if e != nil {
-			http.Error(w, "Invalid report cursor.", http.StatusBadRequest)
-			return
-		}
-		reportAfter = &id
 	}
 	p.InvalidLidarrReports, p.InvalidLidarrNext, err = s.store.InvalidLidarrReportsPage(reportAfter)
 	p.InvalidLidarrError = err != nil
@@ -153,18 +154,34 @@ func (s *Server) acknowledgeScanRecovery(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	defer func() { <-scanRecoveryGate }()
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		http.Error(w, "Invalid recovery query.", http.StatusBadRequest)
+		return
+	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Invalid intent page.", http.StatusBadRequest)
 		return
 	}
-	after, err := scanRecoveryCursor(r.PostForm)
+	after, err := scanRecoveryCursor(r.Form, "after")
 	if err != nil {
 		http.Error(w, "Invalid intent page.", http.StatusBadRequest)
 		return
 	}
-	target := "/scan-recovery"
+	reportAfter, err := scanRecoveryCursor(r.Form, "reports-after")
+	if err != nil {
+		http.Error(w, "Invalid report cursor.", http.StatusBadRequest)
+		return
+	}
+	values := url.Values{}
 	if after != nil {
-		target += "?after=" + strconv.FormatInt(*after, 10)
+		values.Set("after", strconv.FormatInt(*after, 10))
+	}
+	if reportAfter != nil {
+		values.Set("reports-after", strconv.FormatInt(*reportAfter, 10))
+	}
+	target := "/scan-recovery"
+	if len(values) > 0 {
+		target += "?" + values.Encode()
 	}
 	failure := func(message string) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

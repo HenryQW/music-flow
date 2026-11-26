@@ -165,7 +165,11 @@ func TestSearchVariantNativeOutputHoldKeepsOversizedBody(t *testing.T) {
 	if len(raw) > MaxInitialRecordBytes {
 		t.Fatal("fixture already exceeds the limit")
 	}
-	if err := s.holdAbsentOutput(t.Context(), j, raw, outputSource{state: outputSourceAbsent}, evidence); err != nil {
+	source, err := s.outputSourceCheck(t.Context(), j.Source)
+	if err != nil || source.state != outputSourceAbsent {
+		t.Fatal("synthetic source is not absent", source.state, err)
+	}
+	if err := s.holdAbsentOutput(t.Context(), j, raw, source, evidence); err != nil {
 		t.Fatal(err)
 	}
 	if recoveryBody(t, s, j.ID) != raw {

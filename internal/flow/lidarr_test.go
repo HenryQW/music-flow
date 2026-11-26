@@ -109,7 +109,7 @@ func TestLidarrPayloadNativeAndBounds(t *testing.T) {
 func TestLidarrAtomicReportsDuplicateRestartAndCapacity(t *testing.T) {
 	s, reopen := testStore(t)
 	defer func() { s.Close() }()
-	recordReport(t, s, "/reported/one.flac", "/reported/two.wav", "/reported-other/no.flac")
+	recordReport(t, s, "/reported/one.flac", "/reported/two.aiff", "/reported-other/no.flac")
 	before := hintStatus(t, s)
 	if before.Counts["pending"] != 1 || before.Counts["unsupported"] != 1 || before.Counts["unmapped"] != 1 {
 		t.Fatal(before)
@@ -207,7 +207,7 @@ func TestLidarrObservationReviewOnlyMappingAndPreservation(t *testing.T) {
 	if e = os.Symlink(filepath.Dir(src), filepath.Join(s.InputPath, "linked")); e != nil {
 		t.Fatal(e)
 	}
-	recordReport(t, s, "/reported/"+rel, "/reported/missing.flac", "/reported/link.flac", "/reported/linked/03 Track.flac", "/reported/audio.wav", "/reported-other/out.flac")
+	recordReport(t, s, "/reported/"+rel, "/reported/missing.flac", "/reported/link.flac", "/reported/linked/03 Track.flac", "/reported/audio.aiff", "/reported-other/out.flac")
 	provider := &forbidLidarrProvider{}
 	for _, client := range []*http.Client{s.Catalogue.client, s.MusicBrainz.client, s.AcoustID.client} {
 		client.Transport = provider

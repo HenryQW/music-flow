@@ -30,7 +30,7 @@ func recordingTitleReviewFields(r *http.Request, j flow.Job) error {
 	}
 	action := map[string]string{
 		"/review/lookup": "lookup", "/review/select": "candidate", "/review/musicbrainz": "musicbrainz",
-		"/review/acoustid": "acoustid", "/review/recordings": "recording_search", "/review/lrclib": "lrclib_search",
+		"/review/acoustid": "acoustid", "/review/recordings": "recording_search", "/review/lrclib": "lrclib_search", "/review/qqmusic": "qqmusic_search",
 		"/review/relationships": "relationship_action", "/review/release-values": "release_action",
 		"/review/classification": "classification_action", "/review/instrumental": "instrumental_action",
 	}[r.URL.Path]

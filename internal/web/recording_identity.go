@@ -44,8 +44,12 @@ func (s *Server) recordingIdentityInputs(r *http.Request, before flow.Job, p *Pa
 	if !present {
 		return
 	}
+	checkReview := s.store.CheckRelationshipDraftReview
+	if r.URL.Path == "/review/qqmusic" {
+		checkReview = s.store.CheckQQMusicRelationshipDraftReview
+	}
 	bound = bound && before.RecordingIdentityToken() != "" && before.RecordingIdentityToken() == p.Job.RecordingIdentityToken() &&
-		p.Job.RecordingIdentityDraft() == nil && s.store.CheckRelationshipDraftReview(p.Job.ID, expected, before.SourceHash) == nil
+		p.Job.RecordingIdentityDraft() == nil && checkReview(p.Job.ID, expected, before.SourceHash) == nil
 	fields := map[string]*string{"recording_identity_track": &p.RecordingTrack, "recording_identity_note": &p.RecordingIdentityNote,
 		"recording_edition_reference": &p.RecordingEditionReference, "recording_inventory_note": &p.RecordingInventoryNote}
 	for key, target := range fields {

@@ -295,7 +295,7 @@ func (j Job) mappingConflicts(tags map[string][]string, m Metadata) error {
 	return nil
 }
 
-func (s *Store) applyClassical(j *Job, base *Metadata, composers map[int64]mappingAuthority) error {
+func (s *Store) applyClassical(j *Job, base *Metadata, composers map[int64]mappingAuthority, observations composerObservations) error {
 	if j.Classical != nil {
 		if j.Fresh() {
 			return errors.New("different-identity replacement of classical mapping is not supported")
@@ -310,7 +310,7 @@ func (s *Store) applyClassical(j *Job, base *Metadata, composers map[int64]mappi
 	}
 	p, cached := composers[j.Release.ID]
 	if !cached {
-		record, err := s.composerRecord(j.Release.ID)
+		record, err := composerRecordObserved(s.db, j.Release.ID, observations)
 		if err != nil {
 			return err
 		}

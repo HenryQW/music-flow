@@ -125,7 +125,7 @@ Synthetic browser checks confirmed separate approvals, validated replacements an
 Automatic matching and future-import approval remain open.
 Required provider access and content-use conditions, automatic matching and intake, and Plex acceptance remain open.
 See [provider entry evidence](PROVIDER-ENTRY.md) for the separately consented LRCLIB summary search and Cover Art Archive listing, their focused checks and their rights limits.
-Bounded reference-style QQ Music and NetEase searches returned no results; neither integration is verified or connected.
+Earlier reference-style QQ Music and NetEase searches returned no results; later library probes returned results from both providers. QQ Music now supports consented Review candidate search only; broader enrichment remains open. NetEase is deferred to a future release and is not connected. See [QQ Music search integration](QQ-MUSIC-PLAN.md).
 The current artist slice requires three independent consents: original credit, exact-name representation and non-classical applicability.
 Separate written applicability evidence must address this recording, exact edition and every displayed performing artist, not merely composer credit.
 The sealed choice retains all three original times; legacy unapproved choices require explicit discard and fresh review.

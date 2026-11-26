@@ -415,7 +415,7 @@ type bulkComposerRereadConn struct {
 }
 
 func (c *bulkComposerRereadConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if strings.Contains(query, "SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_composers") {
+	if strings.Contains(query, "SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM release_composers") {
 		c.reads++
 		if c.reads == 2 {
 			if err := c.beforeReread(); err != nil {

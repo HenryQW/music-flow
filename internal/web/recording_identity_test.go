@@ -30,6 +30,10 @@ type recordingIdentityWeb struct {
 }
 
 func recordingIdentityWebFixture(t *testing.T) *recordingIdentityWeb {
+	return recordingIdentityWebFixtureWithTransport(t, true)
+}
+
+func recordingIdentityWebFixtureWithTransport(t *testing.T, replaceDefault bool) *recordingIdentityWeb {
 	t.Helper()
 	dir := t.TempDir()
 	input, data := filepath.Join(dir, "input"), filepath.Join(dir, "data")
@@ -42,9 +46,11 @@ func recordingIdentityWebFixture(t *testing.T) *recordingIdentityWeb {
 	}
 	t.Cleanup(func() { s.Close() })
 	f := &recordingIdentityWeb{store: s, provider: &recordingRefusalTransport{}}
-	previous := http.DefaultTransport
-	http.DefaultTransport = f.provider
-	t.Cleanup(func() { http.DefaultTransport = previous })
+	if replaceDefault {
+		previous := http.DefaultTransport
+		http.DefaultTransport = f.provider
+		t.Cleanup(func() { http.DefaultTransport = previous })
+	}
 	bytes := []byte("synthetic source, never media")
 	j := flow.Job{ID: 1, Revision: 5, State: "review", Source: "Synthetic.flac", SourceHash: fmt.Sprintf("%x", sha256.Sum256(bytes)), Duration: 1, Profile: 1,
 		Proposed: flow.Metadata{Tags: map[string][]string{"TITLE": {"Imported"}, "ARTIST": {"Artist"}, "ALBUM": {"Album"}, "ALBUMARTIST": {"Artist"}, "DISCNUMBER": {"1/1"}, "TRACKNUMBER": {"1/3"}, "COMMENT": {"Unverified reference"}}}}

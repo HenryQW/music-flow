@@ -34,7 +34,7 @@ func TestRecoveryAuditPastOldLimitsAndMigration(t *testing.T) {
 			for _, pair := range [][2]string{{"scan_acknowledgement_limit", "scan_intent_acknowledgements"}, {"lidarr_acknowledgement_limit", "lidarr_report_acknowledgements"}} {
 				query := fmt.Sprintf(`CREATE TRIGGER %s BEFORE INSERT ON %s WHEN
 				 (SELECT count(*) FROM scan_intent_acknowledgements)+(SELECT count(*) FROM lidarr_report_acknowledgements)>=1000 OR
-				 (SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM scan_intent_acknowledgements)+(SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM lidarr_report_acknowledgements)+length(CAST(NEW.body AS BLOB))>16777216
+				 (SELECT coalesce(sum(octet_length(body)),0) FROM scan_intent_acknowledgements)+(SELECT coalesce(sum(octet_length(body)),0) FROM lidarr_report_acknowledgements)+octet_length(NEW.body)>16777216
 				 BEGIN SELECT RAISE(ABORT,'old audit limit'); END`, pair[0], pair[1])
 				if _, err := s.db.Exec(query); err != nil {
 					t.Fatal(err)

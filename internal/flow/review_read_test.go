@@ -1,0 +1,200 @@
+package flow
+
+import (
+	"database/sql"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"modernc.org/sqlite"
+)
+
+// Review must discard irrelevant rows only after validating them, and preserve
+// the same newest-first results and errors as the complete job list.
+func TestReviewJobsPreservesListBehavior(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	first := recordingSearchJob(t, s)
+	other := Job{Source: "other.flac", State: "published", Message: strings.Repeat("x", 2<<20)}
+	if err := s.save(&other); err != nil {
+		t.Fatal(err)
+	}
+	last := Job{Source: "last.flac", State: "review"}
+	if err := s.save(&last); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expected []Job
+	for _, j := range all {
+		if j.State == "review" {
+			expected = append(expected, j)
+		}
+	}
+	got, err := s.ReviewJobs()
+	if err != nil || !reflect.DeepEqual(got, expected) || len(got) != 2 || got[0].ID != last.ID || got[1].ID != first.ID {
+		t.Fatalf("review list = %#v, error = %v", got, err)
+	}
+	if _, err = s.db.Exec("UPDATE jobs SET body = '{' WHERE id = ?", other.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, listErr := s.List()
+	got, err = s.ReviewJobs()
+	if listErr == nil || err == nil || err.Error() != listErr.Error() || got != nil {
+		t.Fatalf("malformed unrelated row: list error = %v, review error = %v, results = %v", listErr, err, got)
+	}
+}
+
+// A second connection changes a row immediately before the instrumented read.
+func TestReviewReadConcurrentOversizedJob(t *testing.T) {
+	for _, view := range []string{"list", "links", "target"} {
+		for _, current := range []bool{false, true} {
+			t.Run(view+map[bool]string{false: "/old", true: "/current"}[current], func(t *testing.T) {
+				s, _ := testStore(t)
+				defer s.Close()
+				j := recordingSearchJob(t, s)
+				path := filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite")
+				writer, err := sql.Open("sqlite", path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer writer.Close()
+				connector, err := sqlite.NewConnector(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var changed, transferred bool
+				before := func(q string) error {
+					if changed || !strings.Contains(q, "FROM jobs") {
+						return nil
+					}
+					_, err := writer.Exec("UPDATE jobs SET body=json_set(body,'$.Message',?) WHERE id=?", strings.Repeat("x", MaxInitialRecordBytes+1), j.ID)
+					changed = err == nil
+					return err
+				}
+				original := s.db
+				monitored := sql.OpenDB(qqBoundsConnector{Connector: connector, beforeQuery: before, allQueries: true, large: &transferred})
+				monitored.SetMaxOpenConns(1)
+				s.db = monitored
+				defer func() { s.db = original; monitored.Close() }()
+				if current {
+					var selected Job
+					switch view {
+					case "list":
+						_, err = s.ReviewJobs()
+					case "links":
+						_, err = s.LinkTargets()
+					case "target":
+						selected, err = s.ReviewJob(j.ID)
+					}
+					if view == "target" {
+						if err != nil || transferred || selected.Message != j.Message {
+							t.Fatalf("target snapshot error=%v transferred=%v", err, transferred)
+						}
+					} else if err != nil || !transferred {
+						t.Fatalf("compatible %s read error=%v transferred=%v", view, err, transferred)
+					}
+				} else {
+					if view == "target" {
+						_, err = s.Get(j.ID)
+					} else {
+						_, err = s.list()
+					}
+					if err != nil || !transferred {
+						t.Fatalf("old error=%v transferred=%v", err, transferred)
+					}
+				}
+				if !changed {
+					t.Fatal("writer did not change row")
+				}
+			})
+		}
+	}
+}
+
+func TestReviewReleaseComparisonBindsDisplayedRow(t *testing.T) {
+	for _, field := range []string{"body", "source"} {
+		t.Run(field, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			_, j, _ := releaseReview(t, s)
+			displayed, err := s.ReviewJob(j.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			initial, err := s.ReviewReleaseValuesForJob(displayed)
+			if err != nil || initial.Problem != "" || initial.Token == "" {
+				t.Fatalf("valid comparison: %+v %v", initial, err)
+			}
+			writer, err := sql.Open("sqlite", filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			if field == "body" {
+				_, err = writer.Exec("UPDATE jobs SET body=json_set(body,'$.Message','new text') WHERE id=?", j.ID)
+			} else {
+				_, err = writer.Exec("UPDATE jobs SET source='changed source' WHERE id=?", j.ID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The previous ID-only read still returns a selectable comparison.
+			old, err := s.ReviewReleaseValues(j.ID)
+			if err != nil || old.Problem != "" || old.Token == "" {
+				t.Fatalf("old comparison did not reproduce the misleading view: %+v %v", old, err)
+			}
+			if _, err = s.ReviewReleaseValuesForJob(displayed); err == nil || !strings.Contains(err.Error(), "displayed review changed") {
+				t.Fatalf("comparison did not refuse changed %s: %v", field, err)
+			}
+		})
+	}
+}
+
+func TestQQMusicHistoryConcurrentOversizedSnapshot(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := recordingSearchJob(t, s)
+	j.ChineseAlbumHistory = []ChineseAlbumDecision{{Snapshot: 999}}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("INSERT INTO chinese_album_snapshots(id,body) VALUES(999,'{}')"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite")
+	writer, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	connector, err := sqlite.NewConnector(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changed, transferred bool
+	before := func(q string) error {
+		if changed || !strings.Contains(q, "FROM chinese_album_snapshots") {
+			return nil
+		}
+		_, err := writer.Exec("UPDATE chinese_album_snapshots SET body=? WHERE id=999", strings.Repeat("x", MaxInitialRecordBytes+1))
+		changed = err == nil
+		return err
+	}
+	original := s.db
+	monitored := sql.OpenDB(qqBoundsConnector{Connector: connector, beforeQuery: before, allQueries: true, large: &transferred})
+	monitored.SetMaxOpenConns(1)
+	s.db = monitored
+	defer func() { s.db = original; monitored.Close() }()
+	_, err = s.QQMusicReviewJob(j.ID)
+	if !changed || transferred || err == nil || !strings.Contains(err.Error(), "oversized") {
+		t.Fatalf("changed=%v transferred=%v error=%v", changed, transferred, err)
+	}
+	var size int
+	if err := writer.QueryRow("SELECT octet_length(body) FROM chinese_album_snapshots WHERE id=999").Scan(&size); err != nil || size != MaxInitialRecordBytes+1 {
+		t.Fatalf("snapshot changed: %d %v", size, err)
+	}
+}

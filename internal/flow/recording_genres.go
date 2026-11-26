@@ -273,7 +273,7 @@ func (s *Store) ObserveRecordingGenres(ctx context.Context, id int64, rev int, t
 	}
 	var raw string
 	if err == nil {
-		err = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND length(CAST(body AS BLOB))<=?", id, MaxInitialRecordBytes).Scan(&raw)
+		err = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND octet_length(body)<=?", id, MaxInitialRecordBytes).Scan(&raw)
 	}
 	s.mu.Unlock()
 	if err != nil {
@@ -285,7 +285,7 @@ func (s *Store) ObserveRecordingGenres(ctx context.Context, id int64, rev int, t
 			return current, e
 		}
 		var now string
-		if e = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND length(CAST(body AS BLOB))<=?", id, MaxInitialRecordBytes).Scan(&now); e != nil {
+		if e = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND octet_length(body)<=?", id, MaxInitialRecordBytes).Scan(&now); e != nil {
 			return current, e
 		}
 		if now != raw {
