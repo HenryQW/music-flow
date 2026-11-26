@@ -551,7 +551,7 @@ func checkAuditRootPath(path string, witness fs.FileInfo) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("audit root path is not absolute")
 	}
-	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
+	fd, err := openNoSymlinks(unix.AT_FDCWD, path, &unix.OpenHow{
 		Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_SYMLINKS,
 	})

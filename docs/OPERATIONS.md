@@ -179,7 +179,15 @@ Open `http://localhost:8080`. The final image runs as user and group `10001`. Ne
 
 Only one process may own the state and output roots. Staging and library must share a filesystem with Linux atomic rename-exchange and no-replace support. The service checks filesystem identity and fails safely if publication operations are unsupported. Input symbolic links and symbolic links in managed output paths are rejected.
 
-Source, lyric-file and owned-output reads use Linux `openat2` with `RESOLVE_BENEATH` and `RESOLVE_NO_SYMLINKS`: the open refuses a symbolic link in any path component, even if the path changes after an earlier check. This needs Linux 5.6 or later and a seccomp profile (the kernel system-call filter of the container runtime) that permits `openat2`. Docker 29.8.2 with its built-in profile on kernel 7.0.14 does. At startup the service opens the input root this way, read-only. If `openat2` is unavailable, the service does not start and reports that safe file reads need it; there is no fallback.
+Source, lyric-file and owned-output reads use Linux `openat2` with `RESOLVE_BENEATH` and `RESOLVE_NO_SYMLINKS`: the open refuses a symbolic link in any path component, even if the path changes after an earlier check. On Linux 5.6 or later the seccomp profile (the kernel system-call filter of the container runtime) must permit `openat2`; older kernels use the walk described below. Docker 29.8.2 with its built-in profile on kernel 7.0.14 does. At startup the service opens the input root this way, read-only, and decides once which method it uses:
+
+| Startup result | Method |
+| --- | --- |
+| `openat2` works (Linux 5.6 or later) | One `openat2` call for each open. |
+| `openat2` returns `ENOSYS` (kernel or seccomp profile lacks it, for example Linux 4.4 on the NAS) | A walk, logged once at startup: each parent opens with `O_PATH` and `O_NOFOLLOW` and must be a directory, the last name opens with `O_NOFOLLOW`, and a symbolic link at any position fails with ELOOP. |
+| Any other error, such as `EPERM` from a seccomp denial | The service does not start. |
+
+The walk refuses absolute paths, `..` and empty paths below a root. It makes several lookups instead of one, so a directory renamed out of the root after the walk opened it can still be read from; `openat2` has the same exposure only within one call. Each parent costs three system calls (open, status check, close). Tests run the walk against real `openat2` results, and `MUSIC_FLOW_TEST_OPEN_FALLBACK=1` runs the whole `internal/flow` package with the walk.
 
 A read opens without blocking and without taking a controlling terminal, then refuses any file that is not regular. A FIFO therefore cannot block the service. The open of a device file still reaches its driver before the refusal. Docker's default device control refuses most devices before the driver (a probe refused memory and virtual-terminal nodes), but it permits the console, terminal, null and random devices. A device node that a host administrator puts in the input or output storage can therefore have driver open and close effects, for example on a serial console. The service cannot create device nodes, because it runs without capabilities. Do not put device nodes in these storage areas.
 
