@@ -92,7 +92,7 @@ func TestInitialLibraryCapacity(t *testing.T) {
 			start := time.Now()
 			seen, artwork, source := initialLibrary(t, s, n)
 			var size int64
-			if err := s.db.QueryRow("SELECT sum(length(CAST(body AS BLOB))) FROM jobs").Scan(&size); err != nil {
+			if err := s.db.QueryRow("SELECT sum(octet_length(body)) FROM jobs").Scan(&size); err != nil {
 				t.Fatal(err)
 			}
 			t.Logf("prepare: tracks=%d artwork_bytes_each=%d job_bytes=%d elapsed=%s", n, len(artwork), size, time.Since(start))
@@ -102,7 +102,7 @@ func TestInitialLibraryCapacity(t *testing.T) {
 				number, err = s.PreviewInitial(seen)
 				return err
 			})
-			if err := s.db.QueryRow("SELECT length(CAST(body AS BLOB)) FROM initial_previews").Scan(&size); err != nil {
+			if err := s.db.QueryRow("SELECT octet_length(body) FROM initial_previews").Scan(&size); err != nil {
 				t.Fatal(err)
 			}
 			t.Logf("preview_bytes=%d", size)
@@ -122,7 +122,7 @@ func TestInitialLibraryCapacity(t *testing.T) {
 					t.Fatal("one-over track capacity accepted")
 				}
 				// Include unselected data, without exceeding the per-record bound.
-				if err := s.db.QueryRow("SELECT sum(length(CAST(body AS BLOB))) FROM jobs").Scan(&size); err != nil {
+				if err := s.db.QueryRow("SELECT sum(octet_length(body)) FROM jobs").Scan(&size); err != nil {
 					t.Fatal(err)
 				}
 				initialFillRaw(t, s, MaxInitialJobBytes-int(size))
@@ -326,6 +326,10 @@ func TestInitialPreparationReadAdmission(t *testing.T) {
 		t.Fatal("admitted preparation input changed", err)
 	}
 	view, err := s.InitialReviewView(j.ID, j.Revision, j.SourceHash)
+	if err == nil && view.Job.reviewObservation == nil {
+		t.Fatal("admitted review lost its bound row observation")
+	}
+	view.Job.reviewObservation = nil
 	if err != nil || !view.Current || !reflect.DeepEqual(view.Job, j) || !reflect.DeepEqual(view.ReleaseValues, release) {
 		t.Fatal("admitted review lost source or approved release authority", err)
 	}

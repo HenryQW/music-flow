@@ -780,10 +780,10 @@ type initialSourceLimitConn struct {
 
 func (c *initialSourceLimitConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	list := strings.Contains(query, "FROM jobs ORDER BY id DESC")
-	if strings.Contains(query, "length(CAST(body AS BLOB)) = ? THEN body END FROM jobs WHERE id=?") {
+	if strings.Contains(query, "octet_length(source) <= ? THEN source END, CASE WHEN octet_length(body) = ? THEN body END FROM jobs WHERE id=?") {
 		c.candidateReads++
 	}
-	if (query == "SELECT body FROM jobs WHERE id=?" || query == "SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?") && c.candidateReads >= 2 && c.beforeDate != nil {
+	if (query == "SELECT body FROM jobs WHERE id=?" || query == "SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?") && c.candidateReads >= 2 && c.beforeDate != nil {
 		change := c.beforeDate
 		c.beforeDate = nil
 		if err := change(); err != nil {

@@ -428,10 +428,67 @@ func (m Metadata) Published() map[string][]string {
 	return out
 }
 
-// errUnverified holds a publication whose staged copy has fingerprint tags or
-// identifiers without verification, such as a journal saved before
-// verification existed.
-var errUnverified = safetyHold{errors.New("the staged copy of the publication journal holds tags that are not published")}
+// mp3ReleaseTrackReadback applies only the observed TagLib MP3 spelling.
+// The returned copy is used solely to check output; saved decisions stay exact.
+func (m Metadata) mp3ReleaseTrackReadback() (Metadata, error) {
+	// Only selected output tags can collide. Keep saved tags and decisions intact.
+	m.Tags = m.Published()
+	m.Verified = maps.Clone(m.Verified)
+	for key := range m.Verified {
+		if _, selected := m.Tags[key]; !selected {
+			delete(m.Verified, key)
+		}
+	}
+	const original = "MUSICBRAINZ RELEASE TRACK ID"
+	const mapped = "MUSICBRAINZ_RELEASETRACKID"
+	values, present := m.Tags[original]
+	aliases := make(map[string]bool)
+	for key := range m.Tags {
+		if normalized(key) == normalized(original) {
+			aliases[key] = true
+		}
+	}
+	if len(aliases) > 1 {
+		return m, safetyHold{fmt.Errorf("ambiguous MP3 release-track identifier keys: %s", strings.Join(slices.Sorted(maps.Keys(aliases)), ", "))}
+	}
+	if !present {
+		return m, nil
+	}
+	v, verified := m.Verified[original]
+	if !verified || strings.TrimSpace(v.Evidence) == "" || m.Designated[original] == "uncertain" || !slices.Equal(v.Values, values) {
+		return m, nil
+	}
+	if len(values) != 1 {
+		return m, safetyHold{errors.New("MP3 release-track identifier must contain exactly one verified value")}
+	}
+	m.Verified[mapped] = v
+	return m, nil
+}
+
+// mp3ReleaseTrackTags refuses unexpected aliases in the observed MP3 output.
+func (m Metadata) mp3ReleaseTrackTags(tags map[string][]string) error {
+	const original = "MUSICBRAINZ RELEASE TRACK ID"
+	const mapped = "MUSICBRAINZ_RELEASETRACKID"
+	allowed := make(map[string]bool)
+	for key := range m.Published() {
+		if normalized(key) == normalized(original) {
+			if key == original {
+				key = mapped
+			}
+			allowed[key] = true
+		}
+	}
+	for key := range tags {
+		if normalized(key) == normalized(original) && !allowed[key] {
+			return safetyHold{fmt.Errorf("ambiguous MP3 release-track read-back: %s", key)}
+		}
+	}
+	return nil
+}
+
+// errUnverified holds a journal whose staged audio or identifier decisions
+// need review before publication.
+var errUnverified = safetyHold{errors.New("the publication journal needs identifier or fingerprint review")}
 
 // stagedUnverified lists the tags of the staged audio of a journal, wherever
 // an interrupted publication left it, that a listening copy must not hold:
@@ -497,7 +554,34 @@ func (s *Store) stagedMetadata(j Journal, m Metadata, mapping *ClassicalMapping)
 			for _, k := range fingerprints(got.Tags) {
 				out = append(out, k+" (audio fingerprint, never published)")
 			}
-			out = append(out, m.unverified(got.Tags)...)
+			checkedMetadata := m
+			if filepath.Ext(f.Path) == ".mp3" {
+				// These checks report a reviewable hold, not an inspection failure.
+				// Keep checking the hash-matched snapshot and all journal entries.
+				if e = m.mp3ReleaseTrackTags(got.Tags); e != nil {
+					out = append(out, e.Error())
+				}
+				checkedMetadata, e = m.mp3ReleaseTrackReadback()
+				if e != nil {
+					out = append(out, e.Error())
+				}
+			}
+			// A decision verified after staging must be present in the staged copy;
+			// otherwise a retry would publish without the approved identifier.
+			published := m.Published()
+			for _, key := range slices.Sorted(maps.Keys(published)) {
+				if _, ok := m.identifierFamily(key); !ok {
+					continue
+				}
+				readKey := key
+				if filepath.Ext(f.Path) == ".mp3" && key == "MUSICBRAINZ RELEASE TRACK ID" {
+					readKey = "MUSICBRAINZ_RELEASETRACKID"
+				}
+				if actual, found := got.Tags[readKey]; !found || !slices.Equal(actual, published[key]) {
+					out = append(out, key+" (approved value missing or different in staged audio)")
+				}
+			}
+			out = append(out, checkedMetadata.unverified(got.Tags)...)
 			break
 		}
 		if !checked {
@@ -542,7 +626,7 @@ func (j Job) Verifiable() bool { return j.CanVerify() == nil }
 func (s *Store) VerifyIdentifiers(id int64, rev int, chosen map[string]Verification, designated map[string]string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, e := s.get(id)
+	j, body, e := s.getWithBody(id)
 	if e != nil {
 		return e
 	}
@@ -581,9 +665,12 @@ func (s *Store) VerifyIdentifiers(id int64, rev int, chosen map[string]Verificat
 		return e
 	}
 	if held != nil {
-		j.Message += fmt.Sprintf(" The publication journal stays held: its staged copy holds tags that are not published: %s.", strings.Join(held, ", "))
+		j.Message += fmt.Sprintf(" The publication journal stays held: %s. Review the identifier decisions; a missing approved value needs Archive held journal, then Rebuild.", strings.Join(held, ", "))
 	} else {
-		j.Message += " The staged copy holds verified identifiers only; select Check and retry to finish publication."
+		j.Message += " The staged copy passed the identifier and fingerprint checks; select Check and retry to finish publication."
 	}
-	return s.save(&j)
+	if _, e = checkRawPendingJournal(s.db, j.ID, body); e != nil {
+		return e
+	}
+	return s.saveIfBody(&j, body)
 }

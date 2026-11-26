@@ -277,7 +277,7 @@ func layoutToken(b LayoutBinding) string {
 func (s *Store) layoutBinding(release, anchor int64, sources bool) (LayoutBinding, error) {
 	b := LayoutBinding{Release: release, Anchor: anchor}
 	var count, size, largest int
-	err := s.db.QueryRow(`SELECT count(*), coalesce(sum(length(CAST(body AS BLOB))),0), coalesce(max(length(CAST(body AS BLOB))),0) FROM jobs WHERE json_extract(body,'$.Release.ID')=?`, release).Scan(&count, &size, &largest)
+	err := s.db.QueryRow(`SELECT count(*), coalesce(sum(octet_length(body)),0), coalesce(max(octet_length(body)),0) FROM jobs WHERE json_extract(body,'$.Release.ID')=?`, release).Scan(&count, &size, &largest)
 	if err != nil {
 		return b, err
 	}
@@ -351,7 +351,7 @@ func (s *Store) layoutBinding(release, anchor int64, sources bool) (LayoutBindin
 func (s *Store) layoutRecord(release int64) (LayoutRecord, error) {
 	var p LayoutRecord
 	var raw sql.NullString
-	err := s.db.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_layouts WHERE release=?", maxLayoutBytes, release).Scan(&raw)
+	err := s.db.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM release_layouts WHERE release=?", maxLayoutBytes, release).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, nil
 	}
@@ -420,7 +420,7 @@ func (s *Store) saveLayout(release, anchor int64, p LayoutRecord, message string
 		return err
 	}
 	var body sql.NullString
-	if err := s.db.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", maxLayoutMemberBytes, anchor).Scan(&body); err != nil {
+	if err := s.db.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", maxLayoutMemberBytes, anchor).Scan(&body); err != nil {
 		return err
 	}
 	if !body.Valid {
@@ -433,7 +433,7 @@ func (s *Store) saveLayout(release, anchor int64, p LayoutRecord, message string
 	j.decision = fmt.Sprintf("Release %d layout request %d: %s No approval, metadata, files or queue changed.", release, p.Number, message)
 	return s.update(func(tx *sql.Tx) error {
 		var auditBytes int
-		err := tx.QueryRow(`SELECT length(CAST(state AS BLOB))+length(CAST(message AS BLOB))+length(CAST(source AS BLOB))+length(CAST(outputs AS BLOB)) FROM history WHERE job=? ORDER BY id DESC LIMIT 1`, anchor).Scan(&auditBytes)
+		err := tx.QueryRow(`SELECT octet_length(state)+octet_length(message)+octet_length(source)+octet_length(outputs) FROM history WHERE job=? ORDER BY id DESC LIMIT 1`, anchor).Scan(&auditBytes)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

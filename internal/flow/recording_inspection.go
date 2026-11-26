@@ -300,7 +300,7 @@ func (s *Store) currentRecordingInspection(before Job, token string, number int,
 	}
 	if raw != "" {
 		var now string
-		if err := s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND length(CAST(body AS BLOB))<=?", before.ID, MaxInitialRecordBytes).Scan(&now); err != nil {
+		if err := s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND octet_length(body)<=?", before.ID, MaxInitialRecordBytes).Scan(&now); err != nil {
 			return j, err
 		}
 		if now != raw {
@@ -359,7 +359,7 @@ func (s *Store) InspectRecordingRelease(ctx context.Context, id int64, rev int, 
 	_, err = s.currentRecordingInspection(j, selection, number, "")
 	var raw string
 	if err == nil {
-		err = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND length(CAST(body AS BLOB))<=?", id, MaxInitialRecordBytes).Scan(&raw)
+		err = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND octet_length(body)<=?", id, MaxInitialRecordBytes).Scan(&raw)
 	}
 	s.mu.Unlock()
 	if err != nil {

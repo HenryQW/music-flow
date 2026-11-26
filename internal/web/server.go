@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -304,11 +305,12 @@ type Page struct {
 	ScanRecovery                                                                              flow.ScanRecovery
 	ScanPreview                                                                               *flow.ScanIntent
 	ScanPreviewToken                                                                          string
+	InvalidLidarrAfter                                                                        *int64
 	InvalidLidarrReports                                                                      []flow.InvalidLidarrReport
 	InvalidLidarrNext                                                                         *int64
 	InvalidLidarrError                                                                        bool
 	InvalidLidarrPreview                                                                      *flow.InvalidLidarrReport
-	ProviderHolds                                                                             []string
+	ProviderHolds                                                                             []flow.ProviderHold
 	Lidarr                                                                                    flow.LidarrStatus
 	LidarrPrefix                                                                              string
 	LidarrHints                                                                               []flow.LidarrHint
@@ -523,6 +525,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /refresh", s.auth(s.refresh))
 	mux.HandleFunc("POST /refresh/apply", s.auth(s.applyRefresh))
 	mux.HandleFunc("POST /scan", s.auth(s.scan))
+	mux.HandleFunc("POST /providers/cooldown/recover", s.auth(s.recoverProviderCooldown))
 	mux.HandleFunc("POST /notifications/lidarr/action", s.auth(s.lidarrAction))
 	mux.HandleFunc("POST /approve", s.auth(s.approve))
 	mux.HandleFunc("POST /review/initial", s.auth(s.initialRequest(s.prepareInitial)))
@@ -552,6 +555,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("GET /review/recordings/identifiers", s.auth(s.partialIdentifierReview))
 	mux.HandleFunc("POST /review/recordings/identifiers", s.auth(s.partialIdentifierReview))
 	mux.HandleFunc("POST /review/lrclib", s.auth(s.lrclibSearch))
+	mux.HandleFunc("POST /review/qqmusic", s.auth(s.qqmusicSearch))
 	mux.HandleFunc("POST /review/recordings/select", s.auth(s.recordingObservation))
 	mux.HandleFunc("POST /review/recordings/release", s.auth(s.recordingObservation))
 	mux.HandleFunc("GET /review/recordings/links", s.auth(s.recordingReleaseLinks))
@@ -871,7 +875,11 @@ func (s *Server) jobPageError(w http.ResponseWriter, r *http.Request, p Page, me
 		return
 	}
 	if len(p.ProviderHolds) != 0 {
-		message += fmt.Sprintf(" Providers: %s. A provider may be paused, or its status could not be checked. Stop the service before inspecting the database. Preserve the database and its companion files together. No automatic recovery is available.", strings.Join(p.ProviderHolds, ", "))
+		var names []string
+		for _, hold := range p.ProviderHolds {
+			names = append(names, hold.Name)
+		}
+		message += fmt.Sprintf(" Providers: %s. A provider may be paused, or its status could not be checked. Stop the service before inspecting the database. Preserve the database and its companion files together. No automatic recovery is available.", strings.Join(names, ", "))
 	}
 	http.Error(w, fmt.Sprintf("%s Private staging check: %d immediate scan-*, check-*, lookup-* or fingerprint-* names; %d job-* names; incomplete: %t. Entries may be active or left over; ownership is unknown. Publication entries may also be held or archived. Do not remove publication staging; it may contain journal or retained evidence. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. Nothing was removed.", message, p.ScanStaging.Matches, p.ScanStaging.Publication, p.ScanStaging.Incomplete), http.StatusInternalServerError)
 }
@@ -997,9 +1005,9 @@ func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 	}
 	if j.State == "review" && j.Approved == nil && j.Pending == nil && (j.Release != nil || j.DraftRelease != nil) {
 		var err error
-		p.ReleaseValues, err = s.store.ReleaseValues(j.ID)
+		p.ReleaseValues, err = s.store.ReviewReleaseValuesForJob(j)
 		if err != nil {
-			p.ReleaseValues.Problem = "Cannot read accepted release values. Reload before selecting."
+			p.ReleaseValues.Problem = "Accepted release comparison incomplete. Cannot read all saved jobs safely; reload before selecting."
 		}
 	}
 	return s.reviewFields(p, submitted)
@@ -1010,7 +1018,9 @@ func (s *Server) reviewFields(p Page, submitted map[string]string) Page {
 	j := p.Job
 	status, e := s.store.LidarrStatus()
 	if e != nil {
-		p.LidarrError = "Cannot read Lidarr reports. No report evidence is available."
+		p.LidarrError = "Cannot read all Lidarr reports safely."
+	} else if status.ReceiptProblem != "" {
+		p.LidarrError = status.ReceiptProblem
 	}
 	for _, h := range status.Hints {
 		if h.Relative == j.Source {
@@ -1115,18 +1125,14 @@ func lyricsNote(j flow.Job) string {
 func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 	p := Page{Title: "Review", CSRF: csrf, Notice: r.URL.Query().Get("notice")}
 	if r.URL.Query().Get("id") == "" {
-		jobs, e := s.store.List()
+		jobs, e := s.store.ReviewJobs()
 		if e != nil {
 			http.Error(w, "Cannot read review jobs.", 500)
 			return
 		}
-		for _, j := range jobs {
-			if j.State == "review" {
-				p.Jobs = append(p.Jobs, j)
-			}
-		}
+		p.Jobs = jobs
 	} else {
-		// Decode all jobs before parsing the number, as List did.
+		// Decode jobs in List order before parsing the number, retaining only targets.
 		targets, e := s.store.LinkTargets()
 		if e != nil {
 			http.Error(w, "Cannot read review jobs.", 500)
@@ -1137,7 +1143,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			http.Error(w, e.Error(), 400)
 			return
 		}
-		p.Job, e = s.store.Get(n)
+		p.Job, e = s.store.ReviewJob(n)
 		if e != nil {
 			if errors.Is(e, sql.ErrNoRows) {
 				http.NotFound(w, r)
@@ -1395,7 +1401,7 @@ func (s *Server) identity(w http.ResponseWriter, r *http.Request, csrf string) {
 		e = s.store.DecideIdentity(n, rev, different, r.PostForm["carry"], r.FormValue("note"))
 	}
 	if e != nil {
-		j, err := s.store.Get(n)
+		j, err := s.store.ReviewJob(n)
 		if err != nil {
 			jobReadError(w, r, err)
 			return
@@ -1544,8 +1550,18 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 		}
 		return
 	}
-	before, e := s.store.Get(n)
+	read := s.store.ReviewJob
+	if r.URL.Path == "/review/qqmusic" {
+		read = s.store.QQMusicReviewJob
+	}
+	before, e := read(n)
 	if e != nil {
+		if r.URL.Path == "/review/qqmusic" {
+			if !s.qqMusicBoundedReadRefusal(w, r, e) {
+				s.qqMusicReadRefusal(w, r, "Cannot read job or album conversion history. Check the service before retrying.", jobReadStatus(e))
+			}
+			return
+		}
 		if recordingObservationRequest(r.URL.Path) {
 			s.recordingObservationRefusal(w, r, "The track could not be read. Submitted fields remain read-only.", jobReadStatus(e))
 		} else {
@@ -1561,19 +1577,52 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	} else if e = recordingTitleReviewFields(r, before); e == nil {
 		resultRevision, e = step(n, rev, draft)
 	}
+	var qqReadErr *qqMusicReviewReadError
+	if errors.As(e, &qqReadErr) {
+		if !s.qqMusicBoundedReadRefusal(w, r, qqReadErr) {
+			s.qqMusicReadRefusal(w, r, "Cannot read job or album conversion history. Check the service before retrying.", jobReadStatus(qqReadErr))
+		}
+		return
+	}
 	relationship := r.URL.Path == "/review/relationships"
 	release := r.URL.Path == "/review/release-values"
 	instrumental := r.URL.Path == "/review/instrumental"
 	classification := r.URL.Path == "/review/classification"
 	artistDiscard := r.URL.Path == "/review/itunes-artist/discard"
-	recordingSearch := r.URL.Path == "/review/recordings" || r.URL.Path == "/review/lrclib" || recordingObservationRequest(r.URL.Path)
+	recordingSearch := r.URL.Path == "/review/recordings" || (r.URL.Path == "/review/lrclib" || r.URL.Path == "/review/qqmusic") || recordingObservationRequest(r.URL.Path)
 	retainIdentity := recordingIdentityPending(r, before)
 	if e == nil && !relationship && !release && !instrumental && !classification && !artistDiscard && !recordingSearch && !retainIdentity {
 		http.Redirect(w, r, fmt.Sprintf(next, n), 303)
 		return
 	}
-	j, err := s.store.Get(n)
+	j, err := read(n)
 	if err != nil {
+		var recovery *flow.QQMusicRecoveryError
+		if r.URL.Path == "/review/qqmusic" && errors.As(e, &recovery) {
+			message := "Cannot read job or album conversion history."
+			status := jobReadStatus(err)
+			if flow.IsQQMusicBoundedRead(err) {
+				message = qqMusicBoundedReadMessage
+				status = http.StatusBadRequest
+			}
+			if errors.Is(e, context.Canceled) {
+				message = "Context canceled. " + message
+			} else if errors.Is(e, context.DeadlineExceeded) {
+				message = "Context deadline exceeded. " + message
+			}
+			s.qqMusicReadRefusal(w, r, message+" QQ Music cooldown needs manual recovery. The search or other changes may already have been saved; check the service and reload the review before retrying.", status)
+			return
+		}
+		if r.URL.Path == "/review/qqmusic" {
+			message := "Cannot read job or album conversion history."
+			status := jobReadStatus(err)
+			if flow.IsQQMusicBoundedRead(err) {
+				message = qqMusicBoundedReadMessage
+				status = http.StatusBadRequest
+			}
+			s.qqMusicReadRefusal(w, r, message+" The search or other changes may already have been saved. Check the service and reload the review before retrying.", status)
+			return
+		}
 		jobReadError(w, r, err)
 		return
 	}
@@ -1611,6 +1660,9 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			p.Notice = "MusicBrainz recording search attempt saved. Results are unapproved discovery evidence only. Other form choices remain unsaved below."
 			if r.URL.Path == "/review/lrclib" {
 				p.Notice = "LRCLIB search attempt saved for review. No identity, metadata or processing approved. Other form choices remain unsaved."
+			}
+			if r.URL.Path == "/review/qqmusic" {
+				p.Notice = "QQ Music search attempt saved for review. No identity, metadata or processing approved. Other form choices remain unsaved."
 			}
 			if recordingObservationRequest(r.URL.Path) {
 				p.Notice = "Recording observation action saved UNAPPROVED. No identity, metadata, files or queue changed. Other form choices remain unsaved below."

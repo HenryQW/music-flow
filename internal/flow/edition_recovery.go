@@ -36,7 +36,7 @@ func editionRecoveryFrom(q editionQuery, id int64) (EditionDiscardRecovery, erro
 		return r, errors.New("discard recovery requires a valid saved JSON job object")
 	}
 	var keys sql.NullString
-	err := q.QueryRow("SELECT CASE WHEN length(CAST(json_group_array(key) AS BLOB)) <= ? THEN json_group_array(key) END FROM json_each((SELECT body FROM jobs WHERE id=?))", maxRecordingObservationBytes, id).Scan(&keys)
+	err := q.QueryRow("SELECT CASE WHEN octet_length(json_group_array(key)) <= ? THEN json_group_array(key) END FROM json_each((SELECT body FROM jobs WHERE id=?))", maxRecordingObservationBytes, id).Scan(&keys)
 	if err != nil {
 		return r, err
 	}
@@ -89,7 +89,7 @@ func editionRecoveryFrom(q editionQuery, id int64) (EditionDiscardRecovery, erro
 	}
 	expression += " || '}'"
 	var minimal sql.NullString
-	query := "SELECT CASE WHEN length(CAST(" + expression + " AS BLOB)) <= ? THEN " + expression + " END FROM jobs WHERE id=?"
+	query := "SELECT CASE WHEN octet_length(" + expression + ") <= ? THEN " + expression + " END FROM jobs WHERE id=?"
 	params := append(append(append([]any{}, args...), maxRecordingObservationBytes), args...)
 	params = append(params, id)
 	if err = q.QueryRow(query, params...).Scan(&minimal); err != nil {
@@ -116,7 +116,7 @@ func editionRecoveryFrom(q editionQuery, id int64) (EditionDiscardRecovery, erro
 		return r, errors.New("discard recovery requires exact current Review provenance, no approval or pending work, and no accepted classical snapshot")
 	}
 	var bounded sql.NullString
-	if err = q.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, id).Scan(&bounded); err != nil {
+	if err = q.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, id).Scan(&bounded); err != nil {
 		return r, err
 	}
 	var exact []byte
@@ -131,7 +131,7 @@ func editionRecoveryFrom(q editionQuery, id int64) (EditionDiscardRecovery, erro
 	} else {
 		var draft sql.NullString
 		path := editionPath(draftKey)
-		if err = q.QueryRow("SELECT CASE WHEN length(CAST(body -> ? AS BLOB)) <= ? THEN body -> ? END FROM jobs WHERE id=?", path, MaxInitialRecordBytes, path, id).Scan(&draft); err != nil {
+		if err = q.QueryRow("SELECT CASE WHEN octet_length(body -> ?) <= ? THEN body -> ? END FROM jobs WHERE id=?", path, MaxInitialRecordBytes, path, id).Scan(&draft); err != nil {
 			return r, err
 		}
 		if !draft.Valid {
@@ -175,7 +175,7 @@ func editionRecoveryFrom(q editionQuery, id int64) (EditionDiscardRecovery, erro
 	}
 	var size int
 	sqlBody, params := r.replacement()
-	if err = q.QueryRow("SELECT length(CAST("+sqlBody+" AS BLOB)) FROM jobs WHERE id=?", append(params, id)...).Scan(&size); err != nil {
+	if err = q.QueryRow("SELECT octet_length("+sqlBody+") FROM jobs WHERE id=?", append(params, id)...).Scan(&size); err != nil {
 		return r, err
 	}
 	if size > MaxInitialRecordBytes {

@@ -81,6 +81,10 @@ func TestReleaseReuseMultipleReleases(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("other releases changed comparison or token", got, err)
 	}
+	bounded, err := s.ReviewReleaseValues(j.ID)
+	if err != nil || !reflect.DeepEqual(bounded, want) {
+		t.Fatal("bounded review changed supplier order, provenance, or token", bounded, err)
+	}
 	before, err := s.List()
 	if err != nil {
 		t.Fatal(err)
@@ -157,6 +161,10 @@ func TestReleaseReuseDecodeErrorsPrecedeAuthority(t *testing.T) {
 				page, err := s.ReleaseValues(j.ID)
 				if err == nil || err.Error() != want.Error() || !reflect.DeepEqual(page, ReleaseReusePage{}) {
 					t.Fatal("comparison lost the List decode error", page, err, want)
+				}
+				page, err = s.ReviewReleaseValues(j.ID)
+				if err == nil || err.Error() != want.Error() || !reflect.DeepEqual(page, ReleaseReusePage{}) {
+					t.Fatal("bounded comparison lost the List decode error", page, err, want)
 				}
 				if err := s.SelectReleaseValues(j.ID, j.Revision, j.SourceHash, "stale token", nil, Correctable, true); err == nil || err.Error() != want.Error() {
 					t.Fatal("selection lost the List decode error", err, want)

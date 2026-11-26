@@ -353,7 +353,7 @@ func TestReviewSnapshotDateEvidenceChangeAndRestore(t *testing.T) {
 					t.Fatalf("preview: %+v %v", page, err)
 				}
 				id = j.ID
-				query = "SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?"
+				query = "SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?"
 				apply = func() error {
 					return s.ApplyDateCorrection(j.Release.ID, page.Preview.Number, "2021", "Synthetic edition evidence", true, true)
 				}

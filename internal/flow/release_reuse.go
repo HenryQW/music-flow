@@ -1,7 +1,9 @@
 package flow
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,6 +118,99 @@ func (s *Store) ReleaseValues(id int64) (ReleaseReusePage, error) {
 	return s.releaseValues(j)
 }
 
+// ReviewReleaseValues bounds only the optional Review comparison. Mutation and
+// approval paths retain their existing contracts and independently recheck it.
+func (s *Store) ReviewReleaseValues(id int64) (ReleaseReusePage, error) {
+	return s.reviewReleaseValues(id, nil)
+}
+
+// ReviewReleaseValuesForJob refuses a comparison if the displayed row changed.
+func (s *Store) ReviewReleaseValuesForJob(j Job) (ReleaseReusePage, error) {
+	if j.reviewObservation == nil {
+		return ReleaseReusePage{}, errors.New("release comparison incomplete: displayed review has no saved observation")
+	}
+	return s.reviewReleaseValues(j.ID, j.reviewObservation)
+}
+
+func (s *Store) reviewReleaseValues(id int64, expected *reviewObservation) (ReleaseReusePage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reviewReleaseValuesLocked(id, expected)
+}
+
+func (s *Store) reviewReleaseValuesLocked(id int64, expected *reviewObservation) (ReleaseReusePage, error) {
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ReleaseReusePage{}, err
+	}
+	defer tx.Rollback()
+	var size sql.NullInt64
+	if err = tx.QueryRow("SELECT octet_length(body) FROM jobs WHERE id=?", id).Scan(&size); err != nil {
+		return ReleaseReusePage{}, err
+	}
+	if !size.Valid || size.Int64 > MaxInitialRecordBytes {
+		return ReleaseReusePage{}, errors.New("release comparison incomplete: saved job is missing or too large")
+	}
+	if err = checkNoEditionHoldWithSourceLimit(tx, id, MaxInitialRecordBytes); err != nil {
+		return ReleaseReusePage{}, err
+	}
+	var raw, source sql.NullString
+	if err = tx.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END, CASE WHEN octet_length(source) <= ? THEN source END FROM jobs WHERE id=?", MaxInitialRecordBytes, MaxInitialRecordBytes, id).Scan(&raw, &source); err != nil {
+		return ReleaseReusePage{}, err
+	}
+	if !raw.Valid || !source.Valid {
+		return ReleaseReusePage{}, errors.New("release comparison incomplete: saved job is missing or too large")
+	}
+	if expected != nil && (raw.String != expected.body || source.String != expected.source) {
+		return ReleaseReusePage{}, errors.New("release comparison incomplete: displayed review changed; reload")
+	}
+	var target Job
+	if err = unmarshalJob([]byte(raw.String), &target); err != nil {
+		return ReleaseReusePage{}, err
+	}
+	rows, err := tx.Query("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs ORDER BY id DESC", MaxInitialRecordBytes)
+	if err != nil {
+		return ReleaseReusePage{}, err
+	}
+	var jobs []Job
+	total := 0
+	for rows.Next() {
+		var body sql.NullString
+		if err = rows.Scan(&body); err != nil {
+			break
+		}
+		if !body.Valid {
+			err = errors.New("release comparison incomplete: a saved job exceeds the safe size or is missing")
+			break
+		}
+		var member Job
+		if err = unmarshalJob([]byte(body.String), &member); err != nil {
+			break
+		}
+		if target.Release != nil && member.Release != nil && member.Release.ID == target.Release.ID {
+			if total+len(body.String) > MaxInitialJobBytes {
+				err = errors.New("release comparison incomplete: release members exceed the safe comparison limit")
+				break
+			}
+			total += len(body.String)
+			jobs = append(jobs, member)
+		}
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	if closeErr := rows.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return ReleaseReusePage{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return ReleaseReusePage{}, err
+	}
+	return s.releaseValuesFromMembers(target, jobs)
+}
+
 // releaseValueMembers decodes every job in List order before authority checks.
 // Call under the store lock. Retain complete jobs only for the target release;
 // a very large single release remains unbounded, as does each decoded job.
@@ -149,6 +244,12 @@ func (s *Store) releaseValues(j Job) (ReleaseReusePage, error) {
 	if err != nil {
 		return p, err
 	}
+	return s.releaseValuesFromMembers(j, jobs)
+}
+
+func (s *Store) releaseValuesFromMembers(j Job, jobs []Job) (ReleaseReusePage, error) {
+	p := ReleaseReusePage{}
+	var err error
 	p.Authority, err = s.releaseAuthority(j, jobs)
 	if err != nil {
 		p.Problem = err.Error()

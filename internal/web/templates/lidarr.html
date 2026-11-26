@@ -3,8 +3,8 @@
   <div class="panel-head">
     <h2 id="lidarr-title">Lidarr path reports</h2>
     <p role="status" aria-live="polite">{{len .Lidarr.Hints}} of 1000 saved paths{{range $state, $count := .Lidarr.Counts}} · {{$state}} {{$count}}{{end}}.</p>
-    {{with .Lidarr.Receipt}}{{if .Event}}<p>Latest durable receipt: {{.Event}} · {{.Files}} listed files · {{.At.UTC.Format "2006-01-02 15:04:05"}} (Coordinated Universal Time).</p>{{else}}<p>No notification receipt.</p>{{end}}{{end}}
-    <p>Reports are unverified. Each delivery replaces the path report and requests a new observation, not approval. A scan tries at most 16 pending or deferred paths after directory discovery. Some source changes get up to three automatic retries. Errors need Retry observation. Unmapped and unsupported files are not read.</p>
+    {{if .Lidarr.ReceiptProblem}}<p role="alert">{{.Lidarr.ReceiptProblem}}</p>{{else}}{{with .Lidarr.Receipt}}{{if .Event}}<p>Latest durable receipt: {{.Event}} · {{.Files}} listed files · {{.At.UTC.Format "2006-01-02 15:04:05"}} (Coordinated Universal Time).</p>{{else}}<p>No notification receipt.</p>{{end}}{{end}}{{end}}
+    <p>Reports are unverified. Each delivery replaces the path report and requests a new observation, not approval. A scan tries at most 16 pending or deferred paths after directory discovery. Some source changes get up to three automatic retries. Errors need Retry observation. Unmapped and unsupported files are not read. An older mapped WAV report may be retried after WAV support is added.</p>
     <p>Dismiss removes only this report. It changes no track, skip, source or output. Directory discovery still runs. Another delivery can report the path again. Retry keeps the saved mapping; it never queues publication.</p>
   </div>
   {{if .LidarrHints}}
@@ -12,7 +12,7 @@
     <thead><tr><th scope="col">Reported path and saved mapping</th><th scope="col">Report state</th><th scope="col">Action</th></tr></thead>
     <tbody>{{range .LidarrHints}}<tr>
       <th scope="row"><div class="path">{{.ReportedPath}}</div><div class="hint">Prefix: {{.Prefix}}</div><div class="hint">Input relative path: {{if .Relative}}{{.Relative}}{{else}}Not mapped{{end}}</div></th>
-      <td>{{.State}}{{with .Problem}}<p>{{.}}</p>{{end}}{{if .SourceHash}}<p>Observed source <code>{{short .SourceHash}}</code>. Identity and completion are not established.</p>{{end}}</td>
+      <td>{{.State}}{{with .Problem}}<p>{{.}}</p>{{end}}{{with .PriorUnsupportedProblem}}<p>Earlier unsupported report: {{.}}</p>{{end}}{{if .SourceHash}}<p>Observed source <code>{{short .SourceHash}}</code>. Identity and completion are not established.</p>{{end}}</td>
       <td><form method="post" action="/notifications/lidarr/action">
         <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}">
         {{if .CanRetry}}<button class="btn btn-sm btn-secondary" id="hint-retry-{{.ID}}" name="action" value="retry">Retry observation<span class="visually-hidden"> for {{.ReportedPath}}</span></button>{{end}}

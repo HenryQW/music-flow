@@ -91,7 +91,7 @@ func TestEditionReuseProjectedInitialAggregate(t *testing.T) {
 	_, j := editionFixture(t, s)
 	j = chooseEdition(t, s, j)
 	var size int
-	if err := s.db.QueryRow("SELECT sum(length(CAST(body AS BLOB))) FROM jobs").Scan(&size); err != nil {
+	if err := s.db.QueryRow("SELECT sum(octet_length(body)) FROM jobs").Scan(&size); err != nil {
 		t.Fatal(err)
 	}
 	// Current jobs fit exactly. Saving the complete review must count its new

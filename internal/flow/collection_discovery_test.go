@@ -614,7 +614,7 @@ func TestCollectionDiscoveryBoundsAndStrictCache(t *testing.T) {
 		j := collectionJob(t, s)
 		var raw struct{ Results []itunesResult }
 		_ = json.Unmarshal([]byte(collectionBody), &raw)
-		if err := keep(s.db, "itunes_cache", "/lookup?"+albumQuery("HK", 20).Encode(), time.Hour, raw.Results); err != nil {
+		if err := keep(s.db, "itunes_cache", "/lookup?"+albumQuery("HK", 20).Encode(), time.Now(), time.Hour, raw.Results); err != nil {
 			t.Fatal(err)
 		}
 		var calls atomic.Int32

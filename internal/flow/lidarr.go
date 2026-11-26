@@ -17,6 +17,15 @@ import (
 const LidarrHintLimit = 1000
 const lidarrHintBodyLimit = 64 << 10
 
+// Saved report reads check the stored size before reading the value, so an
+// oversized row is never loaded whole. A value within the limit is returned as
+// text. A larger value becomes limit+1 zero bytes, which every reader refuses
+// as oversized or mismatched. NULL stays NULL.
+const (
+	lidarrPathRead = "CASE WHEN octet_length(path)<=8192 THEN CAST(path AS TEXT) WHEN path IS NOT NULL THEN CAST(zeroblob(8193) AS TEXT) END"
+	lidarrBodyRead = "CASE WHEN octet_length(body)<=65536 THEN CAST(body AS TEXT) WHEN body IS NOT NULL THEN CAST(zeroblob(65537) AS TEXT) END"
+)
+
 const maxSourceChangeRetries = 3
 const maxMissingSourceRetries = 3
 
@@ -33,6 +42,7 @@ type LidarrHint struct {
 	MissingRetryDue                time.Time
 	MissingExhausted               bool   `json:",omitempty"`
 	InspectionFailure              string `json:",omitempty"`
+	PriorUnsupportedProblem        string `json:",omitempty"`
 	ReportedPath, Prefix, Relative string
 	FileID, AlbumID                int64
 	Album, ReleaseGroup            string
@@ -42,8 +52,20 @@ type LidarrHint struct {
 	SourceHash                     string
 }
 
+func (h LidarrHint) legacyWAVRetry() bool {
+	if h.State != "unsupported" || lidarrPath(h.ReportedPath) != nil || lidarrPath(h.Prefix) != nil {
+		return false
+	}
+	relative, mapped := strings.CutPrefix(h.ReportedPath, h.Prefix+"/")
+	return mapped && relative != "" && h.Relative == relative && path.Clean(relative) == relative &&
+		strings.EqualFold(path.Ext(relative), ".wav") && h.InspectionFailure == "" &&
+		!strings.Contains(h.Problem, "remove private scan copy:") && !strings.Contains(h.Problem, "remove private scan directory:") &&
+		!h.MissingExhausted && h.SourceChangeFailures <= maxSourceChangeRetries &&
+		(h.PriorUnsupportedProblem == "" || h.PriorUnsupportedProblem == h.Problem)
+}
+
 func (h LidarrHint) CanRetry() bool {
-	return h.State == "error" || h.State == "deferred" || h.State == "observed"
+	return h.State == "error" || h.State == "deferred" || h.State == "observed" || h.legacyWAVRetry()
 }
 
 type LidarrReceipt struct {
@@ -52,9 +74,10 @@ type LidarrReceipt struct {
 	Files int
 }
 type LidarrStatus struct {
-	Receipt LidarrReceipt
-	Hints   []LidarrHint
-	Counts  map[string]int
+	Receipt        LidarrReceipt
+	ReceiptProblem string
+	Hints          []LidarrHint
+	Counts         map[string]int
 }
 
 func readLidarrHint(row *sql.Row) (LidarrHint, error) {
@@ -195,7 +218,7 @@ func putLidarrHint(tx *sql.Tx, h LidarrHint) error {
 		_, e = tx.Exec("INSERT INTO lidarr_hints(path,body) VALUES(?,?)", h.ReportedPath, string(b))
 	} else {
 		var raw string
-		if e = tx.QueryRow("SELECT CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", h.ID).Scan(&raw); e != nil {
+		if e = tx.QueryRow("SELECT "+lidarrBodyRead+" FROM lidarr_hints WHERE id=?", h.ID).Scan(&raw); e != nil {
 			return e
 		}
 		if len(raw) > lidarrHintBodyLimit {
@@ -242,7 +265,7 @@ func (s *Store) RecordLidarr(report LidarrReport, prefix string) error {
 		}
 		now := time.Now().UTC()
 		for _, f := range report.Files {
-			old, e := readLidarrHint(tx.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE path=?", f.Path))
+			old, e := readLidarrHint(tx.QueryRow("SELECT id,"+lidarrPathRead+","+lidarrBodyRead+" FROM lidarr_hints WHERE path=?", f.Path))
 			if errors.Is(e, sql.ErrNoRows) {
 				count++
 			} else if e != nil {
@@ -252,10 +275,14 @@ func (s *Store) RecordLidarr(report LidarrReport, prefix string) error {
 				return errors.New("Lidarr report storage is full; dismiss old path reports before retrying delivery")
 			}
 			// Older saved hints have the cleanup evidence only in Problem.
-			if old.InspectionFailure == "" && old.State == "error" && (strings.Contains(old.Problem, "remove private scan copy:") || strings.Contains(old.Problem, "remove private scan directory:")) {
+			legacyWAV := old.State == "unsupported" && strings.EqualFold(path.Ext(old.Relative), ".wav")
+			if old.InspectionFailure == "" && (old.State == "error" || legacyWAV) && (strings.Contains(old.Problem, "remove private scan copy:") || strings.Contains(old.Problem, "remove private scan directory:")) {
 				old.InspectionFailure = old.Problem
 			}
-			h := LidarrHint{ID: old.ID, Revision: old.Revision + 1, ManualRevision: old.ManualRevision, ReportedPath: f.Path, Prefix: prefix, FileID: f.ID, AlbumID: report.AlbumID, Album: report.Album, ReleaseGroup: report.ReleaseGroup, Upgrade: report.Upgrade, Received: now, Attempted: old.Attempted, SourceChangeFailures: old.SourceChangeFailures, SourceChangeProblem: old.SourceChangeProblem, MissingRetries: old.MissingRetries, MissingRetryDue: old.MissingRetryDue, MissingExhausted: old.MissingExhausted, InspectionFailure: old.InspectionFailure, State: "pending"}
+			if legacyWAV && old.PriorUnsupportedProblem == "" {
+				old.PriorUnsupportedProblem = old.Problem
+			}
+			h := LidarrHint{ID: old.ID, Revision: old.Revision + 1, ManualRevision: old.ManualRevision, ReportedPath: f.Path, Prefix: prefix, FileID: f.ID, AlbumID: report.AlbumID, Album: report.Album, ReleaseGroup: report.ReleaseGroup, Upgrade: report.Upgrade, Received: now, Attempted: old.Attempted, SourceChangeFailures: old.SourceChangeFailures, SourceChangeProblem: old.SourceChangeProblem, MissingRetries: old.MissingRetries, MissingRetryDue: old.MissingRetryDue, MissingExhausted: old.MissingExhausted, InspectionFailure: old.InspectionFailure, PriorUnsupportedProblem: old.PriorUnsupportedProblem, State: "pending"}
 			if old.InspectionFailure != "" {
 				h.State, h.Problem = "error", old.InspectionFailure
 			} else if old.MissingExhausted {
@@ -279,8 +306,8 @@ func (s *Store) RecordLidarr(report LidarrReport, prefix string) error {
 			} else {
 				h.Relative = relative
 				ext := strings.ToLower(path.Ext(relative))
-				if ext != ".flac" && ext != ".m4a" && ext != ".mp3" {
-					h.State, h.Problem = "unsupported", "Only .flac, .m4a and .mp3 can be inspected. This file was not read or queued."
+				if ext != ".flac" && ext != ".m4a" && ext != ".mp3" && ext != ".wav" {
+					h.State, h.Problem = "unsupported", "Only .flac, .m4a, .mp3 and .wav can be inspected. This file was not read or queued."
 					if h.InspectionFailure != "" {
 						h.Problem += "; " + h.InspectionFailure
 					} else if h.SourceChangeFailures > maxSourceChangeRetries {
@@ -305,36 +332,54 @@ func (s *Store) LidarrStatus() (LidarrStatus, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status := LidarrStatus{Counts: map[string]int{}}
-	var raw string
-	e := s.db.QueryRow("SELECT body FROM lidarr_receipt WHERE id=1").Scan(&raw)
-	if e == nil {
-		e = json.Unmarshal([]byte(raw), &status.Receipt)
+	var raw sql.NullString
+	receiptErr := s.db.QueryRow("SELECT CASE WHEN typeof(body) IN ('text','blob') AND octet_length(body)<=? THEN CAST(body AS TEXT) END FROM lidarr_receipt WHERE id=1", lidarrHintBodyLimit).Scan(&raw)
+	if receiptErr == nil {
+		if !raw.Valid {
+			status.ReceiptProblem = "Saved Lidarr receipt is oversized or invalid; its original evidence is held for recovery."
+		} else {
+			var receipt LidarrReceipt
+			if json.Unmarshal([]byte(raw.String), &receipt) != nil {
+				status.ReceiptProblem = "Saved Lidarr receipt is oversized or invalid; its original evidence is held for recovery."
+			} else {
+				status.Receipt = receipt
+			}
+		}
+	} else if errors.Is(receiptErr, sql.ErrNoRows) {
+		receiptErr = nil
 	}
-	if e != nil && !errors.Is(e, sql.ErrNoRows) {
-		return status, e
-	}
-	rows, e := s.db.Query("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints ORDER BY id LIMIT 1001")
+	rows, e := s.db.Query("SELECT id,CASE WHEN typeof(path) IN ('text','blob') AND octet_length(path)<=8192 THEN CAST(path AS TEXT) END,CASE WHEN typeof(body) IN ('text','blob') AND octet_length(body)<=? THEN CAST(body AS TEXT) END FROM lidarr_hints ORDER BY id LIMIT 1001", lidarrHintBodyLimit)
 	if e != nil {
 		return status, e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var h LidarrHint
-		var reportedPath string
+		var reportedPath sql.NullString
 		if e = rows.Scan(&h.ID, &reportedPath, &raw); e != nil {
 			return status, e
 		}
-		if e = decodeLidarrHint(raw, &h); e != nil || h.ReportedPath != reportedPath {
-			h = LidarrHint{ID: h.ID, ReportedPath: reportedPath, State: "held", Invalid: true, Problem: "Saved Lidarr report is invalid; its original evidence is held for recovery."}
+		if !reportedPath.Valid || !raw.Valid || decodeLidarrHint(raw.String, &h) != nil || h.ReportedPath != reportedPath.String {
+			path := reportedPath.String
+			if !reportedPath.Valid {
+				path = "Saved path is oversized or invalid"
+			}
+			h = LidarrHint{ID: h.ID, ReportedPath: path, State: "held", Invalid: true, Problem: "Saved Lidarr report is invalid; its original evidence is held for recovery."}
 		}
 		status.Hints = append(status.Hints, h)
 		status.Counts[h.State]++
 	}
-	return status, rows.Err()
+	if e = rows.Err(); e != nil {
+		return status, e
+	}
+	if e = rows.Close(); e != nil {
+		return status, e
+	}
+	return status, receiptErr
 }
 
 func (s *Store) lidarrCurrent(h LidarrHint) error {
-	current, e := readLidarrHint(s.db.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", h.ID))
+	current, e := readLidarrHint(s.db.QueryRow("SELECT id,"+lidarrPathRead+","+lidarrBodyRead+" FROM lidarr_hints WHERE id=?", h.ID))
 	if errors.Is(e, sql.ErrNoRows) {
 		return errHintStale
 	}
@@ -350,7 +395,7 @@ func (s *Store) lidarrCurrent(h LidarrHint) error {
 func (s *Store) LidarrAction(id int64, revision int, action string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h, e := readLidarrHint(s.db.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", id))
+	h, e := readLidarrHint(s.db.QueryRow("SELECT id,"+lidarrPathRead+","+lidarrBodyRead+" FROM lidarr_hints WHERE id=?", id))
 	if errors.Is(e, sql.ErrNoRows) || (e == nil && h.Revision != revision) {
 		return errors.New("path report changed; reload before retrying")
 	}
@@ -370,8 +415,14 @@ func (s *Store) LidarrAction(id int64, revision int, action string) error {
 	if action != "retry" || !h.CanRetry() {
 		return errors.New("this path report cannot be retried; mapping and format stay fixed until another delivery")
 	}
+	legacyWAV := h.legacyWAVRetry()
 	h.Revision++
 	h.ManualRevision = h.Revision
+	if legacyWAV {
+		h.PriorUnsupportedProblem = h.Problem
+		h.State, h.Problem = "pending", ""
+		return s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, h) })
+	}
 	h.State, h.Problem, h.SourceHash = "pending", "", ""
 	h.SourceChangeFailures = 0
 	h.SourceChangeProblem = ""
@@ -397,7 +448,7 @@ func (s *Store) drainLidarrHints(ctx context.Context) error {
 		s.mu.Unlock()
 		return err
 	}
-	rows, e := s.db.Query("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints ORDER BY id LIMIT 1001")
+	rows, e := s.db.Query("SELECT id," + lidarrPathRead + "," + lidarrBodyRead + " FROM lidarr_hints ORDER BY id LIMIT 1001")
 	if e != nil {
 		s.mu.Unlock()
 		return e
@@ -524,7 +575,7 @@ func (s *Store) drainLidarrHints(ctx context.Context) error {
 
 // releaseHeldReservation preserves a newer manual decision and restores only the matching reservation.
 func (s *Store) releaseHeldReservation(before, reserved LidarrHint) error {
-	current, err := readLidarrHint(s.db.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", reserved.ID))
+	current, err := readLidarrHint(s.db.QueryRow("SELECT id,"+lidarrPathRead+","+lidarrBodyRead+" FROM lidarr_hints WHERE id=?", reserved.ID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -542,7 +593,7 @@ func (s *Store) releaseHeldReservation(before, reserved LidarrHint) error {
 func (s *Store) reconcileStaleLidarr(ctx context.Context, h LidarrHint, e error, initialReservation bool) error {
 	// A delivery can overtake the first open or a cleanup failure.
 	// Preserve those outcomes without accepting stale observations.
-	latest, readErr := readLidarrHint(s.db.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", h.ID))
+	latest, readErr := readLidarrHint(s.db.QueryRow("SELECT id,"+lidarrPathRead+","+lidarrBodyRead+" FROM lidarr_hints WHERE id=?", h.ID))
 	if errors.Is(readErr, sql.ErrNoRows) {
 		e = nil
 	} else if readErr != nil {
@@ -623,7 +674,7 @@ var errLidarrCleanupPersistence = errors.New("could not persist Lidarr cleanup f
 
 // recordLidarrCleanupFailure runs under s.mu, which also protects removal.
 func (s *Store) recordLidarrCleanupFailure(h LidarrHint, failure error) error {
-	latest, err := readLidarrHint(s.db.QueryRow("SELECT id,CAST(substr(CAST(path AS BLOB),1,8193) AS TEXT),CAST(substr(CAST(body AS BLOB),1,65537) AS TEXT) FROM lidarr_hints WHERE id=?", h.ID))
+	latest, err := readLidarrHint(s.db.QueryRow("SELECT id,"+lidarrPathRead+","+lidarrBodyRead+" FROM lidarr_hints WHERE id=?", h.ID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return errors.New("Lidarr report was dismissed before its cleanup failure could be recorded")
 	}

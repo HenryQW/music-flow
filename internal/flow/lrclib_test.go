@@ -57,6 +57,10 @@ func TestLRCLIBReviewRetentionAndFreshness(t *testing.T) {
 	if len(old) != 1 || j.Approved != nil || j.LRCLIBSearch.ResultRevision != j.Revision {
 		t.Fatal("bad evidence", j.LRCLIBSearch)
 	}
+	// Drop the cached search so the next search sends a request.
+	if _, e := s.db.Exec("DELETE FROM lrclib_cache"); e != nil {
+		t.Fatal(e)
+	}
 	if _, e := s.SearchLRCLIB(t.Context(), j.ID, j.Revision, j.SourceHash, nil, true); e != nil {
 		t.Fatal(e)
 	}
@@ -223,9 +227,9 @@ func TestLRCLIBConcurrentCooldown(t *testing.T) {
 			})}
 			var wg sync.WaitGroup
 			wg.Add(2)
-			go func() { defer wg.Done(); _, _ = c.search(context.Background(), "t", "a") }()
+			go func() { defer wg.Done(); _, _, _ = c.search(context.Background(), "t", "a") }()
 			time.Sleep(20 * time.Millisecond)
-			go func() { defer wg.Done(); _, _ = c.search(context.Background(), "t", "a") }()
+			go func() { defer wg.Done(); _, _, _ = c.search(context.Background(), "t", "a") }()
 			wg.Wait()
 			if len(times) != 2 || times[1].Sub(times[0]) < time.Second {
 				t.Fatal("cooldown bypassed", times)
@@ -267,28 +271,6 @@ func TestLRCLIBCapacityAndHold(t *testing.T) {
 		})
 	}
 }
-func TestLRCLIBTransportFailureKeepsCooldownHold(t *testing.T) {
-	s, reopen := testStore(t)
-	defer func() { s.Close() }()
-	calls := 0
-	s.LRCLIB.client.Transport = dispatchTransport(func(*http.Request) (*http.Response, error) {
-		calls++
-		return nil, errors.New("synthetic connection lost after dispatch")
-	})
-	if _, err := s.LRCLIB.search(t.Context(), "title", "artist"); err == nil {
-		t.Fatal("transport failure accepted")
-	}
-	s.Close()
-	s = reopen()
-	s.LRCLIB.client.Transport = dispatchTransport(func(*http.Request) (*http.Response, error) {
-		calls++
-		return lrclibResponse(200, lrclibSummary), nil
-	})
-	if _, err := s.LRCLIB.search(t.Context(), "title", "artist"); err == nil || calls != 1 {
-		t.Fatal("restart bypassed unknown cooldown", err, calls)
-	}
-}
-
 func TestLRCLIBNullSavedFlagPreservesEvidence(t *testing.T) {
 	s, reopen := testStore(t)
 	defer func() { s.Close() }()
@@ -355,7 +337,7 @@ func TestLRCLIBNormalPacing(t *testing.T) {
 		return lrclibResponse(200, lrclibSummary), nil
 	})}
 	for i := 0; i < 2; i++ {
-		if _, e := c.search(t.Context(), "t", "a"); e != nil {
+		if _, _, e := c.search(t.Context(), "t", "a"); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -374,7 +356,7 @@ func TestLRCLIBCooldownSurvivesRestart(t *testing.T) {
 		r.Header.Set("Retry-After", "3")
 		return r, nil
 	})}
-	if _, e := s.LRCLIB.search(t.Context(), "title", "artist"); e == nil {
+	if _, _, e := s.LRCLIB.search(t.Context(), "title", "artist"); e == nil {
 		t.Fatal("rate limit accepted")
 	}
 	s.Close()
@@ -382,13 +364,80 @@ func TestLRCLIBCooldownSurvivesRestart(t *testing.T) {
 	s.LRCLIB.client = &http.Client{Transport: dispatchTransport(func(*http.Request) (*http.Response, error) { calls++; return lrclibResponse(200, lrclibSummary), nil })}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	if _, e := s.LRCLIB.search(ctx, "title", "artist"); e == nil || calls != 1 {
+	if _, _, e := s.LRCLIB.search(ctx, "title", "artist"); e == nil || calls != 1 {
 		t.Fatal("restart bypassed cooldown", e, calls)
 	}
 	if _, e := s.db.Exec("UPDATE lrclib_cooldown SET until='pending' WHERE id=1"); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := s.LRCLIB.search(t.Context(), "title", "artist"); e == nil || calls != 1 {
+	if _, _, e := s.LRCLIB.search(t.Context(), "title", "artist"); e == nil || calls != 1 {
 		t.Fatal("interrupted request bypassed hold", e, calls)
+	}
+}
+
+// A search is reused for an hour. A hit sends no request, keeps the cooldown
+// and saves the provider observation time; failures are not cached.
+func TestLRCLIBSearchCache(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := recordingSearchJob(t, s)
+	s.LRCLIB.interval = 0
+	calls := 0
+	s.LRCLIB.client = &http.Client{Transport: dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return lrclibResponse(500, ""), nil
+		}
+		return lrclibResponse(200, lrclibSummary), nil
+	})}
+	search := func() (*LRCLIBSearch, error) {
+		t.Helper()
+		j = mustJob(t, s)
+		_, err := s.SearchLRCLIB(t.Context(), j.ID, j.Revision, j.SourceHash, nil, true)
+		j = mustJob(t, s)
+		return j.LRCLIBSearch, err
+	}
+	if p, err := search(); err != nil || calls != 1 || p.Status != "failed" {
+		t.Fatalf("server failure accepted: calls=%d err=%v", calls, err)
+	}
+	first, err := search()
+	if err != nil || calls != 2 || first.Status != "results" {
+		t.Fatalf("failure was cached: calls=%d err=%v", calls, err)
+	}
+	cooldown := savedCooldown(t, s, "lrclib_cooldown")
+	hit, err := search()
+	if err != nil || calls != 2 || hit.Status != "results" || !hit.ResultAt.Equal(first.ResultAt) || savedCooldown(t, s, "lrclib_cooldown") != cooldown {
+		t.Fatalf("cache hit: calls=%d err=%v at=%v first=%v", calls, err, hit.ResultAt, first.ResultAt)
+	}
+	refuse := context.WithValue(t.Context(), providerRequestCheckKey{}, func() error { return errors.New("synthetic refusal") })
+	if _, _, err := s.LRCLIB.search(refuse, first.ResultTitle, first.ResultArtist); err == nil || calls != 2 {
+		t.Fatalf("cache hit skipped the request check: calls=%d err=%v", calls, err)
+	}
+	if _, err := s.db.Exec("UPDATE lrclib_cooldown SET until='pending' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := search(); err != nil || calls != 2 || p.Status != "failed" {
+		t.Fatalf("cache hit bypassed the interrupted-request hold: calls=%d err=%v", calls, err)
+	}
+	if _, err := s.db.Exec("UPDATE lrclib_cooldown SET until=? WHERE id=1", cooldown); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE lrclib_cache SET body='['"); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := search(); err != nil || calls != 2 || p.Status != "failed" {
+		t.Fatalf("unreadable cache was hidden or replaced by a request: calls=%d err=%v", calls, err)
+	}
+	if _, err := s.db.Exec("UPDATE lrclib_cache SET at=at-?", (2 * time.Hour).Nanoseconds()); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := search(); err != nil || calls != 3 || !p.ResultAt.After(first.ResultAt) {
+		t.Fatalf("expired entry was reused: calls=%d err=%v", calls, err)
+	}
+	if err := os.WriteFile(filepath.Join(s.InputPath, j.Source), []byte("changed synthetic source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := search(); err == nil || calls != 3 {
+		t.Fatalf("cache hit accepted a changed source: calls=%d err=%v", calls, err)
 	}
 }

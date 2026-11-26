@@ -28,11 +28,11 @@ func checkQueuePublishedGenreDecode(tx *sql.Tx, id int64, raw string) (bool, err
 // occurrence of their parents. It never transfers large values into Go.
 func storedPossiblePublishedGenreMarker(tx *sql.Tx, id int64) (bool, error) {
 	rows, err := tx.Query(`WITH fields AS (SELECT id,parent,key FROM json_tree((SELECT body FROM jobs WHERE id=?)))
- SELECT CASE WHEN length(CAST(c.key AS BLOB))<=256 THEN c.key END,
- CASE WHEN length(CAST(p.key AS BLOB))<=256 THEN p.key END,
- CASE WHEN length(CAST(g.key AS BLOB))<=256 THEN g.key END,
- CASE WHEN length(CAST(h.key AS BLOB))<=256 THEN h.key END,
- CASE WHEN length(CAST(i.key AS BLOB))<=256 THEN i.key END,
+ SELECT CASE WHEN octet_length(c.key)<=256 THEN c.key END,
+ CASE WHEN octet_length(p.key)<=256 THEN p.key END,
+ CASE WHEN octet_length(g.key)<=256 THEN g.key END,
+ CASE WHEN octet_length(h.key)<=256 THEN h.key END,
+ CASE WHEN octet_length(i.key)<=256 THEN i.key END,
  p.parent IS NULL, h.id IS NOT NULL AND h.parent IS NULL,
  i.id IS NOT NULL AND i.parent IS NULL, j.id IS NOT NULL AND j.parent IS NULL
  FROM fields c JOIN fields p ON p.id=c.parent

@@ -264,7 +264,7 @@ func (s *Store) ObserveRecordingReleaseLinks(ctx context.Context, id int64, rev 
 			return current, e
 		}
 		var now string
-		if e = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND length(CAST(body AS BLOB))<=?", id, MaxInitialRecordBytes).Scan(&now); e != nil {
+		if e = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND octet_length(body)<=?", id, MaxInitialRecordBytes).Scan(&now); e != nil {
 			return current, e
 		}
 		if now != raw {

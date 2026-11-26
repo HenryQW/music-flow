@@ -771,7 +771,7 @@ type historyFailureConn struct {
 }
 
 func (c *historyFailureConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if c.mode == "hold query" && strings.Contains(query, "FROM edition_capacity_holds h JOIN jobs") || (c.mode == "ledger query" || c.mode == "warning query") && strings.Contains(query, "FROM release_correction_notes WHERE lifetime=") || c.mode == "recent query" && strings.HasPrefix(query, "SELECT id FROM release_correction_notes") || c.mode == "note validation" && strings.Contains(query, "CASE WHEN length(CAST(kind AS BLOB))") {
+	if c.mode == "hold query" && strings.Contains(query, "FROM edition_capacity_holds h JOIN jobs") || (c.mode == "ledger query" || c.mode == "warning query") && strings.Contains(query, "FROM release_correction_notes WHERE lifetime=") || c.mode == "recent query" && strings.HasPrefix(query, "SELECT id FROM release_correction_notes") || c.mode == "note validation" && strings.Contains(query, "CASE WHEN octet_length(kind)") {
 		return nil, errSyntheticHistoryDatabase
 	}
 	return c.albumGapSQLiteConn.QueryContext(ctx, query, args)

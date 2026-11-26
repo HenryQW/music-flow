@@ -17,6 +17,7 @@ RUN groupadd --gid 10001 music-flow && useradd --uid 10001 --gid 10001 --no-crea
     && mkdir -p /data /output/.staging /output/library /input \
     && chmod 0700 /output/.staging && chown -R 10001:10001 /data /output
 COPY --from=build /music-flow /usr/local/bin/music-flow
+COPY LICENSES/music-lib-AGPL-3.0.txt /usr/share/licenses/music-flow/music-lib-AGPL-3.0.txt
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/music-flow"]

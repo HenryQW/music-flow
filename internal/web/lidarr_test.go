@@ -253,7 +253,7 @@ func TestLidarrReceiverAuthorizationReportsAndActions(t *testing.T) {
   "instanceName": "Lidarr",
   "applicationUrl": ""
 }`
-	// A new synthetic tone tests the unsupported path, not the native import.
+	// A new synthetic tone exercises intake, not the native import.
 	wav := filepath.Join(input, "SYNTHETIC TEST Artist/01 - SYNTHETIC TEST Tone 1.wav")
 	if e := os.MkdirAll(filepath.Dir(wav), 0700); e != nil {
 		t.Fatal(e)
@@ -273,24 +273,25 @@ func TestLidarrReceiverAuthorizationReportsAndActions(t *testing.T) {
 		t.Fatal("captured Download receipt or hint missing", captured)
 	}
 	hint := captured.Hints[0]
-	want := flow.LidarrHint{ID: hint.ID, Revision: 1, ReportedPath: "/tmp/library/SYNTHETIC TEST Artist/01 - SYNTHETIC TEST Tone 1.wav", Prefix: "/tmp/library", Relative: "SYNTHETIC TEST Artist/01 - SYNTHETIC TEST Tone 1.wav", FileID: 2, AlbumID: 1, Album: "SYNTHETIC TEST Album", ReleaseGroup: "989b7995-989b-4999-8999-000000000002", Upgrade: false, State: "unsupported", Problem: hint.Problem, Received: captured.Receipt.At}
-	if !reflect.DeepEqual(hint, want) || captured.Counts["unsupported"] != 1 {
+	want := flow.LidarrHint{ID: hint.ID, Revision: 1, ReportedPath: "/tmp/library/SYNTHETIC TEST Artist/01 - SYNTHETIC TEST Tone 1.wav", Prefix: "/tmp/library", Relative: "SYNTHETIC TEST Artist/01 - SYNTHETIC TEST Tone 1.wav", FileID: 2, AlbumID: 1, Album: "SYNTHETIC TEST Album", ReleaseGroup: "989b7995-989b-4999-8999-000000000002", Upgrade: false, State: "pending", Problem: hint.Problem, Received: captured.Receipt.At}
+	if !reflect.DeepEqual(hint, want) || captured.Counts["pending"] != 1 {
 		t.Fatal("captured Download changed evidence or gained observation authority", hint)
 	}
 	page := request("GET", "/jobs", "", "", "", "", "", cookies).Body.String()
-	for _, text := range []string{hint.ReportedPath, "unsupported", "This file was not read or queued."} {
+	for _, text := range []string{hint.ReportedPath, "pending"} {
 		if !strings.Contains(page, text) {
-			t.Fatal("captured unsupported source is not visible", text)
+			t.Fatal("captured source is not visible", text)
 		}
 	}
-	if n, e := s.Scan(t.Context()); e != nil || n != 0 {
-		t.Fatal("captured unsupported source was discovered", n, e)
+	if n, e := s.Scan(t.Context()); e != nil || n != 1 {
+		t.Fatal("captured source was not discovered", n, e)
 	}
-	if !reflect.DeepEqual(captured, status()) {
-		t.Fatal("scan changed unsupported report")
+	observed := status()
+	if observed.Counts["observed"] != 1 {
+		t.Fatal("scan did not observe report", observed)
 	}
-	if jobs, e := s.List(); e != nil || len(jobs) != 0 {
-		t.Fatal("captured Download created identity, approval or queued work", e)
+	if jobs, e := s.List(); e != nil || len(jobs) != 1 || jobs[0].State != "review" || jobs[0].Approved != nil {
+		t.Fatal("captured Download bypassed review", e)
 	}
 	if ran, e := s.ProcessOne(t.Context()); ran || e != nil {
 		t.Fatal("captured Download queued publication", e)
@@ -299,12 +300,12 @@ func TestLidarrReceiverAuthorizationReportsAndActions(t *testing.T) {
 		t.Fatal("captured Download published files", e)
 	}
 	if b, e := os.ReadFile(wav); e != nil || string(b) != string(original) {
-		t.Fatal("unsupported source changed", e)
+		t.Fatal("source changed", e)
 	}
-	if e := s.LidarrAction(hint.ID, hint.Revision, "dismiss"); e != nil {
+	if e := s.LidarrAction(observed.Hints[0].ID, observed.Hints[0].Revision, "dismiss"); e != nil {
 		t.Fatal(e)
 	}
-	payload := `{"eventType":"Download","album":{"id":12,"mbId":"11111111-2222-3333-4444-555555555555","title":"Reported <album>"},"isUpgrade":true,"tracks":[{"id":900,"title":"Not linked","trackNumber":"1"}],"trackFiles":[{"id":5,"path":"/tmp/library/<track>.flac"},{"id":6,"path":"/tmp/library/a.wav"},{"id":7,"path":"/elsewhere/b.flac"}],"deletedFiles":[{"id":1,"path":"/old.flac"}],"applicationUrl":"http://untrusted.invalid/never-fetch","downloadId":"do-not-store"}`
+	payload := `{"eventType":"Download","album":{"id":12,"mbId":"11111111-2222-3333-4444-555555555555","title":"Reported <album>"},"isUpgrade":true,"tracks":[{"id":900,"title":"Not linked","trackNumber":"1"}],"trackFiles":[{"id":5,"path":"/tmp/library/<track>.flac"},{"id":6,"path":"/tmp/library/a.aiff"},{"id":7,"path":"/elsewhere/b.flac"}],"deletedFiles":[{"id":1,"path":"/old.flac"}],"applicationUrl":"http://untrusted.invalid/never-fetch","downloadId":"do-not-store"}`
 	if w := request("POST", "/notifications/lidarr", payload, "application/json", "lidarr", notificationPassword, "", nil); w.Code != 204 {
 		t.Fatal("Download failed", w.Code, w.Body.String())
 	}
@@ -347,7 +348,7 @@ func TestLidarrReceiverAuthorizationReportsAndActions(t *testing.T) {
 		t.Fatal("unneeded payload saved", received)
 	}
 	jobs, e := s.List()
-	if e != nil || len(jobs) != 0 {
+	if e != nil || len(jobs) != 1 || jobs[0].Source != "SYNTHETIC TEST Artist/01 - SYNTHETIC TEST Tone 1.wav" || jobs[0].State != "review" {
 		t.Fatal("receiver inspected or queued a file")
 	}
 	jobsPage := request("GET", "/jobs", "", "", "", "", "", cookies).Body.String()
@@ -362,7 +363,20 @@ func TestLidarrReceiverAuthorizationReportsAndActions(t *testing.T) {
 	if _, e = s.Scan(t.Context()); e != nil {
 		t.Fatal(e)
 	}
-	review := request("GET", "/review?id=1", "", "", "", "", "", cookies).Body.String()
+	jobs, e = s.List()
+	if e != nil || len(jobs) != 2 {
+		t.Fatal("expected both discovered tracks", e)
+	}
+	var reviewID int64
+	for _, job := range jobs {
+		if job.Source == "<track>.flac" {
+			reviewID = job.ID
+		}
+	}
+	if reviewID == 0 {
+		t.Fatal("reported track was not discovered")
+	}
+	review := request("GET", "/review?id="+strconv.FormatInt(reviewID, 10), "", "", "", "", "", cookies).Body.String()
 	for _, want := range []string{"Unverified Lidarr report and source observation", "Reported &lt;album&gt;", "same bytes as the Review snapshot", "Review source version", "release group not reported"} {
 		if !strings.Contains(review, want) {
 			t.Fatal("missing evidence distinction", want)
@@ -383,8 +397,13 @@ func TestLidarrReceiverAuthorizationReportsAndActions(t *testing.T) {
 		t.Fatal("dismiss failed")
 	}
 	jobs, e = s.List()
-	if e != nil || len(jobs) != 1 || jobs[0].State != "review" || jobs[0].Approved != nil {
-		t.Fatal("actions changed review or queued work", e)
+	if e != nil || len(jobs) != 2 {
+		t.Fatal("actions changed discovered jobs", e)
+	}
+	for _, job := range jobs {
+		if job.State != "review" || job.Approved != nil {
+			t.Fatal("actions changed review or queued work", job.ID)
+		}
 	}
 	disabled, e := New(s, "synthetic-password-for-tests", "http://localhost:8080", LidarrConfig{})
 	if e != nil {

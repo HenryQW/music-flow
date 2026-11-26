@@ -82,7 +82,7 @@ func (s *Store) loadITunesAlbumRefreshPreviewsUsing(q albumReadQuery, release in
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := q.Query("SELECT id,CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_itunes_album_previews WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
+	rows, err := q.Query("SELECT id,CASE WHEN octet_length(body) <= ? THEN body END FROM release_itunes_album_previews WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -136,7 +136,7 @@ func (s *Store) loadITunesAlbumRefreshDecisionsUsing(q albumReadQuery, release i
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := q.Query("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_itunes_album_applications WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
+	rows, err := q.Query("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM release_itunes_album_applications WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -194,9 +194,9 @@ func (s *Store) loadITunesAlbumRefreshDecisionsUsing(q albumReadQuery, release i
 func itunesAlbumRefreshEvidenceSnapshot(q albumReadQuery, release int64) ([3][]albumEvidenceRow, error) {
 	var snapshot [3][]albumEvidenceRow
 	queries := [...]string{
-		"SELECT id, CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_itunes_album_observations WHERE release=? ORDER BY id LIMIT ?",
-		"SELECT id, CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_itunes_album_previews WHERE release=? ORDER BY id LIMIT ?",
-		"SELECT id, CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_itunes_album_applications WHERE release=? ORDER BY id LIMIT ?",
+		"SELECT id, CASE WHEN octet_length(body) <= ? THEN body END FROM release_itunes_album_observations WHERE release=? ORDER BY id LIMIT ?",
+		"SELECT id, CASE WHEN octet_length(body) <= ? THEN body END FROM release_itunes_album_previews WHERE release=? ORDER BY id LIMIT ?",
+		"SELECT id, CASE WHEN octet_length(body) <= ? THEN body END FROM release_itunes_album_applications WHERE release=? ORDER BY id LIMIT ?",
 	}
 	for i, query := range queries {
 		rows, err := q.Query(query, maxProviderAlbumBytes, release, maxLayoutMembers+1)

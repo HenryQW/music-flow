@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"math/big"
 	"mime"
@@ -97,37 +98,38 @@ type LRCLIB struct {
 	client   *http.Client
 	base     string
 	dispatch chan struct{}
+	ttl      time.Duration
 	pace
 }
 
 func newLRCLIB(db *sql.DB) *LRCLIB {
-	return &LRCLIB{db: db, base: "https://lrclib.net", dispatch: make(chan struct{}, 1), pace: pace{interval: 300 * time.Millisecond}, client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &LRCLIB{db: db, base: "https://lrclib.net", dispatch: make(chan struct{}, 1), ttl: time.Hour, pace: pace{interval: 300 * time.Millisecond}, client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 // search sends only the documented v2 summary request. The dispatch lock covers
 // the whole response and cooldown, including a provider-requested pause.
-func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LRCLIBResult, resultErr error) {
+func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LRCLIBResult, observed time.Time, resultErr error) {
 	done, err := lockProviderRequest(ctx, c.dispatch)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	defer done()
 	if c.disabled {
-		return nil, &ProviderError{"LRCLIB cooldown is unavailable; manual recovery is required."}
+		return nil, time.Time{}, &ProviderError{"LRCLIB cooldown is unavailable; manual recovery is required."}
 	}
 	if c.db != nil {
 		var saved string
 		err = c.db.QueryRowContext(ctx, "SELECT until FROM lrclib_cooldown WHERE id=1").Scan(&saved)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, &ProviderError{"LRCLIB cooldown could not be checked."}
+			return nil, time.Time{}, &ProviderError{"LRCLIB cooldown could not be checked."}
 		}
 		if err == nil {
 			if saved == "pending" {
-				return nil, &ProviderError{"LRCLIB request was interrupted before its cooldown was saved; manual recovery is required."}
+				return nil, time.Time{}, &ProviderError{"LRCLIB request was interrupted before its cooldown was saved; manual recovery is required."}
 			}
 			at, e := time.Parse(time.RFC3339Nano, saved)
 			if e != nil {
-				return nil, &ProviderError{"LRCLIB cooldown is invalid."}
+				return nil, time.Time{}, &ProviderError{"LRCLIB cooldown is invalid."}
 			}
 			c.mu.Lock()
 			if at.After(c.next) {
@@ -136,15 +138,29 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 			c.mu.Unlock()
 		}
 	}
+	key := "/api/v2/search?" + url.Values{"track_name": {title}, "artist_name": {artist}}.Encode()
+	if c.db != nil {
+		// A recent validated search needs no request, pause or cooldown.
+		hit, at, e := cached(c.db, "lrclib_cache", key, c.ttl, &results)
+		if e != nil {
+			return nil, time.Time{}, &ProviderError{"LRCLIB cache could not be read."}
+		}
+		if hit {
+			if err = checkProviderRequest(ctx); err != nil {
+				return nil, time.Time{}, err
+			}
+			return results, at, nil
+		}
+	}
 	if err = c.wait(ctx, "LRCLIB", "a pause between requests"); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if err = checkProviderRequest(ctx); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/v2/search?"+url.Values{"track_name": {title}, "artist_name": {artist}}.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+key, nil)
 	if err != nil {
-		return nil, &ProviderError{"LRCLIB request could not be prepared."}
+		return nil, time.Time{}, &ProviderError{"LRCLIB request could not be prepared."}
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/json")
@@ -152,7 +168,7 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 		// An interrupted request has an unknown provider cooldown. Refuse
 		// later requests until the marker has been examined and recovered.
 		if _, err := c.db.ExecContext(ctx, "INSERT INTO lrclib_cooldown(id,until) VALUES(1,'pending') ON CONFLICT(id) DO UPDATE SET until='pending'"); err != nil {
-			return nil, &ProviderError{"LRCLIB request could not be reserved."}
+			return nil, time.Time{}, &ProviderError{"LRCLIB request could not be reserved."}
 		}
 	}
 	unknownCooldown := false
@@ -174,8 +190,16 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 			// further requests in this process instead of bypassing the pause.
 			if _, e := c.db.Exec("INSERT INTO lrclib_cooldown(id,until) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET until=excluded.until", at.UTC().Format(time.RFC3339Nano)); e != nil {
 				c.disabled = true
-				results = nil
+				results, observed = nil, time.Time{}
 				resultErr = &ProviderError{"LRCLIB cooldown could not be saved; manual recovery is required."}
+			}
+		}
+		// Only a complete validated response with results is reused. An empty
+		// result is not cached, because its saved evidence shows no time. A failed
+		// cache write keeps the valid result; the next search asks again.
+		if c.db != nil && resultErr == nil && len(results) > 0 {
+			if e := keep(c.db, "lrclib_cache", key, observed, c.ttl, results); e != nil {
+				log.Printf("LRCLIB search result was not cached: %v", e)
 			}
 		}
 	}()
@@ -185,7 +209,7 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 	if guard, ok := ctx.Value(lrclibDispatchGuardKey{}).(func() (func(), error)); ok {
 		release, err = guard()
 		if err != nil {
-			return nil, err
+			return nil, time.Time{}, err
 		}
 	}
 	resp, err := func() (*http.Response, error) {
@@ -194,7 +218,7 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 	}()
 	if err != nil {
 		unknownCooldown = true
-		return nil, &ProviderError{"LRCLIB could not be reached; its cooldown is unknown and manual recovery is required."}
+		return nil, time.Time{}, &ProviderError{"LRCLIB could not be reached; its cooldown is unknown and manual recovery is required."}
 	}
 	defer resp.Body.Close()
 	wait := retryAfter(resp.Header)
@@ -213,24 +237,24 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 		c.mu.Unlock()
 	}
 	if resp.StatusCode == 429 || resp.StatusCode == 503 {
-		return nil, &ProviderError{fmt.Sprintf("LRCLIB is busy or limiting requests (HTTP %d). Try again later.", resp.StatusCode)}
+		return nil, time.Time{}, &ProviderError{fmt.Sprintf("LRCLIB is busy or limiting requests (HTTP %d). Try again later.", resp.StatusCode)}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, &ProviderError{fmt.Sprintf("LRCLIB returned HTTP %d.", resp.StatusCode)}
+		return nil, time.Time{}, &ProviderError{fmt.Sprintf("LRCLIB returned HTTP %d.", resp.StatusCode)}
 	}
 	mediaType, _, mimeErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if mimeErr != nil || mediaType != "application/json" {
-		return nil, &ProviderError{"LRCLIB returned an unexpected response type."}
+		return nil, time.Time{}, &ProviderError{"LRCLIB returned an unexpected response type."}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 128<<10+1))
 	if err != nil || len(body) > 128<<10 {
-		return nil, &ProviderError{"LRCLIB returned an unreadable or oversized response."}
+		return nil, time.Time{}, &ProviderError{"LRCLIB returned an unreadable or oversized response."}
 	}
 	results, err = readLRCLIB(body)
 	if err != nil {
-		return nil, &ProviderError{"LRCLIB returned an invalid summary response."}
+		return nil, time.Time{}, &ProviderError{"LRCLIB returned an invalid summary response."}
 	}
-	return results, nil
+	return results, time.Now().UTC(), nil
 }
 
 func readLRCLIB(body []byte) ([]LRCLIBResult, error) {
@@ -345,10 +369,11 @@ func (s *Store) SearchLRCLIB(ctx context.Context, id int64, rev int, sourceHash 
 	ctx = context.WithValue(ctx, lrclibDispatchGuardKey{}, guard)
 	done, err := s.metadataJob(ctx)
 	var results []LRCLIBResult
+	var observed time.Time
 	if err == nil {
 		defer done()
 		if err = check(); err == nil {
-			results, err = s.LRCLIB.search(ctx, title, artist)
+			results, observed, err = s.LRCLIB.search(ctx, title, artist)
 		}
 	}
 	s.mu.Lock()
@@ -381,7 +406,7 @@ func (s *Store) SearchLRCLIB(ctx context.Context, id int64, rev int, sourceHash 
 		p.Results = results
 		p.ResultTitle = title
 		p.ResultArtist = artist
-		p.ResultAt = time.Now().UTC()
+		p.ResultAt = observed
 		p.ResultRevision = current.Revision + 1
 	}
 	current.decision = "LRCLIB summary search attempt: " + p.Status + ". Discovery only; no approval or processing."

@@ -32,7 +32,8 @@ type LinkReview struct {
 	SearchVariantPreview           *SearchVariantPreview `json:",omitempty"`
 	MusicBrainz                    *Evidence
 	RecordingSearch                *RecordingSearch
-	LRCLIBSearch                   *LRCLIBSearch `json:",omitempty"`
+	LRCLIBSearch                   *LRCLIBSearch  `json:",omitempty"`
+	QQMusicSearch                  *QQMusicSearch `json:",omitempty"`
 	DraftTitle                     *TitleChoice
 	DraftITunesTitle               *ITunesTitleChoice
 	DraftITunesArtist              *ITunesArtistChoice
@@ -276,6 +277,7 @@ func restoreLink(j, old Job) (Job, Job, error) {
 	j.MusicBrainz, j.AcoustID, j.ChosenLyrics = prior.MusicBrainz, prior.AcoustID, prior.ChosenLyrics
 	j.RecordingSearch = prior.RecordingSearch
 	j.LRCLIBSearch = prior.LRCLIBSearch
+	j.QQMusicSearch = prior.QQMusicSearch
 	j.Title, j.DraftTitle, j.Roles, j.Work = nil, prior.DraftTitle, nil, nil
 	j.Instrumental, j.DraftInstrumental = nil, prior.DraftInstrumental
 	j.DraftGenre = prior.DraftGenre

@@ -100,7 +100,7 @@ func (s *Store) loadITunesAlbumRefreshAttempts(release int64) ([]ITunesAlbumRefr
 }
 
 func (s *Store) loadITunesAlbumRefreshAttemptsUsing(q albumReadQuery, release int64) ([]ITunesAlbumRefreshAttempt, int, error) {
-	rows, err := q.Query("SELECT id,CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_itunes_album_observations WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
+	rows, err := q.Query("SELECT id,CASE WHEN octet_length(body) <= ? THEN body END FROM release_itunes_album_observations WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
 	if err != nil {
 		return nil, 0, err
 	}

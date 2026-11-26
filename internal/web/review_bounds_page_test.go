@@ -1,0 +1,181 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/HenryQW/music-flow/internal/flow"
+)
+
+func TestReviewReleaseComparisonShowsIncomplete(t *testing.T) {
+	f := recordingIdentityWebFixtureWithTransport(t, false)
+	f.job.Release = &flow.Membership{ID: 1}
+	f.job.DraftRelease = &flow.ReleaseReuse{Source: f.job.Source, SourceHash: f.job.SourceHash, Revision: f.job.Revision,
+		Authority: flow.ReleaseAuthority{Suppliers: []flow.ReleaseSupplier{{ID: 2, Source: "supplier", Tags: map[string][]string{"ALBUM": {"Saved album"}}}}}, Keys: []string{"ALBUM"}}
+	target, err := json.Marshal(f.job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE jobs SET body=? WHERE id=?`, string(target), f.job.ID); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"Source":"unrelated","Message":"` + strings.Repeat("x", flow.MaxInitialRecordBytes+1) + `"}`
+	if _, err := f.db.Exec(`INSERT INTO jobs(source,body) VALUES(?,?)`, "unrelated", body); err != nil {
+		t.Fatal(err)
+	}
+	w := f.request("GET", "/review?id=1", "", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Accepted release comparison incomplete") || !strings.Contains(w.Body.String(), "Saved album") || !strings.Contains(w.Body.String(), "Discard release choices") {
+		t.Fatalf("status=%d missing incomplete message or saved choice", w.Code)
+	}
+	var afterTarget string
+	if err := f.db.QueryRow(`SELECT body FROM jobs WHERE id=?`, f.job.ID).Scan(&afterTarget); err != nil || afterTarget != string(target) {
+		t.Fatal("comparison changed the saved decision", err)
+	}
+	var saved string
+	if err := f.db.QueryRow(`SELECT body FROM jobs WHERE source=?`, "unrelated").Scan(&saved); err != nil || saved != body {
+		t.Fatal("comparison changed saved job", err)
+	}
+	shown := classicalApprovalForm(t, w.Body.String())
+	form := url.Values{"csrf": {shown.Get("csrf")}, "id": {strconv.FormatInt(f.job.ID, 10)}, "revision": {strconv.Itoa(f.job.Revision)}, "release_source": {f.job.SourceHash}, "release_action": {"discard"}, "release_accept": {"yes"}, "note": {""}}
+	for _, key := range flow.Core {
+		form.Set(key, f.job.Shown(key))
+	}
+	for _, tag := range f.job.IdentifierTags() {
+		form.Set("identifier:"+tag.Key, "omit")
+	}
+	w = f.request("POST", "/review/release-values", form.Encode(), "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("discard failed with status %d: %s", w.Code, w.Body.String())
+	}
+	j, err := f.store.Get(f.job.ID)
+	if err != nil || j.DraftRelease != nil {
+		t.Fatalf("saved choice was not discarded: %v", err)
+	}
+	if err := f.db.QueryRow(`SELECT body FROM jobs WHERE source=?`, "unrelated").Scan(&saved); err != nil || saved != body {
+		t.Fatal("discard changed unrelated saved job", err)
+	}
+}
+
+func TestReviewOversizedPublishedLinkTargetRemainsAvailable(t *testing.T) {
+	f := recordingIdentityWebFixtureWithTransport(t, false)
+	body := `{"ID":2,"Source":"other","State":"published","Approved":{"Tags":{"TITLE":["Saved target"]}},"Message":"` + strings.Repeat("x", flow.MaxInitialRecordBytes+1) + `"}`
+	if _, err := f.db.Exec(`INSERT INTO jobs(id,source,body) VALUES(2,?,?)`, "other", body); err != nil {
+		t.Fatal(err)
+	}
+	w := f.request("GET", "/review?id=1", "", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="link-compare"`) || !strings.Contains(w.Body.String(), `<option value="2">Saved target · other</option>`) {
+		t.Fatalf("oversized published target missing: status=%d", w.Code)
+	}
+	var saved string
+	if err := f.db.QueryRow(`SELECT body FROM jobs WHERE source=?`, "other").Scan(&saved); err != nil || saved != body {
+		t.Fatal("saved job changed", err)
+	}
+}
+
+func TestReviewOversizedTargetComparisonIsExplicit(t *testing.T) {
+	f := recordingIdentityWebFixtureWithTransport(t, false)
+	f.job.Release = &flow.Membership{ID: 1}
+	body, err := json.Marshal(f.job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("UPDATE jobs SET body=? WHERE id=?", string(body)+strings.Repeat(" ", flow.MaxInitialRecordBytes+1), f.job.ID); err != nil {
+		t.Fatal(err)
+	}
+	w := f.request("GET", "/review?id=1", "", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Accepted release comparison incomplete") {
+		t.Fatalf("oversized target comparison did not report incomplete: status=%d", w.Code)
+	}
+}
+
+func TestReviewOversizedStoredSourceRemainsAccessible(t *testing.T) {
+	f := recordingIdentityWebFixtureWithTransport(t, false)
+	if _, err := f.db.Exec("UPDATE jobs SET source=? WHERE id=?", strings.Repeat("x", flow.MaxInitialRecordBytes+1), f.job.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/review", "/review?id=1"} {
+		w := f.request("GET", path, "", "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s refused oversized stored source: status=%d", path, w.Code)
+		}
+	}
+}
+
+func TestReviewOversizedJobDoesNotMaskOlderDecodeError(t *testing.T) {
+	f := recordingIdentityWebFixtureWithTransport(t, false)
+	if _, err := f.db.Exec("INSERT INTO jobs(source,body) VALUES('invalid','{'),('large',?)", `{"State":"skipped","Message":"`+strings.Repeat("x", flow.MaxInitialRecordBytes+1)+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/review", "/review?id=1", "/review?id=invalid"} {
+		w := f.request("GET", path, "", "")
+		if w.Code != http.StatusInternalServerError || w.Body.String() != "Cannot read review jobs.\n" {
+			t.Fatalf("%s masked an older decode error: status=%d body=%s", path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestReviewOversizedOrdinaryApprovalAdmission(t *testing.T) {
+	for _, size := range []int{flow.MaxInitialRecordBytes + 1, flow.MaxInitialJobBytes + 1} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			f := recordingIdentityWebFixtureWithTransport(t, false)
+			if _, err := f.db.Exec("UPDATE jobs SET body=json_remove(body,'$.RecordingSearch') || ? WHERE id=?", strings.Repeat(" ", size), f.job.ID); err != nil {
+				t.Fatal(err)
+			}
+			list := f.request("GET", "/review", "", "")
+			page := f.request("GET", "/review?id=1", "", "")
+			if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), "Synthetic.flac") || page.Code != http.StatusOK {
+				t.Fatalf("large ordinary job inaccessible: list=%d (%s), detail=%d (%s)", list.Code, list.Body.String(), page.Code, page.Body.String())
+			}
+			form := classicalApprovalForm(t, page.Body.String())
+			form.Set("note", "Evidence retained")
+			form.Set("accept", "yes")
+			form.Set("complete", "yes")
+			w := f.request("POST", "/approve", form.Encode(), "")
+			if w.Code != http.StatusSeeOther {
+				t.Fatalf("valid no-edition approval refused: status=%d body=%s", w.Code, w.Body.String())
+			}
+			j, err := f.store.Get(f.job.ID)
+			if err != nil || j.Approved == nil {
+				t.Fatalf("approval was not saved: %v", err)
+			}
+		})
+	}
+}
+
+func TestQQMusicOversizedRefusalRetainsSubmittedText(t *testing.T) {
+	f := recordingIdentityWebFixtureWithTransport(t, false)
+	form := classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
+	form.Set("qqmusic_search", f.job.SourceHash)
+	form.Set("qqmusic_consent", "yes")
+	form.Set("note", "Unique submitted evidence")
+	if _, err := f.db.Exec("UPDATE jobs SET body=body || ? WHERE id=?", strings.Repeat(" ", flow.MaxInitialRecordBytes+1), f.job.ID); err != nil {
+		t.Fatal(err)
+	}
+	w := f.request("POST", "/review/qqmusic", form.Encode(), "")
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Unique submitted evidence") || !strings.Contains(w.Body.String(), "read-only") {
+		t.Fatalf("refusal lost submitted text: status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestLidarrOversizedReceiptKeepsHeldReportsVisible(t *testing.T) {
+	f := recordingIdentityWebFixtureWithTransport(t, false)
+	oversized := strings.Repeat("x", (64<<10)+1)
+	if _, err := f.db.Exec("INSERT INTO lidarr_receipt(id,body) VALUES(1,?)", oversized); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("INSERT INTO lidarr_hints(path,body) VALUES(?,?)", "synthetic report", oversized); err != nil {
+		t.Fatal(err)
+	}
+	w := f.request("GET", "/jobs", "", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Saved Lidarr receipt is oversized or invalid") || !strings.Contains(w.Body.String(), "synthetic report") || !strings.Contains(w.Body.String(), "original evidence is held") {
+		t.Fatalf("held evidence missing: status=%d", w.Code)
+	}
+	w = f.request("GET", "/review?id=1", "", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Saved Lidarr receipt is oversized or invalid") {
+		t.Fatalf("review receipt warning missing: status=%d", w.Code)
+	}
+}

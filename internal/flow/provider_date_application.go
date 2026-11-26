@@ -75,7 +75,7 @@ func readDateApplicationRecord(raw []byte, dst any, required []string) error {
 func (s *Store) loadProviderDateApplicationPreview(release int64) (*ProviderDateApplicationPreview, error) {
 	var n int64
 	var body sql.NullString
-	err := s.db.QueryRow("SELECT id,CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_date_application_previews WHERE release=?", maxProviderDateApplicationBytes, release).Scan(&n, &body)
+	err := s.db.QueryRow("SELECT id,CASE WHEN octet_length(body) <= ? THEN body END FROM release_date_application_previews WHERE release=?", maxProviderDateApplicationBytes, release).Scan(&n, &body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -92,7 +92,7 @@ func (s *Store) loadProviderDateApplicationPreview(release int64) (*ProviderDate
 
 // Applications are append-only and independently bounded, including response bytes.
 func (s *Store) loadProviderDateDecisions(release int64) ([]ProviderDateDecision, int, error) {
-	rows, err := s.db.Query("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_date_applications WHERE release=? ORDER BY id LIMIT ?", maxProviderDateApplicationBytes, release, maxProviderDateApplications+1)
+	rows, err := s.db.Query("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM release_date_applications WHERE release=? ORDER BY id LIMIT ?", maxProviderDateApplicationBytes, release, maxProviderDateApplications+1)
 	if err != nil {
 		return nil, 0, err
 	}

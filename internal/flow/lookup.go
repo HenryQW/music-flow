@@ -523,13 +523,21 @@ func (s *Store) beginSelectionReview(id int64, rev int, draft map[string]string,
 }
 
 func (s *Store) beginReviewMode(id int64, rev int, draft map[string]string, check func(*Job) error, deferGuidedSelection, exactBody bool) (Job, error) {
+	return s.beginReviewModeWithReader(id, rev, draft, check, deferGuidedSelection, exactBody, nil)
+}
+
+func (s *Store) beginReviewModeWithReader(id int64, rev int, draft map[string]string, check func(*Job) error, deferGuidedSelection, exactBody bool, read func(int64) (Job, string, error)) (Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var j Job
 	var body string
 	var e error
 	if exactBody {
-		j, body, e = s.getWithBody(id)
+		if read != nil {
+			j, body, e = read(id)
+		} else {
+			j, body, e = s.getWithBody(id)
+		}
 	} else {
 		j, e = s.get(id)
 	}

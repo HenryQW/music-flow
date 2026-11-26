@@ -157,10 +157,20 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	}
 	return n, nil
 }
+
+// toolFileLimit caps each file a media tool writes. Sources are at most
+// 512 MiB, so a valid output stays well below it.
+const toolFileLimit = 1 << 30
+
+// tool runs a media tool without a shell. prlimit sets the limits and then
+// replaces itself with the tool, so the limits apply before the tool starts:
+// no core dumps, and no written file over toolFileLimit. Memory and CPU are
+// limited by the container.
 func tool(ctx context.Context, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	limited := append([]string{"--core=0", fmt.Sprintf("--fsize=%d", toolFileLimit), "--", name}, args...)
+	cmd := exec.CommandContext(ctx, "/usr/bin/prlimit", limited...)
 	var out limitedBuffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -170,7 +180,7 @@ func tool(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 func inspect(ctx context.Context, p string) (audioInfo, error) {
-	b, e := tool(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,mp3,flac", "-show_entries", "stream=codec_name,codec_type,profile,sample_rate,channels:stream_disposition=attached_pic:format=duration", "-of", "json", p)
+	b, e := tool(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,mp3,flac,wav", "-show_entries", "stream=codec_name,codec_type,profile,sample_rate,channels:stream_disposition=attached_pic:format=duration,format_name", "-of", "json", p)
 	if e != nil {
 		return audioInfo{}, e
 	}
@@ -185,7 +195,10 @@ func inspect(ctx context.Context, p string) (audioInfo, error) {
 				AttachedPic int `json:"attached_pic"`
 			}
 		}
-		Format struct{ Duration string }
+		Format struct {
+			Duration string
+			Name     string `json:"format_name"`
+		}
 	}
 	if e = json.Unmarshal(b, &data); e != nil {
 		return audioInfo{}, fmt.Errorf("invalid or oversized audio inspection: %w", e)
@@ -207,8 +220,12 @@ func inspect(ctx context.Context, p string) (audioInfo, error) {
 	if count != 1 || info.Duration <= 0 || info.Duration > 14400 || info.Channels < 1 || info.Channels > 8 {
 		return info, errors.New("expected one audio stream, at most four hours and eight channels")
 	}
-	if info.Codec != "aac" && info.Codec != "mp3" && info.Codec != "flac" && info.Codec != "alac" {
-		return info, errors.New("supported source codecs: AAC, MP3, FLAC and ALAC")
+	if data.Format.Name == "wav" {
+		if info.Codec != "pcm_s16le" && info.Codec != "pcm_s24le" {
+			return info, fmt.Errorf("unsupported WAV codec %q; only pcm_s16le and pcm_s24le are supported", info.Codec)
+		}
+	} else if info.Codec != "aac" && info.Codec != "mp3" && info.Codec != "flac" && info.Codec != "alac" {
+		return info, errors.New("supported source codecs: AAC, MP3, FLAC, ALAC and 16/24-bit PCM WAV")
 	}
 	return info, nil
 }
@@ -231,7 +248,7 @@ var chromaprintText = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // limit. The fingerprint goes to the private file out, never to arguments or
 // logs.
 func chromaprint(ctx context.Context, src, out string) (string, error) {
-	if _, e := tool(ctx, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp3,flac",
+	if _, e := tool(ctx, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp3,flac,wav",
 		"-t", "120", "-i", src, "-map", "0:a:0", "-ac", "1", "-f", "chromaprint", "-fp_format", "base64", "-n", out); e != nil {
 		return "", e
 	}
@@ -334,6 +351,13 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (s
 			ext = "m4a"
 		}
 	}
+	checkedMetadata := m
+	if ext == "mp3" {
+		checkedMetadata, e = m.mp3ReleaseTrackReadback()
+		if e != nil {
+			return "", "", e
+		}
+	}
 	dest := filepath.Join(dir, "audio."+ext)
 	args := []string{"-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-i", src, "-map", "0:a:0", "-map_metadata", "-1"}
 	if compatible(info) {
@@ -382,12 +406,21 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (s
 	if e != nil {
 		return "", "", e
 	}
+	if ext == "mp3" {
+		if e = m.mp3ReleaseTrackTags(got.Tags); e != nil {
+			return "", "", e
+		}
+	}
 	for k, v := range tags {
-		if !reflect.DeepEqual(got.Tags[k], v) {
+		readKey := k
+		if ext == "mp3" && k == "MUSICBRAINZ RELEASE TRACK ID" {
+			readKey = "MUSICBRAINZ_RELEASETRACKID"
+		}
+		if !reflect.DeepEqual(got.Tags[readKey], v) {
 			return "", "", fmt.Errorf("tag validation failed for %s", k)
 		}
 	}
-	if u := append(fingerprints(got.Tags), m.unverified(got.Tags)...); u != nil {
+	if u := append(fingerprints(got.Tags), checkedMetadata.unverified(got.Tags)...); u != nil {
 		return "", "", safetyHold{fmt.Errorf("tag validation failed: fingerprint or unverified identifier tags read back: %s", strings.Join(u, ", "))}
 	}
 	if !bytes.Equal(got.Artwork, m.Artwork) {

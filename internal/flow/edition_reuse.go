@@ -248,14 +248,19 @@ func editionRecipientJobFrom(q holdQuery, id int64, editionAction bool, snapshot
 	}
 	var raw sql.NullString
 	var source string
-	if err := q.QueryRow("SELECT source, CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, id).Scan(&source, &raw); err != nil {
+	if err := q.QueryRow("SELECT source, CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, id).Scan(&source, &raw); err != nil {
 		return Job{}, err
 	}
 	if raw.Valid {
 		var j Job
 		err := unmarshalJob([]byte(raw.String), &j)
-		if err == nil && snapshot != nil {
-			*snapshot = approvalRecipientSnapshot{id: id, source: source, body: sha256.Sum256([]byte(raw.String)), length: len(raw.String)}
+		if err == nil {
+			if !editionAction && snapshot == nil && len(raw.String) <= MaxInitialRecordBytes && len(source) <= MaxInitialRecordBytes {
+				j.reviewObservation = &reviewObservation{body: raw.String, source: source}
+			}
+			if snapshot != nil {
+				*snapshot = approvalRecipientSnapshot{id: id, source: source, body: sha256.Sum256([]byte(raw.String)), length: len(raw.String)}
+			}
 		}
 		return j, err
 	}
@@ -280,6 +285,9 @@ func editionRecipientJobFrom(q holdQuery, id int64, editionAction bool, snapshot
 		var j Job
 		if err := unmarshalJob([]byte(body), &j); err != nil {
 			return Job{}, err
+		}
+		if !editionAction && snapshot == nil && len(body) <= MaxInitialRecordBytes && len(source) <= MaxInitialRecordBytes {
+			j.reviewObservation = &reviewObservation{body: body, source: source}
 		}
 		if snapshot != nil {
 			*snapshot = approvalRecipientSnapshot{id: id, source: source, body: sha256.Sum256([]byte(body)), length: len(body)}
@@ -673,7 +681,7 @@ func (s *Store) DiscardEditionReuse(id int64, rev int, source, token string, con
 		}
 		body, args := r.replacement()
 		var raw sql.NullString
-		query := "SELECT CASE WHEN length(CAST(" + body + " AS BLOB)) <= ? THEN " + body + " END FROM jobs WHERE id=?"
+		query := "SELECT CASE WHEN octet_length(" + body + ") <= ? THEN " + body + " END FROM jobs WHERE id=?"
 		params := append(append(append([]any{}, args...), MaxInitialRecordBytes), args...)
 		params = append(params, id)
 		if err = tx.QueryRow(query, params...).Scan(&raw); err != nil {

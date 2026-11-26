@@ -27,9 +27,10 @@ import (
 )
 
 type Job struct {
-	observedBody                                               string // Worker-only exact last committed job bytes.
-	reservedFrom                                               string // Exact row bytes from which this attempt was reserved.
-	CapacityHold                                               bool   `json:"-"` // Display only; the saved body remains authoritative.
+	reviewObservation                                          *reviewObservation // Read-only Review row observation; never saved.
+	observedBody                                               string             // Worker-only exact last committed job bytes.
+	reservedFrom                                               string             // Exact row bytes from which this attempt was reserved.
+	CapacityHold                                               bool               `json:"-"` // Display only; the saved body remains authoritative.
 	ID                                                         int64
 	Revision                                                   int
 	Source, SourceHash, State, Message, Warning, PublishedStem string
@@ -140,6 +141,7 @@ type Job struct {
 	// RecordingSearch is unapproved discovery evidence for the current source.
 	RecordingSearch *RecordingSearch `json:",omitempty"`
 	LRCLIBSearch    *LRCLIBSearch    `json:",omitempty"`
+	QQMusicSearch   *QQMusicSearch   `json:",omitempty"`
 	// AcceptedRecordingIdentity grants exact identity constraints only. Its original
 	// evidence source/version never grants completed-import consent to another source.
 	AcceptedRecordingIdentity *AcceptedRecordingIdentity `json:",omitempty"`
@@ -207,6 +209,8 @@ type Job struct {
 	// decision, when set, is the history event of a save that changes only a
 	// decision, such as release membership, and leaves the job message.
 	InitialReview               *InitialReview `json:",omitempty"`
+	qqEvidenceSnapshot          string
+	qqEvidenceSnapshotKnown     bool
 	decision                    string
 	discardITunesAlbum          bool
 	discardITunesDate           bool
@@ -517,6 +521,7 @@ type Store struct {
 	Catalogue   *ITunes
 	MusicBrainz *MusicBrainz
 	LRCLIB      *LRCLIB
+	QQMusic     *QQMusic
 	coverArt    *coverArtArchive
 	AcoustID    *AcoustID
 	// slots admits at most two on-request metadata jobs at once, whichever
@@ -620,6 +625,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	s.Catalogue = newITunes(s.db)
 	s.MusicBrainz = newMusicBrainz(s.db)
 	s.LRCLIB = newLRCLIB(s.db)
+	s.QQMusic = newQQMusic(s.db)
 	s.coverArt = newCoverArtArchive(s.db)
 	s.AcoustID, s.slots = newAcoustID(), make(chan struct{}, 2)
 	_, e = s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -651,8 +657,13 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
   at TEXT NOT NULL, body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS itunes_cache(key TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS musicbrainz_cache(key TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS cover_art_cache(key TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS lrclib_cache(key TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS qq_music_cooldown(id INTEGER PRIMARY KEY CHECK(id=1), until TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS lrclib_cooldown(id INTEGER PRIMARY KEY CHECK(id=1), until TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS cover_art_cooldown(id INTEGER PRIMARY KEY CHECK(id=1), until TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS provider_cooldown_recoveries(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, at TEXT NOT NULL,
+  observed TEXT NOT NULL, until TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS releases(id INTEGER PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS release_layouts(release INTEGER PRIMARY KEY REFERENCES releases(id), body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS release_composers(release INTEGER PRIMARY KEY REFERENCES releases(id), body TEXT NOT NULL);
@@ -926,9 +937,10 @@ func (s *Store) saveIfBody(j *Job, body string) error {
 		if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
 			return err
 		}
-		var source, current string
-		err := tx.QueryRow("SELECT source, body FROM jobs WHERE id=?", j.ID).Scan(&source, &current)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && (source != j.Source || current != body) {
+		var source, current sql.NullString
+		err := tx.QueryRow(`SELECT CASE WHEN octet_length(source) = ? THEN source END,
+			CASE WHEN octet_length(body) = ? THEN body END FROM jobs WHERE id=?`, len(j.Source), len(body), j.ID).Scan(&source, &current)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (!source.Valid || !current.Valid || source.String != j.Source || current.String != body) {
 			return errors.New("the review changed; reload and try again")
 		}
 		return err
@@ -1052,14 +1064,8 @@ func checkPreviewRetirement(j Job) error {
 	return nil
 }
 
-// saveJobs is the transaction-local save path, including review invalidation
-// and History. The caller must roll back the whole transaction on failure.
-func saveJobs(tx *sql.Tx, jobs ...*Job) error {
-	// Capture any displaced release correction from the stored row while the
-	// writer lock protects both the read and the subsequent job save.
-	if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
-		return err
-	}
+// guardJobSaves runs the save guards in their precedence order.
+func guardJobSaves(tx *sql.Tx, jobs ...*Job) error {
 	for _, j := range jobs {
 		if err := checkPreviewRetirement(*j); err != nil {
 			return err
@@ -1074,7 +1080,18 @@ func saveJobs(tx *sql.Tx, jobs ...*Job) error {
 	if err := guardEditionSaves(tx, jobs...); err != nil {
 		return err
 	}
-	if err := guardClassicalSave(tx, jobs...); err != nil {
+	return guardClassicalSave(tx, jobs...)
+}
+
+// saveJobs is the transaction-local save path, including review invalidation
+// and History. The caller must roll back the whole transaction on failure.
+func saveJobs(tx *sql.Tx, jobs ...*Job) error {
+	// Capture any displaced release correction from the stored row while the
+	// writer lock protects both the read and the subsequent job save.
+	if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
+		return err
+	}
+	if err := guardJobSaves(tx, jobs...); err != nil {
 		return err
 	}
 	for _, j := range jobs {
@@ -1103,6 +1120,35 @@ func saveJobs(tx *sql.Tx, jobs ...*Job) error {
 		if e != nil {
 			return e
 		}
+		// An unchanged live journal is evidence. Preserve its original JSON
+		// bytes across decisions, retries and held-state saves.
+		if j.Pending != nil {
+			var body string
+			if e = tx.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&body); e != nil {
+				return e
+			}
+			var fields map[string]json.RawMessage
+			if e = json.Unmarshal([]byte(body), &fields); e != nil {
+				return e
+			}
+			for key, raw := range fields {
+				if !strings.EqualFold(key, "Pending") {
+					continue
+				}
+				var previous *Journal
+				if e = json.Unmarshal(raw, &previous); e != nil {
+					return e
+				}
+				if reflect.DeepEqual(previous, j.Pending) {
+					start, end, err := journalJSONRange(string(b))
+					if err != nil {
+						return err
+					}
+					b = append(append(append([]byte(nil), b[:start]...), raw...), b[end:]...)
+				}
+				break
+			}
+		}
 		// Check actual search fields, including saved link reviews, without
 		// treating unrelated metadata keys as search evidence.
 		if len(b) > MaxInitialRecordBytes && (hasSearchVariantEvidence(*j) || hasRecordingEvidence(*j) || len(j.RetiredImportedArtists) != 0) {
@@ -1117,6 +1163,9 @@ func saveJobs(tx *sql.Tx, jobs ...*Job) error {
 			return e
 		}
 		if e = record(tx, j); e != nil {
+			return e
+		}
+		if e = j.captureQQEvidence(); e != nil {
 			return e
 		}
 	}
@@ -1500,7 +1549,7 @@ func (s *Store) resolveChineseAlbumHistory(j *Job) error {
 		p := d.Preview
 		if p == nil {
 			var body sql.NullString
-			if err := s.db.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM chinese_album_snapshots WHERE id=?", MaxInitialRecordBytes, d.Snapshot).Scan(&body); err != nil {
+			if err := s.db.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM chinese_album_snapshots WHERE id=?", MaxInitialRecordBytes, d.Snapshot).Scan(&body); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return fmt.Errorf("album conversion history snapshot %d is missing", d.Snapshot)
 				}
@@ -1716,6 +1765,7 @@ func (s *Store) DecideIdentity(id int64, rev int, different bool, carry []string
 	j.Lookup, j.Selected, j.Query, j.MusicBrainz, j.AcoustID, j.Draft, j.DraftNote, j.NewIdentity, j.ChosenLyrics = nil, nil, nil, nil, nil, nil, "", "", nil
 	j.RecordingSearch = nil
 	j.LRCLIBSearch = nil
+	j.QQMusicSearch = nil
 	j.DraftEditionReuse = nil
 	j.DraftTitle, j.DraftITunesTitle, j.DraftResolution = nil, nil, nil
 	j.DraftITunesArtist, j.DraftInstrumental = nil, nil
@@ -1776,7 +1826,9 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 		}
 	}
 	group := &approvalGroupSnapshot{jobs: groupJobs, bodies: bodies}
-	if e = s.constructApproval(&j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, nil, false, group); e != nil {
+	// Each composer read must match the first read of its release.
+	observations := composerObservations{}
+	if e = s.constructApprovalObserved(&j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, nil, false, group, observations); e != nil {
 		return e
 	}
 	return s.update(func(tx *sql.Tx) error {
@@ -1787,7 +1839,7 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 		var body sql.NullString
 		// The writer lock keeps this bound valid for the diagnostic reads below.
 		limit := max(recipient.length, MaxInitialRecordBytes)
-		err := tx.QueryRow("SELECT CAST(source AS BLOB) = CAST(? AS BLOB), CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", recipient.source, limit, recipient.id).Scan(&sourceMatches, &body)
+		err := tx.QueryRow("SELECT CAST(source AS BLOB) = CAST(? AS BLOB), CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", recipient.source, limit, recipient.id).Scan(&sourceMatches, &body)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("the review changed; reload and try again")
 		}
@@ -1805,7 +1857,22 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 		if err = checkGroupBodies(tx, bodies, release, folder, includeFolder, id); err != nil {
 			return err
 		}
-		return s.checkEditionSupplierSnapshot(tx, editionBefore)
+		if err = s.checkEditionSupplierSnapshot(tx, editionBefore); err != nil {
+			return err
+		}
+		changed, err := observations.changedFrom(tx)
+		if err != nil || !changed {
+			return err
+		}
+		// Keep each save guard's diagnostic ahead of the stale-review refusal.
+		// Mark a guard failure that the changed composer record caused.
+		if err = guardJobSaves(tx, &j); err != nil {
+			if errors.As(err, new(composerDecodeError)) || errors.As(err, new(composerInvalidError)) || errors.Is(err, errComposerRecordTooLarge) {
+				return fmt.Errorf("%w: %w", errInitialComposerChanged, err)
+			}
+			return err
+		}
+		return errInitialComposerChanged
 	}, &j)
 }
 
@@ -1986,7 +2053,7 @@ func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note stri
 	if e = j.applyRelationshipDraft(&base); e != nil {
 		return e
 	}
-	if e = s.applyClassical(j, &base, composers); e != nil {
+	if e = s.applyClassical(j, &base, composers, observations); e != nil {
 		return e
 	}
 	if e = j.applyFirstDate(&base); e != nil {
@@ -2443,6 +2510,7 @@ func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note stri
 	j.ApprovalNote = note
 	j.RecordingSearch = nil
 	j.LRCLIBSearch = nil
+	j.QQMusicSearch = nil
 	j.Draft, j.DraftNote, j.Query, j.Lookup, j.MusicBrainz, j.AcoustID, j.NewIdentity = nil, "", nil, nil, nil, nil, ""
 	j.queue()
 	j.Message = "Explicit manual approval saved."
@@ -2525,6 +2593,7 @@ func (s *Store) Action(id int64, rev int, action string) error {
 		j.SkippedSourceHash = j.SourceHash
 		j.RecordingSearch = nil
 		j.LRCLIBSearch = nil
+		j.QQMusicSearch = nil
 		j.DraftEditionReuse = nil
 		j.FirstChineseTitle, j.FirstChinesePreview = nil, nil
 		j.FirstChineseArtist, j.FirstChineseArtistPreview = nil, nil
@@ -2698,7 +2767,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	}
 	j.LinkPrior = &LinkPrior{Target: old.ID, Revision: j.Revision + 1, TargetRevision: old.Revision + 1,
 		Review: LinkReview{PublishedChineseGenreHistory: slices.Clone(j.PublishedChineseGenreHistory), FirstChineseGenre: j.FirstChineseGenre, ChineseGenreHistory: slices.Clone(j.ChineseGenreHistory), DateCorrection: priorDateCorrection, DateCorrectionHistory: slices.Clone(j.DateCorrectionHistory), HistoricalRecordingGenres: slices.Clone(j.HistoricalRecordingGenres), DraftRecordingGenre: j.DraftRecordingGenre, DraftGenreResolution: j.DraftGenreResolution, HistoricalITunesEditions: slices.Clone(j.HistoricalITunesEditions), HistoricalReleaseDates: slices.Clone(j.HistoricalReleaseDates), Lookup: j.Lookup, Selected: j.Selected, Draft: j.Draft, DraftNote: j.DraftNote, Query: j.Query, SearchAttempt: j.SearchAttempt, SearchVariantPreview: j.SearchVariantPreview,
-			RecordingSearch: j.RecordingSearch, LRCLIBSearch: j.LRCLIBSearch, FirstChineseTitle: j.FirstChineseTitle, FirstChinesePreview: j.FirstChinesePreview, FirstChineseArtist: j.FirstChineseArtist, FirstChineseArtistPreview: j.FirstChineseArtistPreview, RetiredImportedArtists: slices.Clone(j.RetiredImportedArtists), RetiredImportedTitles: slices.Clone(j.RetiredImportedTitles), FirstChineseAlbumArtist: j.FirstChineseAlbumArtist, FirstChineseAlbumArtistPreview: j.FirstChineseAlbumArtistPreview, FirstChineseAlbumTitle: j.FirstChineseAlbumTitle, FirstChineseAlbumTitlePreview: j.FirstChineseAlbumTitlePreview, HistoricalAlbumTitles: slices.Clone(j.HistoricalAlbumTitles), MusicBrainz: j.MusicBrainz, AcoustID: j.AcoustID, ChosenLyrics: j.ChosenLyrics, DraftTitle: j.DraftTitle, DraftITunesTitle: j.DraftITunesTitle, DraftITunesArtist: j.DraftITunesArtist, DraftArtistResolution: j.DraftArtistResolution, DraftResolution: j.DraftResolution, DraftInstrumental: j.DraftInstrumental, DraftGenre: j.DraftGenre, DraftDate: j.DraftDate, DraftClassification: j.DraftClassification, DraftClassical: j.DraftClassical, RelationshipPreview: j.RelationshipPreview, DraftRelationships: j.DraftRelationships, DraftRelease: j.DraftRelease, DraftEditionReuse: j.DraftEditionReuse, ChineseTitleHistory: slices.Clone(j.ChineseTitleHistory), ChineseArtistHistory: slices.Clone(j.ChineseArtistHistory), HistoricalAlbumArtists: slices.Clone(j.HistoricalAlbumArtists), ChineseAlbumHistory: slices.Clone(j.ChineseAlbumHistory), Message: j.Message, Warning: j.Warning}}
+			RecordingSearch: j.RecordingSearch, LRCLIBSearch: j.LRCLIBSearch, QQMusicSearch: j.QQMusicSearch, FirstChineseTitle: j.FirstChineseTitle, FirstChinesePreview: j.FirstChinesePreview, FirstChineseArtist: j.FirstChineseArtist, FirstChineseArtistPreview: j.FirstChineseArtistPreview, RetiredImportedArtists: slices.Clone(j.RetiredImportedArtists), RetiredImportedTitles: slices.Clone(j.RetiredImportedTitles), FirstChineseAlbumArtist: j.FirstChineseAlbumArtist, FirstChineseAlbumArtistPreview: j.FirstChineseAlbumArtistPreview, FirstChineseAlbumTitle: j.FirstChineseAlbumTitle, FirstChineseAlbumTitlePreview: j.FirstChineseAlbumTitlePreview, HistoricalAlbumTitles: slices.Clone(j.HistoricalAlbumTitles), MusicBrainz: j.MusicBrainz, AcoustID: j.AcoustID, ChosenLyrics: j.ChosenLyrics, DraftTitle: j.DraftTitle, DraftITunesTitle: j.DraftITunesTitle, DraftITunesArtist: j.DraftITunesArtist, DraftArtistResolution: j.DraftArtistResolution, DraftResolution: j.DraftResolution, DraftInstrumental: j.DraftInstrumental, DraftGenre: j.DraftGenre, DraftDate: j.DraftDate, DraftClassification: j.DraftClassification, DraftClassical: j.DraftClassical, RelationshipPreview: j.RelationshipPreview, DraftRelationships: j.DraftRelationships, DraftRelease: j.DraftRelease, DraftEditionReuse: j.DraftEditionReuse, ChineseTitleHistory: slices.Clone(j.ChineseTitleHistory), ChineseArtistHistory: slices.Clone(j.ChineseArtistHistory), HistoricalAlbumArtists: slices.Clone(j.HistoricalAlbumArtists), ChineseAlbumHistory: slices.Clone(j.ChineseAlbumHistory), Message: j.Message, Warning: j.Warning}}
 	if e = j.retireImportedTitles(); e != nil {
 		return e
 	}
@@ -2871,6 +2940,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	j.Owned, j.PublishedStem, j.Replaces = old.Owned, old.PublishedStem, old.ID
 	j.RecordingSearch = nil
 	j.LRCLIBSearch = nil
+	j.QQMusicSearch = nil
 	j.Lookup, j.Selected, j.Draft, j.Query, j.MusicBrainz, j.AcoustID, j.ChosenLyrics = nil, nil, nil, nil, nil, nil, nil
 	j.DraftNote = note
 	j.Warning = j.Approved.Warnings()
@@ -3314,7 +3384,7 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 	if held, e := s.stagedMetadata(*j.Pending, *j.Approved, j.Classical); e != nil {
 		return e
 	} else if held != nil {
-		return fmt.Errorf("%w: %s. No further file was changed; the journal, staged files and published copy are kept. Verify unverified identifiers, then select Check and retry; a fingerprint or an identifier to omit needs the separate Archive held journal check, which refuses any exchanged or uncertain arrangement, or manual recovery as the operations guide describes", errUnverified, strings.Join(held, ", "))
+		return fmt.Errorf("%w: %s. No further file was changed; the journal, staged files and published copy are kept. Review the identifier decisions, then select Check and retry; a fingerprint, missing approved value or identifier to omit needs the separate Archive held journal check, which refuses any exchanged or uncertain arrangement, or manual recovery as the operations guide describes", errUnverified, strings.Join(held, ", "))
 	}
 	if j.Classical != nil {
 		enter("Classical source recheck")

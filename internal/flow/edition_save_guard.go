@@ -38,7 +38,7 @@ func editionField(name string) bool {
 	if recordingGenreField(name) {
 		return true
 	}
-	for _, field := range []string{"AcceptedITunesEdition", "HistoricalITunesEditions", "DraftEditionReuse", "AcceptedEditionReuse", "RetiredEditionReuse", "DraftGenre", "DraftDate", "TrackCorrections", "DateCorrectionHistory", "CorrectionHistory", "Correction", "ChineseAlbumHistory"} {
+	for _, field := range []string{"AcceptedITunesEdition", "HistoricalITunesEditions", "DraftEditionReuse", "AcceptedEditionReuse", "RetiredEditionReuse", "DraftGenre", "DraftDate", "TrackCorrections", "DateCorrectionHistory", "CorrectionHistory", "Correction", "ChineseAlbumHistory", "QQMusicSearch"} {
 		if strings.EqualFold(name, field) {
 			return true
 		}
@@ -86,7 +86,7 @@ func checkRawEditionFields(raw string, proposed bool) (bool, error) {
 			if err = d.Decode(&value); err != nil {
 				return err
 			}
-			if scope == 0 && editionField(name) || scope == 2 && (recordingGenreField(name) || strings.EqualFold(name, "HistoricalITunesEditions") || strings.EqualFold(name, "DraftEditionReuse") || strings.EqualFold(name, "DraftGenre") || strings.EqualFold(name, "DraftDate") || strings.EqualFold(name, "DateCorrection") || strings.EqualFold(name, "DateCorrectionHistory") || strings.EqualFold(name, "Correction") || strings.EqualFold(name, "CorrectionHistory") || strings.EqualFold(name, "ChineseAlbumHistory")) {
+			if scope == 0 && editionField(name) || scope == 2 && (recordingGenreField(name) || strings.EqualFold(name, "HistoricalITunesEditions") || strings.EqualFold(name, "DraftEditionReuse") || strings.EqualFold(name, "DraftGenre") || strings.EqualFold(name, "DraftDate") || strings.EqualFold(name, "DateCorrection") || strings.EqualFold(name, "DateCorrectionHistory") || strings.EqualFold(name, "Correction") || strings.EqualFold(name, "CorrectionHistory") || strings.EqualFold(name, "ChineseAlbumHistory") || strings.EqualFold(name, "QQMusicSearch")) {
 				relevant = true
 			}
 			if scope == 0 && strings.EqualFold(name, "LinkPrior") || scope == 1 && strings.EqualFold(name, "Review") {
@@ -119,9 +119,9 @@ func storedEditionMarkerExceptPublishedGenre(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, id int64, excludePublishedGenre bool) (bool, error) {
 	rows, err := q.Query(`WITH fields AS (SELECT id,parent,key FROM json_tree((SELECT body FROM jobs WHERE id=?)))
- SELECT CASE WHEN length(CAST(c.key AS BLOB))<=256 THEN c.key END,
- CASE WHEN length(CAST(p.key AS BLOB))<=256 THEN p.key END,
- CASE WHEN length(CAST(g.key AS BLOB))<=256 THEN g.key END,p.parent IS NULL
+ SELECT CASE WHEN octet_length(c.key)<=256 THEN c.key END,
+ CASE WHEN octet_length(p.key)<=256 THEN p.key END,
+ CASE WHEN octet_length(g.key)<=256 THEN g.key END,p.parent IS NULL
  FROM fields c JOIN fields p ON p.id=c.parent
  LEFT JOIN fields g ON g.id=p.parent LEFT JOIN fields r ON r.id=g.parent
  WHERE p.parent IS NULL OR (r.id IS NOT NULL AND r.parent IS NULL)`, id)
@@ -135,7 +135,7 @@ func storedEditionMarkerExceptPublishedGenre(q interface {
 		if err = rows.Scan(&key, &parent, &grand, &root); err != nil {
 			return false, err
 		}
-		if (!excludePublishedGenre || !publishedGenreField(key.String)) && (root && editionField(key.String) || !root && strings.EqualFold(grand.String, "LinkPrior") && strings.EqualFold(parent.String, "Review") && (recordingGenreField(key.String) || strings.EqualFold(key.String, "HistoricalITunesEditions") || strings.EqualFold(key.String, "DraftEditionReuse") || strings.EqualFold(key.String, "DraftGenre") || strings.EqualFold(key.String, "DraftDate") || strings.EqualFold(key.String, "DateCorrection") || strings.EqualFold(key.String, "DateCorrectionHistory") || strings.EqualFold(key.String, "Correction") || strings.EqualFold(key.String, "CorrectionHistory") || strings.EqualFold(key.String, "ChineseAlbumHistory"))) {
+		if (!excludePublishedGenre || !publishedGenreField(key.String)) && (root && editionField(key.String) || !root && strings.EqualFold(grand.String, "LinkPrior") && strings.EqualFold(parent.String, "Review") && (recordingGenreField(key.String) || strings.EqualFold(key.String, "HistoricalITunesEditions") || strings.EqualFold(key.String, "DraftEditionReuse") || strings.EqualFold(key.String, "DraftGenre") || strings.EqualFold(key.String, "DraftDate") || strings.EqualFold(key.String, "DateCorrection") || strings.EqualFold(key.String, "DateCorrectionHistory") || strings.EqualFold(key.String, "Correction") || strings.EqualFold(key.String, "CorrectionHistory") || strings.EqualFold(key.String, "ChineseAlbumHistory") || strings.EqualFold(key.String, "QQMusicSearch"))) {
 			return true, rows.Close()
 		}
 	}
@@ -165,8 +165,8 @@ func hasRecordingEvidence(j Job) bool {
 	if j.FirstChineseArtist != nil || j.FirstChineseArtistPreview != nil || j.FirstChineseArtistRequest != nil || len(j.ChineseArtistHistory) > 0 || j.LinkPrior != nil && (j.LinkPrior.Review.FirstChineseArtist != nil || j.LinkPrior.Review.FirstChineseArtistPreview != nil || len(j.LinkPrior.Review.ChineseArtistHistory) > 0) {
 		return true
 	}
-	return len(j.RetiredImportedArtists) > 0 || j.LinkPrior != nil && len(j.LinkPrior.Review.RetiredImportedArtists) > 0 || j.FirstChineseTitle != nil || j.FirstChinesePreview != nil || j.FirstChineseRequest != nil || len(j.ChineseTitleHistory) > 0 || len(j.RetiredImportedTitles) > 0 || j.LinkPrior != nil && (len(j.LinkPrior.Review.RetiredImportedTitles) > 0 || j.LinkPrior.Review.FirstChineseTitle != nil || j.LinkPrior.Review.FirstChinesePreview != nil || len(j.LinkPrior.Review.ChineseTitleHistory) > 0) || hasRecordingGenreEvidence(j) || j.CollectionObservation != nil || j.AcceptedITunesEdition != nil || len(j.HistoricalITunesEditions) > 0 || j.LinkPrior != nil && len(j.LinkPrior.Review.HistoricalITunesEditions) > 0 || len(j.HistoricalReleaseDates) > 0 || j.AcceptedReleaseDate != nil || len(j.HistoricalAlbumTitles) > 0 || j.FirstChineseAlbumTitle != nil || j.FirstChineseAlbumTitlePreview != nil || j.FirstChineseAlbumTitleRequest != nil || j.AcceptedChineseAlbumTitle != nil || len(j.HistoricalAlbumArtists) > 0 || j.FirstChineseAlbumArtist != nil || j.FirstChineseAlbumArtistPreview != nil || j.FirstChineseAlbumArtistRequest != nil || j.AcceptedChineseAlbumArtist != nil || j.RecordingSearch != nil || j.LRCLIBSearch != nil || j.AcceptedRecordingIdentity != nil || j.AcceptedRecordingRelationships != nil || j.AcceptedAlbumTitle != nil || j.AcceptedAlbumArtist != nil ||
-		j.LinkPrior != nil && (len(j.LinkPrior.Review.HistoricalReleaseDates) > 0 || j.LinkPrior.Review.RecordingSearch != nil || j.LinkPrior.Review.LRCLIBSearch != nil || len(j.LinkPrior.Review.HistoricalAlbumTitles) > 0 || j.LinkPrior.Review.FirstChineseAlbumTitle != nil || j.LinkPrior.Review.FirstChineseAlbumTitlePreview != nil || len(j.LinkPrior.Review.HistoricalAlbumArtists) > 0 || j.LinkPrior.Review.FirstChineseAlbumArtist != nil || j.LinkPrior.Review.FirstChineseAlbumArtistPreview != nil)
+	return len(j.RetiredImportedArtists) > 0 || j.LinkPrior != nil && len(j.LinkPrior.Review.RetiredImportedArtists) > 0 || j.FirstChineseTitle != nil || j.FirstChinesePreview != nil || j.FirstChineseRequest != nil || len(j.ChineseTitleHistory) > 0 || len(j.RetiredImportedTitles) > 0 || j.LinkPrior != nil && (len(j.LinkPrior.Review.RetiredImportedTitles) > 0 || j.LinkPrior.Review.FirstChineseTitle != nil || j.LinkPrior.Review.FirstChinesePreview != nil || len(j.LinkPrior.Review.ChineseTitleHistory) > 0) || hasRecordingGenreEvidence(j) || j.CollectionObservation != nil || j.AcceptedITunesEdition != nil || len(j.HistoricalITunesEditions) > 0 || j.LinkPrior != nil && len(j.LinkPrior.Review.HistoricalITunesEditions) > 0 || len(j.HistoricalReleaseDates) > 0 || j.AcceptedReleaseDate != nil || len(j.HistoricalAlbumTitles) > 0 || j.FirstChineseAlbumTitle != nil || j.FirstChineseAlbumTitlePreview != nil || j.FirstChineseAlbumTitleRequest != nil || j.AcceptedChineseAlbumTitle != nil || len(j.HistoricalAlbumArtists) > 0 || j.FirstChineseAlbumArtist != nil || j.FirstChineseAlbumArtistPreview != nil || j.FirstChineseAlbumArtistRequest != nil || j.AcceptedChineseAlbumArtist != nil || j.RecordingSearch != nil || j.LRCLIBSearch != nil || j.QQMusicSearch != nil || j.AcceptedRecordingIdentity != nil || j.AcceptedRecordingRelationships != nil || j.AcceptedAlbumTitle != nil || j.AcceptedAlbumArtist != nil ||
+		j.LinkPrior != nil && (len(j.LinkPrior.Review.HistoricalReleaseDates) > 0 || j.LinkPrior.Review.RecordingSearch != nil || j.LinkPrior.Review.LRCLIBSearch != nil || j.LinkPrior.Review.QQMusicSearch != nil || len(j.LinkPrior.Review.HistoricalAlbumTitles) > 0 || j.LinkPrior.Review.FirstChineseAlbumTitle != nil || j.LinkPrior.Review.FirstChineseAlbumTitlePreview != nil || len(j.LinkPrior.Review.HistoricalAlbumArtists) > 0 || j.LinkPrior.Review.FirstChineseAlbumArtist != nil || j.LinkPrior.Review.FirstChineseAlbumArtistPreview != nil)
 }
 
 func hasSearchVariantEvidence(j Job) bool {
@@ -192,10 +192,10 @@ func storedSearchVariantMarker(tx *sql.Tx, id int64) (bool, error) {
 
 func storedSearchVariantMarkerExceptPublishedGenre(tx *sql.Tx, id int64, excludePublishedGenre bool) (bool, error) {
 	rows, err := tx.Query(`WITH fields AS (SELECT id,parent,key,type FROM json_tree((SELECT body FROM jobs WHERE id=?)))
- SELECT CASE WHEN length(CAST(c.key AS BLOB))<=256 THEN c.key END,
- CASE WHEN length(CAST(p.key AS BLOB))<=256 THEN p.key END,
- CASE WHEN length(CAST(g.key AS BLOB))<=256 THEN g.key END,
- CASE WHEN length(CAST(h.key AS BLOB))<=256 THEN h.key END,
+ SELECT CASE WHEN octet_length(c.key)<=256 THEN c.key END,
+ CASE WHEN octet_length(p.key)<=256 THEN p.key END,
+ CASE WHEN octet_length(g.key)<=256 THEN g.key END,
+ CASE WHEN octet_length(h.key)<=256 THEN h.key END,
  c.type, p.parent IS NULL, g.id IS NOT NULL AND g.parent IS NULL,
  h.id IS NOT NULL AND h.parent IS NULL, i.id IS NOT NULL AND i.parent IS NULL
  FROM fields c JOIN fields p ON p.id=c.parent
@@ -220,8 +220,8 @@ func storedSearchVariantMarkerExceptPublishedGenre(tx *sql.Tx, id int64, exclude
 		}
 		rootField := is(key.String, "SearchAttempt") || is(key.String, "SearchVariantPreview") || is(key.String, "SearchVariantRequest")
 		recordingGenre := recordingGenreField(key.String) && (!excludePublishedGenre || !publishedGenreField(key.String))
-		recordingField := recordingGenre || is(key.String, "AcceptedITunesEdition") || is(key.String, "HistoricalITunesEditions") || is(key.String, "CollectionObservation") || is(key.String, "AcceptedReleaseDate") || is(key.String, "HistoricalReleaseDates") || chineseAlbumArtistField(key.String) || (is(key.String, "RecordingSearch") || is(key.String, "LRCLIBSearch")) || is(key.String, "AcceptedRecordingIdentity") || is(key.String, "AcceptedRecordingRelationships") || is(key.String, "AcceptedAlbumTitle") || is(key.String, "AcceptedAlbumArtist")
-		linkedRecording := recordingGenre || is(key.String, "HistoricalITunesEditions") || is(key.String, "HistoricalReleaseDates") || chineseAlbumArtistField(key.String) || (is(key.String, "RecordingSearch") || is(key.String, "LRCLIBSearch"))
+		recordingField := recordingGenre || is(key.String, "AcceptedITunesEdition") || is(key.String, "HistoricalITunesEditions") || is(key.String, "CollectionObservation") || is(key.String, "AcceptedReleaseDate") || is(key.String, "HistoricalReleaseDates") || chineseAlbumArtistField(key.String) || (is(key.String, "RecordingSearch") || is(key.String, "LRCLIBSearch") || is(key.String, "QQMusicSearch")) || is(key.String, "AcceptedRecordingIdentity") || is(key.String, "AcceptedRecordingRelationships") || is(key.String, "AcceptedAlbumTitle") || is(key.String, "AcceptedAlbumArtist")
+		linkedRecording := recordingGenre || is(key.String, "HistoricalITunesEditions") || is(key.String, "HistoricalReleaseDates") || chineseAlbumArtistField(key.String) || (is(key.String, "RecordingSearch") || is(key.String, "LRCLIBSearch") || is(key.String, "QQMusicSearch"))
 		childField := is(parent.String, "Lookup") && is(key.String, "Variant") || is(parent.String, "Selected") && is(key.String, "SearchVariant")
 		if (rootField || recordingField) && depth1 || (rootField || linkedRecording) && depth3 && is(parent.String, "Review") && is(grand.String, "LinkPrior") ||
 			childField && (depth2 || depth4 && is(grand.String, "Review") && is(great.String, "LinkPrior")) {
@@ -238,15 +238,15 @@ func storedSearchVariantMarkerExceptPublishedGenre(tx *sql.Tx, id int64, exclude
 // Keep four-rune non-ASCII keys for the Unicode-aware comparison below.
 func storedCollectionPlanMarker(tx *sql.Tx, id int64) (bool, error) {
 	rows, err := tx.Query(`WITH fields AS (SELECT id,parent,key FROM json_tree((SELECT body FROM jobs WHERE id=?)))
- SELECT CASE WHEN length(CAST(c.key AS BLOB))<=256 THEN c.key END,
- CASE WHEN length(CAST(p.key AS BLOB))<=256 THEN p.key END,
- CASE WHEN length(CAST(g.key AS BLOB))<=256 THEN g.key END,
- CASE WHEN length(CAST(h.key AS BLOB))<=256 THEN h.key END,
- CASE WHEN length(CAST(i.key AS BLOB))<=256 THEN i.key END,
+ SELECT CASE WHEN octet_length(c.key)<=256 THEN c.key END,
+ CASE WHEN octet_length(p.key)<=256 THEN p.key END,
+ CASE WHEN octet_length(g.key)<=256 THEN g.key END,
+ CASE WHEN octet_length(h.key)<=256 THEN h.key END,
+ CASE WHEN octet_length(i.key)<=256 THEN i.key END,
  h.parent IS NULL,j.parent IS NULL
  FROM fields c JOIN fields p ON p.id=c.parent JOIN fields g ON g.id=p.parent
  JOIN fields h ON h.id=g.parent LEFT JOIN fields i ON i.id=h.parent LEFT JOIN fields j ON j.id=i.parent
- WHERE (c.key COLLATE NOCASE = 'Plan' OR (length(c.key)=4 AND length(CAST(c.key AS BLOB))>4))
+ WHERE (c.key COLLATE NOCASE = 'Plan' OR (length(c.key)=4 AND octet_length(c.key)>4))
  AND (h.parent IS NULL OR j.parent IS NULL)`, id)
 	if err != nil {
 		return false, err
@@ -280,7 +280,7 @@ func guardEditionSaves(tx *sql.Tx, jobs ...*Job) error {
 			return err
 		}
 		var raw sql.NullString
-		if err := tx.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, j.ID).Scan(&raw); err != nil {
+		if err := tx.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, j.ID).Scan(&raw); err != nil {
 			return err
 		}
 		search, err := storedSearchVariantMarker(tx, j.ID)
@@ -326,6 +326,16 @@ func guardEditionSaves(tx *sql.Tx, jobs ...*Job) error {
 		var before Job
 		if err = json.Unmarshal([]byte(raw.String), &before); err != nil {
 			return err
+		}
+		if err = before.captureQQEvidence(); err != nil {
+			return err
+		}
+		if j.qqEvidenceSnapshotKnown {
+			if j.qqEvidenceSnapshot != before.qqEvidenceSnapshot {
+				return errors.New("QQ Music evidence changed; reload and try again")
+			}
+		} else if before.QQMusicSearch != nil || before.LinkPrior != nil && before.LinkPrior.Review.QQMusicSearch != nil {
+			return errors.New("QQ Music evidence was not read; reload and try again")
 		}
 		if !relevant {
 			continue

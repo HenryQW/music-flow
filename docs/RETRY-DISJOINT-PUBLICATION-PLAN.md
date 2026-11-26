@@ -6,7 +6,7 @@ Let a ready job publish while an unrelated job waits for a stale-handle retry. K
 
 ## Verified starting point
 
-`reserveJob` gives a valid delayed journal exclusive queue priority. `checkOtherPublications` blocks publication while another journal exists. The current synthetic test expects that deferral.
+`reserveJob` gives a valid delayed journal exclusive queue priority. `checkOtherPublications` blocks publication while another journal exists. A synthetic regression confirms that a disjoint ready job stays queued before the retry deadline; the existing guard remains in place. Independent design review found that saved journals lack inode or mount witnesses and that the current contract does not exclude every external writer or mount change. Those observations require a filesystem proof before the guard can change.
 
 ## Design questions
 
@@ -21,6 +21,6 @@ A second publication can leave a second journal after interruption. The current 
 
 ## Next steps
 
-Inspect the existing staging and journal formats for a minimal proof. Independently review the design before changing the blanket guard. Start with synthetic tests for disjoint progress, overlap, changed ownership, interruption with two journals, due priority and bounded waiting. Keep production data and live services out of these tests.
+Inspect the existing staging and journal formats for a minimal proof. Independently review the design before changing the blanket guard. A synthetic test in `/tmp/music-flow-disjoint-retry.MFyxCCml/checkout` confirms that an unexpected pair remains held after restart in six path, ownership and source cases. A separate temporary experiment bypassed the guard to swap a parent between path checks and an exchange; it redirected the exchange while the old hash still matched. The synthetic test did not exercise the supported worker path. A read-only trace found that a single-journal worker uses the same check and exchange helpers, while its database lock does not exclude external filesystem writers. A separate synthetic worker reproduction is in progress; do not treat the direct experiment as proof of an application failure. Descriptor-bound operations and their recovery behavior need further study. The intentionally failing independent-progress test stays outside the main checkout. Keep production data and live services out of these tests.
 
 [SQLite atomic commit](https://www.sqlite.org/atomiccommit.html) describes the database durability boundary. It does not make filesystem publication and database updates one atomic operation.

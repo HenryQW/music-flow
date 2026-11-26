@@ -265,7 +265,7 @@ func (s *Store) checkReviewedDateEvidenceBounded(jobs []Job, ignoreSavedDate int
 		var raw string
 		if limit > 0 {
 			var bounded sql.NullString
-			if err := s.db.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs WHERE id=?", limit, j.ID).Scan(&bounded); err != nil {
+			if err := s.db.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", limit, j.ID).Scan(&bounded); err != nil {
 				return err
 			}
 			if !bounded.Valid {

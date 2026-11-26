@@ -98,7 +98,7 @@ func (s *Server) searchVariant(w http.ResponseWriter, r *http.Request, csrf stri
 		err = s.store.LookupSearchVariant(r.Context(), n, rev, submitted(r), flow.Query{Store: r.PostForm.Get("store"), By: r.PostForm.Get("by"), Fresh: true}, true)
 	}
 	if err != nil {
-		j, e := s.store.Get(n)
+		j, e := s.store.ReviewJob(n)
 		if e != nil {
 			jobReadError(w, r, e)
 			return

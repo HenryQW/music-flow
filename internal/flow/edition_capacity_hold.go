@@ -36,8 +36,8 @@ func checkNoEditionHold(q holdQuery, id int64) error {
 func checkNoEditionHoldWithSourceLimit(q holdQuery, id int64, sourceLimit int) error {
 	var hash, cause sql.NullString
 	var raw string
-	err := q.QueryRow(`SELECT CASE WHEN length(CAST(h.body_hash AS BLOB))<=64 THEN h.body_hash END, j.body,
- CASE WHEN length(CAST(h.cause AS BLOB))<=3012 THEN h.cause END
+	err := q.QueryRow(`SELECT CASE WHEN octet_length(h.body_hash)<=64 THEN h.body_hash END, j.body,
+ CASE WHEN octet_length(h.cause)<=3012 THEN h.cause END
  FROM edition_capacity_holds h JOIN jobs j ON j.id=h.job WHERE h.job=?`, id).Scan(&hash, &raw, &cause)
 	if errors.Is(err, sql.ErrNoRows) {
 		return checkUnheldSavedProfile(q, id, sourceLimit)
@@ -85,7 +85,7 @@ func checkUnheldSavedProfile(q holdQuery, id int64, sourceLimit int) error {
 	query := "SELECT body, source FROM jobs WHERE id=?"
 	args := []any{id}
 	if sourceLimit > 0 {
-		query = "SELECT body, CASE WHEN length(CAST(source AS BLOB)) <= ? THEN source END FROM jobs WHERE id=?"
+		query = "SELECT body, CASE WHEN octet_length(source) <= ? THEN source END FROM jobs WHERE id=?"
 		args = []any{sourceLimit, id}
 	}
 	err := q.QueryRow(query, args...).Scan(&raw, &source)
@@ -299,7 +299,7 @@ func checkOtherPublications(q interface {
 	rows, err := q.Query(`SELECT j.id, j.source, json_valid(j.body),
 		CASE WHEN json_valid(j.body) THEN json_type(j.body) END,
 		h.body_hash,
-		CASE WHEN h.body_hash IS NOT NULL AND length(CAST(j.body AS BLOB)) <= ? THEN j.body END,
+		CASE WHEN h.body_hash IS NOT NULL AND octet_length(j.body) <= ? THEN j.body END,
 		CASE WHEN length(k.key) <= 256 THEN k.key END, k.type
 		FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
 		LEFT JOIN json_each(CASE WHEN json_valid(j.body) THEN j.body ELSE '{}' END) k ON true

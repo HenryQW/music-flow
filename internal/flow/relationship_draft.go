@@ -86,6 +86,18 @@ func (s *Store) CheckRelationshipDraftReview(id int64, rev int, sourceHash strin
 	return s.checkRelationshipReview(id, rev, sourceHash, true)
 }
 
+// CheckQQMusicRelationshipDraftReview rechecks response inputs with the same
+// bounded admission used by the QQ Music request.
+func (s *Store) CheckQQMusicRelationshipDraftReview(id int64, rev int, sourceHash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, _, err := s.qqMusicGetWithBody(id, MaxInitialRecordBytes, MaxInitialRecordBytes)
+	if err != nil {
+		return err
+	}
+	return s.checkRelationshipSource(j, rev, sourceHash, true)
+}
+
 func (s *Store) checkRelationshipReview(id int64, rev int, sourceHash string, different bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

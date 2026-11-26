@@ -2,6 +2,7 @@ package flow
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -112,7 +113,7 @@ func checkInitialComposersFrom(q interface{ QueryRow(string, ...any) *sql.Row },
 			}
 			seen[id] = true
 			var size int64
-			if err := q.QueryRow("SELECT coalesce(sum(length(CAST(body AS BLOB))),0) FROM release_composers WHERE release=?", id).Scan(&size); err != nil {
+			if err := q.QueryRow("SELECT coalesce(sum(octet_length(body)),0) FROM release_composers WHERE release=?", id).Scan(&size); err != nil {
 				return err
 			}
 			total += size
@@ -171,7 +172,7 @@ func checkInitialReplacement(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, jobs ...*Job) error {
 	var count, size, largest int64
-	if err := q.QueryRow("SELECT count(*), coalesce(sum(length(CAST(body AS BLOB))),0), coalesce(max(length(CAST(body AS BLOB))),0) FROM jobs").Scan(&count, &size, &largest); err != nil {
+	if err := q.QueryRow("SELECT count(*), coalesce(sum(octet_length(body)),0), coalesce(max(octet_length(body)),0) FROM jobs").Scan(&count, &size, &largest); err != nil {
 		return err
 	}
 	if count > MaxInitialJobs || size > MaxInitialJobBytes || largest > MaxInitialRecordBytes {
@@ -247,21 +248,41 @@ func (s *Store) InitialReviewView(id int64, rev int, sourceHash string) (Initial
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := InitialReviewView{}
-	if err := s.checkInitialCapacity(); err != nil {
-		return p, err
-	}
-	j, err := s.initialJob(id)
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return p, err
 	}
-	if err = s.checkInitialComposers([]Job{j}); err != nil {
+	defer tx.Rollback()
+	if err = checkInitialReplacement(tx); err != nil {
 		return p, err
+	}
+	var raw, source sql.NullString
+	if err = tx.QueryRow("SELECT CASE WHEN octet_length(body)<=? THEN body END, CASE WHEN octet_length(source)<=? THEN source END FROM jobs WHERE id=?", MaxInitialRecordBytes, MaxInitialRecordBytes, id).Scan(&raw, &source); err != nil {
+		return p, err
+	}
+	if !raw.Valid {
+		return p, ErrInitialCapacity
+	}
+	j, err := decodeJob(id, raw.String)
+	if err != nil {
+		return p, err
+	}
+	if err = checkInitialComposersFrom(tx, []Job{j}); err != nil {
+		return p, err
+	}
+	if err = tx.Commit(); err != nil {
+		return p, err
+	}
+	if source.Valid {
+		j.reviewObservation = &reviewObservation{body: raw.String, source: source.String}
 	}
 	p.Job = j
 	if j.State == "review" && j.Approved == nil && j.Pending == nil && (j.Release != nil || j.DraftRelease != nil) {
-		p.ReleaseValues, err = s.releaseValues(j)
-		if err != nil {
-			p.ReleaseValues.Problem = "Cannot read accepted release values. Reload before selecting."
+		if j.reviewObservation != nil {
+			p.ReleaseValues, err = s.reviewReleaseValuesLocked(j.ID, j.reviewObservation)
+		}
+		if j.reviewObservation == nil || err != nil {
+			p.ReleaseValues.Problem = "Accepted release comparison incomplete. Reload before selecting."
 		}
 	}
 	p.Current = s.checkRelationshipSource(j, rev, sourceHash, false) == nil
@@ -290,7 +311,7 @@ func (s *Store) initialJobsObserved(snapshots map[int64]initialRecipientSnapshot
 func initialJobsRead(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, snapshots map[int64]initialRecipientSnapshot) ([]Job, error) {
-	rows, err := q.Query("SELECT id, CASE WHEN length(CAST(source AS BLOB)) <= ? THEN source END, CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM jobs ORDER BY id DESC", MaxInitialRecordBytes, MaxInitialRecordBytes)
+	rows, err := q.Query("SELECT id, CASE WHEN octet_length(source) <= ? THEN source END, CASE WHEN octet_length(body) <= ? THEN body END FROM jobs ORDER BY id DESC", MaxInitialRecordBytes, MaxInitialRecordBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +358,7 @@ func initialRecipientRead(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, id int64, snapshot initialRecipientSnapshot) (string, error) {
 	var source, raw sql.NullString
-	err := q.QueryRow("SELECT CASE WHEN length(CAST(source AS BLOB)) <= ? THEN source END, CASE WHEN length(CAST(body AS BLOB)) = ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, snapshot.length, id).Scan(&source, &raw)
+	err := q.QueryRow("SELECT CASE WHEN octet_length(source) <= ? THEN source END, CASE WHEN octet_length(body) = ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, snapshot.length, id).Scan(&source, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errors.New("selected review changed or is missing; save the complete review and preview again")
 	}
@@ -595,7 +616,7 @@ func (s *Store) initialPreview() (*InitialPreview, error) {
 func (s *Store) initialPreviewObserved(snapshot *initialPreviewSnapshot) (*InitialPreview, error) {
 	p := &InitialPreview{}
 	var raw sql.NullString
-	err := s.db.QueryRow("SELECT id, CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM initial_previews ORDER BY id DESC LIMIT 1", MaxInitialPreviewBytes).Scan(&p.Number, &raw)
+	err := s.db.QueryRow("SELECT id, CASE WHEN octet_length(body) <= ? THEN body END FROM initial_previews ORDER BY id DESC LIMIT 1", MaxInitialPreviewBytes).Scan(&p.Number, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -711,7 +732,7 @@ func (s *Store) PreviewInitial(seen map[int64]int) (int64, error) {
 
 // A new preview must not erase unsupported frozen evidence.
 func checkFrozenInitialRecords(tx *sql.Tx) error {
-	rows, err := tx.Query("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM initial_previews", MaxInitialPreviewBytes)
+	rows, err := tx.Query("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM initial_previews", MaxInitialPreviewBytes)
 	if err != nil {
 		return err
 	}
@@ -1004,7 +1025,7 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 		}
 		var latest int64
 		var raw sql.NullString
-		err = tx.QueryRow("SELECT id, CASE WHEN length(CAST(body AS BLOB)) = ? THEN body END FROM initial_previews ORDER BY id DESC LIMIT 1", previewSnapshot.length).Scan(&latest, &raw)
+		err = tx.QueryRow("SELECT id, CASE WHEN octet_length(body) = ? THEN body END FROM initial_previews ORDER BY id DESC LIMIT 1", previewSnapshot.length).Scan(&latest, &raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("this initial-library preview is no longer current; preview again")
 		}
@@ -1016,7 +1037,7 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 		}
 		for release, observed := range observations {
 			var raw sql.NullString
-			err := tx.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) = ? THEN body END FROM release_composers WHERE release=?", observed.length, release).Scan(&raw)
+			err := tx.QueryRow("SELECT CASE WHEN octet_length(body) = ? THEN body END FROM release_composers WHERE release=?", observed.length, release).Scan(&raw)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}

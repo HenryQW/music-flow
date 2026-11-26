@@ -18,7 +18,7 @@ func defaultSettings() Settings { return Settings{Priority: slices.Clone(default
 func readSettingsUsing(q albumReadQuery) (Settings, bool, error) {
 	settings := defaultSettings()
 	var raw sql.NullString
-	err := q.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM settings WHERE id=1", 4096).Scan(&raw)
+	err := q.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM settings WHERE id=1", 4096).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return settings, false, nil
 	}

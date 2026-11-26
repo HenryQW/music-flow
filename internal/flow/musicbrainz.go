@@ -340,7 +340,7 @@ func (c *MusicBrainz) Release(ctx context.Context, id string, fresh bool) (mbRel
 	var r mbRelease
 	key := "/ws/2/release/" + id + "?" + url.Values{"inc": {"recordings artist-credits"}, "fmt": {"json"}}.Encode()
 	if !fresh {
-		if hit, e := cached(c.db, "musicbrainz_cache", key, c.ttl, &r); hit || e != nil {
+		if hit, _, e := cached(c.db, "musicbrainz_cache", key, c.ttl, &r); hit || e != nil {
 			return r, e
 		}
 	}
@@ -351,7 +351,7 @@ func (c *MusicBrainz) Release(ctx context.Context, id string, fresh bool) (mbRel
 	if json.Unmarshal(body, &r) != nil || !r.valid() {
 		return r, &ProviderError{"MusicBrainz returned data that could not be read."}
 	}
-	return r, keep(c.db, "musicbrainz_cache", key, c.ttl, r)
+	return r, keep(c.db, "musicbrainz_cache", key, time.Now(), c.ttl, r)
 }
 
 // get shares pacing, bounded transport and one transient retry across lookups.

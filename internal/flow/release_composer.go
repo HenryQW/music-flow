@@ -99,6 +99,8 @@ type composerObservations map[int64]composerObservation
 
 var errInitialComposerChanged = errors.New("release composer record changed; preview again")
 
+var errComposerRecordTooLarge = errors.New("saved composer record exceeds 1048576 bytes")
+
 // composerDecodeError retains the message and identity of a decoding failure.
 type composerDecodeError struct{ err error }
 
@@ -136,10 +138,27 @@ func (observations composerObservations) record(release int64, raw sql.NullStrin
 	return nil
 }
 
+// changedFrom compares each observed record with its first observation. It
+// transfers only a body with the observed byte length.
+func (observations composerObservations) changedFrom(q interface{ QueryRow(string, ...any) *sql.Row }) (bool, error) {
+	for release, observed := range observations {
+		var raw sql.NullString
+		err := q.QueryRow("SELECT CASE WHEN octet_length(body) = ? THEN body END FROM release_composers WHERE release=?", observed.length, release).Scan(&raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		present := err == nil
+		if present != observed.present || (present && (!raw.Valid || sha256.Sum256([]byte(raw.String)) != observed.hash)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func composerRecordObserved(q interface{ QueryRow(string, ...any) *sql.Row }, release int64, observations composerObservations) (ReleaseComposerRecord, error) {
 	var p ReleaseComposerRecord
 	var raw sql.NullString
-	err := q.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_composers WHERE release=?", maxComposerBytes, release).Scan(&raw)
+	err := q.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM release_composers WHERE release=?", maxComposerBytes, release).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, observations.record(release, sql.NullString{})
 	}
@@ -147,7 +166,7 @@ func composerRecordObserved(q interface{ QueryRow(string, ...any) *sql.Row }, re
 		return p, err
 	}
 	if !raw.Valid {
-		return p, errors.New("saved composer record exceeds 1048576 bytes")
+		return p, errComposerRecordTooLarge
 	}
 	if err = observations.record(release, raw); err != nil {
 		return p, err
@@ -409,7 +428,7 @@ func (s *Store) saveComposers(release, anchor int64, p ReleaseComposerRecord, me
 	j.decision = fmt.Sprintf("Release %d composer review revision %d: %s. No jobs, classification drafts, metadata, files or queue changed.", release, p.Revision, message)
 	return s.update(func(tx *sql.Tx) error {
 		var size int
-		err := tx.QueryRow(`SELECT length(CAST(state AS BLOB))+length(CAST(message AS BLOB))+length(CAST(source AS BLOB))+length(CAST(outputs AS BLOB)) FROM history WHERE job=? ORDER BY id DESC LIMIT 1`, anchor).Scan(&size)
+		err := tx.QueryRow(`SELECT octet_length(state)+octet_length(message)+octet_length(source)+octet_length(outputs) FROM history WHERE job=? ORDER BY id DESC LIMIT 1`, anchor).Scan(&size)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

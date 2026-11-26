@@ -91,7 +91,7 @@ func validDateMembers(members []ProviderDateMember) bool {
 // allowed to disappear through typed decoding.
 func (s *Store) loadProviderDate(release int64) (*ProviderDateAttempt, error) {
 	var body sql.NullString
-	err := s.db.QueryRow("SELECT CASE WHEN length(CAST(body AS BLOB)) <= ? THEN body END FROM release_date_observations WHERE release=?", maxProviderDateRecordBytes, release).Scan(&body)
+	err := s.db.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM release_date_observations WHERE release=?", maxProviderDateRecordBytes, release).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -271,7 +271,7 @@ func (s *Store) dateSnapshotUsing(q albumReadQuery, ctx context.Context, release
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	rows, err := q.QueryContext(ctx, "SELECT j.id,j.source,CASE WHEN length(CAST(j.body AS BLOB)) <= ? THEN j.body END,h.body_hash,h.cause FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id ORDER BY j.id", MaxInitialRecordBytes)
+	rows, err := q.QueryContext(ctx, "SELECT j.id,j.source,CASE WHEN octet_length(j.body) <= ? THEN j.body END,h.body_hash,h.cause FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id ORDER BY j.id", MaxInitialRecordBytes)
 	if err != nil {
 		return nil, nil, err
 	}

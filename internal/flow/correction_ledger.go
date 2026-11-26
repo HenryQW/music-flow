@@ -282,8 +282,8 @@ func (s *Store) CorrectionHistoryPage(id, before, lifetime int64, low, damaged *
 	}
 	defer tx.Rollback()
 	var raw, source sql.NullString
-	if err = tx.QueryRow(`SELECT CASE WHEN length(CAST(body AS BLOB))<=? THEN body END,
- CASE WHEN length(CAST(source AS BLOB))<=? THEN source END FROM jobs WHERE id=?`,
+	if err = tx.QueryRow(`SELECT CASE WHEN octet_length(body)<=? THEN body END,
+ CASE WHEN octet_length(source)<=? THEN source END FROM jobs WHERE id=?`,
 		MaxInitialRecordBytes, MaxInitialRecordBytes, id).Scan(&raw, &source); err != nil {
 		return Job{}, CorrectionNotes{}, err
 	}
@@ -437,14 +437,14 @@ func correctionNotesPage(tx *sql.Tx, id, lifetime int64, cursor, exact *int64) (
 	}
 	text, list, note := maxCorrectionNoteTextBytes, maxCorrectionNoteFieldBytes, maxCorrectionNoteBytes
 	query := `SELECT id,
- CASE WHEN length(CAST(kind AS BLOB))<=? THEN kind END,
+ CASE WHEN octet_length(kind)<=? THEN kind END,
  CASE WHEN typeof(release)='integer' THEN release END,
  CASE WHEN typeof(preview)='integer' THEN preview END, typeof(preview),
- CASE WHEN length(CAST(fields AS BLOB))<=? THEN fields END,
- CASE WHEN length(CAST(note AS BLOB))<=? THEN note END,
- CASE WHEN length(CAST(at AS BLOB))<=? THEN at END,
- CASE WHEN length(CAST(source_hash AS BLOB))<=? THEN source_hash END,
- CASE WHEN length(CAST(captured_at AS BLOB))<=? THEN captured_at END
+ CASE WHEN octet_length(fields)<=? THEN fields END,
+ CASE WHEN octet_length(note)<=? THEN note END,
+ CASE WHEN octet_length(at)<=? THEN at END,
+ CASE WHEN octet_length(source_hash)<=? THEN source_hash END,
+ CASE WHEN octet_length(captured_at)<=? THEN captured_at END
  FROM release_correction_notes WHERE lifetime=?`
 	args := []any{text, list, note, text, text, text, out.Lifetime}
 	if exact != nil {

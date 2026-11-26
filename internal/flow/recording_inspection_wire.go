@@ -328,7 +328,10 @@ func unmarshalJob(raw []byte, j *Job) error {
 	if err := rejectRepeatedLayoutFields(raw, "Classical", "Release"); err != nil {
 		return fmt.Errorf("%w: %v", errAmbiguousClassical, err)
 	}
-	return checkInspectionJobWire(raw)
+	if err := checkInspectionJobWire(raw); err != nil {
+		return err
+	}
+	return j.captureQQEvidence()
 }
 
 // Diagnose invalid imported genre bridges without changing the saved evidence.

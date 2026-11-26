@@ -267,6 +267,11 @@ func TestDiscoveryOutputDiscardsInterleavedChanges(t *testing.T) {
 				t.Fatal(err)
 			}
 			raw, evidence := snapshotOutputEvidence(t, s, j)
+			// A real witness passes the source checks, so each case reaches its own recheck.
+			source, err := s.outputSourceCheck(t.Context(), j.Source)
+			if err != nil || source.state != outputSourceAbsent {
+				t.Fatal("synthetic source is not absent", source.state, err)
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			// These deterministic changes happen after real evidence reads and
@@ -322,8 +327,12 @@ func TestDiscoveryOutputDiscardsInterleavedChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = s.holdAbsentOutput(ctx, original, raw, outputSource{state: outputSourceAbsent}, evidence); err == nil {
+			err = s.holdAbsentOutput(ctx, original, raw, source, evidence)
+			if err == nil {
 				t.Fatal("stale or cancelled evidence was accepted")
+			}
+			if (change == "output" || change == "missing-reappears") && strings.Contains(err.Error(), "source") {
+				t.Fatal("refused by the source check instead of the owned output recheck:", err)
 			}
 			var got string
 			if err = s.db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&got); err != nil || got != want || !reflect.DeepEqual(history, jobHistory(t, s, j.ID)) {
