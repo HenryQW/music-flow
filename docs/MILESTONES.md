@@ -207,6 +207,12 @@ A fresh synthetic browser check passed at 390 and 1,440 pixels, with unchanged s
 NOT CHECKED: Assistive technology, race checks, live-media and production acceptance for this slice.
 Automatic matching, future-import approval and the full first release remain open.
 
+## Automatic-intake dry-run evaluator (slice 1)
+
+With the policy in `dry-run`, a bounded pass records for each Review job `approve`, or `review` with each failed rule and its reason. Rules and limits: [AUTOMATIC-INTAKE-PLAN.md](AUTOMATIC-INTAKE-PLAN.md) section 5.
+VERIFIED with focused offline synthetic checks: a dry-run changes no job, history, output or source; policy `off` sends no request; provider failures and a missing Lidarr queue fail their rules; a changed review or rules version shows as stale; a file changed after its scan starts no quiet period; the AcoustID 0.90 threshold and source binding hold; more than 1000 results do not block the database; the page needs sign-in. A job can reach `approve` in the dry-run; nothing approves it.
+NOT CHECKED: live providers, real media, the full Go suite and browser rendering. Exclusions cannot pass yet, so no job reaches `approve`. Active mode is not built.
+
 ## Published artist-priority refresh
 
 VERIFIED: One published current-source track can explicitly preview independent iTunes and MusicBrainz artist authorities in displayed Settings order.

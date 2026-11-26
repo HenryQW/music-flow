@@ -1,0 +1,131 @@
+# Automatic intake and matching plan
+
+Status: IN PROGRESS. Built so far: the read-only Lidarr queue check and the saved automation policy (off or dry-run; active is refused). The dry-run evaluator is in development. Decisions are recorded at the end of this document.
+
+## Goal
+
+[PROPOSAL.md](PROPOSAL.md) requires one approval for the existing library, then automatic processing of existing and future imports.
+Verified tracks publish independently. Problem tracks wait in Review with a stated reason.
+Delivery stage 4 in [DELIVERY-PLAN.md](DELIVERY-PLAN.md) asks for the same outcome: "Verified completion and identity evidence support automation without changing originals."
+
+## Current state
+
+| Part | Today |
+| --- | --- |
+| Discovery and Lidarr receiver | Find supported files and create Review jobs. No approval, queue or provider request. |
+| Completion | Each approval needs the unchecked administrator confirmation **This source has completed importing**. Nothing infers completion. |
+| Identity | Manual review, or a recording identity draft with written administrator evidence for recording and edition inventory. |
+| Evidence tools | Embedded identifier reads, MusicBrainz release inspection, AcoustID fingerprint check, duration measurement, provider priority. Each runs only on an explicit request. |
+| Approval | `Store.Approve` (`internal/flow/store.go:1792`) and reviewed initial-library selection. Both revalidate source bytes, revision, holds and journals under the writer lock. |
+
+## The conflict this design must settle
+
+Verified Lidarr constraints in [PROPOSAL.md](PROPOSAL.md#verified-lidarr-constraints) state three limits:
+
+1. A `Download` notification is not proof of a complete release or of a stopped writer.
+2. Lidarr-written release, release-track and recording tags come from Lidarr's own catalogue choice. A MusicBrainz lookup confirms that the tuple is consistent, not that the audio is that recording.
+3. The Lidarr release selection can change after the event.
+
+So automation needs a new, explicit evidence rule. The application cannot prove completion or edition without an administrator decision. The design below makes that decision one durable, reviewed policy instead of a per-track assertion.
+
+## Proposed design
+
+```mermaid
+flowchart TD
+  A[Discovery or Lidarr report creates Review job] --> B{Automation policy enabled?}
+  B -- no --> R[Review, as today]
+  B -- yes --> C[Completion check]
+  C -- not yet --> W[Wait and recheck next pass]
+  C -- failed --> R
+  C -- passed --> D[Evidence collection: tags, duration, MusicBrainz, AcoustID]
+  D --> E{Every eligibility rule passes?}
+  E -- no --> R2[Review with the failed rule]
+  E -- yes --> F[Automatic approval through the existing approval path]
+  F --> G[Normal queue, validation and publication]
+```
+
+### 1. Automation policy (one approval)
+
+- One saved policy record: enabled flag, output profile, evidence rule version and the administrator's consent text, with a revision.
+- The settings page shows the policy. Enabling it needs one unchecked consent and a preview (section 5).
+- Disabling it stops new automatic approvals at once. Jobs already approved continue through the normal queue.
+- A policy change applies only to evaluations after the change. History records the policy revision on every automatic approval.
+
+### 2. Completion check (replaces the per-track confirmation for automatic approvals only)
+
+A track is complete for automation only when every check passes:
+
+| Check | Evidence |
+| --- | --- |
+| Quiet period | Source identity, size and modification/change times unchanged for the quiet period across two scan passes. |
+| Release present | All tracks the release expects are present in the same folder. |
+| No active Lidarr work | Lidarr queue, read through its API with GET requests only, shows no pending or importing item for the release. An API error or timeout fails the check. |
+
+Any failure leaves the job in Review with the reason. Manual approval keeps the existing confirmation.
+
+### 3. Identity eligibility
+
+A track is eligible only when all rules pass. Any failure sends it to Review with the named rule.
+
+| Rule | Pass condition |
+| --- | --- |
+| Embedded identifiers | Release, release-track and recording identifiers present, each a single value, no conflicting aliases. |
+| Catalogue consistency | MusicBrainz release inspection finds the release-track at the tagged disc and track position, linked to the tagged recording. |
+| Independent audio evidence | AcoustID fingerprint lookup returns the tagged recording with a score at or above the threshold. Missing key, no result, a different recording or a provider failure fails the rule. |
+| Duration | Measured duration within 3 seconds of the MusicBrainz track length. |
+| Core metadata | Title, track artist, album, album artist and position resolve through provider priority without a conflict between eligible sources. |
+| Edition | Every track of the Lidarr-tagged release is present, with positions and durations that match the MusicBrainz inventory. |
+| Exclusions | No classical mapping need, no Chinese conversion choice, no edition hold, no output collision, no existing approval for another source version, no manual correction or skip on this source. |
+
+The rule never invents an identifier and never overrides a saved manual decision.
+
+### 4. Automatic approval
+
+- Reuse the existing approval path with the evidence captured in this evaluation, bound to the exact source hash and job revision.
+- The evaluation runs outside the lock. The approval revalidates source bytes, revision, holds, journals and policy revision under the writer lock, like manual approval.
+- History records "automatic approval", the policy revision and each rule result.
+- Optional metadata (artwork, lyrics, genre, date) follows existing priority; a missing value is a warning, not a block.
+
+### 5. Existing library rollout
+
+1. Enable the policy in **dry-run** mode. Each pass records what would happen for each Review job: approve, or Review with the failed rule.
+2. The administrator reads the dry-run report and its counts.
+3. One consent switches the policy to active. The same evaluation then approves eligible existing jobs in bounded batches, oldest first.
+
+Slice 1 status (dry-run evaluator, `internal/flow/automation_dry_run.go`): when the saved policy is `dry-run`, each discovery pass evaluates at most 20 Review jobs, never-evaluated jobs first, under the metadata slot limit. It saves only the latest result for each job in `automation_dry_runs` and a source witness in `automation_source_witness`. It saves no job, history, queue, output or source change. The authenticated page `GET /automation` (linked from Settings, Automatic intake) shows counts and each rule result; a result whose job revision, source hash or rules version changed shows as stale. Audio evidence reads only saved AcoustID evidence bound to the current source; a live fingerprint lookup is slice 2. A quiet period starts only after the file is hashed and matches the last scan, so the tags, duration and fingerprint describe the same bytes. Each job has a 2-minute deadline and each pass 5 minutes, so a provider pause fails its rule instead of holding the provider slot; after one failed Lidarr queue read, the rest of the pass reuses that failure. A job that cannot be read records a failure and rotates to the back. Exclusions checks the classical requirement that manual approval runs, a classification draft, any saved, previewed or requested Chinese conversion choice, a pending journal, a started lyrics, instrumental, date, genre or edition-reuse draft, collection evidence and approval's folder album guard. Output collisions are still checked only at publication. A dry-run `approve` is advisory: it does not run every approval refusal (release reuse, edition reuse, iTunes date and genre reviews, reviewed-date group). Precondition for active mode: before it approves, it must run the approval construction on a copy of the job with the exact metadata it submits, under the store lock, and record a refusal as an Exclusions failure. Active mode then approves through `Store.Approve`, which repeats every check under the writer lock.
+
+### 6. Upgrades
+
+A changed source on an approved track keeps the existing rule: it needs a new review. With an active policy, the new source version is evaluated like a new import. Approved metadata reuse for same-edition upgrades stays as it is today.
+
+### 7. Limits and load
+
+- Provider requests use the existing pacing, cooldown and cache. Automatic evaluation never shortens a cooldown.
+- At most a fixed number of evaluations per pass, so a large first pass cannot block Review or the worker.
+- A provider outage keeps tracks waiting with a visible reason; it never approves without the rule.
+
+## Tests (synthetic only)
+
+- Each identity rule: one passing case and one failing case per rule, with the failing rule named in Review.
+- Completion: source change during the quiet period, partial release, stale Lidarr evidence.
+- Race: source, job revision, policy revision or hold changes between evaluation and approval refuse the approval.
+- Dry-run changes no approval, queue or output.
+- Disable stops new approvals; already queued work continues.
+- Restart during an evaluation batch leaves no partial approval.
+
+## Decisions
+
+| Decision | Choice |
+| --- | --- |
+| Identity evidence | Embedded identifiers, MusicBrainz and AcoustID must agree. |
+| AcoustID key | Stored in 1Password by the administrator. Deployment mounts it through `MUSIC_FLOW_ACOUSTID_KEY_FILE`; tests use no real key. |
+| Edition | Accept the Lidarr-tagged release when every track is present and matches the inventory. |
+| Completion | Quiet period, complete release folder and an empty Lidarr queue for the release. Lidarr API key is a mounted file; the app sends GET requests only. Tests use a synthetic Lidarr server. |
+| Thresholds | 10-minute quiet period over two scan passes; AcoustID score at least 0.90; duration within 3 seconds. |
+| Chinese conversion choice (exclusion) | Any saved, previewed or requested choice excludes the job. Text with Han characters and no choice is kept unconverted, as manual approval keeps it ([PROPOSAL.md](PROPOSAL.md): "Without sufficient evidence, keep the text"). Reversible: a stricter Han-text exclusion would also exclude Japanese kanji. |
+| Partial releases | Every track of the release must be present (edition rule). Then each passing track publishes independently; a failing track waits in Review with its rule named. This matches [PROPOSAL.md](PROPOSAL.md) Matching and review. |
+
+Accepted risk: the Lidarr API key has full access to Lidarr. The administrator accepted this.
+VERIFIED in pinned `v3.1.0.4875`: `src/Lidarr.Http/Authentication/ApiKeyAuthenticationHandler.cs` compares one configured `ApiKey` and grants a single `ApiKey` claim with no scope. The key is accepted from the `X-Api-Key` header or the `apikey` query (`AuthenticationBuilderExtensions.cs`). The app sends it only in the header, so it never appears in a URL or log.
+
+Queue read (VERIFIED, `src/Lidarr.Api.V1/Queue/QueueController.cs`, `QueueResource.cs`): `GET /api/v1/queue` is paged and accepts `includeUnknownArtistItems` and `includeAlbum`. Each item has `albumId`, an optional `album` resource, `status`, `trackedDownloadState`, `outputPath` and `title`. The release-group identifier comes from `album.foreignAlbumId`. Rule: request `includeAlbum=true&includeUnknownArtistItems=true`, read every page within a size and page bound. The check fails when any item has no album, or has the release group of the track's release. An unknown-artist item can be the same import, so it blocks every release until it leaves the queue. The app sends GET requests only, but a compromised app could use the key for writes. The key is stored in 1Password with the `NAS` tag and mounted as a file at deployment.

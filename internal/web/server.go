@@ -326,6 +326,13 @@ type Page struct {
 	CorrectionNotesError                                                                      string
 	HistoryJobUnavailable                                                                     bool
 	PriorityError                                                                             string
+	// Automation is the saved automatic-intake policy. AutomationError says why
+	// it cannot be read or why a change was refused.
+	Automation            flow.AutomationPolicy
+	AutomationError       string
+	AutomationUnavailable bool
+	// DryRun is the latest automatic-intake dry-run result of each job.
+	DryRun flow.AutomationDryRunReport
 	// Outputs are the owned files as observed for the retain decision;
 	// Blocked says why they cannot be retained.
 	Outputs      []flow.OutputCheck
@@ -412,7 +419,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 		}
 		return s
 	},
-		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "clock": clock, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": lyricsNote, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
+		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "clock": clock, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": lyricsNote, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"seconds": func(f float64) int64 { return int64(f * 1000) },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
@@ -443,6 +450,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("GET /review/edition", s.auth(s.editionReuse))
 	mux.HandleFunc("POST /review/edition", s.auth(s.editionReuse))
 	mux.HandleFunc("GET /settings", s.auth(s.settings))
+	mux.HandleFunc("GET /automation", s.auth(s.automation))
 	mux.HandleFunc("GET /history", s.auth(s.history))
 	mux.HandleFunc("GET /outputs", s.auth(s.outputs))
 	mux.HandleFunc("POST /outputs/retain", s.auth(s.retain))
@@ -596,6 +604,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /action", s.auth(s.action))
 	mux.HandleFunc("POST /settings", s.auth(s.saveSettings))
 	mux.HandleFunc("POST /settings/priority", s.auth(s.savePriority))
+	mux.HandleFunc("POST /settings/automation", s.auth(s.saveAutomation))
 	mux.HandleFunc("POST /logout", s.auth(s.logout))
 	return startupGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
@@ -1775,6 +1784,10 @@ func (s *Server) settingsPage(csrf string) Page {
 		p.Error = err.Error()
 		p.SettingsUnavailable = true
 	}
+	if p.Automation, err = s.store.AutomationPolicy(); err != nil {
+		p.AutomationError = err.Error()
+		p.AutomationUnavailable = true
+	}
 	return p
 }
 func (s *Server) settings(w http.ResponseWriter, r *http.Request, csrf string) {
@@ -1795,6 +1808,45 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, csrf strin
 		return
 	}
 	http.Redirect(w, r, "/settings", 303)
+}
+
+// saveAutomation changes the automatic-intake mode. The form names the policy
+// revision it showed, so a stale page cannot overwrite a newer decision.
+func (s *Server) saveAutomation(w http.ResponseWriter, r *http.Request, csrf string) {
+	var e error
+	var revision int64
+	if len(r.PostForm["automation_revision"]) != 1 || len(r.PostForm["automation_rules"]) != 1 || len(r.PostForm["mode"]) != 1 || len(r.PostForm["consent"]) > 1 {
+		e = errors.New("automation form is incomplete or ambiguous; reload before saving")
+	} else if r.PostForm.Get("automation_rules") != strconv.Itoa(flow.AutomationRuleVersion) {
+		e = errors.New("the automatic-intake rules changed since this page was shown; reload before saving")
+	} else if revision, e = strconv.ParseInt(r.PostForm.Get("automation_revision"), 10, 64); e != nil || revision < 0 {
+		e = errors.New("automation form is incomplete or ambiguous; reload before saving")
+	}
+	if e == nil {
+		_, e = s.store.SetAutomationPolicy(r.PostForm.Get("mode"), revision, r.PostForm.Get("consent") == "yes")
+	}
+	if e != nil {
+		p := s.settingsPage(csrf)
+		if !p.AutomationUnavailable {
+			p.AutomationError = e.Error()
+		}
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, "/settings", 303)
+}
+
+// automation shows the latest automatic-intake dry-run result of each job.
+// It only reads; results approve nothing.
+func (s *Server) automation(w http.ResponseWriter, r *http.Request, csrf string) {
+	p := Page{Title: "Automatic-intake dry-run", CSRF: csrf}
+	var e error
+	if p.DryRun, e = s.store.AutomationDryRuns(); e != nil {
+		p.Error = "Cannot read the dry-run results: " + e.Error()
+		s.render(w, p, 500, "")
+		return
+	}
+	s.render(w, p, 200, "")
 }
 
 // savePriority saves the complete submitted order. Dragging submits the
