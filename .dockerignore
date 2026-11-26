@@ -19,6 +19,8 @@
 !internal/web/static/vendor/bootstrap.LICENSE
 !internal/web/static/vendor/htmx.min.js
 !internal/web/static/vendor/htmx.LICENSE
+!LICENSES/
+!LICENSES/music-lib-AGPL-3.0.txt
 !Dockerfile
 !.dockerignore
 **/*_test.go

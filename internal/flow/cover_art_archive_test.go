@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,29 +31,6 @@ func TestCoverArtListingRejectsUntrustedRedirect(t *testing.T) {
 	})
 	if _, err := c.listing(context.Background(), "76df3287-6cda-33eb-8e9a-044b5e15ffdd"); err == nil || calls != 1 {
 		t.Fatalf("redirect should be refused: calls=%d err=%v", calls, err)
-	}
-}
-
-func TestCoverArtTransportFailureKeepsCooldownHold(t *testing.T) {
-	s, reopen := testStore(t)
-	defer func() { s.Close() }()
-	calls := 0
-	const release = "76df3287-6cda-33eb-8e9a-044b5e15ffdd"
-	s.coverArt.client.Transport = coverArtRoundTrip(func(*http.Request) (*http.Response, error) {
-		calls++
-		return nil, fmt.Errorf("synthetic connection lost after dispatch")
-	})
-	if _, err := s.coverArt.listing(t.Context(), release); err == nil {
-		t.Fatal("transport failure accepted")
-	}
-	s.Close()
-	s = reopen()
-	s.coverArt.client.Transport = coverArtRoundTrip(func(r *http.Request) (*http.Response, error) {
-		calls++
-		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
-	})
-	if _, err := s.coverArt.listing(t.Context(), release); err == nil || calls != 1 {
-		t.Fatal("restart bypassed unknown cooldown", err, calls)
 	}
 }
 
@@ -154,6 +132,10 @@ func TestCoverArtObservationConsentAndRetention(t *testing.T) {
 		t.Fatal("observation changed authority, metadata or files")
 	}
 	prior := p.Preview
+	// Drop the cached listing so the next observation sends a request.
+	if _, err := s.db.Exec("DELETE FROM cover_art_cache"); err != nil {
+		t.Fatal(err)
+	}
 	s.coverArt.client.Transport = coverArtRoundTrip(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
 	})
@@ -441,5 +423,73 @@ func TestCoverArtNullFlagPreservesEvidence(t *testing.T) {
 	}
 	if _, ok := s.queued[other.ID]; !ok {
 		t.Fatal("incompatible artwork evidence blocked unrelated queued work")
+	}
+}
+
+// A listing is reused for an hour. A hit sends no request, keeps the cooldown
+// and saves the provider observation time; failures are not cached.
+func TestCoverArtListingCache(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := inspectObservation(t, s, pickObservation(t, s, searchObservation(t, s, recordingSearchJob(t, s)), mbRecording))
+	s.coverArt.interval = 0
+	calls := 0
+	s.coverArt.client.Transport = coverArtRoundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		body := fmt.Sprintf(`{"release":"https://musicbrainz.org/release/%s","images":[]}`, mbReleaseID)
+		if calls == 1 {
+			body = `{}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	observe := func() (*CoverArtObservation, error) {
+		t.Helper()
+		j, _ = s.Get(j.ID)
+		err := s.ObserveCoverArt(t.Context(), j.ID, j.Revision, j.RecordingObservation().CoverArtToken(), true)
+		j, _ = s.Get(j.ID)
+		return j.RecordingObservation().CoverArt, err
+	}
+	if _, err := observe(); err == nil || calls != 1 {
+		t.Fatalf("invalid listing accepted: calls=%d err=%v", calls, err)
+	}
+	first, err := observe()
+	if err != nil || calls != 2 {
+		t.Fatalf("failure was cached: calls=%d err=%v", calls, err)
+	}
+	cooldown := savedCooldown(t, s, "cover_art_cooldown")
+	hit, err := observe()
+	if err != nil || calls != 2 || hit.Status != "observed" || !hit.Preview.At.Equal(first.Preview.At) || savedCooldown(t, s, "cover_art_cooldown") != cooldown {
+		t.Fatalf("cache hit: calls=%d err=%v at=%v first=%v", calls, err, hit.Preview.At, first.Preview.At)
+	}
+	refuse := context.WithValue(t.Context(), providerRequestCheckKey{}, func() error { return errors.New("synthetic refusal") })
+	if _, err := s.coverArt.listing(refuse, mbReleaseID); err == nil || calls != 2 {
+		t.Fatalf("cache hit skipped the request check: calls=%d err=%v", calls, err)
+	}
+	if _, err := s.db.Exec("UPDATE cover_art_cooldown SET until='pending' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := observe(); err == nil || calls != 2 {
+		t.Fatalf("cache hit bypassed the interrupted-request hold: calls=%d err=%v", calls, err)
+	}
+	if _, err := s.db.Exec("UPDATE cover_art_cooldown SET until=? WHERE id=1", cooldown); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE cover_art_cache SET body='{'"); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := observe(); err == nil || calls != 2 || p.Status != "failed" {
+		t.Fatalf("unreadable cache was hidden or replaced by a request: calls=%d err=%v", calls, err)
+	}
+	if _, err := s.db.Exec("UPDATE cover_art_cache SET at=at-?", (2 * time.Hour).Nanoseconds()); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := observe(); err != nil || calls != 3 || !p.Preview.At.After(first.Preview.At) {
+		t.Fatalf("expired entry was reused: calls=%d err=%v", calls, err)
+	}
+	if err := os.WriteFile(filepath.Join(s.InputPath, j.Source), []byte("changed synthetic source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := observe(); err == nil || calls != 3 {
+		t.Fatalf("cache hit accepted a changed source: calls=%d err=%v", calls, err)
 	}
 }

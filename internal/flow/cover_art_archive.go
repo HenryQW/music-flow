@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -53,6 +54,7 @@ type coverArtArchive struct {
 	disabled bool
 	client   *http.Client
 	dispatch chan struct{}
+	ttl      time.Duration
 	pace
 }
 
@@ -61,6 +63,7 @@ func newCoverArtArchive(db *sql.DB) *coverArtArchive {
 		db:       db,
 		client:   &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		dispatch: make(chan struct{}, 1),
+		ttl:      time.Hour,
 		pace:     pace{interval: time.Second},
 	}
 }
@@ -97,6 +100,18 @@ func (c *coverArtArchive) listing(ctx context.Context, release string) (result c
 			}
 			c.mu.Unlock()
 		}
+		// A recent validated listing needs no request, pause or cooldown.
+		hit, at, e := cached(c.db, "cover_art_cache", release, c.ttl, &result)
+		if e != nil {
+			return coverArtListing{}, &ProviderError{"Cover Art Archive cache could not be read."}
+		}
+		if hit {
+			if err = checkProviderRequest(ctx); err != nil {
+				return coverArtListing{}, err
+			}
+			result.At = at
+			return result, nil
+		}
 	}
 	if err = c.reserve(ctx, "Cover Art Archive", "a pause between requests"); err != nil {
 		return coverArtListing{}, err
@@ -127,6 +142,13 @@ func (c *coverArtArchive) listing(ctx context.Context, release string) (result c
 				c.disabled = true
 				result = coverArtListing{}
 				resultErr = &ProviderError{"Cover Art Archive cooldown could not be saved; manual recovery is required."}
+			}
+		}
+		// Only a complete validated listing is reused.
+		if c.db != nil && resultErr == nil {
+			// A failed cache write keeps the valid listing; the next request asks again.
+			if err := keep(c.db, "cover_art_cache", release, result.At, c.ttl, result); err != nil {
+				log.Printf("Cover Art Archive listing was not cached: %v", err)
 			}
 		}
 	}()
@@ -197,6 +219,7 @@ func (c *coverArtArchive) listing(ctx context.Context, release string) (result c
 		if err != nil {
 			return coverArtListing{}, &ProviderError{"Cover Art Archive returned an unsupported release listing."}
 		}
+		result.At = time.Now().UTC()
 		return result, nil
 	}
 	return coverArtListing{}, &ProviderError{"Cover Art Archive returned too many listing redirects."}
@@ -308,6 +331,8 @@ func (p RecordingObservation) CoverArtToken() string {
 type coverArtListing struct {
 	Release string
 	Images  []coverArtSummary
+	// At is when the provider response was received; a cache hit keeps it.
+	At time.Time `json:"-"`
 }
 
 type coverArtSummary struct {
@@ -439,7 +464,7 @@ func (s *Store) ObserveCoverArt(ctx context.Context, id int64, rev int, token st
 			return current, e
 		}
 		var now string
-		if e = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND length(CAST(body AS BLOB))<=?", id, MaxInitialRecordBytes).Scan(&now); e != nil {
+		if e = s.db.QueryRow("SELECT body FROM jobs WHERE id=? AND octet_length(body)<=?", id, MaxInitialRecordBytes).Scan(&now); e != nil {
 			return current, e
 		}
 		if now != raw {
@@ -480,7 +505,7 @@ func (s *Store) ObserveCoverArt(ctx context.Context, id int64, rev int, token st
 	p := current.RecordingSearch.Selected.CoverArt
 	if requestErr == nil {
 		p.Status = "observed"
-		p.Preview = &CoverArtPreview{Release: release, InspectionToken: inspection, InspectionNumber: inspectionNumber, InspectionAt: inspectionAt, At: time.Now().UTC(), Images: listing.Images}
+		p.Preview = &CoverArtPreview{Release: release, InspectionToken: inspection, InspectionNumber: inspectionNumber, InspectionAt: inspectionAt, At: listing.At, Images: listing.Images}
 		if err = checkRecordingObservationSize(current); err != nil {
 			requestErr = err
 		}

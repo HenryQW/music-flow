@@ -5,6 +5,8 @@ These checks do not establish recording matches, deployment-network access or pr
 
 A stopped request or transport failure can leave a provider cooldown that needs investigation. The authenticated Jobs page names affected providers before a new request. It omits requests that are still active. When the Jobs query fails, full and partial error responses retain the warning if a provider is held or its status cannot be checked. The check does not change the cooldown or recover the provider. Focused offline checks passed in `/tmp/music-flow-provider-holds.log`; scoped static analysis passed in `/tmp/music-flow-provider-holds-vet.log`. The full and partial error paths passed `/tmp/music-flow-provider-error-final.log`; scoped web static analysis passed `/tmp/music-flow-provider-error-vet.log`. A browser rendered saved synthetic authenticated responses for the normal page and the partial error; neither check submitted a live form.
 
+Jobs shows a recovery form for each held provider whose marker it can read. With explicit consent, recovery replaces an interrupted (`pending`), unparseable or disabled cooldown with a 1-hour pause. The pause is deliberately conservative because the real provider backoff is unknown. The form needs the signed-in session, the form token and a same-origin request. Recovery is refused while that provider has an active request, when the saved marker changed after Jobs showed it, and while a valid cooldown has not ended; a refusal changes nothing. Recovery sends no provider request and saves the old and new values in the `provider_cooldown_recoveries` table, which the app does not display. QQ Music recovery grants no access: permission and rights stay unverified, and each search still needs its own consent. Focused offline synthetic tests passed for all three providers; no live provider, browser or deployed service was checked. See [PROVIDER-COOLDOWN-RECOVERY-PLAN.md](PROVIDER-COOLDOWN-RECOVERY-PLAN.md).
+
 ## LRCLIB
 
 LRCLIB is a plain and timed lyrics catalogue.
@@ -21,7 +23,8 @@ The search fetches no lyric bodies and does not authorize processing.
 A failed or empty retry keeps earlier results with their original query.
 A request holds the store lock until response headers arrive, for at most the ten-second client timeout.
 An interrupted request or a transport failure after dispatch can leave a durable cooldown marker that blocks further LRCLIB searches.
-There is no supported in-app recovery for that marker yet; preserve the database and its companions.
+The Jobs recovery form replaces that marker with a 1-hour pause and sends no request. Preserve the database and its companions before any manual inspection.
+A valid response, including an empty one, stays in the `lrclib_cache` table for one hour, keyed by the exact query. A repeat search in that hour sends no request and saves the original observation time. A pending or invalid cooldown still refuses it.
 
 Focused offline flow and web tests passed on the combined checkout: `/tmp/music-flow-lrclib-integrated.log`.
 One public summary search through the candidate client returned 20 results: `/tmp/music-flow-lrclib-public-probe/probe.log`.
@@ -54,7 +57,9 @@ The listing request itself returned a temporary redirect to an Internet Archive 
 
 A public example returned six summaries through the application client. Focused non-root tests covered consent, source and review changes, redirect validation, saved evidence, restart and link cancellation. An authenticated synthetic page showed the separate unchecked consent and escaped provider text. The page check used saved HTML, not a live submission. These checks do not establish broad coverage, player behavior or permission to use artwork.
 
-Requests are serialized and spaced. The service holds the store lock until each response's headers arrive, for up to the client timeout. A stopped request or a transport failure after dispatch can leave a persistent cooldown marked `pending`; there is no in-app recovery for that state. Keep the database and its companion files together for investigation. Artwork download, selection, embedding and rights checks remain unimplemented.
+Requests are serialized and spaced. The service holds the store lock until each response's headers arrive, for up to the client timeout. A stopped request or a transport failure after dispatch can leave a persistent cooldown marked `pending`; the Jobs recovery form replaces it with a 1-hour pause and sends no request. Keep the database and its companion files together for investigation. Artwork download, selection, embedding and rights checks remain unimplemented.
+
+A validated listing stays in the `cover_art_cache` table for one hour, keyed by the release identifier. A repeat observation of that release in that hour sends no request and saves the original observation time. A pending or invalid cooldown still refuses it. Failures and invalid listings are not cached.
 
 ```sh
 curl --silent --show-error --max-time 12 --head 'https://coverartarchive.org/release/76df3287-6cda-33eb-8e9a-044b5e15ffdd/front'
@@ -64,7 +69,64 @@ The archive says it collects covers for archival use and advises users to [use i
 
 ## Required Chinese providers
 
-QQ Music and NetEase remain required and unconnected.
+### GitHub alternatives checked on 24 November 2026
+
+The following projects describe their own capabilities.
+The bounded search probes are recorded below.
+The provider rules and content-use questions below still apply.
+
+| Project | Reported scope | Fit and limits |
+| --- | --- | --- |
+| [music-lib v1.1.2](https://github.com/guohuiyuan/music-lib/tree/9090970e54527d382e4e5b2818c6b072e838d912) | Go library for QQ Music and NetEase song and album search, lyrics and other operations. | AGPL-3.0. Its [QQ search](https://github.com/guohuiyuan/music-lib/blob/9090970e54527d382e4e5b2818c6b072e838d912/qq/song.go) and [NetEase search](https://github.com/guohuiyuan/music-lib/blob/9090970e54527d382e4e5b2818c6b072e838d912/netease/netease.go) send cookies over HTTP. Its [request helper](https://github.com/guohuiyuan/music-lib/blob/9090970e54527d382e4e5b2818c6b072e838d912/utils/request.go) reads response bodies without a size limit. Do not integrate it unchanged. |
+| [QQMusicApi](https://github.com/L-1124/QQMusicApi) | Python client for QQ Music interfaces. | GPL-3.0 or later; its README limits use to technical research. It adds a Python runtime to this Go application. |
+| [netease-cloud-music](https://github.com/chaunsin/netease-cloud-music) | Go client and command-line tools for NetEase interfaces. | MIT; its README says personal learning only and warns that interfaces can change. It covers NetEase only. |
+| [QQ Music official skill](https://github.com/tencentmusic/qqmusic-skills) and [NetEase official skills](https://github.com/NetEase/skills) | Provider-documented search routes. | Require separate provider credentials. QQ Music's documented personal-search terms and NetEase onboarding remain relevant. |
+| [NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) | Earlier NetEase Node.js interface. | The maintainer says the repository is no longer maintained. |
+
+The Go library is the most direct two-provider technical reference, but its transport and licence need review.
+Do not send credentials over its HTTP endpoints or infer permission to save provider content from a successful search.
+
+### music-lib search probe
+
+On 24 November 2026, two searches per provider used `music-lib` v1.1.2 on the development Mac.
+The probe used one public Chinese song title and artist, empty credentials and no private library data.
+It called the library's song-search methods, with a 12-second request limit, a 1 MiB response limit and an allowlist for the two expected hosts.
+Those safeguards were supplied by the probe and are not the library's default transport.
+No lyrics, artwork or media were requested.
+The logs and probe source are in `/tmp/music-flow-provider-probe.FM3z65Bj/`.
+
+| Provider | Responses | Returned results | First result in the second search |
+| --- | --- | --- | --- |
+| QQ Music | HTTP 200, provider code 0 | 10 in both searches | The requested artist and title; album and duration were present. |
+| NetEase | HTTP 200, provider code 200 | 1, then 4 | A cover by a different artist; album and duration were present. |
+
+The different NetEase counts have no established cause.
+The library's [search code](https://github.com/guohuiyuan/music-lib/blob/9090970e54527d382e4e5b2818c6b072e838d912/netease/song.go) filters results based on playback availability.
+Both provider search paths use unencrypted HTTP and set a random IP header.
+These probes do not establish recording identity, deployment-network access, broad coverage, authenticated access or permission for permanent output.
+
+### Other client probes
+
+On 24 November 2026, [QQMusicApi](https://github.com/L-1124/QQMusicApi/tree/3791254d56f9cac683ab1729b105c49ea53065ed) v0.9.0 returned five song results for one public title-and-artist search, with HTTP 200 and provider code 0.
+The provider reported 828 total results; the first result matched the requested title and artist.
+The client first obtained a synthetic device identifier and an anonymous session through two Tencent endpoints.
+A guarded transport permitted those requests and the search, blocked account credentials and redirects, and limited each response to 512 KiB.
+Its separate quick-search suggestion method returned no songs for one query, with HTTP 200 and provider code 0.
+Evidence: `/tmp/qqmusic-public-probe-20261124/song-search-live.log` and `/tmp/qqmusic-public-probe-20261124/probe.log`.
+
+For [netease-cloud-music](https://github.com/chaunsin/netease-cloud-music/tree/77f510b48f9f7956f83fcf7fe8bdb348ae6ab92b), the built-in `SearchDefault` returned six default search suggestions with provider code 200.
+It does not search for a caller's song title.
+The inspected revision has no built-in song-search method; a custom call through its Linux request interface received HTTP 200 and a JSON body with provider code 200, but the client failed with `LinuxApiDecrypt: aesDecrypt: encode: encoding/hex: invalid byte: U+007B '{'`.
+The custom request used the song-search shape from `music-lib`; it is not a built-in endpoint of this client.
+Both probes used no account credentials and a bounded HTTPS transport with certificate verification.
+The client's [default transport](https://github.com/chaunsin/netease-cloud-music/blob/77f510b48f9f7956f83fcf7fe8bdb348ae6ab92b/api/api.go) disables certificate verification, so the probe replaced it.
+Evidence: `/tmp/music-flow-other-providers.hvPufpju/default-search.log` and `/tmp/music-flow-other-providers.hvPufpju/probe-identity.log`.
+
+The default-branch commits inspected were dated 7 November 2026 for QQMusicApi, 9 November for the NetEase Go client, 25 June for the QQ Music skill, and 31 March for the NetEase skills.
+These dates indicate recent source changes, not confirmed support or working functionality.
+The original [NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi) is archived and says it is no longer maintained.
+
+QQ Music now offers consented, unapproved candidate searches in Review. It does not supply lyrics or establish identity, processing permission or content rights. NetEase is deferred to a future release and is not connected. See [QQ Music search integration](QQ-MUSIC-PLAN.md) for tests and licence limits.
 Their verified access constraints and unresolved content-use conditions are in [Operations](OPERATIONS.md#required-chinese-provider-entry-checks).
 The user chose to evaluate and use the approach in [music-tag-web](https://github.com/xhongc/music-tag-web) without contacting the providers first.
 This choice does not establish provider permission or third-party content rights.

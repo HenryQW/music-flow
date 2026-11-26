@@ -193,7 +193,7 @@ func (c *ITunes) get(ctx context.Context, path string, query url.Values, fresh b
 	}
 	var results []itunesResult
 	if !fresh {
-		if hit, e := cached(c.db, "itunes_cache", cacheKey, c.ttl, &results); hit || e != nil {
+		if hit, _, e := cached(c.db, "itunes_cache", cacheKey, c.ttl, &results); hit || e != nil {
 			if e == nil && strictCollection {
 				e = validateCollectionResults(results, collection)
 			}
@@ -240,33 +240,34 @@ func (c *ITunes) get(ctx context.Context, path string, query url.Values, fresh b
 	if ctx.Value(artistITunesWireKey{}) != nil || ctx.Value(collectionWireKey{}) != nil || ctx.Value(itunesAlbumRefreshWireKey{}) != nil {
 		return results, nil // Exact wire evidence never enters the typed cache.
 	}
-	return results, keep(c.db, "itunes_cache", cacheKey, c.ttl, results)
+	return results, keep(c.db, "itunes_cache", cacheKey, time.Now(), c.ttl, results)
 }
 
 // cached reads an unexpired entry of a provider cache table into v and
-// reports whether there was one.
-func cached(db *sql.DB, table, key string, ttl time.Duration, v any) (bool, error) {
+// reports whether there was one and when the provider response was received.
+func cached(db *sql.DB, table, key string, ttl time.Duration, v any) (bool, time.Time, error) {
 	now := time.Now()
 	var body []byte
-	e := db.QueryRow("SELECT body FROM "+table+" WHERE key=? AND at>? AND at<=?", key, now.Add(-ttl).UnixNano(), now.UnixNano()).Scan(&body)
+	var at int64
+	e := db.QueryRow("SELECT at, body FROM "+table+" WHERE key=? AND at>? AND at<=?", key, now.Add(-ttl).UnixNano(), now.UnixNano()).Scan(&at, &body)
 	if errors.Is(e, sql.ErrNoRows) {
-		return false, nil
+		return false, time.Time{}, nil
 	}
 	if e != nil {
-		return false, e
+		return false, time.Time{}, e
 	}
-	return true, json.Unmarshal(body, v)
+	return true, time.Unix(0, at).UTC(), json.Unmarshal(body, v)
 }
 
-// keep saves v in a provider cache table, then keeps at most 256 unexpired
-// entries, the newest first.
-func keep(db *sql.DB, table, key string, ttl time.Duration, v any) error {
+// keep saves v, received at the given time, in a provider cache table, then
+// keeps at most 256 unexpired entries, the newest first.
+func keep(db *sql.DB, table, key string, at time.Time, ttl time.Duration, v any) error {
 	body, e := json.Marshal(v)
 	if e != nil {
 		return e
 	}
 	now := time.Now()
-	if _, e = db.Exec("INSERT OR REPLACE INTO "+table+" VALUES(?,?,?)", key, now.UnixNano(), body); e != nil {
+	if _, e = db.Exec("INSERT OR REPLACE INTO "+table+" VALUES(?,?,?)", key, at.UnixNano(), body); e != nil {
 		return e
 	}
 	_, e = db.Exec("DELETE FROM "+table+" WHERE at<=? OR key NOT IN (SELECT key FROM "+table+" ORDER BY at DESC LIMIT 256)", now.Add(-ttl).UnixNano())
