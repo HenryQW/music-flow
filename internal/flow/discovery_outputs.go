@@ -222,6 +222,7 @@ type outputSourceState uint8
 const (
 	outputSourceUnknown outputSourceState = iota
 	outputSourceReadable
+	outputSourceOversized // A confined regular file too large for source hashing.
 	outputSourceAbsent
 	outputSourceDenied
 	outputSourceBlocked              // A search-denied ancestor; the source itself is unknown.
@@ -231,7 +232,7 @@ const (
 
 type outputSource struct {
 	state    outputSourceState
-	witness  fs.FileInfo // Denied regular file or last observable directory.
+	witness  fs.FileInfo // Oversized or denied regular file, or last observable directory.
 	ancestor string
 	parents  []fs.FileInfo // Observable prefix directories, in path order.
 }
@@ -239,7 +240,8 @@ type outputSource struct {
 // outputSourceCheck never interprets an arbitrary source error as deletion.
 // Permission denial qualifies only with either a no-symlink regular-file
 // witness or a confined witness of the last observable directory. A blocked
-// ancestor says nothing about the hidden source. Other errors remain diagnostics.
+// ancestor says nothing about the hidden source. A readable oversized regular
+// file is witnessed without claiming its identity. Other errors remain diagnostics.
 // The source diagnostic is returned even when independent output checks qualify.
 func (s *Store) outputSourceCheck(ctx context.Context, rel string) (outputSource, error) {
 	if err := ctx.Err(); err != nil {
@@ -247,13 +249,40 @@ func (s *Store) outputSourceCheck(ctx context.Context, rel string) (outputSource
 	}
 	f, err := openRegular(s.input, rel)
 	if err == nil {
-		return outputSource{state: outputSourceReadable}, f.Close()
+		info, statErr := f.Stat()
+		closeErr := f.Close()
+		if err := errors.Join(statErr, closeErr, ctx.Err()); err != nil {
+			return outputSource{}, outputDiagnostic("SOURCE", err)
+		}
+		if info.Size() > maxScanFileBytes {
+			diagnostic := safetyHold{errors.New("file exceeds 512 MiB")}
+			parents, witnessErr := auditDirectoryWitness(ctx, s.inputAnchor, s.InputPath, rel)
+			if witnessErr != nil {
+				return outputSource{}, outputDiagnostic("SOURCE", errors.Join(diagnostic, witnessErr))
+			}
+			again, openErr := openRegularMetadata(s.input, rel)
+			if openErr != nil {
+				return outputSource{}, outputDiagnostic("SOURCE", errors.Join(diagnostic, openErr))
+			}
+			now, statErr := again.Stat()
+			closeErr := again.Close()
+			last, parentErr := auditDirectoryWitness(ctx, s.inputAnchor, s.InputPath, rel)
+			if err := errors.Join(statErr, closeErr, parentErr, ctx.Err()); err != nil {
+				return outputSource{}, outputDiagnostic("SOURCE", errors.Join(diagnostic, err))
+			}
+			if !sameSource(info, now) || !sameOutputSourceParents(parents, last) {
+				return outputSource{}, outputDiagnostic("SOURCE", errors.Join(diagnostic, errors.New("source changed during oversized source check")))
+			}
+			return outputSource{state: outputSourceOversized, witness: info, parents: parents}, outputDiagnostic("SOURCE", diagnostic)
+		}
+		return outputSource{state: outputSourceReadable}, nil
 	}
 	if cancelled := ctx.Err(); cancelled != nil {
 		return outputSource{}, cancelled
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return outputSource{state: outputSourceAbsent}, nil
+		source, witnessErr := s.witnessInaccessibleOutputSource(ctx, rel, outputSourceAbsent, nil)
+		return source, outputDiagnostic("SOURCE", witnessErr)
 	}
 	if errors.Is(err, fs.ErrPermission) {
 		diagnostic := fmt.Errorf("cannot read source: %w", err)
@@ -278,9 +307,51 @@ func (s *Store) outputSourceCheck(ctx context.Context, rel string) (outputSource
 		if metadataErr = errors.Join(statErr, closeErr, ctx.Err()); metadataErr != nil {
 			return outputSource{}, outputDiagnostic("SOURCE", errors.Join(diagnostic, metadataErr))
 		}
-		return outputSource{state: outputSourceDenied, witness: info}, outputDiagnostic("SOURCE", diagnostic)
+		source, witnessErr := s.witnessInaccessibleOutputSource(ctx, rel, outputSourceDenied, info)
+		return source, outputDiagnostic("SOURCE", errors.Join(diagnostic, witnessErr))
 	}
 	return outputSource{}, outputDiagnostic("SOURCE", fmt.Errorf("cannot establish source absence: %w", err))
+}
+
+// Bind absence or file-read denial to stable root and parent directories.
+func (s *Store) witnessInaccessibleOutputSource(ctx context.Context, rel string, state outputSourceState, info fs.FileInfo) (outputSource, error) {
+	parents, err := auditDirectoryWitness(ctx, s.inputAnchor, s.InputPath, rel)
+	if err != nil {
+		return outputSource{}, err
+	}
+	f, lookupErr := openRegular(s.input, rel)
+	if lookupErr == nil {
+		// Preserve the observed denial as a diagnostic, but do not attach a
+		// witness that could authorize a hold after readability changed.
+		if state == outputSourceDenied {
+			return outputSource{state: state}, errors.Join(f.Close(), errors.New("source became readable during check"))
+		}
+		return outputSource{}, errors.Join(f.Close(), errors.New("source became readable during check"))
+	}
+	if (state == outputSourceAbsent && !errors.Is(lookupErr, fs.ErrNotExist)) || (state == outputSourceDenied && !errors.Is(lookupErr, fs.ErrPermission)) {
+		return outputSource{}, fmt.Errorf("source changed during check: %w", lookupErr)
+	}
+	if state == outputSourceDenied {
+		f, err := openRegularMetadata(s.input, rel)
+		if err != nil {
+			return outputSource{}, err
+		}
+		now, statErr := f.Stat()
+		if err := errors.Join(statErr, f.Close()); err != nil {
+			return outputSource{}, err
+		}
+		if !sameSource(info, now) {
+			return outputSource{}, errors.New("source changed during denied check")
+		}
+	}
+	last, err := auditDirectoryWitness(ctx, s.inputAnchor, s.InputPath, rel)
+	if err != nil {
+		return outputSource{}, err
+	}
+	if !sameOutputSourceParents(parents, last) {
+		return outputSource{}, errors.New("source directory changed during check")
+	}
+	return outputSource{state: state, witness: info, parents: parents}, nil
 }
 
 // unreadableRootOutputSource handles a searchable input root that cannot be
@@ -473,24 +544,28 @@ func (s *Store) blockedOutputSource(ctx context.Context, rel string) (result out
 // Reopen the configured absolute path without following any symlink. O_PATH
 // requires search permission on its parents, but not on the root itself.
 func (s *Store) checkInputRootPath(witness fs.FileInfo) error {
-	if !filepath.IsAbs(s.InputPath) {
-		return errors.New("input root path is not absolute")
+	return checkAuditRootPath(s.InputPath, witness)
+}
+
+func checkAuditRootPath(path string, witness fs.FileInfo) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("audit root path is not absolute")
 	}
-	fd, err := unix.Openat2(unix.AT_FDCWD, s.InputPath, &unix.OpenHow{
+	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
 		Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_SYMLINKS,
 	})
 	if err != nil {
-		return fmt.Errorf("cannot verify input root path: %w", err)
+		return fmt.Errorf("cannot verify audit root path: %w", err)
 	}
-	f := os.NewFile(uintptr(fd), s.InputPath)
+	f := os.NewFile(uintptr(fd), path)
 	info, statErr := f.Stat()
 	closeErr := f.Close()
 	if err := errors.Join(statErr, closeErr); err != nil {
 		return err
 	}
 	if !sameSource(witness, info) {
-		return errors.New("input root path changed during denied lookup")
+		return errors.New("audit root path changed during output check")
 	}
 	return nil
 }
@@ -514,12 +589,58 @@ func sameOutputSourceParents(a, b []fs.FileInfo) bool {
 	return true
 }
 
+// auditDirectoryWitness captures the root and every existing parent without
+// following symlinks. A missing parent ends the observable prefix.
+func auditDirectoryWitness(ctx context.Context, root *os.File, rootPath, rel string) ([]fs.FileInfo, error) {
+	if root == nil || !filepath.IsLocal(rel) {
+		return nil, errors.New("cannot establish confined audit root")
+	}
+	info, err := root.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAuditRootPath(rootPath, info); err != nil {
+		return nil, err
+	}
+	parents := []fs.FileInfo{info}
+	parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
+	for i := 1; i < len(parts); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f, err := openConfinedAt(root, filepath.Join(parts[:i]...), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, true)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		parent, statErr := f.Stat()
+		closeErr := f.Close()
+		if err := errors.Join(statErr, closeErr); err != nil {
+			return nil, err
+		}
+		parents = append(parents, parent)
+	}
+	return parents, ctx.Err()
+}
+
+func (s *Store) outputDirectoryWitness(ctx context.Context, rel string) ([]fs.FileInfo, error) {
+	root, err := s.output.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	parents, witnessErr := auditDirectoryWitness(ctx, root, s.OutputPath, rel)
+	return parents, errors.Join(witnessErr, root.Close())
+}
+
 // absentOutputEvidence records only a stable mismatch or a missing owned file.
 // A nil witness means missing. Unsafe, oversized, changing or unreadable files
 // produce diagnostics, never a claim that their bytes were externally edited.
 type absentOutputEvidence struct {
 	file    OwnedFile
 	witness fs.FileInfo
+	parents []fs.FileInfo
 }
 
 func (s *Store) scanAbsentOutput(ctx context.Context, j Job, raw string) error {
@@ -528,7 +649,7 @@ func (s *Store) scanAbsentOutput(ctx context.Context, j Job, raw string) error {
 		return nil
 	}
 	source, sourceErr := s.outputSourceCheck(ctx, j.Source)
-	if source.state != outputSourceAbsent && source.state != outputSourceDenied && source.state != outputSourceBlocked && source.state != outputSourceRootUnreadable && source.state != outputSourceRootUnreadableAbsent {
+	if source.state != outputSourceOversized && source.state != outputSourceAbsent && source.state != outputSourceDenied && source.state != outputSourceBlocked && source.state != outputSourceRootUnreadable && source.state != outputSourceRootUnreadableAbsent {
 		return sourceErr
 	}
 	if ownershipErr != nil {
@@ -624,6 +745,32 @@ func checkAbsentOwnershipFields(ctx context.Context, raw string) error {
 	return ctx.Err()
 }
 
+func outputAuditCancellation(cancelled error, observed ...error) error {
+	if cancelled == nil {
+		return nil
+	}
+	return errors.Join(errors.Join(observed...), cancelled)
+}
+
+const maxOutputAuditDiagnostics = 8
+
+var errOutputAuditDiagnosticsOmitted = errors.New("additional owned output errors omitted")
+
+type outputAuditDiagnostics struct {
+	count  int
+	result error
+}
+
+func (d *outputAuditDiagnostics) add(err error) {
+	if d.count < maxOutputAuditDiagnostics {
+		d.result = errors.Join(d.result, err)
+		d.count++
+	} else if d.count == maxOutputAuditDiagnostics {
+		d.result = errors.Join(d.result, errOutputAuditDiagnosticsOmitted)
+		d.count++
+	}
+}
+
 func (s *Store) absentOutputEvidence(ctx context.Context, owned []OwnedFile) (*absentOutputEvidence, error) {
 	// Validate the entire saved set before reading even its first file. A
 	// missing different file cannot make invalid ownership evidence usable.
@@ -647,29 +794,54 @@ func (s *Store) absentOutputEvidence(ctx context.Context, owned []OwnedFile) (*a
 		paths[path] = true
 	}
 	var evidence *absentOutputEvidence
-	var readErr error
+	var readErr outputAuditDiagnostics
 	for _, file := range owned {
+		parents, parentErr := s.outputDirectoryWitness(ctx, file.Path)
+		if cancelled := outputAuditCancellation(ctx.Err(), readErr.result, parentErr); cancelled != nil {
+			return nil, cancelled
+		}
+		if parentErr != nil {
+			readErr.add(fmt.Errorf("cannot assess owned output %q: %w", file.Path, parentErr))
+			continue
+		}
 		h, witness, err := scanHash(ctx, s.output, file.Path)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if cancelled := outputAuditCancellation(ctx.Err(), readErr.result, err); cancelled != nil {
+			return nil, cancelled
+		}
+		last, parentErr := s.outputDirectoryWitness(ctx, file.Path)
+		if cancelled := outputAuditCancellation(ctx.Err(), readErr.result, err, parentErr); cancelled != nil {
+			return nil, cancelled
+		}
+		if parentErr != nil {
+			readErr.add(fmt.Errorf("cannot assess owned output %q: %w", file.Path, errors.Join(err, parentErr)))
+			continue
+		}
+		if !sameOutputSourceParents(parents, last) {
+			readErr.add(fmt.Errorf("cannot assess owned output %q: %w", file.Path, errors.Join(err, errors.New("output directory changed during check"))))
+			continue
+		}
+		var closeErr scanHashCloseError
+		if errors.As(err, &closeErr) {
+			readErr.add(fmt.Errorf("cannot assess owned output %q: %w", file.Path, err))
+			continue
 		}
 		if errors.Is(err, fs.ErrNotExist) {
 			if evidence == nil {
-				evidence = &absentOutputEvidence{file: file}
+				evidence = &absentOutputEvidence{file: file, parents: parents}
 			}
 			continue
 		}
 		if err != nil {
-			// Keep one diagnostic, but do not hide an independently missing
+			// Keep bounded diagnostics without hiding an independently missing
 			// or stably mismatched later file behind an unreadable earlier one.
-			readErr = fmt.Errorf("cannot assess owned output %q: %w", file.Path, err)
+			readErr.add(fmt.Errorf("cannot assess owned output %q: %w", file.Path, err))
 			continue
 		}
 		if h != file.Hash && evidence == nil {
-			evidence = &absentOutputEvidence{file: file, witness: witness}
+			evidence = &absentOutputEvidence{file: file, witness: witness, parents: parents}
 		}
 	}
-	return evidence, readErr
+	return evidence, readErr.result
 }
 
 // holdAbsentOutput rechecks short filesystem witnesses under the store lock.
@@ -703,17 +875,23 @@ func (s *Store) holdAbsentOutput(ctx context.Context, j Job, raw string, source 
 		return errors.New("track changed during owned output check; result discarded")
 	}
 	nowSource, sourceErr := s.outputSourceCheck(ctx, current.Source)
-	if nowSource.state != outputSourceAbsent && nowSource.state != outputSourceDenied && nowSource.state != outputSourceBlocked && nowSource.state != outputSourceRootUnreadable && nowSource.state != outputSourceRootUnreadableAbsent {
+	if nowSource.state != outputSourceOversized && nowSource.state != outputSourceAbsent && nowSource.state != outputSourceDenied && nowSource.state != outputSourceBlocked && nowSource.state != outputSourceRootUnreadable && nowSource.state != outputSourceRootUnreadableAbsent {
 		return errors.Join(sourceErr, errors.New("source became readable or uncertain during owned output check; result discarded for ordinary discovery"))
 	}
-	if nowSource.state != source.state || nowSource.ancestor != source.ancestor || (source.witness != nil && (nowSource.witness == nil || !sameSource(source.witness, nowSource.witness))) || !sameOutputSourceParents(source.parents, nowSource.parents) {
+	if (source.state == outputSourceDenied && source.witness == nil) || nowSource.state != source.state || nowSource.ancestor != source.ancestor || (source.witness != nil && (nowSource.witness == nil || !sameSource(source.witness, nowSource.witness))) || !sameOutputSourceParents(source.parents, nowSource.parents) {
 		return errors.Join(sourceErr, errors.New("source changed during owned output check; result discarded"))
+	}
+	parents, err := s.outputDirectoryWitness(ctx, evidence.file.Path)
+	if err != nil {
+		return fmt.Errorf("cannot confirm owned output directory; result discarded: %w", err)
+	}
+	if !sameOutputSourceParents(evidence.parents, parents) {
+		return errors.New("owned output directory changed during check; result discarded")
 	}
 	f, err := openRegular(s.output, evidence.file.Path)
 	if evidence.witness == nil {
 		if err == nil {
-			f.Close()
-			return errors.New("owned output reappeared during check; result discarded")
+			return errors.Join(f.Close(), errors.New("owned output reappeared during check; result discarded"))
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("cannot confirm missing owned output: %w", err)
@@ -723,13 +901,19 @@ func (s *Store) holdAbsentOutput(ctx context.Context, j Job, raw string, source 
 			return fmt.Errorf("cannot confirm owned output witness: %w", err)
 		}
 		now, statErr := f.Stat()
-		f.Close()
-		if statErr != nil {
-			return statErr
+		if err := errors.Join(statErr, f.Close()); err != nil {
+			return err
 		}
 		if !sameSource(evidence.witness, now) {
 			return errors.New("owned output changed during check; result discarded")
 		}
+	}
+	parents, err = s.outputDirectoryWitness(ctx, evidence.file.Path)
+	if err != nil {
+		return fmt.Errorf("cannot confirm owned output directory; result discarded: %w", err)
+	}
+	if !sameOutputSourceParents(evidence.parents, parents) {
+		return errors.New("owned output directory changed during check; result discarded")
 	}
 	if err = ctx.Err(); err != nil {
 		return err

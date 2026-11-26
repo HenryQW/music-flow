@@ -126,7 +126,7 @@ var errScanPartial = errors.New("scan pass limit reached; the next pass continue
 
 // Scan shares one admission gate with scheduled discovery. Before source
 // traversal it admits at most 100 saved jobs for independent output checks
-// when sources are absent or regular files deny read permission, in 15 seconds.
+// when sources are absent, oversized or inaccessible, in 15 seconds.
 // Source traversal attempts at most 500 supported paths or
 // 2000 new directory entries in two minutes. File errors advance the cursor, so
 // one invalid source cannot prevent the rest of the library from being read.
@@ -203,7 +203,7 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(rel))
-		if ext != ".m4a" && ext != ".mp3" && ext != ".flac" {
+		if ext != ".m4a" && ext != ".mp3" && ext != ".flac" && ext != ".wav" {
 			d.Cursor = rel
 			return nil
 		}
@@ -276,14 +276,20 @@ func sameSource(a, b fs.FileInfo) bool {
 		a.Sys().(*syscall.Stat_t).Ctim == b.Sys().(*syscall.Stat_t).Ctim
 }
 
+const maxScanFileBytes = 512 << 20
+
 // scanHash binds a content check to a stable open file. The short final check
 // under the store lock compares its inode, size and modification/change times.
 func scanHash(ctx context.Context, root *os.Root, rel string) (string, fs.FileInfo, error) {
 	return scanHashAtInputOpen(ctx, root, rel, false)
 }
 
+type scanHashCloseError struct{ error }
+
+func (e scanHashCloseError) Unwrap() error { return e.error }
+
 // Only the first confined input open can schedule a missing-source retry.
-func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMissing bool) (string, fs.FileInfo, error) {
+func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMissing bool) (hash string, witness fs.FileInfo, resultErr error) {
 	f, e := openRegular(root, rel)
 	if e != nil {
 		if p, ok := e.(*fs.PathError); markMissing && ok && p.Op == "open" && p.Path == rel && p.Err == syscall.ENOENT {
@@ -294,15 +300,20 @@ func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMis
 		}
 		return "", nil, e
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			hash, witness = "", nil
+			resultErr = errors.Join(resultErr, scanHashCloseError{fmt.Errorf("close hashed file: %w", err)})
+		}
+	}()
 	before, e := f.Stat()
 	if e != nil {
 		return "", nil, e
 	}
-	if before.Size() > 512<<20 {
+	if before.Size() > maxScanFileBytes {
 		return "", nil, safetyHold{errors.New("file exceeds 512 MiB")}
 	}
-	h, e := digest(contextReader{ctx, io.LimitReader(f, (512<<20)+1)})
+	h, e := digest(contextReader{ctx, io.LimitReader(f, maxScanFileBytes+1)})
 	if e != nil {
 		return "", nil, e
 	}
@@ -338,6 +349,20 @@ func (s *Store) scanFile(ctx context.Context, rel, ext string) (bool, error) {
 type scanCleanupError struct{ error }
 
 func (e scanCleanupError) Unwrap() error { return e.error }
+
+func classifyScannedOutput(f OwnedFile, actual string, err error) (hold, inconclusive error) {
+	var closeErr scanHashCloseError
+	if errors.As(err, &closeErr) {
+		return nil, err
+	}
+	if err != nil {
+		return err, nil
+	}
+	if actual != f.Hash {
+		return fmt.Errorf("owned output changed or is missing: %s; restore the saved file, or retain the external change with Check outputs while the track is held", f.Path), nil
+	}
+	return nil, nil
+}
 
 func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *LidarrHint) (saved bool, resultErr error) {
 	if !utf8.ValidString(rel) {
@@ -462,12 +487,12 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	var ownedErr error
 	for _, f := range j.Owned {
 		actual, _, err := scanHash(ctx, s.output, f.Path)
-		if err != nil {
-			ownedErr = err
-			break
+		var inconclusive error
+		ownedErr, inconclusive = classifyScannedOutput(f, actual, err)
+		if inconclusive != nil {
+			return false, errors.Join(inconclusive, ctx.Err())
 		}
-		if actual != f.Hash {
-			ownedErr = fmt.Errorf("owned output changed or is missing: %s; restore the saved file, or retain the external change with Check outputs while the track is held", f.Path)
+		if ownedErr != nil {
 			break
 		}
 	}
@@ -556,6 +581,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	j.Duration, j.Proposed, j.State, j.Warning = duration, m, "review", m.Warnings()
 	j.RecordingSearch = nil
 	j.LRCLIBSearch = nil
+	j.QQMusicSearch = nil
 	j.DraftEditionReuse = nil
 	j.Lookup, j.Selected, j.Draft, j.DraftNote, j.Query, j.MusicBrainz, j.AcoustID, j.NewIdentity, j.Refresh, j.ChosenLyrics, j.LyricRefresh = nil, nil, nil, "", nil, nil, nil, "", nil, nil, nil
 	j.DraftTitle, j.DraftITunesTitle, j.DraftResolution = nil, nil, nil

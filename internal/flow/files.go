@@ -336,14 +336,16 @@ func preflightContext(ctx context.Context, root *os.Root, j Journal) error {
 }
 
 // Exchange keeps the previous file in private staging, even if another writer
-// changes it after the integrity check. Recovery inspects both sides.
+// changes it after the integrity check. Recovery inspects both sides. Both
+// parents open without symbolic links, so a parent swapped for a link after
+// the checks cannot redirect the rename to a file outside the journal.
 func move(root *os.Root, a, b string, flags uint) error {
-	ad, e := root.Open(filepath.Dir(a))
+	ad, e := openDirectory(root, filepath.Dir(a))
 	if e != nil {
 		return e
 	}
 	defer ad.Close()
-	bd, e := root.Open(filepath.Dir(b))
+	bd, e := openDirectory(root, filepath.Dir(b))
 	if e != nil {
 		return e
 	}
