@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -344,11 +345,12 @@ func TestReleaseMembershipAcrossDiscs(t *testing.T) {
 	if ran, e := s.ProcessOne(context.Background()); ran || e != nil {
 		t.Fatal("membership queued work")
 	}
-	groups, _, e := s.Releases()
-	if e != nil || len(groups) != 1 || !strings.Contains(Completeness(groups[0]), "2 of 3 positions on 2 disc(s) have an approved member; missing disc 1 track 2") {
-		t.Fatalf("completeness: %v %v", e, groups)
+	var shown []Job
+	listing, e := s.ReleasePage(t.Context(), 1, 0, nil, func(j Job) { shown = append(shown, j) })
+	if e != nil || len(listing.Groups) == 0 || !listing.Groups[0].Member || !strings.Contains(listing.Groups[0].Completeness, "2 of 3 positions on 2 disc(s) have an approved member; missing disc 1 track 2") {
+		t.Fatalf("completeness: %v %+v", e, listing.Groups)
 	}
-	if !strings.Contains(Completeness(groups[0][:1]), "completeness of the release is unknown") {
+	if !strings.Contains(Completeness(shown[:1]), "completeness of the release is unknown") {
 		t.Fatal("completeness claimed without the second disc's track total")
 	}
 	if e = s.Join(ids, revisions(jobAt(t, s, d1), jobAt(t, s, d2)), false, "Again"); e == nil {
@@ -374,16 +376,14 @@ func TestReleaseListingPartitionsTracksInSourceOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	groups, tracks, err := s.Releases()
+	var shown []int64
+	listing, err := s.ReleasePage(t.Context(), 1, 0, nil, func(j Job) { shown = append(shown, j.ID) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(groups) != 2 || len(groups[0]) != 1 || groups[0][0].ID != 3 ||
-		len(groups[1]) != 2 || groups[1][0].ID != 4 || groups[1][1].ID != 1 {
-		t.Fatal("expected release 2 with b and release 8 with a and c")
-	}
-	if len(tracks) != 2 || tracks[0].ID != 2 || tracks[1].ID != 6 {
-		t.Fatal("expected only unassociated tracks d and f")
+	if len(listing.Groups) != 3 || listing.Groups[0].Release != 2 || listing.Groups[1].Release != 8 || listing.Groups[2].Member ||
+		!slices.Equal(shown, []int64{3, 4, 1, 2, 6}) {
+		t.Fatalf("expected release 2 with b, release 8 with a and c, then only unassociated d and f: %v", shown)
 	}
 	target, group, err := s.PreviewLeave(t.Context(), 1)
 	if err != nil || target.ID != 1 || len(group) != 2 || group[0].ID != 4 || group[1].ID != 1 {
@@ -432,6 +432,109 @@ func TestPreviewLeaveConcurrentMembership(t *testing.T) {
 	target, members, err = preview.PreviewLeave(t.Context(), 1)
 	if err != nil || target.Release != nil || len(members) != 0 {
 		t.Fatalf("subsequent preview missed removal: %v", err)
+	}
+}
+
+// Pages split a release only for display: completeness covers every member,
+// chosen tracks elsewhere are reported, and an undecodable row is named and
+// refuses the listing. Rows are older records with only a few saved fields.
+func TestReleasePageBoundariesChoicesAndUnreadableRows(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	insert := func(id int64, source, extra string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"ID":%d,"Source":%q%s}`, id, source, extra)
+		if _, err := s.db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", id, source, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 99 {
+		insert(int64(1000+i), fmt.Sprintf("r2/%03d", i), `,"Release":{"ID":2}`)
+	}
+	// Release 5 spans the page boundary at listing places 100 to 102.
+	insert(1, "r5/c", `,"Release":{"ID":5}`)
+	insert(2, "r5/a", `,"Release":{"ID":5},"Approved":{"Tags":{"DISCNUMBER":["1/1"],"TRACKNUMBER":["1/3"]}}`)
+	insert(3, "r5/b", `,"Release":{"ID":5}`)
+	for i := range 10 {
+		insert(int64(2000+i), fmt.Sprintf("z/%02d", i), `,"State":"review"`)
+	}
+	insert(3000, "z/replaced", `,"State":"replaced"`)
+	read := func(page int, release int64, chosen ...int64) (ReleaseListing, []int64) {
+		t.Helper()
+		var shown []int64
+		l, err := s.ReleasePage(t.Context(), page, release, chosen, func(j Job) { shown = append(shown, j.ID) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l, shown
+	}
+	first, shown := read(1, 0, 1, 1000, 3000, 9999)
+	if first.Page != 1 || first.Pages != 2 || first.Previous != 0 || first.Next != 2 || first.Tracks != 112 || first.Outside != 10 || len(shown) != releasePageSize ||
+		len(first.Groups) != 2 || first.Groups[0].Members != 99 || first.Groups[0].Partial() || shown[99] != 2 {
+		t.Fatalf("page 1: %+v, last shown %d", first, shown[len(shown)-1])
+	}
+	split := first.Groups[1]
+	if split.Release != 5 || split.First != 1 || split.Last() != 1 || split.Members != 3 || !split.Partial() || !strings.Contains(split.Completeness, "1 of 3 member(s) approved") || !strings.Contains(split.Completeness, "1 of 3 positions") {
+		t.Fatalf("split release on page 1: %+v", split)
+	}
+	if len(first.Elsewhere) != 1 || first.Elsewhere[0].ID != 1 || first.Elsewhere[0].Page != 2 || first.Elsewhere[0].Release != 5 || !slices.Equal(first.Unlisted, []int64{3000, 9999}) {
+		t.Fatalf("choices on page 1: elsewhere %+v, unlisted %v", first.Elsewhere, first.Unlisted)
+	}
+	second, shown := read(2, 0, 1, 1000)
+	if second.Previous != 1 || second.Next != 0 || len(second.Groups) != 2 || second.Groups[0].First != 2 || second.Groups[0].Shown != 2 ||
+		second.Groups[0].Completeness != split.Completeness || second.Groups[1].Member || second.Groups[1].Shown != 10 || !slices.Equal(shown[:2], []int64{3, 1}) ||
+		len(second.Elsewhere) != 1 || second.Elsewhere[0].ID != 1000 || second.Elsewhere[0].Page != 1 {
+		t.Fatalf("page 2: %+v, shown %v", second, shown)
+	}
+	if l, _ := read(9, 0); l.Page != 2 {
+		t.Fatal("page beyond the listing was not clamped", l.Page)
+	}
+	if l, _ := read(2, 5); l.Page != 1 || l.ReleaseMissing {
+		t.Fatal("release did not select the page of its first member", l.Page)
+	}
+	if l, _ := read(2, 7); l.Page != 1 || !l.ReleaseMissing {
+		t.Fatal("missing release was not reported")
+	}
+	if _, err := s.db.Exec("UPDATE jobs SET body='{' WHERE id IN (3, 2005)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body,'$.ID',42) WHERE id=1001`); err != nil {
+		t.Fatal(err)
+	}
+	broken, shown := read(1, 0, 1)
+	if broken.UnreadableTotal != 3 || !slices.Equal(broken.Unreadable, []int64{2005, 1001, 3}) || broken.Groups != nil || broken.Elsewhere != nil || broken.Tracks != 0 || len(shown) != 0 {
+		t.Fatalf("unreadable rows hidden or listing shown: %+v", broken)
+	}
+}
+
+// Members of a shown release are read from the same snapshot as the listing.
+func TestReleasePageReadsOneSnapshot(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	if _, err := s.db.Exec(`INSERT INTO jobs(id,source,body) VALUES
+		(1,'a','{"ID":1,"Source":"a","Release":{"ID":8}}'),
+		(2,'b','{"ID":2,"Source":"b","Release":{"ID":8}}')`); err != nil {
+		t.Fatal(err)
+	}
+	base, err := sqlite.NewConnector(filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changed bool
+	before := func(query string) error {
+		if changed || query != "SELECT body FROM jobs WHERE id=?" {
+			return nil
+		}
+		_, err := s.db.Exec(`UPDATE jobs SET body=json_remove(body,'$.Release') WHERE id=2`)
+		changed = err == nil
+		return err
+	}
+	reader := sql.OpenDB(qqBoundsConnector{Connector: base, beforeQuery: before, large: new(bool)})
+	defer reader.Close()
+	var members []Job
+	l, err := (&Store{db: reader}).ReleasePage(t.Context(), 1, 0, nil, func(j Job) { members = append(members, j) })
+	if err != nil || !changed || len(l.Groups) != 1 || l.Groups[0].Members != 2 || len(members) != 2 || members[1].Release == nil {
+		t.Fatalf("listing mixed two snapshots: %+v, changed %t, error %v", l, changed, err)
 	}
 }
 
