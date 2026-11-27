@@ -69,7 +69,8 @@ func (s *Server) itunesReleaseArtist(w http.ResponseWriter, r *http.Request, csr
 	}
 	p, readErr := s.store.ITunesAlbumArtistRefresh(release)
 	if readErr != nil {
-		http.Error(w, readErr.Error(), 500)
+		log.Printf("read iTunes album artist review for release %d: %v (request error: %v)", release, readErr, err)
+		http.Error(w, "Cannot read the saved iTunes album artist review. Check the server log for details.", http.StatusInternalServerError)
 		return
 	}
 	page := Page{Title: "Refresh iTunes album artist", CSRF: csrf, ITunesReleaseArtist: p}

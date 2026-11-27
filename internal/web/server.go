@@ -365,12 +365,13 @@ type Page struct {
 	EvidenceNote string
 	// Releases are the members of each release; Association is the chosen
 	// tracks compared before an association, and Chosen their numbers.
-	Releases                   [][]flow.Job
-	ProviderDateReleases       []int64
-	ProviderAlbumReleases      []int64
-	ITunesAlbumRefreshReleases []int64
-	ReleasesUnavailable        bool
-	Association                flow.Association
+	Releases                    [][]flow.Job
+	ProviderDateReleases        []int64
+	ProviderAlbumReleases       []int64
+	ITunesAlbumRefreshReleases  []int64
+	ITunesArtistRefreshReleases []int64
+	ReleasesUnavailable         bool
+	Association                 flow.Association
 	// Correction is a release with its latest correction preview; Proposed
 	// holds the values of a rejected preview request.
 	ClassicalMapping        flow.ClassicalMappingPage
@@ -2473,11 +2474,12 @@ func (s *Server) releases(w http.ResponseWriter, r *http.Request, csrf string) {
 	dateReleases, dateErr := s.store.ProviderDateReleases()
 	albumReleases, albumErr := s.store.ProviderAlbumReleases()
 	itunesAlbums, itunesErr := s.store.ITunesAlbumRefreshReleases()
-	if dateErr != nil || albumErr != nil || itunesErr != nil || e != nil && len(dateReleases) == 0 && len(albumReleases) == 0 && len(itunesAlbums) == 0 {
+	itunesArtists, artistErr := s.store.ITunesAlbumArtistRefreshReleases()
+	if dateErr != nil || albumErr != nil || itunesErr != nil || artistErr != nil || e != nil && len(dateReleases) == 0 && len(albumReleases) == 0 && len(itunesAlbums) == 0 && len(itunesArtists) == 0 {
 		http.Error(w, "Cannot read releases.", 500)
 		return
 	}
-	p := Page{Title: "Releases", CSRF: csrf, Releases: groups, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, Jobs: jobs, ReleasesUnavailable: e != nil, Notice: r.URL.Query().Get("notice")}
+	p := Page{Title: "Releases", CSRF: csrf, Releases: groups, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, ITunesArtistRefreshReleases: itunesArtists, Jobs: jobs, ReleasesUnavailable: e != nil, Notice: r.URL.Query().Get("notice")}
 	s.render(w, p, 200, "")
 }
 

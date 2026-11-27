@@ -22,6 +22,8 @@ Enter separate evidence for the original credit, the single-language release and
 
 Application takes the SQLite writer lock before checking the observation, approval records, provider order, member sources and owned outputs. It saves the decision and queues changed published members in one transaction. The normal worker validates each replacement. An external writer can still change a file after the final check.
 
+The service keeps up to 100 artist previews per release within a total of 1 MiB. When that history is full, it preserves previous reviews and refuses new previews. Saved requests remain accessible from Releases if membership cannot be read.
+
 The refresh supports the original nine-column History table and jobs saved before the History completeness flag existed. It appends through the ordinary job writer without scanning or limiting earlier events. An unsupported History declaration or an unexpected trigger on the affected tables blocks the write.
 
 ## MusicBrainz album title

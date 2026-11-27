@@ -1579,6 +1579,12 @@ releases. */}}
   <ul>{{range .}}<li><a href="/release/itunes-album-refresh?release={{.}}">Release {{.}}</a></li>{{end}}</ul>
 </section>
 {{end}}
+{{with .ITunesArtistRefreshReleases}}
+<section class="panel" aria-labelledby="itunes-artist-observation-history">
+  <h2 id="itunes-artist-observation-history">Saved iTunes album artist requests</h2>
+  <ul>{{range .}}<li><a href="/release/itunes-album-artist-refresh?release={{.}}">Release {{.}}</a></li>{{end}}</ul>
+</section>
+{{end}}
 {{if .ReleasesUnavailable}}
 <p>Current releases could not be read safely. Saved provider requests remain available read-only.</p>
 {{else}}

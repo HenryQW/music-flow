@@ -241,6 +241,40 @@ func TestITunesReleaseArtistLockedEvidence(t *testing.T) {
 	}
 }
 
+func TestITunesReleaseArtistPreviewAdmission(t *testing.T) {
+	s, j, _ := itunesAlbumPublishedFixture(t)
+	p := previewReleaseArtist(t, s, j, wrapperCredit)
+	preview := func() error {
+		_, err := s.PreviewITunesAlbumArtistRefresh(j.Release.ID, p.AttemptID, p.CreditNote, p.LanguageNote, p.ApplicabilityNote, true, true, true)
+		return err
+	}
+	row, err := s.db.Exec(`INSERT INTO release_itunes_artist_reviews(release,body) VALUES(?,zeroblob(?))`, j.Release.ID, maxProviderAlbumBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = preview(); err == nil || !strings.Contains(err.Error(), "evidence limit") {
+		t.Fatal("oversized preview history admitted", err)
+	}
+	pad, err := row.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`DELETE FROM release_itunes_artist_reviews WHERE id=?`, pad); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?) INSERT INTO release_itunes_artist_reviews(release,body) SELECT r.release,r.body FROM release_itunes_artist_reviews r,n WHERE r.id=?`, maxLayoutMembers-1, p.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = preview(); err == nil || !strings.Contains(err.Error(), "history is full") {
+		t.Fatal("full preview history admitted", err)
+	}
+	var count int
+	if err = s.db.QueryRow(`SELECT count(*) FROM release_itunes_artist_reviews WHERE release=?`, j.Release.ID).Scan(&count); err != nil || count != maxLayoutMembers {
+		t.Fatal("refusal changed saved reviews", count, err)
+	}
+}
+
 func TestITunesReleaseArtistObservationAdmission(t *testing.T) {
 	s, j, _ := itunesAlbumPublishedFixture(t)
 	first := observeReleaseArtist(t, s, j, wrapperCredit)

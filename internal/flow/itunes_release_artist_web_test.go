@@ -1,10 +1,12 @@
 package flow_test
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -96,4 +98,23 @@ func TestITunesReleaseArtistAuthenticatedForms(t *testing.T) {
 		t.Fatal("form application did not queue the reviewed credit", err)
 	}
 	request("POST", path+"/apply", apply, 400)
+	db, err := sql.Open("sqlite", filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`UPDATE jobs SET body='{' WHERE id=?`, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	fallback := request("GET", "/releases", nil, 200)
+	if !strings.Contains(fallback, "Current releases could not be read") || !strings.Contains(fallback, `href="`+page+`"`) {
+		t.Fatal("retained artist request unavailable after membership read failed")
+	}
+	if _, err = db.Exec(`ALTER TABLE release_itunes_artist_reviews RENAME TO unavailable_reviews`); err != nil {
+		t.Fatal(err)
+	}
+	failed = request("POST", path+"/apply", apply, 500)
+	if strings.Contains(failed, "release_itunes_artist_reviews") || !strings.Contains(failed, "Check the server log") {
+		t.Fatal("read failure disclosed internal storage details or lost guidance", failed)
+	}
 }

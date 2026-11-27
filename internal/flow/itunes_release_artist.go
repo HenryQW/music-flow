@@ -392,6 +392,13 @@ func (s *Store) PreviewITunesAlbumArtistRefresh(release, attempt int64, credit, 
 		if a == nil || a.Number != attempt {
 			return errors.New("the observation changed; reload before preview")
 		}
+		var count, used int64
+		if err := tx.QueryRow(`SELECT count(*),coalesce(sum(octet_length(body)),0) FROM release_itunes_artist_reviews WHERE release=?`, release).Scan(&count, &used); err != nil {
+			return err
+		}
+		if count >= maxLayoutMembers {
+			return errors.New("iTunes album artist preview history is full")
+		}
 		_, _, effects, editions, err := s.artistChanges(tx, release, *a)
 		if err != nil {
 			return err
@@ -415,8 +422,8 @@ func (s *Store) PreviewITunesAlbumArtistRefresh(release, attempt int64, credit, 
 		if err != nil {
 			return err
 		}
-		if len(raw) > maxProviderAlbumBytes {
-			return errors.New("artist review exceeds the per-record evidence limit")
+		if int64(len(raw)) > maxProviderAlbumBytes-used {
+			return errors.New("iTunes album artist preview history exceeds the evidence limit")
 		}
 		result, err := tx.Exec(`INSERT INTO release_itunes_artist_reviews(release,body) VALUES(?,?)`, release, string(raw))
 		if err != nil {
