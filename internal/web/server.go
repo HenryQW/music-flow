@@ -46,8 +46,7 @@ type Server struct {
 	scanPreview                       *flow.ScanIntentPreview
 	reportPreview                     *flow.InvalidLidarrReportPreview
 	scanPreviewToken, scanPreviewCSRF string
-	attempts                          int
-	window                            time.Time
+	loginFailures                     loginFailures
 }
 type Field struct {
 	Key, Label, Hint, Current, Proposed string
@@ -766,26 +765,26 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign-in form expired. Reload the sign-in page.", 403)
 		return
 	}
+	hash := sha256.Sum256([]byte(r.PostForm.Get("password")))
+	invalid := len(r.PostForm["password"]) != 1 || subtle.ConstantTimeCompare(hash[:], s.password[:]) != 1
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := time.Now()
-	if now.Sub(s.window) > time.Minute {
-		s.window = now
-		s.attempts = 0
-	}
-	s.attempts++
-	if s.attempts > 10 {
-		s.render(w, Page{Title: "Sign in", CSRF: c.Value, Error: "Too many sign-in attempts. Wait one minute."}, 429, "")
+	if s.loginFailures.limited(r.RemoteAddr, now, invalid) {
+		s.mu.Unlock()
+		w.Header().Set("Retry-After", "60")
+		s.render(w, Page{Title: "Sign in", CSRF: c.Value, Error: "Too many sign-in attempts. Wait one minute."}, http.StatusTooManyRequests, "")
 		return
 	}
-	hash := sha256.Sum256([]byte(r.PostForm.Get("password")))
-	if len(r.PostForm["password"]) != 1 || subtle.ConstantTimeCompare(hash[:], s.password[:]) != 1 {
+	if invalid {
+		s.mu.Unlock()
 		s.render(w, Page{Title: "Sign in", CSRF: c.Value, Error: "The password is not correct."}, 401, "")
 		return
 	}
 	s.scanPreview, s.reportPreview, s.scanPreviewToken, s.scanPreviewCSRF = nil, nil, "", ""
 	s.session = session{token(), token(), now.Add(8 * time.Hour)}
-	s.cookie(w, "session", s.session.Token, 8*3600)
+	sessionToken := s.session.Token
+	s.mu.Unlock()
+	s.cookie(w, "session", sessionToken, 8*3600)
 	s.cookie(w, "login_csrf", "", -1)
 	http.Redirect(w, r, "/jobs", http.StatusSeeOther)
 }
