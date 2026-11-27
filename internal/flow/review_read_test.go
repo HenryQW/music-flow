@@ -310,3 +310,58 @@ func TestReviewListRefreshAllowsSeparateWriter(t *testing.T) {
 		}
 	}
 }
+
+// The review cache is optional. When a separate writer holds the SQLite lock at
+// install time, the page must still show committed rows and install nothing.
+func TestReviewListInstallYieldsToHeldWriterLock(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	_, err := s.db.Exec(`WITH RECURSIVE ids(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM ids WHERE id<3)
+ INSERT INTO jobs(id,source,body) SELECT id, printf('track-%d',id),
+ json_object('ID',id,'State','review','Source',printf('track-%d',id),'Proposed',json_object('Tags',json_object('TITLE',json_array('Original')))) FROM ids`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite")
+	writer, err := sql.Open("sqlite", sqliteDSN(path, 0, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	writer.SetMaxOpenConns(1)
+	connector, err := sqlite.NewConnector(sqliteDSN(path, 0, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held *sql.Tx
+	var writeErr error
+	before := func(q string) error {
+		if held == nil && writeErr == nil && strings.Contains(q, "item=?") {
+			// Commit a change after the refresh read its bodies, then hold the lock
+			// with an uncommitted change that the page must not show.
+			if _, writeErr = writer.Exec(`UPDATE jobs SET body=json_set(body,'$.Proposed.Tags.TITLE',json_array('Committed')) WHERE id=2`); writeErr == nil {
+				if held, writeErr = writer.Begin(); writeErr == nil {
+					_, writeErr = held.Exec(`UPDATE jobs SET body=json_set(body,'$.Proposed.Tags.TITLE',json_array('Uncommitted'))`)
+				}
+			}
+		}
+		return nil
+	}
+	original := s.db
+	monitored := sql.OpenDB(qqBoundsConnector{Connector: connector, beforeExec: before, large: new(bool)})
+	monitored.SetMaxOpenConns(1)
+	s.db = monitored
+	defer func() { s.db = original; monitored.Close() }()
+	var titles []string
+	next, total, err := s.VisitReviewPage(0, func(item ReviewListItem) { titles = append(titles, item.Title) })
+	if held == nil || writeErr != nil || err != nil || next != 0 || total != 3 || !reflect.DeepEqual(titles, []string{"Original", "Committed", "Original"}) {
+		t.Fatalf("held=%t write error=%v; page=%v next=%d total=%d error=%v", held != nil, writeErr, titles, next, total, err)
+	}
+	if err := held.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var installed int
+	if err := s.db.QueryRow(`SELECT count(*) FROM review_list WHERE waiting IS NOT NULL OR item IS NOT NULL`).Scan(&installed); err != nil || installed != 0 {
+		t.Fatalf("installed entries=%d error=%v", installed, err)
+	}
+}

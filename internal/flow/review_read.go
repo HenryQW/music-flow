@@ -4,8 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"math"
 	"strings"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 type reviewObservation struct{ body, source string }
@@ -117,7 +121,7 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 	}
 	// One read snapshot supplies the page. It decodes entries that changed after
 	// the refresh, so a corrupt job still fails the list as List does.
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, 0, err
 	}
@@ -258,7 +262,9 @@ type reviewProjection struct {
 // refreshReviewList validates changed entries newest first. It reads bodies
 // without the writer lock, then installs each bounded batch in a short write
 // transaction. A projection is installed only while its job still has the
-// decoded body; other entries stay pending for the page snapshot.
+// decoded body; other entries stay pending for the page snapshot. The cache is
+// optional: when another SQLite writer holds the lock, the page snapshot
+// decodes the remaining pending entries instead.
 func (s *Store) refreshReviewList() error {
 	cursor := int64(math.MaxInt64)
 	for {
@@ -267,7 +273,9 @@ func (s *Store) refreshReviewList() error {
 			return err
 		}
 		if len(batch) > 0 {
-			if err := s.installReviewBatch(batch); err != nil {
+			if err := s.installReviewBatch(batch); isSQLiteBusy(err) {
+				return nil
+			} else if err != nil {
 				return err
 			}
 		}
@@ -308,6 +316,13 @@ func (s *Store) readReviewBatch(cursor *int64) (batch []reviewProjection, done b
 		size += len(p.body) + len(p.item)
 	}
 	return batch, false, rows.Close()
+}
+
+// isSQLiteBusy reports SQLITE_BUSY and its extended codes, which SQLite returns
+// when another connection holds a conflicting lock.
+func isSQLiteBusy(err error) bool {
+	var sqliteErr *sqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code()&255 == sqlite3.SQLITE_BUSY
 }
 
 func (s *Store) installReviewBatch(batch []reviewProjection) error {

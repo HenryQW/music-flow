@@ -21,7 +21,7 @@
 
 ## Current compatibility limit
 
-The Review list keeps a derived SQLite index of membership and display fields. Opening the store atomically installs the index and marks all current jobs for validation. Inserts and body updates from any SQLite connection invalidate the affected entries in the same transaction. The next list request decodes those jobs newest first, including jobs outside the requested page. It reads bodies without the SQLite writer lock, in batches of at most 64 jobs or about 4 MiB; one larger job forms its own batch. A short write transaction installs each batch. It installs a projection only while the job still has the decoded body, so a concurrent change stays pending. The page snapshot decodes any pending jobs itself, so a decode failure still fails the list with the `List` error. Review membership follows the saved job state, including jobs with a separate capacity hold.
+The Review list keeps a derived SQLite index of membership and display fields. Opening the store atomically installs the index and marks all current jobs for validation. Inserts and body updates from any SQLite connection invalidate the affected entries in the same transaction. The next list request decodes those jobs newest first, including jobs outside the requested page. It reads bodies without the SQLite writer lock, in batches of at most 64 jobs. A batch ends after the job that brings its bodies to 4 MiB, so one large job can make a batch larger than 4 MiB together with earlier jobs. A short write transaction installs each batch. It installs a projection only while the job still has the decoded body, so a concurrent change stays pending. When another SQLite connection holds the lock (`SQLITE_BUSY`), the refresh stops and the remaining jobs stay pending; other install errors fail the list. One read-only page snapshot decodes any pending jobs itself, so a decode failure still fails the list with the `List` error. Review membership follows the saved job state, including jobs with a separate capacity hold.
 
 The total, 100 displayed tracks and first omitted row key come from one snapshot. A page with current entries reads at most 100 cached summaries of 65,536 bytes each. When a summary exceeds that size, the page reads that displayed job in full. The cache limit never restricts access to a legacy job. Counting still visits matching keys. The first list request after open and later batches of changed jobs can require unbounded validation work.
 
@@ -29,11 +29,11 @@ Selected-job reads and detail-page link targets still transfer complete bodies. 
 
 ### Review list verification
 
-The focused Linux run passed six flow tests and six web tests. A separate writer with no busy timeout commits while a cold list refresh is between its body reads and its install; the page shows the committed title. The instrumented SQLite driver observed a transfer above 524,288 bytes for a newly changed job. After an insert from another connection, the next list returned both jobs without another transfer above that size.
+The focused Linux run passed seven flow tests and six web tests. A separate writer with no busy timeout commits while a cold list refresh is between its body reads and its install; the page shows the committed title. In a second test, the writer commits a change and then holds the lock while the refresh, with no busy timeout, tries to install; the page shows the committed rows and the cache stays empty. The instrumented SQLite driver observed a transfer above 524,288 bytes for a newly changed job. After an insert from another connection, the next list returned both jobs without another transfer above that size.
 
 | Package | Test selection |
 | --- | --- |
-| `internal/flow` | `^TestReview(JobsPreservesListBehavior\|ReadConcurrentOversizedJob\|ListLegacyHoldAndReplacement\|ListRefreshAllowsSeparateWriter)$` |
+| `internal/flow` | `^TestReview(JobsPreservesListBehavior\|ReadConcurrentOversizedJob\|ListLegacyHoldAndReplacement\|ListRefreshAllowsSeparateWriter\|ListInstallYieldsToHeldWriterLock)$` |
 | `internal/flow` | `^Test(QueueStartupBeforeTriggerInstallation\|EditionCapacityHoldRestartAndEditedRow)$` |
 | `internal/web` | `^TestReview(PagesKeepOlderTracksReachable\|Oversized.*)$` |
 
