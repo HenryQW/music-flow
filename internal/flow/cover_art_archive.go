@@ -106,6 +106,9 @@ func (c *coverArtArchive) listing(ctx context.Context, release string) (result c
 			return coverArtListing{}, &ProviderError{"Cover Art Archive cache could not be read."}
 		}
 		if hit {
+			if result.Release != release || !validCoverArtImages(result.Images) {
+				return coverArtListing{}, &ProviderError{"Cover Art Archive cache contains an inconsistent release listing."}
+			}
 			if err = checkProviderRequest(ctx); err != nil {
 				return coverArtListing{}, err
 			}
@@ -335,11 +338,42 @@ type coverArtListing struct {
 	At time.Time `json:"-"`
 }
 
+func (l *coverArtListing) UnmarshalJSON(raw []byte) error {
+	type wire coverArtListing
+	var value wire
+	if !utf8.Valid(raw) || !validJSONUnicode(raw) {
+		return &coverArtEvidenceError{}
+	}
+	if err := readSavedCoverArt(raw, []string{"Release", "Images"}, &value); err != nil {
+		return err
+	}
+	*l = coverArtListing(value)
+	return nil
+}
+
 type coverArtSummary struct {
 	ID                    string
 	Approved, Front, Back bool
 	Types                 []string
 	Comment               string
+}
+
+func validCoverArtImages(images []coverArtSummary) bool {
+	if images == nil || len(images) > 100 {
+		return false
+	}
+	seen := make(map[string]bool, len(images))
+	for _, image := range images {
+		n, err := strconv.ParseUint(image.ID, 10, 64)
+		if err != nil || n == 0 || strconv.FormatUint(n, 10) != image.ID || seen[image.ID] {
+			return false
+		}
+		seen[image.ID] = true
+		if image.Types == nil || len(image.Types) > 32 || len(image.Comment) > 1024 || (image.Comment != "" && !text(image.Comment)) {
+			return false
+		}
+	}
+	return true
 }
 
 func readCoverArtListing(body []byte, release string) (coverArtListing, error) {
@@ -359,7 +393,6 @@ func readCoverArtListing(body []byte, release string) (coverArtListing, error) {
 		return coverArtListing{}, bad
 	}
 	result := coverArtListing{Release: release, Images: make([]coverArtSummary, 0)}
-	seen := map[string]bool{}
 	_, err = layoutArray(root.Images, 100, "cover art summaries", func(raw json.RawMessage) error {
 		if rejectRepeatedLayoutFields(raw, "id", "approved", "front", "back", "types", "comment") != nil {
 			return bad
@@ -379,13 +412,8 @@ func readCoverArtListing(body []byte, release string) (coverArtListing, error) {
 		if strings.HasPrefix(id, `"`) && json.Unmarshal(item.ID, &id) != nil {
 			return bad
 		}
-		n, e := strconv.ParseUint(id, 10, 64)
-		if e != nil || n == 0 || strconv.FormatUint(n, 10) != id || seen[id] || len(*item.Comment) > 1024 || (*item.Comment != "" && !text(*item.Comment)) {
-			return bad
-		}
-		seen[id] = true
 		types := make([]string, 0)
-		_, e = layoutArray(item.Types, 32, "cover art types", func(value json.RawMessage) error {
+		_, e := layoutArray(item.Types, 32, "cover art types", func(value json.RawMessage) error {
 			var kind string
 			if json.Unmarshal(value, &kind) != nil || strings.TrimSpace(kind) == "" || len(kind) > 128 || !text(kind) {
 				return bad
@@ -399,7 +427,7 @@ func readCoverArtListing(body []byte, release string) (coverArtListing, error) {
 		result.Images = append(result.Images, coverArtSummary{ID: id, Approved: *item.Approved, Front: *item.Front, Back: *item.Back, Types: types, Comment: *item.Comment})
 		return nil
 	})
-	if err != nil {
+	if err != nil || !validCoverArtImages(result.Images) {
 		return coverArtListing{}, bad
 	}
 	return result, nil
