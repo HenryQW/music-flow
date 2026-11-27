@@ -1,7 +1,6 @@
 package flow
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -79,7 +78,7 @@ func TestWAVIntakeReviewAndPublication(t *testing.T) {
 				t.Fatal("intake bypassed review", j.State)
 			}
 			if tc.artwork {
-				if j.Proposed.Value("TITLE") != metadata().Value("TITLE") || j.Proposed.Value("COMPOSER") != "Synthetic composer" || !bytes.Equal(j.Proposed.Artwork, art) {
+				if j.Proposed.Value("TITLE") != metadata().Value("TITLE") || j.Proposed.Value("COMPOSER") != "Synthetic composer" || j.Proposed.ArtworkSHA256 != artworkHash(art) || j.Proposed.ArtworkBytes != len(art) {
 					t.Fatal("ID3 metadata or artwork lost")
 				}
 			} else if j.Proposed.Value("TITLE") != "RIFF title" || j.Proposed.Value("ARTIST") != "RIFF artist" {
@@ -130,7 +129,7 @@ func TestWAVIntakeReviewAndPublication(t *testing.T) {
 				t.Fatal(dest)
 			}
 			output, err := readMetadata(dest)
-			if err != nil || output.Value("TITLE") != m.Value("TITLE") || (tc.artwork && output.Value("COMPOSER") != "Synthetic composer") || !bytes.Equal(output.Artwork, art) {
+			if err != nil || output.Value("TITLE") != m.Value("TITLE") || (tc.artwork && output.Value("COMPOSER") != "Synthetic composer") || output.ArtworkSHA256 != artworkHash(art) || output.ArtworkBytes != len(art) {
 				t.Fatal("published metadata", err)
 			}
 			after, err := fileHash(src)

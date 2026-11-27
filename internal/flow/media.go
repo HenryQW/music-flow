@@ -23,11 +23,14 @@ import (
 	"go.senan.xyz/taglib"
 )
 
+const maxArtworkBytes = 2 << 20
+
 type Metadata struct {
-	Tags        map[string][]string
-	Artwork     []byte
-	Lyrics      string
-	TimedLyrics bool
+	Tags          map[string][]string
+	ArtworkSHA256 string `json:",omitempty"`
+	ArtworkBytes  int    `json:",omitempty"`
+	Lyrics        string
+	TimedLyrics   bool
 	// Verified holds the explicit verification of each identifier tag that
 	// listening copies may carry; other identifier tags stay saved but are
 	// omitted from output.
@@ -39,6 +42,7 @@ type Metadata struct {
 	// Missing on older snapshots: formerly filtered lyric descriptions need review.
 	LyricContentProtected bool `json:",omitempty"`
 }
+
 type Profile struct {
 	Format                  string
 	Bitrate, Rate, Channels int
@@ -118,7 +122,7 @@ func (m Metadata) MissingOptionalFields() []string {
 			missing = append(missing, strings.ToLower(k))
 		}
 	}
-	if len(m.Artwork) == 0 {
+	if m.ArtworkBytes == 0 {
 		missing = append(missing, "artwork")
 	}
 	return missing
@@ -280,7 +284,7 @@ func readMetadata(p string) (Metadata, error) {
 	if e != nil {
 		return Metadata{}, e
 	}
-	if len(art) > 2<<20 {
+	if len(art) > maxArtworkBytes {
 		return Metadata{}, errors.New("artwork exceeds 2 MiB")
 	}
 	raw := strings.Join(tags["LYRICS"], "\n")
@@ -288,7 +292,15 @@ func readMetadata(p string) (Metadata, error) {
 	if timed {
 		tags["LYRICS"] = []string{plain}
 	}
-	return Metadata{Tags: tags, Artwork: art, Lyrics: raw, TimedLyrics: timed}, nil
+	return Metadata{Tags: tags, ArtworkSHA256: artworkHash(art), ArtworkBytes: len(art), Lyrics: raw, TimedLyrics: timed}, nil
+}
+
+func artworkHash(art []byte) string {
+	if len(art) == 0 {
+		return ""
+	}
+	h := sha256.Sum256(art)
+	return hex.EncodeToString(h[:])
 }
 
 var lyricTime = regexp.MustCompile(`^(?:\[[0-9]+:[0-5][0-9](?:[.:][0-9]{1,3})?\])+`)
@@ -339,6 +351,13 @@ func fileHash(p string) (string, error) {
 // renderAudio returns the validated staged file and a short description of
 // how its audio was produced, for the job history.
 func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (string, string, error) {
+	art, e := taglib.ReadImage(src)
+	if e != nil {
+		return "", "", e
+	}
+	if len(art) > maxArtworkBytes || len(art) != m.ArtworkBytes || artworkHash(art) != m.ArtworkSHA256 {
+		return "", "", safetyHold{errors.New("source artwork differs from the approved artwork")}
+	}
 	info, e := inspect(ctx, src)
 	if e != nil {
 		return "", "", e
@@ -390,8 +409,8 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (s
 	if e = taglib.WriteTags(dest, tags, taglib.Clear); e != nil {
 		return "", "", e
 	}
-	if len(m.Artwork) > 0 {
-		if e = taglib.WriteImage(dest, m.Artwork); e != nil {
+	if len(art) > 0 {
+		if e = taglib.WriteImage(dest, art); e != nil {
 			return "", "", e
 		}
 	}
@@ -423,7 +442,7 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (s
 	if u := append(fingerprints(got.Tags), checkedMetadata.unverified(got.Tags)...); u != nil {
 		return "", "", safetyHold{fmt.Errorf("tag validation failed: fingerprint or unverified identifier tags read back: %s", strings.Join(u, ", "))}
 	}
-	if !bytes.Equal(got.Artwork, m.Artwork) {
+	if got.ArtworkSHA256 != m.ArtworkSHA256 {
 		return "", "", errors.New("artwork validation failed")
 	}
 	output, e := inspect(ctx, dest)

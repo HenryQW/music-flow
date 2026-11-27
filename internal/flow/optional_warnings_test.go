@@ -20,7 +20,7 @@ func TestWarningsOptionalWhitespace(t *testing.T) {
 			t.Run(key+"/"+tc.name, func(t *testing.T) {
 				m := Metadata{Tags: map[string][]string{
 					"GENRE": {"genre"}, "DATE": {"2020"}, "LYRICS": {"lyrics"},
-				}, Artwork: []byte("art")}
+				}, ArtworkSHA256: artworkHash([]byte("art")), ArtworkBytes: 3}
 				m.Tags[key] = append([]string(nil), tc.values...)
 				warning := m.Warnings()
 				want := "No optional fields are missing."

@@ -1075,12 +1075,12 @@ func identity(saved, next flow.Metadata) []Field {
 		out = append(out, Field{Key: f[0], Label: f[1], Current: saved.Value(f[0]), Proposed: next.Value(f[0]), Changed: saved.Value(f[0]) != next.Value(f[0])})
 	}
 	art := func(m flow.Metadata) string {
-		if len(m.Artwork) == 0 {
+		if m.ArtworkBytes == 0 {
 			return ""
 		}
-		return fmt.Sprintf("Embedded, %d KiB", (len(m.Artwork)+1023)/1024)
+		return fmt.Sprintf("Embedded, %d KiB", (m.ArtworkBytes+1023)/1024)
 	}
-	out = append(out, Field{Key: "artwork", Label: "Artwork", Current: art(saved), Proposed: art(next), Changed: !bytes.Equal(saved.Artwork, next.Artwork)})
+	out = append(out, Field{Key: "artwork", Label: "Artwork", Current: art(saved), Proposed: art(next), Changed: saved.ArtworkSHA256 != next.ArtworkSHA256})
 	a, x := saved.LyricSidecar()
 	b, y := next.LyricSidecar()
 	out = append(out, Field{Key: "lyrics", Label: "Lyrics", Current: lyricKind(saved), Proposed: lyricKind(next), Changed: a != b || x != y})

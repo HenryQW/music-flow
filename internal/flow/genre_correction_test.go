@@ -299,7 +299,7 @@ func TestGenreCorrectionNativePublicationAndIdentityBoundaries(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !reflect.DeepEqual(m.Artwork, art) || !reflect.DeepEqual(j.Approved.Verified, original.Approved.Verified) {
+				if m.ArtworkSHA256 != artworkHash(art) || m.ArtworkBytes != len(art) || !reflect.DeepEqual(j.Approved.Verified, original.Approved.Verified) {
 					t.Fatal("native replacement changed artwork or identifier decisions")
 				}
 				for key, values := range j.Approved.Published() {
@@ -312,7 +312,7 @@ func TestGenreCorrectionNativePublicationAndIdentityBoundaries(t *testing.T) {
 						t.Fatal("changed unrelated approval", key)
 					}
 				}
-				if !reflect.DeepEqual(j.Approved.Artwork, original.Approved.Artwork) || j.Approved.Lyrics != original.Approved.Lyrics || j.Classical != nil || j.DraftClassification != nil || j.Roles != nil || j.Work != nil {
+				if j.Approved.ArtworkSHA256 != original.Approved.ArtworkSHA256 || j.Approved.ArtworkBytes != original.Approved.ArtworkBytes || j.Approved.Lyrics != original.Approved.Lyrics || j.Classical != nil || j.DraftClassification != nil || j.Roles != nil || j.Work != nil {
 					t.Fatal("genre created authority or lost content")
 				}
 			}

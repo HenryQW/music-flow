@@ -118,6 +118,10 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		note = "Synthetic <identity> evidence."
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(payload))
+	var artworkSHA256 string
+	if art.Len() != 0 {
+		artworkSHA256 = fmt.Sprintf("%x", sha256.Sum256(art.Bytes()))
+	}
 	for i := range n {
 		id := int64(math.MaxInt64 - n + i)
 		path := fmt.Sprintf("synthetic-%04d.flac", i)
@@ -127,7 +131,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		m := flow.Metadata{Tags: map[string][]string{"TITLE": {path}, "ARTIST": {"Artist"}, "ALBUM": {"Album"}, "ALBUMARTIST": {"Artist"}, "DISCNUMBER": {"1"}, "TRACKNUMBER": {strconv.Itoa(i + 1)}}}
 		in := flow.ApprovalInput{Metadata: flow.Metadata{Tags: maps.Clone(m.Tags), Designated: map[string]string{"COMMENT": "uncertain"}}, Note: note, ImportComplete: true, Profile: 7}
 		j := flow.Job{ID: id, Revision: math.MaxInt64 - 1, Source: path, SourceHash: hash, State: "review", Proposed: m}
-		j.Proposed.Artwork = art.Bytes()
+		j.Proposed.ArtworkSHA256, j.Proposed.ArtworkBytes = artworkSHA256, art.Len()
 		j.Proposed.Tags["COMMENT"] = []string{strings.Repeat("Synthetic exact optional evidence <credit>. ", 100)}
 		if n == flow.MaxInitialTracks {
 			j.Revision = math.MaxInt64 - 2
@@ -462,7 +466,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 	}
 	for i := range n {
 		j, err := s.Get(int64(math.MaxInt64 - n + i))
-		if err != nil || j.Approved == nil || j.InitialReview != nil || j.ApprovalNote != strings.TrimSpace(note) || j.ApprovedSourceHash != hash || j.Approved.Designated["COMMENT"] != "uncertain" || !bytes.Equal(j.Approved.Artwork, art.Bytes()) || !maps.EqualFunc(j.Approved.Tags, j.Proposed.Tags, func(a, b []string) bool { return slices.Equal(a, b) }) {
+		if err != nil || j.Approved == nil || j.InitialReview != nil || j.ApprovalNote != strings.TrimSpace(note) || j.ApprovedSourceHash != hash || j.Approved.Designated["COMMENT"] != "uncertain" || j.Approved.ArtworkSHA256 != artworkSHA256 || j.Approved.ArtworkBytes != art.Len() || !maps.EqualFunc(j.Approved.Tags, j.Proposed.Tags, func(a, b []string) bool { return slices.Equal(a, b) }) {
 			t.Fatal("approval lost exact reviewed values", i, err)
 		}
 		data, err := os.ReadFile(filepath.Join(input, j.Source))

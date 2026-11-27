@@ -76,7 +76,7 @@
 <p><strong>Effective output profile:</strong> {{profileSummary .After.Profile}}. Compatible lossy audio keeps its encoding and channels.</p>
 <p><strong>Identity evidence:</strong> <span class="value">{{.After.ApprovalNote}}</span></p><p>Completed import: explicitly confirmed in the saved review. No downloader was still writing this source.</p>
 <div class="table-responsive" role="region" tabindex="0" aria-label="Effective outgoing metadata for {{.Before.Source}}"><table class="table"><thead><tr><th scope="col">Outgoing field</th><th scope="col">Separate values in order</th><th scope="col">Saved field source</th></tr></thead><tbody>{{$row := .}}{{range $key, $values := .After.Approved.Published}}<tr><th scope="row" class="path">{{$key}}</th><td>{{range $values}}<div class="value">{{if .}}{{.}}{{else}}Empty{{end}}</div>{{end}}</td><td>{{index $row.After.FieldSources $key}}</td></tr>{{end}}</tbody></table></div>
-<p>Embedded artwork: {{len .After.Approved.Artwork}} bytes. Identifiers omitted from the listening copy: {{with .After.Approved.Unverified}}{{join . ", "}}{{else}}None{{end}}.</p>
+<p>Embedded artwork: {{.After.Approved.ArtworkBytes}} bytes. Identifiers omitted from the listening copy: {{with .After.Approved.Unverified}}{{join . ", "}}{{else}}None{{end}}.</p>
 {{with lyricsOf .After.Approved}}<p>Lyric sidecar: {{if .Ext}}{{.Ext}}{{else}}None{{end}}</p>{{if .Sidecar}}<pre class="value">{{.Sidecar}}</pre>{{end}}{{end}}
 <details><summary>Exact saved review decisions and evidence</summary><p class="warn">Raw evidence may contain old lookup numbers and storefront attempts that were not sealed and cannot be verified.</p><pre class="value">{{.Evidence}}</pre></details>
 </article>{{end}}

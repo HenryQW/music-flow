@@ -678,7 +678,7 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 	if w.Code != 200 || newer < 0 || older < newer || strings.Contains(page, "&lt;Saved&gt;") || selectPattern.MatchString(page) {
 		t.Fatal("Review list changed its rows or order", w.Code)
 	}
-	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`, `{"State":"held","Proposed":{"Artwork":"invalid"}}`} {
+	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`, `{"State":"held","Proposed":{"Artwork":"YQ=="}}`} {
 		setBody(9, corrupt)
 		for _, path := range []string{"/review?id=1", "/review?id=invalid", "/review?id=0", "/review?id=9999", "/review"} {
 			w := request("GET", path, nil)

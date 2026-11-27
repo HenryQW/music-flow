@@ -15,7 +15,7 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
 	for i, body := range []string{
-		`{"ID":50,"Source":"approved.flac","State":"published","Proposed":{"Tags":{"TITLE":["ignored"]}},"Approved":{"Tags":{"TITLE":["Saved","Title"]},"Artwork":"YQ=="},"ApprovalNote":"evidence"}`,
+		`{"ID":50,"Source":"approved.flac","State":"published","Proposed":{"Tags":{"TITLE":["ignored"]}},"Approved":{"Tags":{"TITLE":["Saved","Title"]},"ArtworkSHA256":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb","ArtworkBytes":1},"ApprovalNote":"evidence"}`,
 		`{"ID":2,"Source":"approved-second.flac","State":"held","state":"published","Approved":{"Tags":{"TITLE":["Saved","Second"]}},"Unknown":"accepted"}`,
 		`{"ID":3,"State":"published","Approved":{},"Pending":{}}`,
 		`{"ID":4,"State":"review"}`,
@@ -48,7 +48,7 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 	}
 	// Malformed unrelated fields must fail even when the row cannot be a
 	// target. If both ends are invalid, the newest row's error still wins.
-	for _, corrupt := range []string{"null", "{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`, `{"State":"held","Proposed":{"Artwork":"invalid"}}`} {
+	for _, corrupt := range []string{"null", "{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`, `{"State":"held","Proposed":{"Artwork":"YQ=="}}`} {
 		for _, key := range []int{5, 90} {
 			body := corrupt
 			if key == 90 {

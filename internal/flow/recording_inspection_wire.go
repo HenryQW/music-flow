@@ -454,7 +454,19 @@ func maskInvalidImportedDecisions(raw []byte, paths [][]string, invalid func([]b
 	return out.Bytes(), changed, nil
 }
 
+// Ordinary job reads preserve opaque fields. Refuse legacy artwork at the
+// metadata paths even when a job does not require strict evidence decoding.
+func rejectLegacyArtwork(raw []byte) error {
+	if hasInspectionNative(raw, [][]string{{"Proposed", "Artwork"}, {"Approved", "Artwork"}, {"InitialReview", "Input", "Metadata", "Artwork"}}) {
+		return errors.New(`json: unknown field "Artwork"`)
+	}
+	return nil
+}
+
 func checkInspectionJobWire(raw []byte) error {
+	if err := rejectLegacyArtwork(raw); err != nil {
+		return err
+	}
 	if _, err := checkFirstChineseTitleWire(raw); err != nil {
 		return &releaseInspectionEvidenceError{}
 	}
@@ -623,6 +635,9 @@ func checkInitialInspectionWires(raw []byte) error {
 					return err
 				}
 				if name, ok := key.(string); ok && (strings.EqualFold(name, "Before") || strings.EqualFold(name, "After")) {
+					if err := rejectLegacyArtwork(value); err != nil {
+						return err
+					}
 					found, err := checkPublishedGenreWire(value)
 					if err != nil {
 						return &releaseInspectionEvidenceError{}
