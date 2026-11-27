@@ -597,13 +597,24 @@ func (s *Store) cleanupStage(j Journal, source, sourceHash string) {
 	if e := s.db.QueryRow("SELECT count(*) FROM journal_archives WHERE directory=?", j.Directory).Scan(&archived); e != nil || archived != 0 {
 		return
 	}
-	root := s.output
+	parent, err := openDirectory(s.output, ".staging")
+	if err != nil {
+		return
+	}
+	defer parent.Close()
+	name := filepath.Base(j.Directory)
+	stage, err := openConfinedAt(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, true)
+	if err != nil {
+		return
+	}
+	defer stage.Close()
 	remove := func(p, h string) {
 		if filepath.Dir(p) != j.Directory || filepath.Clean(p) != p {
 			return
 		}
-		if got, e := rootHash(root, p); e == nil && got == h {
-			_ = root.Remove(p)
+		entry := publicationEntry{path: p, parent: stage}
+		if got, e := entry.hash(); e == nil && got == h {
+			_ = unix.Unlinkat(int(stage.Fd()), filepath.Base(p), 0)
 		}
 	}
 	// Retained external bytes stay in staging after they are replaced or retired.
@@ -624,5 +635,6 @@ func (s *Store) cleanupStage(j Journal, source, sourceHash string) {
 		}
 	}
 	remove(filepath.Join(j.Directory, "source"+strings.ToLower(filepath.Ext(source))), sourceHash)
-	_ = root.Remove(j.Directory)
+	// Only remove an empty directory. Preserve a file or link at the old name.
+	_ = unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
 }
