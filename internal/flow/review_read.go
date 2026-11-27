@@ -32,7 +32,7 @@ func (s *Store) ReviewJob(id int64) (Job, error) {
 	if err = tx.Commit(); err != nil {
 		return Job{}, err
 	}
-	if err = s.resolveChineseAlbumHistory(&j); err != nil {
+	if err = resolveChineseAlbumHistory(s.db, &j); err != nil {
 		return Job{}, err
 	}
 	if len(body) <= MaxInitialRecordBytes && source.Valid {

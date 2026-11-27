@@ -2542,23 +2542,18 @@ func (s *Server) associate(w http.ResponseWriter, r *http.Request, csrf string) 
 }
 
 // leaveView shows a member with its release, or why it cannot leave.
-func (s *Server) leaveView(csrf string, n int64) (Page, error) {
-	j, e := s.store.Get(n)
-	if e != nil {
-		return Page{}, e
+func (s *Server) leaveView(ctx context.Context, csrf string, n int64) (Page, error) {
+	j, group, err := s.store.PreviewLeave(ctx, n)
+	if err != nil {
+		return Page{}, err
 	}
 	p := Page{Title: "Leave", CSRF: csrf, Job: j}
 	if err := j.CanLeave(); err != nil {
 		p.Blocked = humanize(err.Error())
-		return p, nil
+	} else {
+		p.Association = flow.Association{Release: j.Release.ID, Tracks: group}
 	}
-	groups, _, e := s.store.Releases()
-	for _, g := range groups {
-		if g[0].Release.ID == j.Release.ID {
-			p.Association = flow.Association{Release: j.Release.ID, Tracks: g}
-		}
-	}
-	return p, e
+	return p, nil
 }
 func (s *Server) leavePage(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := id(r)
@@ -2566,7 +2561,7 @@ func (s *Server) leavePage(w http.ResponseWriter, r *http.Request, csrf string) 
 		http.Error(w, e.Error(), 400)
 		return
 	}
-	p, e := s.leaveView(csrf, n)
+	p, e := s.leaveView(r.Context(), csrf, n)
 	if e != nil {
 		jobReadError(w, r, e)
 		return
@@ -2588,7 +2583,7 @@ func (s *Server) leave(w http.ResponseWriter, r *http.Request, csrf string) {
 		e = s.store.Leave(n, rev)
 	}
 	if e != nil {
-		p, err := s.leaveView(csrf, n)
+		p, err := s.leaveView(r.Context(), csrf, n)
 		if err != nil {
 			jobReadError(w, r, err)
 			return

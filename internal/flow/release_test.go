@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"database/sql"
 	"maps"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"modernc.org/sqlite"
 )
 
 const idTrack2 = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
@@ -381,6 +384,54 @@ func TestReleaseListingPartitionsTracksInSourceOrder(t *testing.T) {
 	}
 	if len(tracks) != 2 || tracks[0].ID != 2 || tracks[1].ID != 6 {
 		t.Fatal("expected only unassociated tracks d and f")
+	}
+	target, group, err := s.PreviewLeave(t.Context(), 1)
+	if err != nil || target.ID != 1 || len(group) != 2 || group[0].ID != 4 || group[1].ID != 1 {
+		t.Fatalf("release removal preview: target %d, %d members, error %v", target.ID, len(group), err)
+	}
+	if _, err := s.db.Exec(`UPDATE jobs SET body='{' WHERE id=5`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.PreviewLeave(t.Context(), 1); err == nil {
+		t.Fatal("release comparison hid an unreadable track")
+	}
+	target, group, err = s.PreviewLeave(t.Context(), 2)
+	if err != nil || target.CanLeave() == nil || len(group) != 0 {
+		t.Fatalf("unassociated track should show its own refusal: %v", err)
+	}
+}
+
+func TestPreviewLeaveConcurrentMembership(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	if _, err := s.db.Exec(`INSERT INTO jobs(id,source,body) VALUES
+		(1,'a','{"ID":1,"Source":"a","Release":{"ID":8}}'),
+		(2,'b','{"ID":2,"Source":"b","Release":{"ID":8}}')`); err != nil {
+		t.Fatal(err)
+	}
+	base, err := sqlite.NewConnector(filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changed bool
+	before := func(query string) error {
+		if changed || query != "SELECT body FROM jobs ORDER BY id DESC" {
+			return nil
+		}
+		_, err := s.db.Exec(`UPDATE jobs SET body=json_remove(body,'$.Release') WHERE id=1`)
+		changed = err == nil
+		return err
+	}
+	reader := sql.OpenDB(qqBoundsConnector{Connector: base, beforeQuery: before, large: new(bool)})
+	defer reader.Close()
+	preview := &Store{db: reader}
+	target, members, err := preview.PreviewLeave(t.Context(), 1)
+	if err != nil || !changed || target.CanLeave() != nil || len(members) != 2 || members[0].ID != target.ID {
+		t.Fatalf("inconsistent removal preview: target %d, %d members, concurrent change %t, error %v", target.ID, len(members), changed, err)
+	}
+	target, members, err = preview.PreviewLeave(t.Context(), 1)
+	if err != nil || target.Release != nil || len(members) != 0 {
+		t.Fatalf("subsequent preview missed removal: %v", err)
 	}
 }
 
