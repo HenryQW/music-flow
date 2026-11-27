@@ -3,7 +3,7 @@
 <section class="panel" aria-labelledby="artist-priority-heading">
 <h2 id="artist-priority-heading">Published ARTIST priority refresh</h2>
 <p>Only independently reviewed artist authorities for this exact source path and hash permit lookup. Identity, titles and historical links do not.</p>
-<p>Manual artists and classical mappings stay protected, including equal text. No search, role inference, classification, translation or release-wide change occurs.</p>
+<p>Manual artists and classical mappings stay protected.</p><details class="panel-details"><summary>Details</summary><p>Refresh uses exact source evidence. It does not infer roles, classify, translate or change the whole release.</p></details>
 <p>Displayed Settings order: {{join .Settings.Priority " → "}}. Stop at the first eligible artist list, including unchanged arrays.</p>
 {{if .Job.PriorityArtistRefreshable}}
 <form method="post" action="/refresh/artists/preview">

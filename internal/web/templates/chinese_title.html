@@ -8,7 +8,7 @@
 {{if .Blocked}}<div class="callout callout-warn"><p>{{.Blocked}}</p></div>{{else}}
 <section class="panel">
   <h2>Check the language of this title</h2>
-  <p>Convert only when the complete title is Traditional Chinese. Keep Japanese, mixed-language and uncertain text unchanged. A storefront or shared characters alone do not establish the language.</p>
+  <p>Convert a complete Traditional Chinese title.</p><p>Keep Japanese, mixed-language and uncertain text unchanged.</p><details class="panel-details"><summary>Details</summary><p>Shared characters and storefronts do not establish language or original credit.</p></details>
   <p>Saved approved title: <span class="value">{{.Job.Approved.Value "TITLE"}}</span></p>
   <form method="post" action="/convert-title">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="action" value="preview">

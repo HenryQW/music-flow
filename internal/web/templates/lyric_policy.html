@@ -8,7 +8,7 @@
 <div class="callout callout-warn">Stop other source and output writers before preview and confirmation. Checks show current bytes, not exclusive access or past changes. Content previously omitted may appear in a later fresh build.</div>
 <section aria-labelledby="lyric-policy-scope">
 <h2 id="lyric-policy-scope">Earlier saved approval only — not current-source approval</h2>
-<p>This action changes only the lyric policy of the earlier saved approval. It does not decide source identity, approve an import or set the approved source hash.</p>
+<p>Confirm the lyric policy of the saved approval.</p><details class="panel-details"><summary>Details</summary><p>This action does not decide source identity, approve import or change the approved source hash.</p></details>
 <dl><dt>Saved approval title</dt><dd>{{with .Job.Approved}}{{.Value "TITLE"}}{{else}}No saved approval{{end}}</dd>
 <dt>Saved approved source hash</dt><dd class="path">{{if .Job.ApprovedSourceHash}}{{.Job.ApprovedSourceHash}}{{else}}Not recorded. This is not permission to process.{{end}}</dd>
 <dt>Current scanned source</dt><dd class="path">{{.Job.Source}}</dd>

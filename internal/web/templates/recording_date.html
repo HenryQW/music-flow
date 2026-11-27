@@ -2,7 +2,7 @@
 {{if and (not .Job.Approved) .Job.CanLookup .Job.RecordingIdentityDraft}}
 <section class="panel" id="recording-date">
  <h2>Release date: UNAPPROVED</h2>
- <p>Independent evidence must establish this exact edition date. A manual date takes priority. If an iTunes date is also reviewed, resolve the displayed provider order separately. Processing approval remains separate.</p>
+ <p>Provide independent evidence for the exact edition date.</p><details class="panel-details"><summary>Details</summary><p>Manual dates take priority. When both provider dates qualify, resolve the displayed order separately. Processing approval stays separate.</p></details>
  {{with index .Job.Proposed.Tags "YEAR"}}<p>The input also has YEAR: {{range .}}<span class="value">{{.}}</span> {{end}}This is a separate input tag. Players can display dates differently.</p>{{end}}
  {{with .Job.RecordingDateChoice}}{{template "release-date-choice-evidence" .}}<p>Discard the identity draft to remove this choice.</p>
  {{else}}{{if .Job.RecordingDateToken}}

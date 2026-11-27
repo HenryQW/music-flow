@@ -5,8 +5,8 @@
 <p>Selected recording: {{.Result.Title}} <span class="path">{{.Result.ID}}</span>.</p>
 <p>Source: <span class="path">{{.Source}}</span>. Source version: <span class="path">{{.SourceHash}}</span>.</p>
 {{with .Inspection.Preview}}<p>Inspected release: {{.Title}} <span class="path">{{.Layout.Release}}</span>. Inspection {{.Number}} at {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{end}}
-<p>To list the artwork, the app sends the inspected release identifier to Cover Art Archive and Internet Archive. Both services can see your network address. The app does not retrieve images or establish permission to use them.</p>
-<p>The listing does not establish the source's identity, exact edition, metadata, membership or processing consent. Save any unsaved Review edits before leaving that page. A request is a later decision and can prevent source-link cancellation.</p>
+<p>Cover Art Archive and Internet Archive receive the release identifier. Both services can see your network address. The listing does not retrieve images.</p>
+<p>Save Review edits before leaving Review. A request can prevent source-link cancellation.</p><details class="panel-details"><summary>Details</summary><p>The listing grants no usage rights, identity, edition or processing authority.</p></details>
 <form method="post" action="/review/recordings/cover-art">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="binding" value="{{.CoverArtToken}}"><input type="hidden" name="action" value="observe">
 <button class="btn btn-secondary" type="submit">Request artwork listing</button></form>

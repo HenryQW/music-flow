@@ -19,7 +19,7 @@
 {{define "first-chinese-genre"}}
 <section class="track-head"><h1>Convert a first-approval Chinese genre</h1><p class="path">{{.Job.Source}}</p><p><a href="/review/genre?id={{.Job.ID}}">Return to genre review</a> · <a href="/review?id={{.Job.ID}}">Return to Review</a></p></section>
 <div class="approve">
-<p>Opening this page does not save unsaved Review edits or other form choices. A preview, failed conversion, saved decision or discard can change the review revision. Earlier genre decisions may become stale and need review again.</p>
+<p>Save Review edits before opening this page. Genre actions can invalidate earlier genre decisions.</p>
 {{if not .Job.CanReviewFirstGenre}}<section class="panel"><p>This action requires a first-approval track in Review.</p></section>{{else}}
 {{if not .Job.FirstChineseGenre}}<section class="panel"><h2>Check the exact genre language</h2><p>Use this action only for Traditional Chinese. Shared characters, a storefront or identity evidence do not establish language. Keep Japanese, mixed-language and uncertain text unchanged.</p>
 {{$winner := ""}}{{$genre := ""}}

@@ -57,12 +57,12 @@
  <h2 id="artist-priority-heading">Separate first-approval artist priority</h2>
  <input type="hidden" name="artist_order" value="{{join .Settings.Priority "|"}}">
  <p>Current displayed Settings order: {{join .Settings.Priority " → "}}.</p>
- <p>Manual drafts stay first, including equal text. Independently eligible sources follow this order. Exact imported ordered artists are fallback.</p>
- <p>Display and ordinary submission never rerank a saved proposal. Changed settings or evidence require explicit resolution before either final approval.</p>
+ <details class="panel-details"><summary>Details</summary><p>Manual drafts stay first, including equal text. Eligible sources follow Settings order. Exact imported artists are the fallback.</p></details>
+ <p>Resolve again if the source order or evidence changes.</p>
  {{with .Job.DraftArtistResolution}}{{template "artist-resolution" .}}{{else}}<p>No explicit artist resolution is saved.</p>{{end}}
  {{with .Job.ArtistResolutionProblem .Settings.Priority}}<p class="warn">Final approval blocked: {{.}}</p>{{end}}
  <button class="btn btn-secondary" name="artist_resolve" value="yes" formaction="/review/artists/resolve" formnovalidate>Resolve artists with displayed current order</button>
- <p>This action saves current core edits against the old proposal. No provider request occurs. Final processing consent stays separate.</p>
+ <p>This saves core edits against the old proposal.</p>
 </section>
 {{end}}
 {{end}}

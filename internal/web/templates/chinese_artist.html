@@ -8,7 +8,7 @@
 {{if .Blocked}}<div class="callout callout-warn"><p>{{.Blocked}}</p></div>{{else}}
 <section class="panel">
   <h2>Check the language of one artist value</h2>
-  <p>Convert only a complete value that is Traditional Chinese. Keep Japanese, mixed-language and uncertain text unchanged. Shared characters or a storefront do not establish language or original credit.</p>
+  <p>Convert a complete Traditional Chinese artist name.</p><p>Keep Japanese, mixed-language and uncertain text unchanged.</p><details class="panel-details"><summary>Details</summary><p>Shared characters and storefronts do not establish language or original credit.</p></details>
   <form method="post" action="/convert-artist">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="action" value="preview">
     <label class="form-label" for="artist-index">Approved artist value</label>

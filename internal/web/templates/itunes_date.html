@@ -1,7 +1,7 @@
 {{define "itunes-date-review"}}
 <section class="panel">
 <h1>Review iTunes collection date</h1>
-<p>Apple does not define the Search API releaseDate semantics in its documentation. The calendar day below is the day in Coordinated Universal Time (UTC), not a proven local release date. A collection or song timestamp alone does not establish this edition's date.</p>
+<details class="panel-details"><summary>Details</summary><p>Apple does not define the timestamp’s release-date semantics. The displayed day uses Coordinated Universal Time and is not a proven local release date. A collection or song timestamp cannot establish this edition’s date.</p></details>
 <p>This review grants no recording identity, edition identity, completed-import or processing authority. The separate edition eligibility, source-priority resolution and processing approval remain required.</p>
 {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
 {{if .Job.ID}}

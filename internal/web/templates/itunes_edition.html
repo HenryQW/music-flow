@@ -1,7 +1,7 @@
 {{define "itunes-edition-eligibility"}}
 <section class="panel">
   <h1>iTunes digital-edition eligibility</h1>
-  <p>This separate decision permits a later field review. It does not select metadata, approve identity or complete import, or consent to processing.</p>
+  <p>Review edition eligibility for later field choices.</p><details class="panel-details"><summary>Details</summary><p>Eligibility does not approve metadata, identity, import completion or processing.</p></details>
   {{if .Job.ID}}
   <p>Review the <a href="/review?id={{.Job.ID}}#recording-observation">recording and edition identity</a>, <a href="/review/recordings/links?id={{.Job.ID}}">exact release URL response</a>, <a href="/review/collection-observation?id={{.Job.ID}}">exact iTunes collection response</a>, and <a href="/review/tracklists?id={{.Job.ID}}">tracklist observations</a>.</p>
   <p>Provider observations, matching titles and counts do not prove correspondence. Compare every track title and version label, and resolve any contradictions. Supply an independent source and explain how it establishes the complete tracklist correspondence. Automatic checks recognize only some explicit version labels.</p>

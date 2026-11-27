@@ -3,24 +3,12 @@ package web
 import (
 	"fmt"
 	"net/http"
-
-	"github.com/HenryQW/music-flow/internal/flow"
 )
 
 func (s *Server) lrclibSearch(w http.ResponseWriter, r *http.Request, csrf string) {
 	s.reviewRevisionStep(w, r, csrf, "/review?id=%d#lrclib", func(id int64, rev int, draft map[string]string) (int, error) {
 		if err := recordingObservationFields(r, "lrclib_search"); err != nil {
 			return rev, err
-		}
-		for _, key := range append([]string{"csrf", "id", "revision", "note", "lrclib_search"}, flow.Core...) {
-			if len(r.PostForm[key]) != 1 {
-				return rev, fmt.Errorf("LRCLIB field %s is missing or repeated", key)
-			}
-		}
-		for key, values := range r.PostForm {
-			if key != "relationship_field" && key != "release_field" && key != "conditional_relationship_field" && len(values) != 1 {
-				return rev, fmt.Errorf("LRCLIB field %s is repeated", key)
-			}
 		}
 		j, err := s.store.Get(id)
 		if err != nil {

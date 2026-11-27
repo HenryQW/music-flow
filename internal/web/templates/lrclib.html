@@ -1,11 +1,11 @@
 {{define "lrclib-search"}}{{if not .Job.Approved}}
 <section class="panel lookup" id="lrclib" aria-labelledby="lrclib-title">
 <div class="panel-head"><h2 id="lrclib-title">Search LRCLIB summaries</h2>
-<p>Send the current title and artist to LRCLIB. Results contain track details and availability flags only. The search does not fetch lyrics.</p>
-<p>Results are unapproved clues. They do not establish identity or authorize metadata, processing or content use. Provider and third-party content rights remain unverified.</p></div>
+<p>Send the title and artist to LRCLIB.</p>
+<details class="panel-details"><summary>Details</summary><p>Up to 20 summaries show track details and lyric availability. The search does not fetch lyrics. Results give no identity, metadata, processing or content-use authority. Provider and third-party rights remain unverified.</p></details></div>
 <div class="lookup-body">
 <button class="btn btn-secondary" name="lrclib_search" value="{{.Job.SourceHash}}" formaction="/review/lrclib" formnovalidate>Search LRCLIB</button>
-<p>This saves core review edits as unapproved. Other form choices remain unsaved. Each search returns at most 20 summaries.</p>
+<p>Search saves only core Review edits as unapproved.</p>
 {{with .Job.LRCLIBSearch}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash)}}
 <p role="status">Attempt {{.Number}}: {{.Status}}. Title: {{.Title}}. Artist: {{.Artist}}.</p>
 {{if eq .Status "incomplete"}}<p>The attempt did not complete. Search again for the current review.</p>{{end}}

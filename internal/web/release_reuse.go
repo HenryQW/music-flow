@@ -12,15 +12,14 @@ import (
 
 func (s *Server) releaseValues(w http.ResponseWriter, r *http.Request, csrf string) {
 	s.reviewRevisionStep(w, r, csrf, "/review?id=%d#release-values", func(n int64, rev int, draft map[string]string) (int, error) {
-		for _, key := range append([]string{"csrf", "id", "revision", "release_source", "release_action", "note"}, flow.Core...) {
+		required := append([]string{"csrf", "id", "revision", "release_source", "release_action", "note"}, flow.Core...)
+		for _, key := range required {
 			if len(r.PostForm[key]) != 1 {
 				return rev, fmt.Errorf("release review field %s is missing or repeated; reload the review", key)
 			}
 		}
 		// Other controls belong to the same ordinary Review form. They are
 		// retained, not interpreted as approval or release consent here.
-		ordinary := append([]string{"recording_release", "csrf", "id", "revision", "initial_source", "note", "profile", "identifier_note", "title_order", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "instrumental_source", "instrumental_note", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "keep_musicbrainz", "keep_acoustid", "complete"}, flow.Core...)
-		ordinary = append(ordinary, searchVariantOrdinaryFields...)
 		for key, values := range r.PostForm {
 			if strings.HasPrefix(key, "release_") {
 				switch key {
@@ -36,10 +35,10 @@ func (s *Server) releaseValues(w http.ResponseWriter, r *http.Request, csrf stri
 					return rev, errors.New("unknown release field")
 				}
 			} else {
-				if !slices.Contains(ordinary, key) && !strings.HasPrefix(key, "identifier:") && !strings.HasPrefix(key, "designation:") {
+				if !slices.Contains(required, key) && !slices.Contains(ordinaryReviewFields, key) && !strings.HasPrefix(key, "identifier:") && !strings.HasPrefix(key, "designation:") {
 					return rev, errors.New("unknown review field")
 				}
-				if key != "relationship_field" && len(values) != 1 {
+				if key != "relationship_field" && key != "conditional_relationship_field" && len(values) != 1 {
 					return rev, errors.New("review fields must not repeat")
 				}
 			}

@@ -133,10 +133,19 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 			t.Fatal("missing independent unchecked choice", key)
 		}
 	}
-	form := url.Values{"csrf": {hidden(page, "csrf")}, "id": {"2"}, "revision": {strconv.Itoa(j.Revision)}, "release_source": {j.SourceHash}, "release_token": {hidden(page, "release_token")}, "release_action": {"select"}, "release_field": {"ALBUM", "ALBUMARTIST"}, "note": {"Identity <evidence>"}, "profile": {"7"}, "designation:COMMENT": {"uncertain"}, "designation:URL": {"verify"}, "identifier_note": {"Reference <script>evidence</script>"}, "relationship_note": {"Unsaved <credits>"}, "instrumental_note": {"Unsaved <instrumental>"}}
-	for _, key := range flow.Core {
-		form.Set(key, j.Shown(key))
+	form := classicalApprovalForm(t, page)
+	if form.Get("classification_source") != j.SourceHash || !strings.Contains(page, `name="release_action" value="select" formaction="/review/release-values"`) {
+		t.Fatal("missing rendered classification fields or release save button")
 	}
+	form.Set("release_action", "select")
+	form["release_field"] = []string{"ALBUM", "ALBUMARTIST"}
+	form.Set("note", "Identity <evidence>")
+	form.Set("profile", "7")
+	form.Set("designation:COMMENT", "uncertain")
+	form.Set("designation:URL", "verify")
+	form.Set("identifier_note", "Reference <script>evidence</script>")
+	form.Set("relationship_note", "Unsaved <credits>")
+	form.Set("instrumental_note", "Unsaved <instrumental>")
 	for _, tag := range j.IdentifierTags() {
 		form.Set("identifier:"+tag.Key, "omit")
 	}
@@ -153,7 +162,10 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 		{"release_field", nil, 400, ""}, {"release_field", []string{"TITLE"}, 400, ""}, {"release_field", []string{"ALBUM", "ALBUM"}, 400, ""},
 		{"release_token", []string{"stale"}, 400, ""}, {"release_source", []string{"stale"}, 400, ""}, {"revision", []string{"0"}, 400, ""},
 		{"revision", []string{strconv.Itoa(j.Revision), strconv.Itoa(j.Revision)}, 400, ""}, {"ALBUM", []string{"Manual conflict"}, 400, ""}, {"ALBUM", []string{"one", "two"}, 400, ""},
-		{"release_unknown", []string{"inject"}, 400, ""}, {"designation:ALBUM", []string{"uncertain"}, 400, ""}, {"identifier_note", []string{"one", "two"}, 400, ""},
+		{"release_unknown", []string{"inject"}, 400, ""}, {"review_unknown", []string{"inject"}, 400, ""},
+		{"classification_action", []string{"save"}, 400, ""}, {"classification_note", []string{"one", "two"}, 400, ""},
+		{"release_action", []string{"select", "discard"}, 400, ""}, {"release_token", []string{"one", "two"}, 400, ""},
+		{"designation:ALBUM", []string{"uncertain"}, 400, ""}, {"identifier_note", []string{"one", "two"}, 400, ""},
 		{"keep_musicbrainz", []string{"yes", "yes"}, 400, ""}, {"keep_acoustid", []string{"yes", "yes"}, 400, ""},
 		{"note", []string{strings.Repeat("x", 129<<10)}, 400, ""},
 	} {
@@ -263,8 +275,12 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 	if !strings.Contains(profile, `value="7" selected`) {
 		t.Fatal("lost profile")
 	}
-	form.Set("release_action", "discard")
-	w = request("POST", "/review/release-values", form, "")
+	if !strings.Contains(body, `name="release_action" value="discard" formaction="/review/release-values"`) {
+		t.Fatal("missing rendered release discard button")
+	}
+	discard := classicalApprovalForm(t, body)
+	discard.Set("release_action", "discard")
+	w = request("POST", "/review/release-values", discard, "")
 	j, _ = s.Get(j.ID)
 	if w.Code != 200 || j.DraftRelease != nil || j.Shown("TITLE") != "Manual <title>" || !strings.Contains(w.Body.String(), "Reference &lt;script&gt;evidence&lt;/script&gt;") {
 		t.Fatal("discard lost review edits or evidence", w.Code)

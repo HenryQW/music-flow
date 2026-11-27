@@ -65,7 +65,7 @@
 {{if $credits}}
 <section class="panel" aria-labelledby="track-correction-evidence-title">
   <h2 id="track-correction-evidence-title">Saved track correction evidence</h2>
-  <p>This is separate from identity approval and provider decisions. Same-identity upgrades and links keep the original evidence source version. A different identity receives no earlier correction evidence, even if you choose to carry a manual value forward.</p>
+  <details class="panel-details"><summary>Details</summary><p>Same-identity changes keep the original evidence version. Different identities do not inherit correction evidence.</p></details>
   {{range $key, $decision := .}}{{if ne $key "GENRE"}}
   <h3>{{$key}} — manual correction</h3>
   <p>Previous values, in order:</p><ol>{{range .Before}}<li class="value">{{.}}</li>{{end}}</ol>

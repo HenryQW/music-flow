@@ -9,7 +9,7 @@
   {{else}}
   <p>Unknown — not verified instrumental. Missing lyrics, tags, file absence and provider failures do not establish instrumental status.</p>
   {{end}}
-  <p class="hint">This is saved status only, not a lyric lookup result or a claim of player support. A first approval or an explicitly different recording or edition can use the separate unapproved draft on Review. Earlier instrumental evidence and approved lyrics do not establish status for a different identity. Its approval clears the earlier decision and saves only its new draft, if any.</p>
+  <details class="panel-details"><summary>Details</summary><p class="hint">Player support is unverified. Review can save an unapproved draft for a first approval or different identity. A different-identity approval clears earlier instrumental evidence and uses its own draft.</p></details>
 </section>
 {{end}}
 
@@ -27,7 +27,7 @@
 <form method="post" action="/instrumental" class="panel approve-panel" aria-labelledby="instrumental-action-title">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   <h2 id="instrumental-action-title">{{if .Job.Instrumental}}Withdraw verification{{else}}Verify instrumental status{{end}}</h2>
-  <p id="instrumental-consequences">This changes only the saved decision and History. It does not change lyrics, audio, tags, files, ownership, profile or queue. It clears any saved lyric refresh preview. Source and owned output must still match the saved versions. Stop other file writers before submitting.</p>
+  <p id="instrumental-consequences">Stop other file writers before submitting. Source and output must still match their saved versions. Saving clears the lyric refresh preview.</p>
   {{if .Job.Instrumental}}
   <input type="hidden" name="action" value="withdraw">
   <p>Withdrawal returns status to Unknown. It does not establish that lyrics exist. Withdraw before choosing or applying a lyric file; then make a new lyric preview.</p>

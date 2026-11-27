@@ -2,8 +2,8 @@
 <section class="panel lookup" id="relationship-draft" aria-labelledby="relationship-draft-heading">
   <div class="panel-head"><h2 id="relationship-draft-heading">Optional relationships — UNAPPROVED</h2>
     {{if .Job.Approved}}<p>This source was marked as a different recording or edition. The earlier approval and its title, role and work evidence give no authority here. The published copy stays until a separately approved replacement passes validation.</p>{{end}}
-    <p>Use the current source's separately reviewed MusicBrainz identity, even when iTunes or your manual title wins. Title review does not approve any returned credit. Imported tags and identifiers alone give no authority.</p>
-    <p>A new preview saves your core edits and identity note and removes earlier previews and choices before it asks MusicBrainz. Selection saves only an unapproved draft. Final approval is separate; no files or queue change here. Relationship actions return this form with its unsaved tag choices and identifier evidence. Reloading or leaving the form can discard those inputs; only final approval saves tag decisions.</p>
+    <p>Review credits using the current source’s separately reviewed MusicBrainz identity.</p><details class="panel-details"><summary>Details</summary><p>A winning title, imported tags and identifiers give no authority to approve credits. Selection saves an unapproved draft.</p></details>
+    <p>A new request clears the previous preview and choices before it contacts MusicBrainz. It saves core edits and the identity note. Leaving can discard other inputs.</p>
   </div>
   <div class="lookup-body">
     <input type="hidden" name="relationship_source" value="{{.Job.SourceHash}}">

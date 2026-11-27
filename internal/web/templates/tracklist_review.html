@@ -1,7 +1,7 @@
 {{define "tracklist-evidence"}}
 <section class="panel">
   <h1>Tracklist evidence: unapproved observations</h1>
-  <p>These independent lists are not paired. A comparison cannot establish a complete real-world inventory, an edition match, identity, field authority or processing permission. The dated observations do not establish current provider data.</p>
+  <p>These independent lists are not paired.</p><details class="panel-details"><summary>Details</summary><p>The lists do not establish current provider data, a complete real-world inventory, edition, identity, field authority or processing consent.</p></details>
   {{if not .Error}}{{with .TracklistEvidence}}
   <p>Source: <span class="path">{{.Source}}</span>. Source version: <span class="path">{{.SourceHash}}</span>. Source bytes were checked when this page was generated.</p>
   <div class="row">

@@ -2,7 +2,7 @@
 {{range $key, $decision := .TrackCorrections}}{{if eq $key "GENRE"}}
 <section class="panel" aria-labelledby="genre-evidence-title">
   <h2 id="genre-evidence-title">Saved manual genre correction evidence</h2>
-  <p>Genre is descriptive judgement, not an original music credit or classification. This evidence grants no role, artist mapping or provider authority.</p>
+  <p>Genre evidence records a descriptive judgement.</p>
   <p>Complete previous canonical values, in order:</p><ol>{{range .Before}}<li class="value">{{if .}}{{.}}{{else}}Empty value{{end}}</li>{{else}}<li>No canonical genre values</li>{{end}}</ol>
   <p>Complete corrected canonical set:</p><ol>{{range .Values}}<li class="value">{{.}}</li>{{end}}</ol>
   {{if .GenreConversion}}<p class="value">Chinese language evidence: {{.GenreConversion.LanguageEvidence}}</p>{{else}}<p class="value">Independent genre rationale: {{.Note}}</p>{{end}}
@@ -38,7 +38,7 @@
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   <h2 id="genre-action-title">Replace the complete canonical genre set with one exact value</h2>
   <p id="genre-consequences">Genre is your descriptive judgement or independently usable evidence, not an asserted original music credit. This changes only GENRE. A value of Classical creates no classification, composer or artist mapping, work or role evidence, or provider authority.</p>
-  <p>We do not merge values, split punctuation, translate text or infer a taxonomy. Title and artist evidence cannot authorize this correction. No provider is asked.</p>
+  <details class="panel-details"><summary>Details</summary><p>The form saves exact values without merging, splitting, translation or a provider request. Title and artist evidence do not authorize genre changes.</p></details>
   <p>All other approved tags, artwork, lyrics, identifiers, identity, source-specific evidence, classical mapping, profile, ownership and filename stem stay unchanged. Existing files stay until native tag read-back and normal validated replacement succeed. Metadata, lyric and relationship refresh previews are retired.</p>
   <p>Saved current canonical values, in exact order:</p><ol>{{range .Job.Approved.Tags.GENRE}}<li class="value">{{if .}}{{.}}{{else}}Empty value{{end}}</li>{{else}}<li>No canonical genre values</li>{{end}}</ol>
   <p class="hint">These are saved approval values, not a new read of published tags. Saved field source: {{with index .Job.FieldSources "GENRE"}}{{.}}{{else}}Unknown{{end}}</p>

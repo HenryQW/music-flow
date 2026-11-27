@@ -2,7 +2,7 @@
 {{$page := .ProviderAlbumArtist}}
 <section class="panel">
   <h1>Review the MusicBrainz release album artist</h1>
-  <p>Review uses the retained release observation. It does not establish identity, approve import or authorize processing.</p>
+  <p>Review album artists from the retained release observation.</p><details class="panel-details"><summary>Details</summary><p>Observation gives no identity, import or processing approval.</p></details>
   <p><a href="/release/album-refresh?release={{$page.Release}}">View or request release evidence</a></p>
   <p>Changed published members are queued for validated replacement. Skipped and failed members keep their current state.</p>
   {{if $page.RequestBlocked}}<p role="alert">Review is blocked: {{$page.RequestBlocked}}</p>{{end}}

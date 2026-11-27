@@ -3,7 +3,7 @@
 <div class="approve">
 {{if not .Job.CanPrepareInitial}}<div class="callout callout-warn"><p>This action requires a never-approved track in Review.</p></div>{{else}}
 <section class="panel"><h2>Check the exact title language</h2>
-<p>Use this action only for a Traditional Chinese title. Keep Japanese, mixed-language and uncertain text unchanged. A storefront or shared characters do not establish language.</p>
+<p>Convert a Traditional Chinese title.</p><p>Keep Japanese, mixed-language and uncertain text unchanged.</p><details class="panel-details"><summary>Details</summary><p>A storefront or shared characters cannot establish language.</p></details>
 {{with .Job.DraftResolution}}<p>Resolved original title: <strong>{{.Value}}</strong> ({{.Provider}}).</p>{{if eq .Provider "iTunes"}}{{with $.Job.DraftITunesTitle}}<p>Original credit evidence: {{.Note}}</p>{{end}}{{else if eq .Provider "MusicBrainz"}}{{with $.Job.RecordingTitleChoice}}<p>Original credit evidence: {{.Note}}</p>{{else}}{{with $.Job.DraftTitle}}<p>Original credit evidence: {{.Note}}</p>{{end}}{{end}}{{end}}{{else}}<p>First review the exact title and resolve the title order in Review.</p>{{end}}
 {{if not .Job.FirstChineseTitle}}
 <form method="post" action="/review/convert-title"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="action" value="preview">

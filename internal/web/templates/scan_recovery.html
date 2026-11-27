@@ -1,8 +1,8 @@
 {{define "scan-recovery"}}
 <section class="approve" aria-label="Private scan recovery">
-  <p>Unresolved private scan copies hold scans. Evidence comes from the database and does not prove staging ownership.</p>
-  <p>Stop all other processes that write the database or staging. Advisory locks do not stop other writers. Keep every staging entry, including publication journals and retained evidence.</p>
-  <p>Unresolved intents: {{.ScanRecovery.Total}}. The list shows up to 100 records.</p>
+  <p>Unresolved private scan copies hold scans.</p>
+  <p>Stop other database and staging writers before recovery. Keep all staging entries.</p>
+  <p>Unresolved intents: {{.ScanRecovery.Total}}.</p><details class="panel-details"><summary>Details</summary><p>The list shows up to 100 records. Database evidence does not prove staging ownership. Advisory locks do not stop other writers.</p></details>
   <ul>{{range .ScanRecovery.Intents}}<li>Intent {{.ID}}{{if .Active}} (active){{end}}: <a href="/scan-recovery?id={{.ID}}{{if $.ScanRecovery.HasAfter}}&amp;after={{$.ScanRecovery.After}}{{end}}{{with $.InvalidLidarrAfter}}&amp;reports-after={{.}}{{end}}">Review evidence</a></li>{{else}}<li>No intents on this page.</li>{{end}}</ul>
   <nav aria-label="Intent pages">{{if .ScanRecovery.HasAfter}}<a href="/scan-recovery{{with .InvalidLidarrAfter}}?reports-after={{.}}{{end}}">First intents</a>{{end}} {{if .ScanRecovery.HasNext}}<a href="/scan-recovery?after={{.ScanRecovery.NextAfter}}{{with .InvalidLidarrAfter}}&amp;reports-after={{.}}{{end}}">Next intents</a>{{end}}</nav>
   <h2>Held Lidarr reports</h2>

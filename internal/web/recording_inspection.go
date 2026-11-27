@@ -31,12 +31,6 @@ func recordingObservationFields(r *http.Request, action string) error {
 	if action == "recording_identity_save" {
 		required = append(required, "recording_identity_track", "recording_identity_note", "recording_edition_reference", "recording_inventory_note")
 	}
-	ordinary := []string{"initial_source", "title_order", "profile", "identifier_note", "complete", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "itunes_artist_source", "instrumental_source", "instrumental_note", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "release_source", "release_token", "release_field", "classification_source", "classification_result", "classification_reference", "classification_note", "recording_release"}
-	ordinary = append(ordinary, searchVariantOrdinaryFields...)
-	ordinary = append(ordinary, recordingIdentityOrdinaryFields...)
-	ordinary = append(ordinary, recordingTitleOrdinaryFields...)
-	ordinary = append(ordinary, artistOrdinaryFields...)
-	ordinary = append(ordinary, recordingRelationshipOrdinaryFields...)
 	if action == "recording_relationship_select" {
 		required = append(required, "conditional_relationship_note")
 	}
@@ -73,7 +67,7 @@ func recordingObservationFields(r *http.Request, action string) error {
 		}
 	}
 	for key, values := range r.PostForm {
-		if !slices.Contains(required, key) && !slices.Contains(ordinary, key) && !strings.HasPrefix(key, "identifier:") && !strings.HasPrefix(key, "designation:") {
+		if !slices.Contains(required, key) && !slices.Contains(ordinaryReviewFields, key) && !strings.HasPrefix(key, "identifier:") && !strings.HasPrefix(key, "designation:") {
 			return fmt.Errorf("recording observation field %s is unknown or belongs to another action", key)
 		}
 		if key != "relationship_field" && key != "release_field" && key != "conditional_relationship_field" && len(values) != 1 {

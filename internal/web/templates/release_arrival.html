@@ -2,8 +2,8 @@
 {{range .ArrivalComparisons}}
 <section class="panel" aria-labelledby="arrival-{{.ID}}-title">
   <div class="panel-head"><h2 id="arrival-{{.ID}}-title">Saved arrival observations: {{.Source}}</h2>
-  <p>This read-only comparison uses saved observations. It does not verify current bytes, recording identity, edition membership or completed import.</p>
-  <p>It grants no processing consent, identifier verification or identity evidence. Each row stands alone; there is no overall verdict.</p>
+  <p>This read-only comparison uses saved observations.</p><details class="panel-details"><summary>Details</summary><p>It does not verify current bytes, recording identity, edition or completed import. It grants no processing consent or identifier verification.</p></details>
+  <p>Each row stands alone.</p>
   <p>{{.Explanation}}</p></div>
   <div class="table-responsive" role="region" tabindex="0" aria-labelledby="arrival-{{.ID}}-title"><table class="table table-sm">
     <caption>Chosen unapproved arrival versus accepted edition inventory of current-source approved members</caption>

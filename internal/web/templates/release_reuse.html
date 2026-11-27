@@ -2,8 +2,8 @@
 {{if and (not .Job.Pending) (or .Job.Release .Job.DraftRelease)}}
 <section class="panel lookup" id="release-values" aria-labelledby="release-values-heading">
   <div class="panel-head"><h2 id="release-values-heading">Accepted release values — UNAPPROVED choice</h2>
-    <p>Use only the album and album artists already accepted for this explicitly associated release. No provider is asked. This action does not approve identity, identifiers or import completion, change files or queue work. Final approval is separate.</p>
-    <p>Core edits and the identity note are saved with the choice. Unsaved optional-tag choices and evidence return in this form; only final approval saves those decisions. Leaving or reloading can discard those unsaved inputs.</p>
+    <p>Reuse accepted album values for this release.</p><details class="panel-details"><summary>Details</summary><p>The choice uses current accepted values and makes no provider request. Correction history has no historical tag values. Identity, import completion and processing need separate approval.</p></details>
+    <p>This saves core edits and the identity note. Leaving or reloading can discard other inputs.</p>
   </div>
   <div class="lookup-body">
     <input type="hidden" name="release_source" value="{{.Job.SourceHash}}">
@@ -13,7 +13,7 @@
     <input type="hidden" name="release_token" value="{{.ReleaseValues.Token}}">
     <p>Current supplying approvals (values agree exactly):</p>
     <ul>{{range .ReleaseValues.Authority.Suppliers}}<li>Member {{.ID}}, revision {{.Revision}}: <span class="path">{{.Source}}</span>. Album source: {{with index .Sources "ALBUM"}}{{.}}{{else}}unknown{{end}}; album-artist source: {{with index .Sources "ALBUMARTIST"}}{{.}}{{else}}unknown{{end}}.</li>{{end}}</ul>
-    <p>These are current accepted values, not values recovered from an earlier correction. Correction history has no historical tag values. A source label names the saved field provenance, not new provider verification.</p>
+
     <fieldset id="release-fields" tabindex="-1" aria-describedby="release-fields-error" {{if fieldError .Error "choose at least one release"}}aria-invalid="true"{{end}}>
     <legend>Release field choices</legend>
     <div class="table-responsive" role="region" aria-label="Accepted release value comparison" tabindex="0"><table class="table"><thead><tr><th scope="col">Field</th><th scope="col">Imported — unverified</th><th scope="col">Saved Review value</th><th scope="col">Accepted release value</th><th scope="col">Choose independently</th></tr></thead><tbody>

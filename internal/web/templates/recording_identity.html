@@ -18,10 +18,10 @@
 {{define "recording-identity"}}
 <section class="panel" id="recording-identity" aria-labelledby="recording-identity-title">
   <h2 id="recording-identity-title">Draft one exact recording and edition identity</h2>
-  <p id="recording-identity-help">This separate action saves an UNAPPROVED draft and valid core review edits only. Both processing approval paths revalidate a saved draft before promoting its identity evidence. Other buttons never save these choices.</p>
+  <p id="recording-identity-help">Save an unapproved identity draft and valid core edits.</p>
   <p>Discard any unapproved manual release date separately before saving or discarding this identity draft.</p>
 <p>Observed media do not independently prove complete physical-edition inventory. Cite actual edition material and explain every medium and position independently. No evidence address is fetched.</p>
-  <p>No title, artist, original-credit, outgoing identifier, release membership, approval, file or queue changes. Source and output checks remain required. Written evidence has a 2,000-byte limit per field.</p>
+  <details class="panel-details"><summary>Details</summary><p>Both approval paths recheck this draft, source and output. Other controls do not save this draft. Evidence fields allow 2,000 bytes each.</p></details>
   {{if .Job.RecordingIdentityDraft}}
   <p>Explicit discard is required before replacement. Reselection, a new inspection attempt, a new accepted search list, source change, identity decision or Skip clears this draft and its unapproved recording genre observation.</p>
   <p id="recording-identity-discard-effects">Discard the draft, its recording genre observation and its conditional choices, including any album-title or album-artist conversion and release date choice. Any conditional track-title conversion is also removed. Valid core edits are saved without approval.</p>

@@ -2,7 +2,7 @@
 <h1>MusicBrainz identifier candidates: UNAPPROVED</h1>
 {{if .Error}}<p role="alert">{{.Error}}</p><p>Reload before another request.</p>{{end}}
 <p>Request a complete release layout using the imported MusicBrainz release identifier and at least one release-track or recording identifier. The request sends the release identifier and your network address to MusicBrainz.</p>
-<p>These matches are temporary observations. They do not select or approve an identity, change fields, or start processing. Return to Review to search for a recording and continue the separate identity review. Save unsaved Review edits before leaving Review.</p>
+<p>Save Review edits before leaving. Continue identity review from a recording search.</p><details class="panel-details"><summary>Details</summary><p>These temporary matches give no identity, metadata or processing approval.</p></details>
 <p>MusicBrainz release, track and recording data are core data under <a href="https://musicbrainz.org/doc/About/Data_License" rel="noreferrer">Creative Commons Zero</a>.</p>
 <p>Source: <span class="path">{{.Job.Source}}</span>. Source version: <span class="path">{{.Job.SourceHash}}</span>. Review revision: {{.Job.Revision}}.</p>
 {{$ids := .Job.PartialIdentifierInput}}{{if $ids.Problem}}<p role="alert">{{$ids.Problem}}</p>{{else}}<p>Imported release identifier: <span class="path">{{$ids.Release}}</span>.{{with $ids.ReleaseTrack}} Release-track identifier: <span class="path">{{.}}</span>.{{end}}{{with $ids.Recording}} Recording identifier: <span class="path">{{.}}</span>.{{end}}</p>{{end}}

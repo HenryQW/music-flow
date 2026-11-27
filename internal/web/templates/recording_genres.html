@@ -5,9 +5,9 @@
 {{with .Job.RecordingObservation}}
 <p>Selected recording: {{.Result.Title}}. Recording identifier: <span class="path">{{.Result.ID}}</span>.</p>
 <p>Source: <span class="path">{{.Source}}</span>. Source version: <span class="path">{{.SourceHash}}</span>.</p>
-<p>MusicBrainz genre associations are community tags, not a genre decision. This observation grants no identity, field, classification, edition or processing authority. It changes no metadata or files.</p>
+<p>Observe community genre tags for the selected recording.</p>
 <p>Each request sends the reviewed recording identifier and your network address to MusicBrainz. Save unsaved Review edits before leaving Review.</p>
-<p>A failed or empty retry keeps the last nonempty observation separately. A later attempt replaces the latest empty or failure status. Reselection, a successful nonempty recording search, identity discard, a new release inspection, source change, Skip or approval retires this unapproved observation. Linking keeps it only in the prior-review cancellation snapshot, not as authority for the linked source.</p>
+<details class="panel-details"><summary>Details</summary><p>An empty or failed retry keeps the last nonempty observation. A new selection, search result, inspection, identity discard, source change, Skip or approval retires it. Links retain it only for cancellation. The observation grants no genre or processing approval.</p></details>
 {{if and (not $.Error) $.Job.RecordingGenreToken}}
 <form method="post" action="/review/recordings/genres">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="binding" value="{{$.Job.RecordingGenreToken}}"><input type="hidden" name="action" value="observe">

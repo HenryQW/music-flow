@@ -13,15 +13,19 @@ import (
 	"github.com/HenryQW/music-flow/internal/flow"
 )
 
+func largeReviewArtistCredits() string {
+	var names []string
+	for i := 0; i < 64; i++ {
+		names = append(names, strings.Repeat("奏", 339)+fmt.Sprintf("%03d", i))
+	}
+	return strings.Join(names, "\r\n")
+}
+
 func TestArtistOrdinaryEncodedBodyAllowance(t *testing.T) {
 	for _, path := range []string{"/review/recordings/artists", "/review/artists/resolve"} {
 		t.Run(path, func(t *testing.T) {
 			f, p, v := artistPriorityWeb(t)
-			var names []string
-			for i := 0; i < 64; i++ {
-				names = append(names, strings.Repeat("奏", 339)+fmt.Sprintf("%03d", i))
-			}
-			artists := strings.Join(names, "\r\n")
+			artists := largeReviewArtistCredits()
 			v.Set("ARTIST", artists)
 			v.Set("identifier_note", "Pending <large form evidence>")
 			if path == "/review/artists/resolve" {
@@ -102,45 +106,40 @@ func artistWithITunesChoice(t *testing.T, nonwinning bool) (*recordingIdentityWe
 
 func TestArtistInitialRenderedITunesControls(t *testing.T) {
 	for _, nonwinning := range []bool{false, true} {
-		for _, discard := range []bool{false, true} {
-			t.Run(fmt.Sprintf("nonwinning=%t/discard=%t", nonwinning, discard), func(t *testing.T) {
-				f, p := artistWithITunesChoice(t, nonwinning)
-				before, _ := f.store.Get(1)
-				choice := before.DraftITunesArtist
-				v := initialArtistForm(t, f)
-				if v.Get("itunes_artist_source") != before.SourceHash {
-					t.Fatal("rendered form lacks artist source")
+		t.Run(fmt.Sprintf("nonwinning=%t", nonwinning), func(t *testing.T) {
+			f, p := artistWithITunesChoice(t, nonwinning)
+			before, _ := f.store.Get(1)
+			choice := before.DraftITunesArtist
+			v := initialArtistForm(t, f)
+			if v.Get("itunes_artist_source") != before.SourceHash {
+				t.Fatal("rendered form lacks artist source")
+			}
+			w := f.request("POST", "/review/initial", v.Encode(), "")
+			if w.Code != 200 {
+				t.Fatalf("ordinary iTunes controls refused: %d: %.350s", w.Code, w.Body.String())
+			}
+			got, _ := f.store.Get(1)
+			if got.InitialReview == nil || !reflect.DeepEqual(choice, got.DraftITunesArtist) || got.Approved != nil || got.Pending != nil || len(p.calls) != 1 {
+				t.Fatal("initial preparation consumed artist discard or lost evidence")
+			}
+			if nonwinning && got.DraftArtistResolution.Provider != "MusicBrainz" {
+				t.Fatal("nonwinning choice fixture has no MusicBrainz winner")
+			}
+			returned := classicalApprovalForm(t, w.Body.String())
+			if returned.Get("discard_itunes_artist") != "" {
+				t.Fatal("discard consent restored")
+			}
+			for _, key := range []string{"itunes_artist_source", "discard_itunes_artist"} {
+				bad, _ := url.ParseQuery(v.Encode())
+				bad[key] = []string{"<one>", "<two>"}
+				current, _ := f.store.Get(1)
+				history, _ := f.store.History(1)
+				if r := f.request("POST", "/review/initial", bad.Encode(), ""); r.Code != 400 || !strings.Contains(r.Body.String(), html.EscapeString("<two>")) {
+					t.Fatal("repeated artist controls accepted or lost")
 				}
-				if discard {
-
-				}
-				w := f.request("POST", "/review/initial", v.Encode(), "")
-				if w.Code != 200 {
-					t.Fatalf("ordinary iTunes controls refused: %d: %.350s", w.Code, w.Body.String())
-				}
-				got, _ := f.store.Get(1)
-				if got.InitialReview == nil || !reflect.DeepEqual(choice, got.DraftITunesArtist) || got.Approved != nil || got.Pending != nil || len(p.calls) != 1 {
-					t.Fatal("initial preparation consumed artist discard or lost evidence")
-				}
-				if nonwinning && got.DraftArtistResolution.Provider != "MusicBrainz" {
-					t.Fatal("nonwinning choice fixture has no MusicBrainz winner")
-				}
-				returned := classicalApprovalForm(t, w.Body.String())
-				if returned.Get("discard_itunes_artist") != "" {
-					t.Fatal("discard consent restored")
-				}
-				for _, key := range []string{"itunes_artist_source", "discard_itunes_artist"} {
-					bad, _ := url.ParseQuery(v.Encode())
-					bad[key] = []string{"<one>", "<two>"}
-					current, _ := f.store.Get(1)
-					history, _ := f.store.History(1)
-					if r := f.request("POST", "/review/initial", bad.Encode(), ""); r.Code != 400 || !strings.Contains(r.Body.String(), html.EscapeString("<two>")) {
-						t.Fatal("repeated artist controls accepted or lost")
-					}
-					assertArtistUnchanged(t, f, current, history)
-				}
-			})
-		}
+				assertArtistUnchanged(t, f, current, history)
+			}
+		})
 	}
 }
 

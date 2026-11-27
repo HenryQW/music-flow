@@ -50,23 +50,22 @@ func (s *Server) initialRefusal(w http.ResponseWriter, r *http.Request, err erro
 	s.initialError(w, r, err.Error(), http.StatusConflict)
 }
 
+var ordinaryReviewFields = slices.Concat(
+	[]string{"initial_source", "title_order", "profile", "identifier_note", "recording_release", "complete", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "itunes_artist_source", "instrumental_source", "instrumental_note", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "release_source", "release_token", "release_field", "classification_source", "classification_result", "classification_reference", "classification_note"},
+	searchVariantOrdinaryFields, recordingIdentityOrdinaryFields, recordingTitleOrdinaryFields, artistOrdinaryFields, recordingRelationshipOrdinaryFields,
+)
+
 // initialReviewFields accepts the existing ordinary form, but never treats
 // another action's checkbox as consent to save that separate decision.
 func initialReviewFields(r *http.Request) error {
 	required := append([]string{"csrf", "id", "revision", "initial_source", "title_order", "note", "profile", "identifier_note"}, flow.Core...)
-	optional := []string{"recording_release", "complete", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "itunes_artist_source", "instrumental_source", "instrumental_note", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "release_source", "release_token", "release_field", "classification_source", "classification_result", "classification_reference", "classification_note"}
-	optional = append(optional, searchVariantOrdinaryFields...)
-	optional = append(optional, recordingIdentityOrdinaryFields...)
-	optional = append(optional, recordingTitleOrdinaryFields...)
-	optional = append(optional, artistOrdinaryFields...)
-	optional = append(optional, recordingRelationshipOrdinaryFields...)
 	for _, key := range required {
 		if len(r.PostForm[key]) != 1 {
 			return fmt.Errorf("review field %s is missing or repeated", key)
 		}
 	}
 	for key, values := range r.PostForm {
-		if !slices.Contains(required, key) && !slices.Contains(optional, key) && !strings.HasPrefix(key, "identifier:") && !strings.HasPrefix(key, "designation:") {
+		if !slices.Contains(required, key) && !slices.Contains(ordinaryReviewFields, key) && !strings.HasPrefix(key, "identifier:") && !strings.HasPrefix(key, "designation:") {
 			return fmt.Errorf("unknown review field %s", key)
 		}
 		if key != "relationship_field" && key != "release_field" && key != "conditional_relationship_field" && len(values) != 1 {

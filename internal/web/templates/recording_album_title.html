@@ -2,7 +2,7 @@
 {{if and (not .Job.Approved) .Job.CanLookup .Job.RecordingIdentityDraft}}
 <section class="panel" id="recording-album-title" aria-labelledby="recording-album-title-heading">
  <h2 id="recording-album-title-heading">Conditional original album title: UNAPPROVED</h2>
- <p>Use the saved exact edition title only when independent evidence establishes the original title and the release is not mixed-language. Mixed-language releases retain the imported album title.</p>
+ <p>Use independent original-title evidence for the exact edition. Mixed-language releases keep the imported title.</p>
  {{if .Job.RecordingAlbumTitleChoice}}
  <p>Saved. Discard the identity draft to remove this choice. Processing approval is separate.</p><p>Opening the conversion page does not save unsaved Review edits or other form choices. <a href="/review/convert-album-title?id={{.Job.ID}}">Convert this reviewed Chinese album title</a></p>
  {{else if .Job.RecordingAlbumTitleToken}}

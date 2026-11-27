@@ -1,7 +1,7 @@
 {{define "itunes-album-review"}}
 <section class="panel">
 <h1>Review iTunes album title</h1>
-<p>This decision uses the exact collection wrapper and the separately reviewed digital edition. It does not approve identity, completed import, other fields, or processing.</p>
+<details class="panel-details"><summary>Details</summary><p>This choice uses the collection wrapper and the reviewed digital edition. Identity, import and processing require separate approval.</p></details>
 {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
 {{if .Job.ID}}
 {{with .Job.ITunesAlbumReview}}

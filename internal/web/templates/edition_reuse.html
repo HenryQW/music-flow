@@ -2,7 +2,7 @@
 <html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Edition-only reuse</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head>
 <body><main class="workspace"><h1>Edition-only reuse</h1>
 <p><a href="/review?id={{.Job.ID}}">Return to Review</a></p>
-<p>This decision reuses edition inventory only. It creates no recipient recording identity or provider lookup.</p>
+<p>Reuse only the edition inventory.</p><details class="panel-details"><summary>Details</summary><p>This choice supplies no recording identity, provider lookup or processing authority.</p></details>
 <p>Independent recording/performance evidence, original credits, completed-import consent, output profile and final processing approval remain mandatory.</p>
 <p>Membership supplies no occurrence or actual-edition applicability. Choose an occurrence explicitly and explain independent source-bound applicability.</p>
 <dl><dt>Recipient source</dt><dd class="path">{{.Job.Source}}</dd><dt>Source hash</dt><dd class="path">{{.Job.SourceHash}}</dd><dt>Measured duration</dt><dd>{{.Job.Duration}} seconds</dd><dt>Review revision</dt><dd>{{.Job.Revision}}</dd>{{with .Job.Release}}<dt>Independent release membership</dt><dd>Release {{.ID}}; {{.Note}}; {{.At}}</dd>{{end}}</dl>
