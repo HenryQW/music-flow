@@ -406,7 +406,7 @@ func (c *AcoustID) fetch(ctx context.Context, form string) ([]Match, bool, error
 	// The provider's own error text is not shown: only its numeric code.
 	switch {
 	case readable && reply.Status == "error" && reply.Error.Code > 0:
-		return nil, false, &ProviderError{fmt.Sprintf("AcoustID refused the request (HTTP %d, error code %d). Check the application key setup.", response.StatusCode, reply.Error.Code)}
+		return nil, false, &ProviderError{fmt.Sprintf("AcoustID refused the request (HTTP %d, error code %d).", response.StatusCode, reply.Error.Code)}
 	case response.StatusCode != 200:
 		return nil, false, &ProviderError{fmt.Sprintf("AcoustID returned an unexpected response (HTTP %d).", response.StatusCode)}
 	case !readable || reply.Status != "ok" || reply.Results == nil:
