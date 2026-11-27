@@ -41,32 +41,45 @@ func (s *Store) ReviewJob(id int64) (Job, error) {
 	return j, nil
 }
 
-// ReviewJobs keeps List's descending decode order and admission contract while
-// retaining only jobs that the Review list will display.
-func (s *Store) ReviewJobs() ([]Job, error) {
+// VisitReviewPage visits up to 100 tracks awaiting review, newest first. A zero
+// cursor starts at the newest track. The next cursor is the first omitted row key.
+// Decode the entire snapshot in List order so a corrupt row still fails the list.
+// The caller must discard visited rows on failure and must not call Store methods.
+func (s *Store) VisitReviewPage(at int64, visit func(Job)) (next int64, total int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query("SELECT body FROM jobs ORDER BY id DESC")
+	rows, err := s.db.Query("SELECT id, body FROM jobs ORDER BY id DESC")
 	if err != nil {
-		return nil, err
+		return 0, 0, err
 	}
 	defer rows.Close()
-	var jobs []Job
+	count := 0
 	for rows.Next() {
-		var body string
-		if err = rows.Scan(&body); err != nil {
-			return nil, err
+		var id int64
+		var body []byte
+		if err := rows.Scan(&id, &body); err != nil {
+			return 0, 0, err
 		}
 		var j Job
-		if err = unmarshalJob([]byte(body), &j); err != nil {
-			return nil, err
+		if err := unmarshalJob(body, &j); err != nil {
+			return 0, 0, err
 		}
-		if j.State == "review" {
-			jobs = append(jobs, j)
+		if j.State != "review" {
+			continue
+		}
+		total++
+		if at != 0 && id > at {
+			continue
+		}
+		if count < 100 {
+			visit(j)
+			count++
+		} else if next == 0 {
+			next = id
 		}
 	}
-	if err = rows.Err(); err != nil {
-		return nil, err
+	if err := rows.Err(); err != nil {
+		return 0, 0, err
 	}
-	return jobs, nil
+	return next, total, nil
 }
