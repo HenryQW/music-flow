@@ -293,17 +293,18 @@ func (c *ITunes) fetch(ctx context.Context, key string) ([]itunesResult, bool, e
 	}
 	defer response.Body.Close()
 	switch {
-	case response.StatusCode == 429:
+	case response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusForbidden:
 		pause := retryAfter(response.Header)
 		if pause <= 0 {
+			if response.StatusCode == http.StatusForbidden {
+				return nil, false, &ProviderError{"iTunes refused the request (HTTP 403)."}
+			}
 			pause = time.Minute
 		}
 		c.mu.Lock()
 		c.pausedUntil = time.Now().Add(pause)
 		c.mu.Unlock()
-		return nil, false, &ProviderError{fmt.Sprintf("iTunes refused the request (HTTP 429). Wait %.0f seconds, then retry.", math.Ceil(pause.Seconds()))}
-	case response.StatusCode == 403:
-		return nil, false, &ProviderError{"iTunes refused the request (HTTP 403). This usually means its limit of about 20 lookups per minute was reached; wait a minute."}
+		return nil, false, &ProviderError{fmt.Sprintf("iTunes refused the request (HTTP %d). Wait %.0f seconds, then retry.", response.StatusCode, math.Ceil(pause.Seconds()))}
 	case response.StatusCode >= 500:
 		return nil, true, &ProviderError{fmt.Sprintf("iTunes is unavailable (HTTP %d).", response.StatusCode)}
 	case response.StatusCode != 200:
