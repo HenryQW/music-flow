@@ -713,6 +713,9 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	if e != nil {
 		return fail(e)
 	}
+	if _, e = s.db.Exec(reviewListSchema); e != nil {
+		return fail(e)
+	}
 	if _, e = s.db.Exec(correctionLedgerSchema); e != nil {
 		return fail(e)
 	}

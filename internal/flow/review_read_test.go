@@ -28,14 +28,14 @@ func TestReviewJobsPreservesListBehavior(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var expected []Job
+	var expected []ReviewListItem
 	for _, j := range all {
 		if j.State == "review" {
-			expected = append(expected, j)
+			expected = append(expected, reviewListItem(&j))
 		}
 	}
-	var got []Job
-	_, _, err = s.VisitReviewPage(0, func(j Job) { got = append(got, j) })
+	var got []ReviewListItem
+	_, _, err = s.VisitReviewPage(0, func(j ReviewListItem) { got = append(got, j) })
 	if err != nil || !reflect.DeepEqual(got, expected) || len(got) != 2 || got[0].ID != last.ID || got[1].ID != first.ID {
 		t.Fatalf("review list = %#v, error = %v", got, err)
 	}
@@ -43,7 +43,7 @@ func TestReviewJobsPreservesListBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, listErr := s.List()
-	_, _, err = s.VisitReviewPage(0, func(Job) {})
+	_, _, err = s.VisitReviewPage(0, func(ReviewListItem) {})
 	if listErr == nil || err == nil || err.Error() != listErr.Error() {
 		t.Fatalf("malformed unrelated row: list error = %v, review error = %v, results = %v", listErr, err, got)
 	}
@@ -85,7 +85,7 @@ func TestReviewReadConcurrentOversizedJob(t *testing.T) {
 					var selected Job
 					switch view {
 					case "list":
-						_, _, err = s.VisitReviewPage(0, func(Job) {})
+						_, _, err = s.VisitReviewPage(0, func(ReviewListItem) {})
 					case "links":
 						_, err = s.LinkTargets()
 					case "target":
@@ -97,6 +97,19 @@ func TestReviewReadConcurrentOversizedJob(t *testing.T) {
 						}
 					} else if err != nil || !transferred {
 						t.Fatalf("compatible %s read error=%v transferred=%v", view, err, transferred)
+					}
+					if view == "list" {
+						// The writer inflated an undisplayed message. A later update to
+						// another job must not transfer this unchanged body again.
+						if _, err := writer.Exec(`INSERT INTO jobs(source,body) VALUES('second','{"ID":2,"State":"review"}')`); err != nil {
+							t.Fatal(err)
+						}
+						transferred = false
+						var ids []int64
+						next, total, err := s.VisitReviewPage(0, func(item ReviewListItem) { ids = append(ids, item.ID) })
+						if err != nil || transferred || total != 2 || next != 0 || !reflect.DeepEqual(ids, []int64{2, j.ID}) {
+							t.Fatalf("updated page = %v, total=%d next=%d large transfer=%t error=%v", ids, total, next, transferred, err)
+						}
 					}
 				} else {
 					if view == "target" {
@@ -197,5 +210,103 @@ func TestQQMusicHistoryConcurrentOversizedSnapshot(t *testing.T) {
 	var size int
 	if err := writer.QueryRow("SELECT octet_length(body) FROM chinese_album_snapshots WHERE id=999").Scan(&size); err != nil || size != MaxInitialRecordBytes+1 {
 		t.Fatalf("snapshot changed: %d %v", size, err)
+	}
+}
+
+// Opening a pre-index database must derive membership from the saved body,
+// even with a separate capacity hold and a display too large for the cache.
+func TestReviewListLegacyHoldAndReplacement(t *testing.T) {
+	s, reopen := testStore(t)
+	defer func() { s.Close() }()
+	j := recordingSearchJob(t, s)
+	if _, err := s.db.Exec(`DROP TRIGGER review_list_insert; DROP TRIGGER review_list_update;
+ DROP TRIGGER review_list_delete; DROP TABLE review_list`); err != nil {
+		t.Fatal(err)
+	}
+	title := strings.Repeat("legacy title ", maxReviewListItemBytes/10)
+	if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body,'$.Proposed.Tags.TITLE',json_array(?)) WHERE id=?`, title, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	raw := recoveryBody(t, s, j.ID)
+	if _, err := s.db.Exec(`INSERT INTO edition_capacity_holds(job,body_hash,cause) VALUES(?,?,'')`, j.ID, editionBodyDigest(raw)); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = reopen()
+	var items []ReviewListItem
+	next, total, err := s.VisitReviewPage(0, func(item ReviewListItem) { items = append(items, item) })
+	if err != nil || next != 0 || total != 1 || len(items) != 1 || items[0].ID != j.ID || items[0].Title != title || items[0].Artists != "甲, 乙" {
+		t.Fatalf("legacy page count=%d total=%d next=%d error=%v", len(items), total, next, err)
+	}
+	assertHeldEvidence(t, s, j.ID, raw, editionBodyDigest(raw), "")
+	// REPLACE on the unique source can delete the old key implicitly.
+	if _, err := s.db.Exec(`INSERT OR REPLACE INTO jobs(id,source,body) VALUES(7,?,'{"ID":7,"State":"review","Source":"replacement"}')`, j.Source); err != nil {
+		t.Fatal(err)
+	}
+	items = nil
+	_, total, err = s.VisitReviewPage(0, func(item ReviewListItem) { items = append(items, item) })
+	if err != nil || total != 1 || len(items) != 1 || items[0].ID != 7 || items[0].Source != "replacement" {
+		t.Fatalf("replacement page=%v total=%d error=%v", items, total, err)
+	}
+}
+
+// Review list validation must leave the SQLite writer lock free for a separate
+// connection. A job changed after its body was read must not install stale data.
+func TestReviewListRefreshAllowsSeparateWriter(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	_, err := s.db.Exec(`WITH RECURSIVE ids(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM ids WHERE id<105)
+ INSERT INTO jobs(id,source,body) SELECT id, printf('track-%d',id),
+ json_object('ID',id,'State','review','Source',printf('track-%d',id),'Proposed',json_object('Tags',json_object('TITLE',json_array('Original')))) FROM ids`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite")
+	writer, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	writer.SetMaxOpenConns(1)
+	if _, err := writer.Exec("PRAGMA busy_timeout=0"); err != nil {
+		t.Fatal(err)
+	}
+	connector, err := sqlite.NewConnector(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrote := false
+	var writeErr error
+	before := func(q string) error {
+		if !wrote && strings.Contains(q, "item=?") {
+			wrote = true
+			_, writeErr = writer.Exec(`UPDATE jobs SET body=json_set(body,'$.Proposed.Tags.TITLE',json_array('Committed')) WHERE id%2=0`)
+		}
+		return nil
+	}
+	original := s.db
+	monitored := sql.OpenDB(qqBoundsConnector{Connector: connector, beforeExec: before, large: new(bool)})
+	monitored.SetMaxOpenConns(1)
+	s.db = monitored
+	defer func() { s.db = original; monitored.Close() }()
+	var items []ReviewListItem
+	visit := func(item ReviewListItem) { items = append(items, item) }
+	next, total, err := s.VisitReviewPage(0, visit)
+	if !wrote || writeErr != nil || err != nil || total != 105 || len(items) != 100 || next != 5 {
+		t.Fatalf("wrote=%t write error=%v; page size=%d next=%d total=%d error=%v", wrote, writeErr, len(items), next, total, err)
+	}
+	next, total, err = s.VisitReviewPage(next, visit)
+	if err != nil || next != 0 || total != 105 || len(items) != 105 {
+		t.Fatalf("second page next=%d total=%d combined size=%d error=%v", next, total, len(items), err)
+	}
+	for i, item := range items {
+		id := int64(105 - i)
+		title := "Original"
+		if id%2 == 0 {
+			title = "Committed"
+		}
+		if item.ID != id || item.Title != title {
+			t.Fatalf("position %d got (%d, %q), want (%d, %q)", i, item.ID, item.Title, id, title)
+		}
 	}
 }
