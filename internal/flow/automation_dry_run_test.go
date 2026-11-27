@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.senan.xyz/taglib"
+	"modernc.org/sqlite"
 )
 
 type dryRunFixture struct {
@@ -236,6 +237,25 @@ func TestAutomationDryRunApprovalRefusal(t *testing.T) {
 	}
 }
 
+func TestAutomationDryRunSaveGuardRefusal(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	// Typed decoding accepts the duplicate, but the save guard must preserve
+	// ambiguous saved edition evidence instead of allowing a rewrite.
+	if _, err := s.db.Exec(`UPDATE jobs SET body=substr(body,1,length(body)-1)||',"DraftDate":null,"draftDate":null}'`); err != nil {
+		t.Fatal(err)
+	}
+	startDryRun(t, s)
+	wantFailed(t, evaluate(t, s, 1).Runs[0], map[string]string{RuleQuietPeriod: "first sighting"})
+	matureAutomationWitness(t, s)
+	before := snapshot(t, s)
+	r := evaluate(t, s, 1)
+	wantFailed(t, r.Runs[0], map[string]string{RuleExclusions: "approval check: " + ErrEditionUnsupported.Error()})
+	if r.Runs[0].Outcome != "review" || snapshot(t, s) != before {
+		t.Fatal("save guard refusal changed saved jobs or files")
+	}
+}
+
 func TestAutomationDryRunSourceChangesDuringPass(t *testing.T) {
 	f := newDryRunFixture(t)
 	s := f.s
@@ -264,6 +284,54 @@ func TestAutomationDryRunSourceChangesDuringPass(t *testing.T) {
 		t.Fatal("changed source passed or dry-run changed saved jobs or files")
 	}
 	q.client.Transport = transport
+	wantFailed(t, evaluate(t, s, 1).Runs[0], map[string]string{RuleQuietPeriod: "first sighting"})
+}
+
+func TestAutomationDryRunSourceChangesBeforeReportTransaction(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	startDryRun(t, s)
+	evaluate(t, s, 1)
+	matureAutomationWitness(t, s)
+
+	const replacement = "replacement.flac"
+	if err := copyDryRunSource(f.src, replacement); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite")
+	base, err := sqlite.NewConnector(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	begins := 0
+	wrapped := sql.OpenDB(albumGapConnector{Connector: base, beforeBegin: func() error {
+		begins++
+		// The save guards use the first transaction. The report uses the second.
+		if begins == 2 {
+			return os.Rename(filepath.Join(filepath.Dir(f.src), replacement), f.src)
+		}
+		return nil
+	}})
+	wrapped.SetMaxOpenConns(1)
+	original := s.db
+	s.db = wrapped
+	t.Cleanup(func() {
+		wrapped.Close()
+		s.db = original
+	})
+
+	r := evaluate(t, s, 1)
+	if begins != 3 {
+		t.Fatalf("expected guard, save and report read transactions, got %d", begins)
+	}
+	if r.Runs[0].Outcome != "review" {
+		t.Fatalf("source replacement passed: %+v", r.Runs[0])
+	}
+	wantFailed(t, r.Runs[0], map[string]string{RuleQuietPeriod: "source changed before the dry-run report was saved"})
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM automation_source_witness").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("kept an old quiet-period observation: %d, %v", n, err)
+	}
 	wantFailed(t, evaluate(t, s, 1).Runs[0], map[string]string{RuleQuietPeriod: "first sighting"})
 }
 
@@ -686,10 +754,21 @@ func TestAutomationDryRunAudioEvidence(t *testing.T) {
 }
 
 func TestAutomationDryRunFingerprintLookup(t *testing.T) {
-	for _, tc := range []struct{ name, recordings, refusal string }{
-		{"match", fmt.Sprintf(`{"id":%q}`, mbRecording), ""},
-		{"mismatch", fmt.Sprintf(`{"id":%q}`, mbTrack), "best fingerprint score"},
-		{"ambiguous", fmt.Sprintf(`{"id":%q},{"id":%q}`, mbRecording, mbTrack), "also matches a different recording"},
+	match := fmt.Sprintf(`{"id":%q}`, mbRecording)
+	for _, tc := range []struct {
+		name, recordings, rule, refusal string
+		status                          int
+		selection                       *RecordingObservation
+	}{
+		{name: "match", recordings: match},
+		{name: "mismatch", recordings: fmt.Sprintf(`{"id":%q}`, mbTrack), rule: RuleAudio, refusal: "best fingerprint score"},
+		{name: "ambiguous", recordings: fmt.Sprintf(`{"id":%q},{"id":%q}`, mbRecording, mbTrack), rule: RuleAudio, refusal: "also matches a different recording"},
+		{name: "provider failure", status: http.StatusBadRequest, rule: RuleAudio, refusal: "fingerprint lookup: AcoustID returned an unexpected response (HTTP 400)"},
+		{name: "version 3 consent", recordings: match},
+		{name: "conditional relationship choice", recordings: match, rule: RuleExclusions, refusal: "started relationship choice",
+			selection: &RecordingObservation{RelationshipChoice: &RecordingRelationshipChoice{}}},
+		{name: "conditional relationship preview", recordings: match, rule: RuleExclusions, refusal: "started relationship choice",
+			selection: &RecordingObservation{RelationshipObservation: &RecordingRelationshipObservation{Status: "observed"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDryRunFixture(t)
@@ -705,6 +784,13 @@ func TestAutomationDryRunFingerprintLookup(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.serveRelease(1, 12000)
+			if tc.selection != nil {
+				j := mustJob(t, s)
+				j.RecordingSearch = &RecordingSearch{Selected: tc.selection}
+				if err := s.save(&j); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var calls atomic.Int32
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
@@ -712,6 +798,10 @@ func TestAutomationDryRunFingerprintLookup(t *testing.T) {
 					r.Form.Get("fingerprint") == "" || r.Form.Get("duration") != "12" || r.Form.Get("client") != "synthetic-key" {
 					t.Error("invalid fingerprint request")
 					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if tc.status != 0 {
+					w.WriteHeader(tc.status)
 					return
 				}
 				fmt.Fprintf(w, `{"status":"ok","results":[{"id":%q,"score":0.95,"recordings":[%s]}]}`, mbReleaseID, tc.recordings)
@@ -729,19 +819,44 @@ func TestAutomationDryRunFingerprintLookup(t *testing.T) {
 				t.Fatal("sent a fingerprint before the quiet period")
 			}
 			matureAutomationWitness(t, s)
-			for range 2 {
+			if tc.name == "version 3 consent" {
+				if _, err := s.db.Exec("UPDATE automation_policy SET rules=3"); err != nil {
+					t.Fatal(err)
+				}
+				evaluate(t, s, 0)
+				if calls.Load() != 0 {
+					t.Fatal("sent a fingerprint under version 3 consent")
+				}
+				startDryRun(t, s)
+			}
+			if tc.selection != nil {
+				r := evaluate(t, s, 1)
+				if calls.Load() != 0 || r.Runs[0].Outcome != "review" || mustJob(t, s).State != "review" || snapshot(t, s) != before {
+					t.Fatalf("pending choice: %d fingerprint requests, dry-run outcome %q", calls.Load(), r.Runs[0].Outcome)
+				}
+				wantFailed(t, r.Runs[0], map[string]string{RuleAudio: "no fingerprint result for this source", tc.rule: tc.refusal})
+				return
+			}
+			passes := 2
+			if tc.status != 0 {
+				passes = 1
+			}
+			for range passes {
 				r := evaluate(t, s, 1)
 				if tc.refusal == "" {
 					wantFailed(t, r.Runs[0], nil)
 				} else {
-					wantFailed(t, r.Runs[0], map[string]string{RuleAudio: tc.refusal})
+					wantFailed(t, r.Runs[0], map[string]string{tc.rule: tc.refusal})
+					if r.Runs[0].Outcome != "review" {
+						t.Fatalf("unexpected dry-run outcome %q", r.Runs[0].Outcome)
+					}
 				}
 				if (r.Approve == 1) != (tc.refusal == "") {
 					t.Fatalf("unexpected approval count %d", r.Approve)
 				}
 			}
 			if calls.Load() != 1 || snapshot(t, s) != before {
-				t.Fatal("dry-run repeated the lookup or changed saved jobs or files")
+				t.Fatalf("dry-run made %d requests or changed saved jobs or files", calls.Load())
 			}
 		})
 	}

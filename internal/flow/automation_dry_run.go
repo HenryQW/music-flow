@@ -1043,7 +1043,8 @@ func (s *Store) exclusionsRule(ctx context.Context, j Job, members []Job, member
 		"date choice":           j.DraftDate != nil,
 		"genre choice":          j.DraftGenre != nil,
 		"edition-only reuse":    len(j.DraftEditionReuse) > 0,
-		"relationship choice":   j.RelationshipPreview != nil || j.DraftRelationships != nil,
+		"relationship choice": j.RelationshipPreview != nil || j.DraftRelationships != nil ||
+			j.RecordingRelationshipChoice() != nil || j.RecordingRelationshipObservation() != nil,
 	} {
 		if started {
 			problems = append(problems, "the review has a started "+name)
@@ -1102,10 +1103,6 @@ func (j Job) hasChineseChoice() bool {
 // saveAutomationDryRun writes the witness and the result in one transaction,
 // only while the policy, saved jobs and priority still match the pass.
 func (s *Store) saveAutomationDryRun(ctx context.Context, run AutomationResult, w *sourceWitness, basis automationBasis) error {
-	results, err := json.Marshal(run.Results)
-	if err != nil {
-		return err
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -1132,6 +1129,19 @@ func (s *Store) saveAutomationDryRun(ctx context.Context, run AutomationResult, 
 	}
 	if membership != basis.membership || settings.PriorityVersion() != basis.priority {
 		return errAutomationBasisChanged
+	}
+	// The source can change while this save waits for the writer lock.
+	if w != nil {
+		seen, err := s.automationFileWitness(run.Source)
+		if err != nil || seen != w.witness {
+			w = nil
+			run.Outcome = "review"
+			run.Results[0] = fail(RuleQuietPeriod, "the source changed before the dry-run report was saved")
+		}
+	}
+	results, err := json.Marshal(run.Results)
+	if err != nil {
+		return err
 	}
 	if w == nil {
 		_, err = tx.ExecContext(ctx, "DELETE FROM automation_source_witness WHERE job=?", run.Job)
