@@ -364,14 +364,18 @@ type Page struct {
 	Decisions    map[string]string
 	Designations map[string]string
 	EvidenceNote string
-	// Releases are the members of each release; Association is the chosen
-	// tracks compared before an association, and Chosen their numbers.
-	Releases                   [][]flow.Job
-	ProviderDateReleases       []int64
-	ProviderAlbumReleases      []int64
-	ITunesAlbumRefreshReleases []int64
-	ReleasesUnavailable        bool
-	Association                flow.Association
+	// ReleaseList is one Releases page and ReleaseGroups its shown tracks;
+	// Association is the chosen tracks compared before an association, and
+	// Chosen their numbers.
+	ReleasesBack                string
+	ReleaseList                 flow.ReleaseListing
+	ReleaseGroups               []releaseGroup
+	ProviderDateReleases        []int64
+	ProviderAlbumReleases       []int64
+	ITunesAlbumRefreshReleases  []int64
+	ITunesArtistRefreshReleases []int64
+	ReleasesUnavailable         bool
+	Association                 flow.Association
 	// Correction is a release with its latest correction preview; Proposed
 	// holds the values of a rejected preview request.
 	ClassicalMapping        flow.ClassicalMappingPage
@@ -383,6 +387,7 @@ type Page struct {
 	ProviderDate            flow.ProviderDatePage
 	ProviderDateApplication flow.ProviderDateApplicationPage
 	ProviderAlbum           flow.ProviderAlbumPage
+	ITunesReleaseArtist     flow.ITunesReleaseArtistPage
 	ITunesAlbumRefresh      flow.ITunesAlbumRefreshPage
 	ProviderAlbumArtist     flow.ProviderAlbumArtistPage
 	Proposed                map[string]string
@@ -489,6 +494,10 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /release/album-refresh/observe", s.auth(s.observeProviderAlbum))
 	mux.HandleFunc("POST /release/album-refresh/preview", s.auth(s.previewProviderAlbum))
 	mux.HandleFunc("POST /release/album-refresh/apply", s.auth(s.applyProviderAlbum))
+	mux.HandleFunc("GET /release/itunes-album-artist-refresh", s.auth(s.itunesReleaseArtist))
+	mux.HandleFunc("POST /release/itunes-album-artist-refresh/observe", s.auth(s.itunesReleaseArtist))
+	mux.HandleFunc("POST /release/itunes-album-artist-refresh/preview", s.auth(s.itunesReleaseArtist))
+	mux.HandleFunc("POST /release/itunes-album-artist-refresh/apply", s.auth(s.itunesReleaseArtist))
 	mux.HandleFunc("GET /release/itunes-album-refresh", s.auth(s.itunesAlbumRefresh))
 	mux.HandleFunc("POST /release/itunes-album-refresh/observe", s.auth(s.observeITunesAlbumRefresh))
 	mux.HandleFunc("POST /release/itunes-album-refresh/preview", s.auth(s.previewITunesAlbumRefresh))
@@ -2456,10 +2465,12 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request, csrf string) {
 
 // releaseRow is a track as compared for release membership: its approved
 // values with their verified release identifiers, or its imported tags while
-// it has no approval.
+// it has no approval. It retains only display fields.
 type releaseRow struct {
+	ID                                                      int64
+	Title, Source, State                                    string
 	Album, AlbumArtists, Disc, Track, Release, ReleaseTrack string
-	Approved                                                bool
+	Approved, Leavable, Chosen                              bool
 }
 
 func releaseOf(j flow.Job) releaseRow {
@@ -2467,23 +2478,76 @@ func releaseOf(j flow.Job) releaseRow {
 	if j.Approved != nil {
 		m = *j.Approved
 	}
-	return releaseRow{Album: m.Value("ALBUM"), AlbumArtists: strings.Join(m.Tags["ALBUMARTIST"], ", "), Disc: m.Value("DISCNUMBER"), Track: m.Value("TRACKNUMBER"),
+	return releaseRow{ID: j.ID, Title: track(j).Title, Source: j.Source, State: j.State, Leavable: j.Release != nil && j.CanLeave() == nil,
+		Album: m.Value("ALBUM"), AlbumArtists: strings.Join(m.Tags["ALBUMARTIST"], ", "), Disc: m.Value("DISCNUMBER"), Track: m.Value("TRACKNUMBER"),
 		Release: strings.Join(m.VerifiedIDs("MusicBrainz release"), ", "), ReleaseTrack: strings.Join(m.VerifiedIDs("MusicBrainz release track"), ", "), Approved: j.Approved != nil}
 }
 
-// releases lists every release with its members and the tracks that are in
+// releaseGroup is one group of a Releases page with its shown tracks.
+type releaseGroup struct {
+	flow.ReleaseGroup
+	Rows []releaseRow
+}
+
+// releases lists one page of releases with their members, then the tracks in
 // no release, for an explicit choice. Nothing is preselected or suggested.
+// Ticked tracks travel in the query, so a choice can span pages.
 func (s *Server) releases(w http.ResponseWriter, r *http.Request, csrf string) {
-	groups, jobs, e := s.store.Releases()
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "Invalid Releases query.", http.StatusBadRequest)
+		return
+	}
+	var page, release int64
+	for key, dst := range map[string]*int64{"page": &page, "release": &release} {
+		if values, ok := query[key]; ok {
+			n, parseErr := strconv.ParseInt(values[0], 10, 64)
+			if len(values) != 1 || parseErr != nil || n < 1 {
+				http.Error(w, "Invalid Releases page.", http.StatusBadRequest)
+				return
+			}
+			*dst = n
+		}
+	}
+	chosen, err := trackIDs(query["track"])
+	if err != nil {
+		http.Error(w, "Invalid track number.", http.StatusBadRequest)
+		return
+	}
+	ticked := make(map[int64]bool, len(chosen))
+	for _, n := range chosen {
+		if ticked[n] {
+			http.Error(w, "Choose each listed track at most once.", http.StatusBadRequest)
+			return
+		}
+		ticked[n] = true
+	}
+	var rows []releaseRow
+	listing, e := s.store.ReleasePage(r.Context(), int(min(page, math.MaxInt)), release, chosen, func(j flow.Job) {
+		row := releaseOf(j)
+		row.Chosen = ticked[j.ID]
+		rows = append(rows, row)
+	})
 	dateReleases, dateErr := s.store.ProviderDateReleases()
 	albumReleases, albumErr := s.store.ProviderAlbumReleases()
 	itunesAlbums, itunesErr := s.store.ITunesAlbumRefreshReleases()
-	if dateErr != nil || albumErr != nil || itunesErr != nil || e != nil && len(dateReleases) == 0 && len(albumReleases) == 0 && len(itunesAlbums) == 0 {
+	itunesArtists, artistErr := s.store.ITunesAlbumArtistRefreshReleases()
+	if dateErr != nil || albumErr != nil || itunesErr != nil || artistErr != nil || e != nil && len(dateReleases) == 0 && len(albumReleases) == 0 && len(itunesAlbums) == 0 && len(itunesArtists) == 0 {
 		http.Error(w, "Cannot read releases.", 500)
 		return
 	}
-	p := Page{Title: "Releases", CSRF: csrf, Releases: groups, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, Jobs: jobs, ReleasesUnavailable: e != nil, Notice: r.URL.Query().Get("notice")}
-	s.render(w, p, 200, "")
+	p := Page{Title: "Releases", CSRF: csrf, ReleaseList: listing, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, ITunesArtistRefreshReleases: itunesArtists, ReleasesUnavailable: e != nil, Notice: query.Get("notice")}
+	if e == nil {
+		for _, g := range listing.Groups {
+			p.ReleaseGroups = append(p.ReleaseGroups, releaseGroup{g, rows[:g.Shown]})
+			rows = rows[g.Shown:]
+		}
+	}
+	status := http.StatusOK
+	if listing.UnreadableTotal > 0 && len(dateReleases)+len(albumReleases)+len(itunesAlbums)+len(itunesArtists) == 0 {
+		status = http.StatusInternalServerError
+	}
+	s.render(w, p, status, "")
 }
 
 // releaseView compares the chosen tracks with the current members of the
@@ -2494,7 +2558,7 @@ func (s *Server) releaseView(csrf string, chosen []string) (Page, error) {
 		return Page{}, e
 	}
 	a, e := s.store.Associate(ids)
-	p := Page{Title: "Release", CSRF: csrf, Association: a, Chosen: chosen}
+	p := Page{Title: "Release", CSRF: csrf, Association: a, Chosen: chosen, ReleasesBack: (&url.URL{Path: "/releases", RawQuery: url.Values{"track": chosen}.Encode()}).String()}
 	if e == nil && a.Blocked != nil {
 		p.Blocked = humanize(a.Blocked.Error())
 	}
@@ -2605,7 +2669,11 @@ func (s *Server) leave(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, "/releases?notice="+url.QueryEscape("Track removed from its release. No approved metadata, state, queue or file changed."), 303)
+	target := "/releases?notice=" + url.QueryEscape("Track removed from its release. No approved metadata, state, queue or file changed.")
+	if release, err := strconv.ParseInt(r.PostFormValue("returnRelease"), 10, 64); err == nil && release > 0 {
+		target += fmt.Sprintf("&release=%d#release-%d", release, release)
+	}
+	http.Redirect(w, r, target, 303)
 }
 
 // correctionView shows a release with its latest correction preview. The form
@@ -2708,5 +2776,5 @@ func (s *Server) applyCorrection(w http.ResponseWriter, r *http.Request, csrf st
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, "/releases?notice="+url.QueryEscape("Release-wide correction approved. Published members are queued; each published copy stays until its replacement is validated."), 303)
+	http.Redirect(w, r, "/releases?notice="+url.QueryEscape("Release-wide correction approved. Published members are queued; each published copy stays until its replacement is validated.")+fmt.Sprintf("&release=%d#release-%d", n, n), 303)
 }

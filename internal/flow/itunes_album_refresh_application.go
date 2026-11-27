@@ -500,9 +500,17 @@ func (s *Store) ITunesAlbumRefresh(release int64) (ITunesAlbumRefreshPage, error
 
 // ITunesAlbumRefreshReleases keeps retained requests visible after membership leaves.
 func (s *Store) ITunesAlbumRefreshReleases() ([]int64, error) {
+	return s.itunesObservationReleases("SELECT DISTINCT release FROM release_itunes_album_observations ORDER BY release")
+}
+
+func (s *Store) ITunesAlbumArtistRefreshReleases() ([]int64, error) {
+	return s.itunesObservationReleases("SELECT DISTINCT release FROM release_itunes_artist_observations ORDER BY release")
+}
+
+func (s *Store) itunesObservationReleases(query string) ([]int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query("SELECT DISTINCT release FROM release_itunes_album_observations ORDER BY release")
+	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, err
 	}

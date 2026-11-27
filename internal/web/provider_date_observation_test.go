@@ -93,7 +93,7 @@ func TestProviderDateObservationProtectedAndEscaped(t *testing.T) {
 		t.Fatal(err)
 	}
 	releases = f.request("GET", "/releases", "", "")
-	if releases.Code != 200 || !strings.Contains(releases.Body.String(), `href="/release/date-observation?release=1"`) || !strings.Contains(releases.Body.String(), "Current releases could not be read") || strings.Contains(releases.Body.String(), `id="release-compare"`) {
+	if releases.Code != 200 || !strings.Contains(releases.Body.String(), `href="/release/date-observation?release=1"`) || !strings.Contains(releases.Body.String(), "saved job(s) cannot be read") || strings.Contains(releases.Body.String(), `id="release-compare"`) {
 		t.Fatalf("saved observation link unavailable for damaged jobs: %d %s", releases.Code, releases.Body.String())
 	}
 }

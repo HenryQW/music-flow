@@ -166,8 +166,8 @@ func initialAuthority(composers map[int64]mappingAuthority) map[int64]InitialAut
 	return out
 }
 
-// The caller holds Store.mu. Use tx during a write transaction: the store has
-// one connection. Count unselected records from raw bytes, not typed re-encoding.
+// Use tx during a write transaction: the store has one connection. Count
+// unselected records from raw bytes, not typed re-encoding.
 func checkInitialReplacement(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, jobs ...*Job) error {
@@ -386,6 +386,73 @@ func (s *Store) initialJob(id int64) (Job, error) {
 	return decodeJob(id, raw)
 }
 
+const (
+	initialSourceSelect = `SELECT source FROM jobs
+		WHERE octet_length(source) <= ?1
+		AND source = json_extract(CASE WHEN octet_length(body) <= ?1 THEN body END, '$.Source') AND id IN `
+	initialSourcesByID      = initialSourceSelect + `(SELECT value FROM json_each(?2)) LIMIT ?3`
+	initialSourcesByPreview = initialSourceSelect + `(
+		SELECT json_extract(m.value, '$.Before.ID') FROM initial_previews p,
+		json_each(CASE WHEN octet_length(p.body) <= ?3 THEN
+			CASE WHEN json_array_length(p.body, '$.Members') BETWEEN 1 AND ?4 THEN p.body END
+		END, '$.Members') m WHERE p.id = ?2) LIMIT ?4`
+)
+
+func initialIDs(seen map[int64]int) string {
+	ids := make([]int64, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	b, _ := json.Marshal(ids) // An int64 slice always encodes.
+	return string(b)
+}
+
+// initialSourceHashes reads the named sources before Store.mu is taken, so
+// slow source reads do not block the worker, discovery or other pages. It
+// holds no database connection while hashing. The digests are only reusable
+// observations: an unread or changed file is hashed again under the lock,
+// where admission and every approval check still run.
+func (s *Store) initialSourceHashes(query string, args ...any) context.Context {
+	ctx := context.Background()
+	// This unlocked read only avoids source reads that locked admission refuses.
+	if checkInitialReplacement(s.db) != nil {
+		return ctx
+	}
+	paths, err := initialSourcePaths(s.db, query, args...)
+	if err != nil {
+		return ctx
+	}
+	hashes := earlyHashes{root: s.input, files: make(map[string]earlyHash, len(paths))}
+	for _, p := range paths {
+		if hash, info, err := scanHash(ctx, s.input, p); err == nil {
+			hashes.files[p] = earlyHash{hash, info}
+		}
+	}
+	return context.WithValue(ctx, earlyHashesKey{}, hashes)
+}
+
+func initialSourcePaths(db *sql.DB, query string, args ...any) ([]string, error) {
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	remaining := MaxInitialJobBytes
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		if len(p) > remaining {
+			return nil, ErrInitialCapacity
+		}
+		remaining -= len(p)
+		paths = append(paths, p)
+	}
+	return paths, rows.Err()
+}
+
 func (j Job) CanPrepareInitial() bool {
 	return j.Classical == nil && j.State == "review" && j.Approved == nil && j.ApprovedSourceHash == "" && j.ApprovalNote == "" &&
 		j.Pending == nil && len(j.Owned) == 0 && j.PublishedStem == "" && j.Replaces == 0 && j.ReplacedBy == 0 && j.LinkPrior == nil && j.Attempt == 0 && j.SkippedSourceHash == ""
@@ -400,6 +467,7 @@ func (s *Store) PrepareInitial(id int64, rev int, source string, order []string,
 	if !utf8.ValidString(input.Note) || !utf8.ValidString(input.IdentifierNote) || len(input.IdentifierNote) > 2000 {
 		return errors.New("review evidence must be valid text of at most 2000 bytes")
 	}
+	ctx := s.initialSourceHashes(initialSourcesByID, MaxInitialRecordBytes, initialIDs(map[int64]int{id: rev}), MaxInitialTracks)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	jobs, err := s.initialJobs()
@@ -426,7 +494,7 @@ func (s *Store) PrepareInitial(id int64, rev int, source string, order []string,
 	if err != nil {
 		return err
 	}
-	if err = s.constructInitial(&candidate, input, jobs, composers, false, nil); err != nil {
+	if err = s.constructInitial(ctx, &candidate, input, jobs, composers, false, nil); err != nil {
 		return err
 	}
 	if j.FirstChineseGenre != nil {
@@ -453,7 +521,7 @@ func (s *Store) PrepareInitial(id int64, rev int, source string, order []string,
 	}, &j)
 }
 
-func (s *Store) constructInitial(j *Job, input ApprovalInput, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool, observations composerObservations) error {
+func (s *Store) constructInitial(ctx context.Context, j *Job, input ApprovalInput, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool, observations composerObservations) error {
 	if !j.CanPrepareInitial() {
 		return errors.New("this track is not eligible for first-approval processing")
 	}
@@ -461,7 +529,7 @@ func (s *Store) constructInitial(j *Job, input ApprovalInput, jobs []Job, compos
 	if j.DraftClassification != nil {
 		return errClassificationDraft
 	}
-	if err := s.constructApprovalObserved(context.Background(), j, j.Revision, input.Metadata, input.Note, input.SameIdentity, input.KeepEvidence, input.KeepFingerprint, input.ImportComplete, input.Profile, jobs, composers, deferDateGroupCheck, nil, observations, nil); err != nil {
+	if err := s.constructApprovalObserved(ctx, j, j.Revision, input.Metadata, input.Note, input.SameIdentity, input.KeepEvidence, input.KeepFingerprint, input.ImportComplete, input.Profile, jobs, composers, deferDateGroupCheck, nil, observations, nil); err != nil {
 		return err
 	}
 	// This is only a proposal. Normalize only the new processing acceptance;
@@ -496,10 +564,10 @@ func initialReleases(jobs []Job, selected []InitialMember) map[int64]map[int64]M
 // then validates the complete proposed set. Proposed members must never supply
 // accepted release values to another member.
 func (s *Store) initialCandidates(jobs []Job, seen map[int64]int, composers map[int64]mappingAuthority) ([]InitialMember, error) {
-	return s.initialCandidatesObserved(jobs, seen, composers, nil, nil)
+	return s.initialCandidatesObserved(context.Background(), jobs, seen, composers, nil, nil)
 }
 
-func (s *Store) initialCandidatesObserved(jobs []Job, seen map[int64]int, composers map[int64]mappingAuthority, snapshots map[int64]initialRecipientSnapshot, observations composerObservations) ([]InitialMember, error) {
+func (s *Store) initialCandidatesObserved(ctx context.Context, jobs []Job, seen map[int64]int, composers map[int64]mappingAuthority, snapshots map[int64]initialRecipientSnapshot, observations composerObservations) ([]InitialMember, error) {
 	if len(seen) == 0 || len(seen) > MaxInitialTracks {
 		return nil, fmt.Errorf("select 1 to %d saved reviews", MaxInitialTracks)
 	}
@@ -537,7 +605,7 @@ func (s *Store) initialCandidatesObserved(jobs []Job, seen map[int64]int, compos
 			return nil, err
 		}
 		// Check dates once against the complete combined selection below.
-		if err = s.constructInitial(&candidate, d.Input, jobs, composers, true, observations); err != nil {
+		if err = s.constructInitial(ctx, &candidate, d.Input, jobs, composers, true, observations); err != nil {
 			return nil, fmt.Errorf("%s: %w", j.Source, err)
 		}
 		rows = append(rows, InitialMember{Before: j, After: candidate})
@@ -684,6 +752,10 @@ func (s *Store) initialPreviewObserved(snapshot *initialPreviewSnapshot) (*Initi
 // PreviewInitial freezes only explicitly selected saved reviews. New arrivals
 // never join it, and a stale selected review can never be silently omitted.
 func (s *Store) PreviewInitial(seen map[int64]int) (int64, error) {
+	ctx := context.Background()
+	if len(seen) != 0 && len(seen) <= MaxInitialTracks {
+		ctx = s.initialSourceHashes(initialSourcesByID, MaxInitialRecordBytes, initialIDs(seen), MaxInitialTracks)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(seen) == 0 || len(seen) > MaxInitialTracks {
@@ -697,7 +769,7 @@ func (s *Store) PreviewInitial(seen map[int64]int) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	rows, err := s.initialCandidates(jobs, seen, composers)
+	rows, err := s.initialCandidatesObserved(ctx, jobs, seen, composers, nil, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -865,7 +937,7 @@ func (s *Store) savedInitialComposers(p *InitialPreview, jobs []Job, observation
 	return composers, err
 }
 
-func (s *Store) checkInitial(p *InitialPreview, jobs []Job, snapshots map[int64]initialRecipientSnapshot, observations composerObservations) ([]InitialMember, error) {
+func (s *Store) checkInitial(ctx context.Context, p *InitialPreview, jobs []Job, snapshots map[int64]initialRecipientSnapshot, observations composerObservations) ([]InitialMember, error) {
 	composers, err := s.savedInitialComposers(p, jobs, observations)
 	if err != nil {
 		return nil, err
@@ -877,7 +949,7 @@ func (s *Store) checkInitial(p *InitialPreview, jobs []Job, snapshots map[int64]
 	for _, row := range p.Members {
 		seen[row.Before.ID] = row.Before.Revision
 	}
-	rows, err := s.initialCandidatesObserved(jobs, seen, composers, snapshots, observations)
+	rows, err := s.initialCandidatesObserved(ctx, jobs, seen, composers, snapshots, observations)
 	if err != nil {
 		return nil, err
 	}
@@ -978,6 +1050,7 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 	if !consent {
 		return errors.New("confirm processing only the exact saved selection")
 	}
+	ctx := s.initialSourceHashes(initialSourcesByPreview, MaxInitialRecordBytes, number, MaxInitialPreviewBytes, MaxInitialTracks)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snapshots := make(map[int64]initialRecipientSnapshot)
@@ -994,7 +1067,7 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 		return errors.New("this initial-library preview is no longer current; preview again")
 	}
 	observations := make(composerObservations)
-	rows, err := s.checkInitial(p, jobs, snapshots, observations)
+	rows, err := s.checkInitial(ctx, p, jobs, snapshots, observations)
 	if err != nil {
 		return err
 	}

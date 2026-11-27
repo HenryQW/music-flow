@@ -420,6 +420,22 @@ func TestITunesAlbumRefreshLeavesUnapprovedMemberUntouched(t *testing.T) {
 
 func TestITunesAlbumRefreshAppliesTwoIndependentlyApprovedMembers(t *testing.T) {
 	s, first, fresh := itunesAlbumPublishedFixture(t)
+	second := publishSecondITunesMember(t, s, first)
+	first = jobAt(t, s, first.Source)
+	preview := itunesAlbumReadyPreview(t, s, first, fresh)
+	if err := s.ApplyITunesAlbumRefresh(first.Release.ID, preview, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{first.Source, second.Source} {
+		j := jobAt(t, s, name)
+		if j.Approved.Value("ALBUM") != "Album <changed>" || j.State != "queued" {
+			t.Fatalf("member %s: album=%q state=%s", name, j.Approved.Value("ALBUM"), j.State)
+		}
+	}
+}
+
+func publishSecondITunesMember(t *testing.T, s *Store, first Job) Job {
+	t.Helper()
 	const path = "Album/two.m4a"
 	putSource(t, s, path, releaseTags("1/1", "2/2", "Second"))
 	if _, err := s.Scan(t.Context()); err != nil {
@@ -480,15 +496,5 @@ func TestITunesAlbumRefreshAppliesTwoIndependentlyApprovedMembers(t *testing.T) 
 	if ran, err := s.ProcessOne(t.Context()); !ran || err != nil {
 		t.Fatal("publish second", ran, err)
 	}
-	first = jobAt(t, s, first.Source)
-	preview := itunesAlbumReadyPreview(t, s, first, fresh)
-	if err := s.ApplyITunesAlbumRefresh(first.Release.ID, preview, true); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{first.Source, path} {
-		j := jobAt(t, s, name)
-		if j.Approved.Value("ALBUM") != "Album <changed>" || j.State != "queued" {
-			t.Fatalf("member %s: album=%q state=%s", name, j.Approved.Value("ALBUM"), j.State)
-		}
-	}
+	return jobAt(t, s, path)
 }

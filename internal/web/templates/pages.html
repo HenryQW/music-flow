@@ -111,7 +111,7 @@
       {{- if .Notice}}
       <div class="alert alert-notice" role="status">{{template "icon" "check"}}<p>{{.Notice}}</p></div>
       {{- end}}
-      {{if eq .Title "Refresh iTunes album"}}{{template "itunes-album-refresh" .}}{{else if eq .Title "Refresh MusicBrainz album artist"}}{{template "provider-album-artist" .}}{{else if eq .Title "Refresh MusicBrainz album"}}{{template "provider-album" .}}{{else if eq .Title "Observe release date"}}{{template "provider-date-observation" .}}{{else if eq .Title "Apply MusicBrainz date"}}{{template "provider-date-application" .}}{{else if eq .Title "Convert Chinese genre"}}{{template "published-chinese-genre" .}}{{else if eq .Title "Review iTunes date"}}{{template "itunes-date-review" .}}{{else if eq .Title "Review iTunes album artist"}}{{template "itunes-album-artist-review" .}}{{else if eq .Title "Review iTunes album"}}{{template "itunes-album-review" .}}{{else if eq .Title "Tracklist evidence"}}{{template "tracklist-evidence" .}}{{else if eq .Title "iTunes edition eligibility"}}{{template "itunes-edition-eligibility" .}}{{else if eq .Title "iTunes collection observation"}}{{template "itunes-collection-observation" .}}{{else if eq .Title "Review first date"}}{{template "first-date" .}}{{else if eq .Title "Review first genre"}}{{template "first-genre" .}}{{else if eq .Title "Convert first genre"}}{{template "first-chinese-genre" .}}{{else if eq .Title "Convert first album title"}}{{template "first-chinese-album-title" .}}{{else if eq .Title "Convert first album artist"}}{{template "first-chinese-album-artist" .}}{{else if eq .Title "Convert first artist"}}{{template "first-chinese-artist" .}}{{else if eq .Title "Convert Chinese artist"}}{{template "chinese-artist" .}}{{else if eq .Title "Convert first title"}}{{template "first-chinese-title" .}}{{else if eq .Title "Convert Chinese title"}}{{template "chinese-title" .}}{{else if eq .Title "Collection discovery"}}{{template "collection-discovery" .}}{{else if eq .Title "Initial member"}}{{template "initial-detail" .}}{{else if eq .Title "Reviewed initial library"}}{{template "initial" .}}{{else if eq .Title "Scan recovery"}}{{template "scan-recovery" .}}{{else if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else if eq .Title "Outputs"}}{{template "outputs" .}}{{else if eq .Title "Review capacity hold"}}{{template "capacity-hold" .}}{{else if eq .Title "Archive held journal"}}{{template "journal-recovery" .}}{{else if eq .Title "Lyric content policy"}}{{template "lyric-policy" .}}{{else if eq .Title "Link"}}{{template "link" .}}{{else if eq .Title "Cancel source link"}}{{template "cancel-link" .}}{{else if eq .Title "Refresh"}}{{template "refresh" .}}{{else if eq .Title "Identifiers"}}{{template "identifiers-page" .}}{{else if eq .Title "Instrumental status"}}{{template "instrumental" .}}{{else if eq .Title "Lyrics"}}{{template "lyrics" .}}{{else if eq .Title "Classical mapping"}}{{template "classical-mapping" .}}{{else if eq .Title "Release composers"}}{{template "release-composers" .}}{{else if eq .Title "Release layout"}}{{template "release-layout" .}}{{else if eq .Title "Releases"}}{{template "releases" .}}{{else if eq .Title "Release"}}{{template "release" .}}{{else if eq .Title "Leave"}}{{template "leave" .}}{{else if eq .Title "Correct genre"}}{{template "genre-correction" .}}{{else if eq .Title "Correct title and artists"}}{{template "track-correction" .}}{{else if eq .Title "Correct release"}}{{template "correction" .}}{{else if eq .Title "Automatic-intake dry-run"}}{{template "automation-dry-run" .}}{{else}}{{template "settings" .}}{{end}}
+      {{if eq .Title "Refresh iTunes album artist"}}{{template "itunes-release-artist" .}}{{else if eq .Title "Refresh iTunes album"}}{{template "itunes-album-refresh" .}}{{else if eq .Title "Refresh MusicBrainz album artist"}}{{template "provider-album-artist" .}}{{else if eq .Title "Refresh MusicBrainz album"}}{{template "provider-album" .}}{{else if eq .Title "Observe release date"}}{{template "provider-date-observation" .}}{{else if eq .Title "Apply MusicBrainz date"}}{{template "provider-date-application" .}}{{else if eq .Title "Convert Chinese genre"}}{{template "published-chinese-genre" .}}{{else if eq .Title "Review iTunes date"}}{{template "itunes-date-review" .}}{{else if eq .Title "Review iTunes album artist"}}{{template "itunes-album-artist-review" .}}{{else if eq .Title "Review iTunes album"}}{{template "itunes-album-review" .}}{{else if eq .Title "Tracklist evidence"}}{{template "tracklist-evidence" .}}{{else if eq .Title "iTunes edition eligibility"}}{{template "itunes-edition-eligibility" .}}{{else if eq .Title "iTunes collection observation"}}{{template "itunes-collection-observation" .}}{{else if eq .Title "Review first date"}}{{template "first-date" .}}{{else if eq .Title "Review first genre"}}{{template "first-genre" .}}{{else if eq .Title "Convert first genre"}}{{template "first-chinese-genre" .}}{{else if eq .Title "Convert first album title"}}{{template "first-chinese-album-title" .}}{{else if eq .Title "Convert first album artist"}}{{template "first-chinese-album-artist" .}}{{else if eq .Title "Convert first artist"}}{{template "first-chinese-artist" .}}{{else if eq .Title "Convert Chinese artist"}}{{template "chinese-artist" .}}{{else if eq .Title "Convert first title"}}{{template "first-chinese-title" .}}{{else if eq .Title "Convert Chinese title"}}{{template "chinese-title" .}}{{else if eq .Title "Collection discovery"}}{{template "collection-discovery" .}}{{else if eq .Title "Initial member"}}{{template "initial-detail" .}}{{else if eq .Title "Reviewed initial library"}}{{template "initial" .}}{{else if eq .Title "Scan recovery"}}{{template "scan-recovery" .}}{{else if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else if eq .Title "Outputs"}}{{template "outputs" .}}{{else if eq .Title "Review capacity hold"}}{{template "capacity-hold" .}}{{else if eq .Title "Archive held journal"}}{{template "journal-recovery" .}}{{else if eq .Title "Lyric content policy"}}{{template "lyric-policy" .}}{{else if eq .Title "Link"}}{{template "link" .}}{{else if eq .Title "Cancel source link"}}{{template "cancel-link" .}}{{else if eq .Title "Refresh"}}{{template "refresh" .}}{{else if eq .Title "Identifiers"}}{{template "identifiers-page" .}}{{else if eq .Title "Instrumental status"}}{{template "instrumental" .}}{{else if eq .Title "Lyrics"}}{{template "lyrics" .}}{{else if eq .Title "Classical mapping"}}{{template "classical-mapping" .}}{{else if eq .Title "Release composers"}}{{template "release-composers" .}}{{else if eq .Title "Release layout"}}{{template "release-layout" .}}{{else if eq .Title "Releases"}}{{template "releases" .}}{{else if eq .Title "Release"}}{{template "release" .}}{{else if eq .Title "Leave"}}{{template "leave" .}}{{else if eq .Title "Correct genre"}}{{template "genre-correction" .}}{{else if eq .Title "Correct title and artists"}}{{template "track-correction" .}}{{else if eq .Title "Correct release"}}{{template "correction" .}}{{else if eq .Title "Automatic-intake dry-run"}}{{template "automation-dry-run" .}}{{else}}{{template "settings" .}}{{end}}
     </div>
     <footer class="foot">Manual-import milestone, not the full first release. Sources stay read-only; only approved, validated copies enter the library.</footer>
   </main>
@@ -217,7 +217,7 @@
         {{template "status-icon" .State}}
         <div class="item-main">
           <p class="item-title"><span class="visually-hidden">{{stateLabel .State}}: </span><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
-          <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if .HasRelease}}<a href="/releases#release-{{.ReleaseID}}" id="job-{{.ID}}-release">Release {{.ReleaseID}}</a>{{end}}<span class="path">{{.Source}}</span></p>
+          <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if .HasRelease}}<a href="/releases?release={{.ReleaseID}}#release-{{.ReleaseID}}" id="job-{{.ID}}-release">Release {{.ReleaseID}}</a>{{end}}<span class="path">{{.Source}}</span></p>
           {{- if .ShowMessage}}
           <p class="item-message">{{lookupMessage .Message}}</p>
           {{template "lookup-record-note" .Message}}
@@ -527,7 +527,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
     <details class="panel-details">
       <summary>Details</summary>
       <p>Approval saves the selected profile. The copy mirrors the imported path. Rebuilds keep the saved filename.</p>
-      <p>It approves only this track.{{if and .Job.Release (not $different)}} This track is associated with <a href="/releases#release-{{.Job.Release.ID}}">release {{.Job.Release.ID}}</a>: album, album artists, a distinct disc and track position, known totals and verified release identifiers must agree with its approved members.{{else}} Album and album artists must agree with approved tracks in the same source folder that are in no release.{{end}} To change the album or album artists of every member of a release, use Correct album and album artists on the Releases page.</p>
+      <p>It approves only this track.{{if and .Job.Release (not $different)}} This track is associated with <a href="/releases?release={{.Job.Release.ID}}#release-{{.Job.Release.ID}}">release {{.Job.Release.ID}}</a>: album, album artists, a distinct disc and track position, known totals and verified release identifiers must agree with its approved members.{{else}} Album and album artists must agree with approved tracks in the same source folder that are in no release.{{end}} To change the album or album artists of every member of a release, use Correct album and album artists on the Releases page.</p>
     </details>
   </section>
 </form>
@@ -1540,11 +1540,11 @@ requires that same provider, the track revision and the preview number. */}}
 {{/* Release membership is an explicit choice. Nothing is preselected or
 suggested from folders, filenames, fingerprints, release groups or iTunes
 releases. */}}
-{{define "release-cells"}}{{$t := track .}}{{$r := releaseOf .}}
-  <th scope="row"><span class="title">{{$t.Title}}</span> <span class="hint path">{{.Source}}</span>{{if and .Release (not .CanLeave)}} <a href="/release/leave?id={{.ID}}" id="leave-{{.ID}}">Remove from release<span class="visually-hidden"> {{$t.Title}}</span></a>{{end}}</th>
-  <td>{{stateLabel .State}}{{if not $r.Approved}} <span class="hint">Imported tags, not approved</span>{{end}}</td>
-  <td>{{$r.Album}}</td><td>{{$r.AlbumArtists}}</td><td>{{$r.Disc}}</td><td>{{$r.Track}}</td>
-  <td class="path">{{or $r.Release "None verified"}}</td><td class="path">{{or $r.ReleaseTrack "None verified"}}</td>
+{{define "release-cells"}}
+  <th scope="row"><span class="title">{{.Title}}</span> <span class="hint path">{{.Source}}</span>{{if .Leavable}} <a href="/release/leave?id={{.ID}}" id="leave-{{.ID}}">Remove from release<span class="visually-hidden"> {{.Title}}</span></a>{{end}}</th>
+  <td>{{stateLabel .State}}{{if not .Approved}} <span class="hint">Imported tags, not approved</span>{{end}}</td>
+  <td>{{.Album}}</td><td>{{.AlbumArtists}}</td><td>{{.Disc}}</td><td>{{.Track}}</td>
+  <td class="path">{{or .Release "None verified"}}</td><td class="path">{{or .ReleaseTrack "None verified"}}</td>
 {{- end}}
 
 {{define "release-head"}}<th scope="col">Track and source</th><th scope="col">State</th><th scope="col">Album</th><th scope="col">Album artists</th><th scope="col">Disc</th><th scope="col">Track</th><th scope="col">Verified MusicBrainz release</th><th scope="col">Verified MusicBrainz release track</th>{{end}}
@@ -1554,7 +1554,7 @@ releases. */}}
   <thead><tr><th scope="col">Choose</th>{{template "release-head"}}</tr></thead>
   <tbody>
   {{- range .}}
-  <tr><td><input class="form-check-input" type="checkbox" name="track" value="{{.ID}}" id="choose-{{.ID}}"><label class="visually-hidden" for="choose-{{.ID}}">Choose {{(track .).Title}}, {{.Source}}</label></td>{{template "release-cells" .}}</tr>
+  <tr><td><input class="form-check-input" type="checkbox" name="track" value="{{.ID}}" id="choose-{{.ID}}"{{if .Chosen}} checked{{end}}><label class="visually-hidden" for="choose-{{.ID}}">Choose {{.Title}}, {{.Source}}</label></td>{{template "release-cells" .}}</tr>
   {{- end}}
   </tbody>
 </table></div>
@@ -1580,26 +1580,54 @@ releases. */}}
   <ul>{{range .}}<li><a href="/release/itunes-album-refresh?release={{.}}">Release {{.}}</a></li>{{end}}</ul>
 </section>
 {{end}}
+{{$l := .ReleaseList}}
+{{with .ITunesArtistRefreshReleases}}
+<section class="panel" aria-labelledby="itunes-artist-observation-history">
+  <h2 id="itunes-artist-observation-history">Saved iTunes album artist requests</h2>
+  <ul>{{range .}}<li><a href="/release/itunes-album-artist-refresh?release={{.}}">Release {{.}}</a></li>{{end}}</ul>
+</section>
+{{end}}
 {{if .ReleasesUnavailable}}
 <p>Current releases could not be read safely. Saved provider requests remain available read-only.</p>
+{{else if $l.Unreadable}}
+<div class="callout callout-warn" role="alert">{{template "icon" "warning"}}<div><p>Current releases could not be read safely. {{$l.UnreadableTotal}} saved job(s) cannot be read, and any of them can be a release member. Job numbers{{if lt (len $l.Unreadable) $l.UnreadableTotal}}, the first {{len $l.Unreadable}}{{end}}: {{range $i, $n := $l.Unreadable}}{{if $i}}, {{end}}{{$n}}{{end}}.</p><p class="callout-sub">Nothing was changed. Saved provider requests remain available read-only.</p></div></div>
 {{else}}
-<form method="get" action="/release" class="approve">
-{{- range .Releases}}{{$id := (index . 0).Release.ID}}
+<form method="get" action="/release" class="approve" aria-describedby="releases-choice-help">
+<p id="releases-choice-help" class="hint">{{$l.Tracks}} track(s) on {{$l.Pages}} page(s); this is page {{$l.Page}}. Ticked tracks stay chosen when you move between pages with the page buttons.</p>
+{{- if $l.ReleaseMissing}}
+<p class="callout" role="status">The requested release has no current member. Page 1 is shown.</p>
+{{- end}}
+{{- with $l.Unlisted}}
+<p class="callout" role="status">Chosen track(s) {{range $i, $n := .}}{{if $i}}, {{end}}{{$n}}{{end}} are not listed now and are no longer chosen.</p>
+{{- end}}
+{{- with $l.Elsewhere}}
+<fieldset class="panel">
+  <legend>Chosen on other pages</legend>
+  <p class="hint">Untick a track to leave it out.</p>
+  {{- range .}}
+  <div class="form-check"><input class="form-check-input" type="checkbox" name="track" value="{{.ID}}" id="choose-{{.ID}}" checked><label class="form-check-label" for="choose-{{.ID}}"><span class="path">{{.Source}}</span>, {{if .Member}}release {{.Release}}{{else}}in no release{{end}}, page {{.Page}}</label></div>
+  {{- end}}
+</fieldset>
+{{- end}}
+{{- range .ReleaseGroups}}{{if .Member}}{{$id := .Release}}
 <section class="panel" id="release-{{$id}}" aria-labelledby="release-{{$id}}-title">
-  <div class="panel-head"><h2 id="release-{{$id}}-title">Release {{$id}}</h2><p>{{completeness .}} Choose one member with other tracks to add them to this release. <a href="/release/correct?release={{$id}}" id="correct-{{$id}}">Correct album, album artists and date<span class="visually-hidden"> of release {{$id}}</span></a> · <a href="/release/date-observation?release={{$id}}">Observe MusicBrainz release date<span class="visually-hidden"> of release {{$id}}</span></a> · <a href="/release/album-refresh?release={{$id}}">Refresh MusicBrainz album<span class="visually-hidden"> of release {{$id}}</span></a> · <a href="/release/itunes-album-refresh?release={{$id}}">Refresh iTunes album<span class="visually-hidden"> of release {{$id}}</span></a></p></div>
-  {{template "release-choices" .}}
-  <p>Unapproved layout evidence: {{range .}}<a href="/release/layout?release={{$id}}&amp;track={{.ID}}">Use reviewed identity of {{.Source}}</a> · {{end}}</p>
+  <div class="panel-head"><h2 id="release-{{$id}}-title">Release {{$id}}</h2><p>{{if .Partial}}Members {{.First}} to {{.Last}} of {{.Members}} are on this page; other pages show the other members. {{end}}{{.Completeness}} Choose one member with other tracks to add them to this release. <a href="/release/correct?release={{$id}}" id="correct-{{$id}}">Correct album, album artists and date<span class="visually-hidden"> of release {{$id}}</span></a> · <a href="/release/date-observation?release={{$id}}">Observe MusicBrainz release date<span class="visually-hidden"> of release {{$id}}</span></a> · <a href="/release/album-refresh?release={{$id}}">Refresh MusicBrainz album<span class="visually-hidden"> of release {{$id}}</span></a> · <a href="/release/itunes-album-refresh?release={{$id}}">Refresh iTunes album<span class="visually-hidden"> of release {{$id}}</span></a> · <a href="/release/itunes-album-artist-refresh?release={{$id}}">Refresh iTunes album artist<span class="visually-hidden"> of release {{$id}}</span></a></p></div>
+  {{template "release-choices" .Rows}}
+  <p>Unapproved layout evidence: {{range .Rows}}<a href="/release/layout?release={{$id}}&amp;track={{.ID}}">Use reviewed identity of {{.Source}}</a> · {{end}}</p>
+</section>
+{{- else}}
+<section class="panel" aria-labelledby="unassociated-title">
+  <div class="panel-head"><h2 id="unassociated-title">Tracks in no release</h2><p>{{if .Partial}}Tracks {{.First}} to {{.Last}} of {{.Members}} are on this page. {{end}}Replaced tracks are not listed. Nothing is chosen for you.</p></div>
+  {{template "release-choices" .Rows}}
+</section>
+{{- end}}{{end}}
+{{- if and (not $l.Outside) (not $l.Next)}}
+<section class="panel" aria-labelledby="unassociated-title">
+  <div class="panel-head"><h2 id="unassociated-title">Tracks in no release</h2></div>
+  <p class="hint">No track is outside a release.</p>
 </section>
 {{- end}}
-<section class="panel" aria-labelledby="unassociated-title">
-  <div class="panel-head"><h2 id="unassociated-title">Tracks in no release</h2><p>Replaced tracks are not listed. Nothing is chosen for you.</p></div>
-  {{- if .Jobs}}
-  {{template "release-choices" .Jobs}}
-  {{- else}}
-  <p class="hint">No track is outside a release.</p>
-  {{- end}}
-</section>
-<div class="form-actions"><button class="btn btn-secondary" id="release-compare">Compare chosen tracks</button><a class="btn btn-secondary" href="/jobs">Back to Jobs</a></div>
+<div class="form-actions"><button class="btn btn-secondary" id="release-compare">Compare chosen tracks</button>{{with $l.Previous}}<button class="btn btn-secondary" formaction="/releases" name="page" value="{{.}}" id="releases-previous">Previous page</button>{{end}}{{with $l.Next}}<button class="btn btn-secondary" formaction="/releases" name="page" value="{{.}}" id="releases-next">Next page</button>{{end}}<a class="btn btn-secondary" href="/jobs">Back to Jobs</a></div>
 <p class="hint">Comparing changes nothing.</p>
 </form>
 {{end}}
@@ -1608,7 +1636,7 @@ releases. */}}
 {{define "release"}}{{$a := .Association}}{{$unapproved := false}}{{range $a.Tracks}}{{if and (not .Release) (not .Approved)}}{{$unapproved = true}}{{end}}{{end}}
 <section class="track-head" aria-labelledby="track-title">
   <h1 id="track-title">{{if $a.Release}}Add tracks to release {{$a.Release}}{{else}}Associate tracks as one release{{end}}</h1>
-  <p class="track-links"><a href="/releases">Back to releases</a></p>
+  <p class="track-links"><a href="{{.ReleasesBack}}">Back to releases</a></p>
 </section>
 <div class="approve">
 <div class="callout callout-warn">{{template "icon" "warning"}}<div><p>Associate only tracks that you confirmed are on the same exact edition, each at its listed disc and track position. One local track is enough; this does not establish a complete tracklist.</p><p class="callout-sub">A shared folder or filename, similar audio, a release group or an iTunes release is not proof. The same recording at two positions stays two tracks.</p></div></div>
@@ -1618,14 +1646,14 @@ releases. */}}
     <thead><tr><th scope="col">Role</th>{{template "release-head"}}</tr></thead>
     <tbody>
     {{- range $a.Tracks}}
-    <tr><td>{{if .Release}}Member{{else}}Joining{{end}}</td>{{template "release-cells" .}}</tr>
+    <tr><td>{{if .Release}}Member{{else}}Joining{{end}}</td>{{template "release-cells" (releaseOf .)}}</tr>
     {{- end}}
     </tbody>
   </table></div>
 </section>
 {{template "release-arrivals" $a}}
 {{- if .Blocked}}
-<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} <a href="/releases">Back to releases</a></p></div>
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} <a href="{{.ReleasesBack}}">Back to releases</a></p></div>
 {{- else}}
 <form method="post" action="/release" class="panel approve-panel" aria-labelledby="release-form-title">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -1647,7 +1675,7 @@ releases. */}}
   {{- if $unapproved}}
   <p class="hint">Check the recording and position of every joining track without approval. Its first approval must agree with the release.</p>
   {{- end}}
-  <div class="form-actions"><button class="btn btn-primary" id="release-button">Associate tracks as one exact release</button><a class="btn btn-secondary" href="/releases">Cancel</a></div>
+  <div class="form-actions"><button class="btn btn-primary" id="release-button">Associate tracks as one exact release</button><a class="btn btn-secondary" href="{{.ReleasesBack}}">Cancel</a></div>
 </form>
 {{- end}}
 </div>
@@ -1659,11 +1687,11 @@ releases. */}}
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">Remove {{$t.Title}} from {{with .Job.Release}}release {{.ID}}{{else}}its release{{end}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/releases">Back to releases</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="/releases{{with .Job.Release}}?release={{.ID}}#release-{{.ID}}{{end}}">Back to releases</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{- if .Blocked}}
-<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} <a href="/releases">Back to releases</a></p></div>
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} <a href="/releases{{with .Job.Release}}?release={{.ID}}#release-{{.ID}}{{end}}">Back to releases</a></p></div>
 {{- else}}
 <section class="panel" aria-labelledby="leave-members-title">
   <div class="panel-head"><h2 id="leave-members-title">Members of release {{.Association.Release}}</h2><p>{{completeness .Association.Tracks}}</p></div>
@@ -1671,20 +1699,20 @@ releases. */}}
     <thead><tr><th scope="col">Role</th>{{template "release-head"}}</tr></thead>
     <tbody>
     {{- range .Association.Tracks}}
-    <tr><td>{{if eq .ID $.Job.ID}}Leaving{{else}}Member{{end}}</td>{{template "release-cells" .}}</tr>
+    <tr><td>{{if eq .ID $.Job.ID}}Leaving{{else}}Member{{end}}</td>{{template "release-cells" (releaseOf .)}}</tr>
     {{- end}}
     </tbody>
   </table></div>
 </section>
 <form method="post" action="/release/leave" class="panel approve-panel" aria-labelledby="leave-form-title">
-  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="returnRelease" value="{{.Association.Release}}">
   <h2 id="leave-form-title">Remove from the release</h2>
   <ul class="hint">
     <li>Discard any unapproved manual release date separately before removal. Removal changes the membership only. The approval, metadata, state, skip and published files stay, and nothing is queued. Its history records the removal.</li>
     <li>Its later approvals are no longer checked against this release. While it is in no release, they must agree with approved tracks in its folder that are in no release.</li>
     <li>The other members stay in the release. The release number is never used again; associate the track again to return it.</li>
   </ul>
-  <div class="form-actions"><button class="btn btn-primary" id="leave-button">Remove from release</button><a class="btn btn-secondary" href="/releases">Cancel</a></div>
+  <div class="form-actions"><button class="btn btn-primary" id="leave-button">Remove from release</button><a class="btn btn-secondary" href="/releases{{with .Job.Release}}?release={{.ID}}#release-{{.ID}}{{end}}">Cancel</a></div>
 </form>
 {{- end}}
 </div>
@@ -1695,7 +1723,7 @@ changes nothing; approval applies exactly the previewed values. */}}
 {{define "correction"}}{{$c := .Correction}}{{$p := $c.Preview}}
 <section class="track-head" aria-labelledby="track-title">
   <h1 id="track-title">Correct release values of release {{$c.Release}}</h1>
-  <p class="track-links"><a href="/releases#release-{{$c.Release}}">Back to releases</a></p>
+  <p class="track-links"><a href="/releases?release={{$c.Release}}#release-{{$c.Release}}">Back to releases</a></p>
 </section>
 <div class="approve">
 <div class="callout callout-warn">{{template "icon" "warning"}}<div><p>The album and album artist form changes only those values. The release date form changes only DATE. Positions, totals, identifiers, artwork, lyrics and other values stay. No provider is asked.</p><p class="callout-sub">Base the values on documented original credits of this exact edition, not on a related release or a storefront. A new preview replaces any earlier release preview, including a conversion in progress.</p></div></div>
@@ -1808,7 +1836,7 @@ changes nothing; approval applies exactly the previewed values. */}}
     <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="correction-note-help" required>{{$.Note}}</textarea>
     <p id="correction-note-help" class="hint">Record the documented original credits you checked, such as the release material. It is saved with each corrected member, and every earlier note stays on the member's History page.</p>
   </div>
-  <div class="form-actions"><button class="btn btn-primary" id="correction-button">Approve correction and queue</button><a class="btn btn-secondary" href="/releases">Cancel</a></div>
+  <div class="form-actions"><button class="btn btn-primary" id="correction-button">Approve correction and queue</button><a class="btn btn-secondary" href="/releases?release={{$c.Release}}#release-{{$c.Release}}">Cancel</a></div>
 </form>
 {{- end}}
 {{- end}}

@@ -14,6 +14,18 @@ The application checks saved evidence, settings, membership, source files, pendi
 
 Focused offline tests used fake providers and generated audio. They covered one- and two-member application, consent, settings, preserved native evidence and transaction safety. See `/tmp/music-flow-settings-review.uE0OHklK/REPORT.md`. A separate synthetic browser check exercised stale settings forms, independent settings categories, keyboard reorder and the ordinary move form. It did not test pointer dragging, media or providers. See `/tmp/music-flow-browser-settings.Pd1zoSZX/REPORT.md`.
 
+## iTunes album artist
+
+On **Releases**, open **Refresh iTunes album artist** for the associated release. Request a fresh observation from its accepted storefront and collection. Every approved source needs an independently accepted digital edition. A release keeps at most 100 artist observations within 1 MiB. A request that could exceed either limit is refused before dispatch; earlier observations and decisions stay. Only the collection wrapper's `artistName` may differ from the accepted responses. The full wrapper credit becomes one `ALBUMARTIST` value.
+
+Enter separate evidence for the original credit, the single-language release and the non-classical credit rule. Confirm each finding and preview the effect on every member. Application requires a separate confirmation of that exact preview. It protects manual and previously reviewed credits. A repeat iTunes refresh must match the prior application, job lifetime, source, edition and recording identity.
+
+Application takes the SQLite writer lock before checking the observation, approval records, provider order, member sources and owned outputs. It saves the decision and queues changed published members in one transaction. The normal worker validates each replacement. An external writer can still change a file after the final check.
+
+The service keeps up to 100 artist previews per release within a total of 1 MiB. When that history is full, it preserves previous reviews and refuses new previews. Saved requests remain accessible from Releases if membership cannot be read.
+
+The refresh supports the original nine-column History table and jobs saved before the History completeness flag existed. It appends through the ordinary job writer without scanning or limiting earlier events. An unsupported History declaration or an unexpected trigger on the affected tables blocks the write.
+
 ## MusicBrainz album title
 
 An associated release can request a fresh MusicBrainz album title. Each approved member must have separately accepted recording and edition evidence. The complete fresh release layout must match those decisions. The request uses the accepted release identifier and requires MusicBrainz to be first in the configured source order.
@@ -39,6 +51,17 @@ A separate review can use the retained MusicBrainz release observation for ALBUM
 The preview checks the accepted edition, layout, member records, source order, source files and owned output. Manual corrections and earlier reviewed credits stay protected. A later provider refresh needs the prior applied decision and the same accepted identity. Older decisions without the identity hash remain readable but cannot authorize that repeat. Unapproved members do not change. Changed published members enter the validated replacement queue.
 
 The application checks its database evidence and files again inside the transaction. An external writer can still change a file after the final check. The observation, preview and application do not approve identity or import.
+
+## Cross-provider release refresh
+
+The named album and album-artist actions require the selected provider to rank first. A lower-ranked value requires current evidence that every higher provider lacks that field for the accepted edition.
+
+| Higher provider | Evidence available for a missing field |
+| --- | --- |
+| iTunes | A valid collection response requires a title and artist. A failed request, incomplete layout or missing accepted edition leaves the field unresolved. |
+| MusicBrainz | A matching release layout can record an absent title. This observation gives no evidence about an absent album artist. |
+
+An empty search cannot establish absence on a specific edition. The available observations support checking one title fallback: MusicBrainz ranks first, its exact release lacks a title, and iTunes ranks second with a title for the same edition. Neither provider supplies equivalent evidence for an album-artist fallback. Manual corrections keep priority.
 
 ## Local checks
 

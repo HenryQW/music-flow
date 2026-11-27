@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -47,12 +48,27 @@ func (m Metadata) VerifiedIDs(name string) []string {
 // release track belongs to one member only. The same recording at different
 // positions stays two members.
 func releaseConflict(tracks []Job) error {
-	var approved []Job
+	var approved []approvedMember
 	for _, j := range tracks {
 		if j.Approved != nil {
-			approved = append(approved, j)
+			approved = append(approved, memberEvidence(j))
 		}
 	}
+	return approvedConflict(approved)
+}
+
+// approvedMember holds only the evidence used by the shared conflict check.
+type approvedMember struct {
+	Source                    string
+	Approved                  *Metadata
+	AcceptedRecordingIdentity *AcceptedRecordingIdentity
+}
+
+func memberEvidence(j Job) approvedMember {
+	return approvedMember{j.Source, j.Approved, j.AcceptedRecordingIdentity}
+}
+
+func approvedConflict(approved []approvedMember) error {
 	type known struct {
 		total  int
 		source string
@@ -287,41 +303,209 @@ func (s *Store) Associate(chosen []int64) (Association, error) {
 	return a, e
 }
 
-// Releases reads the release members and unassociated tracks from one snapshot.
-// Releases are ordered by number and tracks by source path.
-func (s *Store) Releases() (groups [][]Job, unassociated []Job, err error) {
+// releasePageSize is the number of tracks on one Releases page.
+const releasePageSize = 100
+
+// releaseUnreadableShown bounds the row keys named for undecodable jobs.
+const releaseUnreadableShown = 100
+
+// ReleaseGroup is the part of one release, or of the tracks in no release,
+// shown on one page. Members and Completeness cover the whole group.
+type ReleaseGroup struct {
+	Member       bool  // false for the tracks in no release
+	Release      int64 // the release number of a member group
+	First, Shown int   // the 1-based place of the first shown track, and the shown count
+	Members      int
+	Completeness string
+}
+
+// Last is the 1-based place of the last shown track in its group.
+func (g ReleaseGroup) Last() int { return g.First + g.Shown - 1 }
+
+// Partial reports that other pages show other tracks of the group.
+func (g ReleaseGroup) Partial() bool { return g.Shown != g.Members }
+
+// ReleaseChoice is a chosen track that another page lists.
+type ReleaseChoice struct {
+	ID, Release int64
+	Member      bool
+	Source      string
+	Page        int
+}
+
+// ReleaseListing is one page of the Releases listing. Unreadable is set when a
+// saved job cannot be decoded; the listing is then refused, because a hidden
+// job can be a release member.
+type ReleaseListing struct {
+	Page, Pages, Previous, Next int
+	Tracks, Outside             int
+	Groups                      []ReleaseGroup
+	Elsewhere                   []ReleaseChoice
+	Unlisted                    []int64
+	ReleaseMissing              bool
+	Unreadable                  []int64
+	UnreadableTotal             int
+}
+
+type releaseKey struct {
+	id, release int64
+	member      bool
+	source      string
+}
+
+func compareReleaseKeys(a, b releaseKey) int {
+	if a.member != b.member {
+		if a.member {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Or(cmp.Compare(a.release, b.release), strings.Compare(a.source, b.source), cmp.Compare(a.id, b.id))
+}
+
+// ReleasePage reads one Releases page from one read-only snapshot. Releases
+// come first by number, then the tracks in no release; each group is ordered
+// by source path. Replaced tracks in no release are not listed. A nonzero
+// release selects the page of its first member; page is otherwise clamped to
+// the listing. Chosen tracks on other pages and chosen tracks no longer listed
+// are reported. Every job is decoded, but only its row key, release number and
+// source path are retained. The members of each shown release are then decoded
+// one release at a time for its completeness. visit receives each shown track
+// in page order; the locked visitor must not call Store methods or retain jobs.
+func (s *Store) ReleasePage(ctx context.Context, page int, release int64, chosen []int64, visit func(Job)) (ReleaseListing, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query("SELECT body FROM jobs ORDER BY id DESC")
+	var l ReleaseListing
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, nil, err
+		return l, err
+	}
+	defer tx.Rollback()
+	keys, err := releaseKeys(ctx, tx, &l)
+	if err != nil || l.UnreadableTotal != 0 {
+		return l, err
+	}
+	l.Tracks = len(keys)
+	l.Pages = max(1, (len(keys)+releasePageSize-1)/releasePageSize)
+	if release != 0 {
+		page = 1
+		i := slices.IndexFunc(keys, func(k releaseKey) bool { return k.member && k.release == release })
+		l.ReleaseMissing = i < 0
+		if i >= 0 {
+			page = i/releasePageSize + 1
+		}
+	}
+	l.Page = min(max(page, 1), l.Pages)
+	if l.Page > 1 {
+		l.Previous = l.Page - 1
+	}
+	if l.Page < l.Pages {
+		l.Next = l.Page + 1
+	}
+	start, end := (l.Page-1)*releasePageSize, min(l.Page*releasePageSize, len(keys))
+	want := make(map[int64]bool, len(chosen))
+	for _, id := range chosen {
+		want[id] = true
+	}
+	for i, k := range keys {
+		if !k.member {
+			l.Outside++
+		}
+		if !want[k.id] {
+			continue
+		}
+		delete(want, k.id)
+		if i < start || i >= end {
+			l.Elsewhere = append(l.Elsewhere, ReleaseChoice{ID: k.id, Release: k.release, Member: k.member, Source: k.source, Page: i/releasePageSize + 1})
+		}
+	}
+	l.Unlisted = slices.Sorted(maps.Keys(want))
+	for i := start; i < end; {
+		k := keys[i]
+		first := i
+		for first > 0 && keys[first-1].member == k.member && keys[first-1].release == k.release {
+			first--
+		}
+		last := i
+		for last < len(keys) && keys[last].member == k.member && keys[last].release == k.release {
+			last++
+		}
+		g := ReleaseGroup{Member: k.member, Release: k.release, First: i - first + 1, Shown: min(last, end) - i, Members: last - first}
+		var coverage releaseCoverage
+		readEnd := min(last, end)
+		readStart := i
+		if k.member {
+			readStart, readEnd = first, last
+		}
+		for n := readStart; n < readEnd; n++ {
+			j, err := readListedJob(ctx, tx, keys[n].id)
+			if err != nil {
+				return l, err
+			}
+			if k.member {
+				coverage.add(j)
+			}
+			if n >= i && n < end {
+				visit(j)
+			}
+		}
+		if k.member {
+			g.Completeness = coverage.summary()
+		}
+		l.Groups = append(l.Groups, g)
+		i = min(last, end)
+	}
+	return l, tx.Commit()
+}
+
+// releaseKeys decodes every job in row order. After the first undecodable
+// job it only counts and names further failures.
+func releaseKeys(ctx context.Context, tx *sql.Tx, l *ReleaseListing) ([]releaseKey, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id, body FROM jobs ORDER BY id DESC")
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
-	byRelease := make(map[int64][]Job)
+	var keys []releaseKey
 	for rows.Next() {
+		var id int64
 		var body []byte
-		if err := rows.Scan(&body); err != nil {
-			return nil, nil, err
+		if err := rows.Scan(&id, &body); err != nil {
+			return nil, err
 		}
 		var j Job
-		if err := unmarshalJob(body, &j); err != nil {
-			return nil, nil, err
+		if unmarshalJob(body, &j) != nil || j.ID != id {
+			l.UnreadableTotal++
+			if len(l.Unreadable) < releaseUnreadableShown {
+				l.Unreadable = append(l.Unreadable, id)
+			}
+			keys = nil
+			continue
+		}
+		if l.UnreadableTotal != 0 {
+			continue
 		}
 		if j.Release != nil {
-			byRelease[j.Release.ID] = append(byRelease[j.Release.ID], j)
+			keys = append(keys, releaseKey{id: id, release: j.Release.ID, member: true, source: j.Source})
 		} else if j.State != "replaced" {
-			unassociated = append(unassociated, j)
+			keys = append(keys, releaseKey{id: id, source: j.Source})
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	for _, id := range slices.Sorted(maps.Keys(byRelease)) {
-		slices.SortFunc(byRelease[id], compareJobSource)
-		groups = append(groups, byRelease[id])
+	slices.SortFunc(keys, compareReleaseKeys)
+	return keys, nil
+}
+
+func readListedJob(ctx context.Context, tx *sql.Tx, id int64) (Job, error) {
+	var body []byte
+	if err := tx.QueryRowContext(ctx, "SELECT body FROM jobs WHERE id=?", id).Scan(&body); err != nil {
+		return Job{}, err
 	}
-	slices.SortFunc(unassociated, compareJobSource)
-	return groups, unassociated, nil
+	var j Job
+	err := unmarshalJob(body, &j)
+	return j, err
 }
 
 // Join saves the association of the chosen tracks after the administrator
@@ -501,13 +685,34 @@ func (s *Store) Leave(id int64, rev int) error {
 // members. An accepted edition inventory can supply missing position totals;
 // it does not approve members or establish their membership.
 func Completeness(tracks []Job) string {
-	discs, totals, filled := 0, map[int]int{}, map[[2]int]bool{}
-	approved := 0
+	var c releaseCoverage
 	for _, j := range tracks {
-		if j.Approved == nil {
-			continue
-		}
-		approved++
+		c.add(j)
+	}
+	return c.summary()
+}
+
+type releaseCoverage struct {
+	members         int
+	approved        []approvedMember
+	invalidSupplier bool
+}
+
+func (c *releaseCoverage) add(j Job) {
+	c.members++
+	if j.Approved == nil {
+		return
+	}
+	c.approved = append(c.approved, memberEvidence(j))
+	// Validate the supplier while its full saved evidence is still available.
+	if !c.invalidSupplier && j.AcceptedRecordingIdentity != nil && editionSupplierProblem(j) != "" {
+		c.invalidSupplier = true
+	}
+}
+
+func (c *releaseCoverage) summary() string {
+	discs, totals, filled := 0, map[int]int{}, map[[2]int]bool{}
+	for _, j := range c.approved {
 		disc, d, _ := position(j.Approved.Value("DISCNUMBER"))
 		track, t, _ := position(j.Approved.Value("TRACKNUMBER"))
 		discs = max(discs, d)
@@ -516,8 +721,8 @@ func Completeness(tracks []Job) string {
 		}
 		filled[[2]int{disc, track}] = true
 	}
-	summary := fmt.Sprintf("%d of %d member(s) approved.", approved, len(tracks))
-	if releaseConflict(tracks) != nil {
+	summary := fmt.Sprintf("%d of %d member(s) approved.", len(c.approved), c.members)
+	if approvedConflict(c.approved) != nil {
 		return summary + " Approved members conflict, so completeness of the release is unknown."
 	}
 	expected := 0
@@ -529,7 +734,7 @@ func Completeness(tracks []Job) string {
 	}
 	basis := ""
 	if discs == 0 {
-		layout := completenessInventory(tracks)
+		layout := c.completenessInventory()
 		if layout == nil {
 			return summary + " Disc or track totals are unknown, so completeness of the release is unknown."
 		}
@@ -562,21 +767,21 @@ func Completeness(tracks []Job) string {
 // completenessInventory uses only current, independently accepted identity
 // evidence. Every accepted inventory must agree and every approved position
 // must remain consistent with it. This is a read-only display calculation.
-func completenessInventory(tracks []Job) *ReleaseLayout {
+func (c *releaseCoverage) completenessInventory() *ReleaseLayout {
+	if c.invalidSupplier {
+		return nil
+	}
 	var accepted *AcceptedRecordingIdentity
-	for _, j := range tracks {
-		if j.Approved == nil || j.AcceptedRecordingIdentity == nil {
+	for _, j := range c.approved {
+		if j.AcceptedRecordingIdentity == nil {
 			continue
-		}
-		if editionSupplierProblem(j) != "" {
-			return nil
 		}
 		if accepted != nil && !sameEditionInventory(*accepted, *j.AcceptedRecordingIdentity) {
 			return nil
 		}
 		accepted = j.AcceptedRecordingIdentity
 	}
-	if accepted == nil || releaseConflict(tracks) != nil {
+	if accepted == nil {
 		return nil
 	}
 	return &accepted.Inspection.Preview.Layout

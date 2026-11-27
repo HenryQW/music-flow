@@ -16,7 +16,7 @@ Delivery stage 4 in [DELIVERY-PLAN.md](DELIVERY-PLAN.md) asks for the same outco
 | Completion | Each approval needs the unchecked administrator confirmation **This source has completed importing**. Dry-run records a completion observation. |
 | Identity | Manual review, or a recording identity draft with written administrator evidence for recording and edition inventory. |
 | Evidence tools | Embedded identifier reads, MusicBrainz release inspection, AcoustID fingerprint check, duration measurement, provider priority. Manual evidence tools require an explicit request. Dry-run uses its own saved consent. |
-| Approval | `Store.Approve` (`internal/flow/store.go:1792`) and reviewed initial-library selection. Both revalidate source bytes, revision, holds and journals under the writer lock. |
+| Approval | Individual approval and reviewed initial-library selection recheck source integrity, revisions, holds and journals. Initial-library selection can hash selected sources before taking the shared store lock. |
 
 ## The conflict this design must settle
 
@@ -122,7 +122,9 @@ Dry-run builds the proposed approval on a private job copy after the other rules
 | Responsiveness | Use cancellable snapshot reads. Release the shared store lock and database connection before hashing files. |
 | Report validity | Recheck source and ownership observations after the guards. Recheck the job, peer and source-priority revisions before saving a pass. |
 
-The initial-library path counts unrelated tracks in its 1,000-job cap and holds the shared store lock during hashing. Dry-run uses the ordinary approval constructor and shared read-only guards. Active approval still requires a separate implementation and owner consent.
+The reviewed initial-library contract counts every saved job toward its 1,000-job limit, including unrelated and previously approved tracks. Preparation, preview creation and final consent can hash selected sources before taking the shared store lock. Approval reopens each source under the lock and checks its identity, size, modification time and change time before reusing the digest. Additional supplier checks and fallback reads can still hash under the lock. See the [initial-library operating limits](OPERATIONS.md#initial-library-capacity-and-offline-evidence).
+
+Dry-run uses the ordinary approval constructor and shared read-only guards. Active automatic approval still requires a separate implementation and owner consent.
 
 ### 6. Upgrades
 
