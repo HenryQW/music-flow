@@ -341,7 +341,7 @@ func TestReleaseMembershipAcrossDiscs(t *testing.T) {
 	if ran, e := s.ProcessOne(context.Background()); ran || e != nil {
 		t.Fatal("membership queued work")
 	}
-	groups, e := s.Releases()
+	groups, _, e := s.Releases()
 	if e != nil || len(groups) != 1 || !strings.Contains(Completeness(groups[0]), "2 of 3 positions on 2 disc(s) have an approved member; missing disc 1 track 2") {
 		t.Fatalf("completeness: %v %v", e, groups)
 	}
@@ -355,6 +355,32 @@ func TestReleaseMembershipAcrossDiscs(t *testing.T) {
 	s = reopen()
 	if got := jobAt(t, s, d2); got.Release == nil || got.Release.ID != 1 {
 		t.Fatal("membership lost at restart")
+	}
+}
+
+func TestReleaseListingPartitionsTracksInSourceOrder(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	_, err := s.db.Exec(`INSERT INTO jobs(id,source,body) VALUES
+		(1,'c','{"ID":1,"Source":"c","Release":{"ID":8}}'),
+		(2,'d','{"ID":2,"Source":"d"}'),
+		(3,'b','{"ID":3,"Source":"b","Release":{"ID":2}}'),
+		(4,'a','{"ID":4,"Source":"a","Release":{"ID":8}}'),
+		(5,'e','{"ID":5,"Source":"e","State":"replaced"}'),
+		(6,'f','{"ID":6,"Source":"f"}')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, tracks, err := s.Releases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 2 || len(groups[0]) != 1 || groups[0][0].ID != 3 ||
+		len(groups[1]) != 2 || groups[1][0].ID != 4 || groups[1][1].ID != 1 {
+		t.Fatal("expected release 2 with b and release 8 with a and c")
+	}
+	if len(tracks) != 2 || tracks[0].ID != 2 || tracks[1].ID != 6 {
+		t.Fatal("expected only unassociated tracks d and f")
 	}
 }
 
