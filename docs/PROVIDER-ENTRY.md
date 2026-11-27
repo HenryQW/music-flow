@@ -59,7 +59,7 @@ A public example returned six summaries through the application client. Focused 
 
 Requests are serialized and spaced. The service holds the store lock until each response's headers arrive, for up to the client timeout. A stopped request or a transport failure after dispatch can leave a persistent cooldown marked `pending`; the Jobs recovery form replaces it with a 1-hour pause and sends no request. Keep the database and its companion files together for investigation. Artwork download, selection, embedding and rights checks remain unimplemented.
 
-A validated listing stays in the `cover_art_cache` table for one hour, keyed by the release identifier. A repeat observation of that release in that hour sends no request and saves the original observation time. A pending or invalid cooldown still refuses it. Failures and invalid listings are not cached.
+A validated listing stays in the `cover_art_cache` table for one hour, keyed by the release identifier. A repeat observation of that release in that hour sends no request and saves the original observation time. On reuse, the saved release must match the requested release, and its image summaries must pass the listing checks. An inconsistent entry fails the observation and preserves the previous preview. A pending or invalid cooldown still refuses it. Failures and invalid listings are not cached.
 
 ```sh
 curl --silent --show-error --max-time 12 --head 'https://coverartarchive.org/release/76df3287-6cda-33eb-8e9a-044b5e15ffdd/front'

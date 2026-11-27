@@ -474,6 +474,20 @@ func TestCoverArtListingCache(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE cover_art_cooldown SET until=? WHERE id=1", cooldown); err != nil {
 		t.Fatal(err)
 	}
+	item := `{"ID":"1","Approved":true,"Front":true,"Back":false,"Types":["Front"],"Comment":""}`
+	for name, body := range map[string]string{
+		"another release": fmt.Sprintf(`{"Release":%q,"Images":[%s]}`, mbRecording, item),
+		"missing images":  fmt.Sprintf(`{"Release":%q}`, mbReleaseID),
+		"duplicate image": fmt.Sprintf(`{"Release":%q,"Images":[%s,%s]}`, mbReleaseID, item, item),
+	} {
+		if _, err := s.db.Exec("UPDATE cover_art_cache SET body=?", body); err != nil {
+			t.Fatal(err)
+		}
+		p, err := observe()
+		if err == nil || calls != 2 || p.Status != "failed" || !reflect.DeepEqual(p.Preview, hit.Preview) {
+			t.Fatalf("%s cache entry changed the previous observation: calls=%d err=%v", name, calls, err)
+		}
+	}
 	if _, err := s.db.Exec("UPDATE cover_art_cache SET body='{'"); err != nil {
 		t.Fatal(err)
 	}
