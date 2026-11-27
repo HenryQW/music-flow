@@ -60,6 +60,42 @@ func TestReviewReleaseComparisonShowsIncomplete(t *testing.T) {
 	}
 }
 
+func TestReviewPagesKeepOlderTracksReachable(t *testing.T) {
+	f := recordingIdentityWebFixtureWithTransport(t, false)
+	_, err := f.db.Exec(`WITH RECURSIVE ids(id) AS (VALUES(2) UNION ALL SELECT id+2 FROM ids WHERE id<204)
+		INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Source',id||'.flac','State','review') FROM ids`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := f.request("GET", "/review", "", "")
+	body := page.Body.String()
+	if page.Code != 200 || !strings.Contains(body, ">103 waiting<") || strings.Count(body, `href="/review?id=`) != 100 ||
+		!strings.Contains(body, `href="/review?at=4"`) || strings.Contains(body, `href="/review?id=4"`) {
+		t.Fatalf("first Review page returned status %d with the wrong links", page.Code)
+	}
+	if _, err := f.db.Exec("UPDATE jobs SET body=json_set(body,'$.State','skipped') WHERE id=4"); err != nil {
+		t.Fatal(err)
+	}
+	page = f.request("GET", "/review?at=4", "", "")
+	body = page.Body.String()
+	if page.Code != 200 || !strings.Contains(body, ">102 waiting<") || strings.Count(body, `href="/review?id=`) != 2 || !strings.Contains(body, `href="/review?id=2"`) ||
+		!strings.Contains(body, `href="/review?id=1"`) || !strings.Contains(body, "Newest reviews") || strings.Contains(body, "Older reviews") {
+		t.Fatalf("last Review page after a state change returned status %d with the wrong links", page.Code)
+	}
+	for _, path := range []string{"/review?at=0", "/review?at=4&at=2", "/review?at=%ZZ"} {
+		if page := f.request("GET", path, "", ""); page.Code != http.StatusBadRequest {
+			t.Fatalf("%s returned status %d", path, page.Code)
+		}
+	}
+	if _, err := f.db.Exec("UPDATE jobs SET body='{' WHERE id=2"); err != nil {
+		t.Fatal(err)
+	}
+	page = f.request("GET", "/review", "", "")
+	if page.Code != 500 || page.Body.String() != "Cannot read review jobs.\n" {
+		t.Fatalf("corrupt older row returned a partial Review list, status %d", page.Code)
+	}
+}
+
 func TestReviewOversizedPublishedLinkTargetRemainsAvailable(t *testing.T) {
 	f := recordingIdentityWebFixtureWithTransport(t, false)
 	body := `{"ID":2,"Source":"other","State":"published","Approved":{"Tags":{"TITLE":["Saved target"]}},"Message":"` + strings.Repeat("x", flow.MaxInitialRecordBytes+1) + `"}`

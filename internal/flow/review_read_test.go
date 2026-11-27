@@ -34,7 +34,8 @@ func TestReviewJobsPreservesListBehavior(t *testing.T) {
 			expected = append(expected, j)
 		}
 	}
-	got, err := s.ReviewJobs()
+	var got []Job
+	_, _, err = s.VisitReviewPage(0, func(j Job) { got = append(got, j) })
 	if err != nil || !reflect.DeepEqual(got, expected) || len(got) != 2 || got[0].ID != last.ID || got[1].ID != first.ID {
 		t.Fatalf("review list = %#v, error = %v", got, err)
 	}
@@ -42,8 +43,8 @@ func TestReviewJobsPreservesListBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, listErr := s.List()
-	got, err = s.ReviewJobs()
-	if listErr == nil || err == nil || err.Error() != listErr.Error() || got != nil {
+	_, _, err = s.VisitReviewPage(0, func(Job) {})
+	if listErr == nil || err == nil || err.Error() != listErr.Error() {
 		t.Fatalf("malformed unrelated row: list error = %v, review error = %v, results = %v", listErr, err, got)
 	}
 }
@@ -84,7 +85,7 @@ func TestReviewReadConcurrentOversizedJob(t *testing.T) {
 					var selected Job
 					switch view {
 					case "list":
-						_, err = s.ReviewJobs()
+						_, _, err = s.VisitReviewPage(0, func(Job) {})
 					case "links":
 						_, err = s.LinkTargets()
 					case "target":

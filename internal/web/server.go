@@ -262,6 +262,7 @@ type Page struct {
 	Store, By                                                                                 string
 	Missing                                                                                   []string
 	Jobs                                                                                      []flow.Job
+	ReviewTotal                                                                               int
 	JobRows                                                                                   []jobRow
 	Job                                                                                       flow.Job
 	TracklistEvidence                                                                         flow.TracklistEvidence
@@ -1200,12 +1201,27 @@ func lyricsNote(j flow.Job) string {
 func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 	p := Page{Title: "Review", CSRF: csrf, Notice: r.URL.Query().Get("notice")}
 	if r.URL.Query().Get("id") == "" {
-		jobs, e := s.store.ReviewJobs()
-		if e != nil {
-			http.Error(w, "Cannot read review jobs.", 500)
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			http.Error(w, "Invalid Review query.", http.StatusBadRequest)
 			return
 		}
-		p.Jobs = jobs
+		p.JobCursor, err = jobsCursor(query)
+		if err != nil {
+			http.Error(w, "Invalid Review page cursor.", http.StatusBadRequest)
+			return
+		}
+		p.JobNext, p.ReviewTotal, err = s.store.VisitReviewPage(p.JobCursor, func(j flow.Job) {
+			row := jobRow{ID: j.ID, State: j.State, Source: j.Source, Track: track(j), ShowMessage: j.Approved != nil || j.Lookup != nil}
+			if row.ShowMessage {
+				row.Message = j.Message
+			}
+			p.JobRows = append(p.JobRows, row)
+		})
+		if err != nil {
+			http.Error(w, "Cannot read review jobs.", http.StatusInternalServerError)
+			return
+		}
 	} else {
 		n, e := id(r)
 		if e != nil {

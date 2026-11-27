@@ -78,7 +78,7 @@
       {{- if eq .Title "Jobs"}}
       <a class="topbar-meta" href="/settings" id="worker-status">{{if .Settings.Paused}}<span class="dot dot-paused"></span>Worker paused{{else}}<span class="dot dot-on"></span>Worker running{{end}}</a>
       {{- else if and (eq .Title "Review") (not .Job.ID)}}
-      <span class="topbar-meta">{{len .Jobs}} waiting</span>
+      <span class="topbar-meta">{{.ReviewTotal}} waiting</span>
       {{- end}}
     </div>
     <div class="content">
@@ -307,15 +307,15 @@
 
 {{define "review"}}<p><a href="/initial">Reviewed initial library</a> — save complete track reviews, then select an exact set for separate processing consent.</p>{{if .Job.ID}}{{template "review-track" .}}{{else}}
 <p class="lede">Each new or changed track waits here for your decision. Open a track to search iTunes, discover MusicBrainz recordings, check imported identifiers, request fingerprint evidence, or enter metadata manually. No check runs automatically.</p>
-{{- if .Jobs}}
+{{- if .JobRows}}
 <ul class="items items-cards">
-  {{- range .Jobs}}{{$t := track .}}
+  {{- range .JobRows}}{{$t := .Track}}
   <li class="item">
     {{template "status-icon" .State}}
     <div class="item-main">
       <p class="item-title"><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
       <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}<span class="path">{{.Source}}</span></p>
-      {{- if or .Approved .Lookup}}
+      {{- if .ShowMessage}}
       <p class="item-message">{{lookupMessage .Message}}</p>
       {{template "lookup-record-note" .Message}}
       {{- end}}
@@ -327,11 +327,15 @@
 {{- else}}
 <div class="empty">
   {{template "icon" "review"}}
-  <h3>Nothing to review</h3>
+  <h3>{{if .JobCursor}}No reviews on this page{{else}}Nothing to review{{end}}</h3>
   <p>Scanned tracks appear here. Skipped tracks stay in Jobs until you return them to review.</p>
   <a class="btn btn-sm btn-secondary" href="/jobs">Open Jobs</a>
 </div>
 {{- end}}
+{{if or .JobCursor .JobNext}}<nav aria-label="Review pages" class="form-actions">
+  {{if .JobCursor}}<a class="btn btn-sm btn-ghost" href="/review">Newest reviews</a>{{end}}
+  {{if .JobNext}}<a class="btn btn-sm btn-ghost" href="/review?at={{.JobNext}}">Older reviews</a>{{end}}
+</nav>{{end}}
 {{end}}{{end}}
 
 {{define "review-track"}}{{$t := track .Job}}{{$sel := .Job.Selection}}{{$different := and .Job.Approved .Job.Fresh}}
