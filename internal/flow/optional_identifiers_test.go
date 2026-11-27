@@ -296,7 +296,12 @@ func TestOptionalIdentifierJournal(t *testing.T) {
 			}
 			next := []NewFile{{"library/track.m4a", write(".staging/job/audio.m4a", audio(t, staged)), ".staging/job/audio.m4a"}}
 			journal := Journal{Old: old, New: next, Directory: ".staging/job"}
-			j := Job{Source: "track.flac", SourceHash: "v1", ApprovedSourceHash: "v1", State: "held", Approved: &m, Owned: old, Pending: &journal}
+			const sourceName, sourceBytes = "track.flac", "approved synthetic source"
+			if e := s.input.WriteFile(sourceName, []byte(sourceBytes), 0600); e != nil {
+				t.Fatal(e)
+			}
+			sourceHash := digestText(sourceBytes)
+			j := Job{Source: sourceName, SourceHash: sourceHash, ApprovedSourceHash: sourceHash, State: "held", Approved: &m, Owned: old, Pending: &journal}
 			if e := s.save(&j); e != nil {
 				t.Fatal(e)
 			}

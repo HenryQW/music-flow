@@ -256,6 +256,7 @@ func entries(events []flow.Event) []Entry {
 }
 
 type Page struct {
+	CapacityHold                                                                              flow.CapacityHoldReview
 	Title, CSRF, Error, Notice                                                                string
 	Store, By                                                                                 string
 	Missing                                                                                   []string
@@ -446,6 +447,8 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("GET /{$}", s.auth(s.jobs))
 	mux.HandleFunc("GET /jobs", s.auth(s.jobs))
 	mux.HandleFunc("GET /jobs/status", s.auth(s.jobsStatus))
+	mux.HandleFunc("GET /jobs/capacity-hold", s.auth(s.capacityHold))
+	mux.HandleFunc("POST /jobs/capacity-hold", s.auth(s.capacityHold))
 	mux.HandleFunc("GET /review", s.auth(s.review))
 	mux.HandleFunc("GET /review/edition", s.auth(s.editionReuse))
 	mux.HandleFunc("POST /review/edition", s.auth(s.editionReuse))

@@ -1,0 +1,32 @@
+{{define "capacity-hold"}}
+<section class="track-head" aria-labelledby="capacity-hold-title">
+  <h1 id="capacity-hold-title">Review capacity hold</h1>
+  <p class="track-links"><a href="/jobs">Back to Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+</section>
+{{template "capacity-hold-panel" .}}
+{{end}}
+
+{{define "capacity-hold-panel"}}
+<section class="approve" id="capacity-hold-panel" aria-label="Capacity hold decision">
+  {{if .Blocked}}<div class="alert alert-danger" role="alert"><p>{{.Blocked}}</p></div>{{end}}
+  {{if .CapacityHold.Token}}
+  <p class="path">{{.CapacityHold.Source}}</p>
+  <p>Saved reason</p>
+  <p>{{or .CapacityHold.Cause "No diagnostic was saved."}}</p>
+  <p>Saved job digest <code class="path">{{.CapacityHold.Digest}}</code></p>
+  <p>The service checks the current job again before release. It cannot repeat an earlier update when the update was never saved.</p>
+  <p>Release keeps the saved job, journal and files. Queued work can run again. An interrupted active job needs a service restart.</p>
+  <form method="post" action="/jobs/capacity-hold" class="panel approve-panel"
+        hx-post="/jobs/capacity-hold" hx-target="#capacity-hold-panel" hx-swap="outerHTML" hx-status:400="swap:outerHTML">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="id" value="{{.Job.ID}}">
+    <input type="hidden" name="token" value="{{.CapacityHold.Token}}">
+    <label for="capacity-hold-rationale">Why is release safe now?</label>
+    <textarea class="form-control" id="capacity-hold-rationale" name="rationale" rows="3" maxlength="800" aria-describedby="capacity-hold-rationale-help" required></textarea>
+    <p id="capacity-hold-rationale-help" class="hint">Up to 800 bytes. History records your rationale.</p>
+    <label class="form-check"><input class="form-check-input" type="checkbox" name="confirm" value="yes" required> I reviewed the saved reason and consent to release this hold. I have paused external file writers. I will keep them paused until any publication or recovery for this job finishes.</label>
+    <div class="form-actions"><button class="btn btn-primary">Release capacity hold</button></div>
+  </form>
+  {{end}}
+</section>
+{{end}}

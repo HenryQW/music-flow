@@ -174,7 +174,12 @@ func TestUnsafePublicationPathsHold(t *testing.T) {
 			if e = preflight(s.output, *journal); !errors.As(e, &hold) {
 				t.Fatalf("unsafe preflight was not held: %v", e)
 			}
-			j := Job{Source: "track.m4a", SourceHash: "v1", ApprovedSourceHash: "v1", Approved: &m, State: "queued", Pending: journal}
+			const sourceName, sourceBytes = "track.m4a", "approved synthetic source"
+			if e = s.input.WriteFile(sourceName, []byte(sourceBytes), 0600); e != nil {
+				t.Fatal(e)
+			}
+			sourceHash := digestText(sourceBytes)
+			j := Job{Source: sourceName, SourceHash: sourceHash, ApprovedSourceHash: sourceHash, Approved: &m, State: "queued", Pending: journal}
 			if e = s.save(&j); e != nil {
 				t.Fatal(e)
 			}

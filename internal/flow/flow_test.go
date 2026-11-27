@@ -467,7 +467,13 @@ func TestPublicationRestartAtEachBoundary(t *testing.T) {
 				t.Fatal(e)
 			}
 			m := metadata()
-			sourceHash := write(".staging/job/source.flac", "approved source")
+			if e := s.input.WriteFile("track.flac", []byte("approved source"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			sourceHash, e := rootHash(s.input, "track.flac")
+			if e != nil {
+				t.Fatal(e)
+			}
 			j := Job{Source: "track.flac", SourceHash: sourceHash, ApprovedSourceHash: sourceHash, State: "active", Approved: &m, Owned: old, Pending: &journal}
 			if step == 4 {
 				j.ApprovedSourceHash = ""

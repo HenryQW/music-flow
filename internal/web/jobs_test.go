@@ -204,8 +204,8 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 			heldRow = row[2]
 		}
 	}
-	if held.Code != 200 || !strings.Contains(heldRow, "publish failed: &lt;sample&gt;") || !strings.Contains(heldRow, "may already have changed output") || strings.Contains(heldRow, `id="job-101-archive"`) || strings.Contains(heldRow, `id="job-101-retry"`) {
-		t.Fatal("capacity hold failed to show the escaped failure or offered a journal action")
+	if held.Code != 200 || !strings.Contains(heldRow, `href="/jobs/capacity-hold?id=101"`) || !strings.Contains(heldRow, "publish failed: &lt;sample&gt;") || !strings.Contains(heldRow, "may already have changed output") || strings.Contains(heldRow, `id="job-101-archive"`) || strings.Contains(heldRow, `id="job-101-retry"`) {
+		t.Fatal("capacity hold did not offer review with the escaped reason, or offered a journal action")
 	}
 	unreadable := `{"ID":101,"State":"active","AcceptedEditionReuse":"future-format"}`
 	digest = sha256.Sum256([]byte(unreadable))
