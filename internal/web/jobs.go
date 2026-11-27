@@ -18,7 +18,7 @@ type jobRow struct {
 	ShowMessage, Instrumental    bool
 	Unverified, MissingOptional  []string
 	Owned                        []string
-	Pending                      bool
+	Pending, CapacityHold        bool
 	Retry                        *flow.PublicationRetry
 	Review, Skip, ReturnToReview bool
 	Cancel, CanRetry, Archive    bool
@@ -32,7 +32,7 @@ func compactJob(j flow.Job) jobRow {
 	r := jobRow{
 		ID: j.ID, Revision: j.Revision, Source: j.Source, State: j.State, Message: j.Message, Track: track(j),
 		ShowMessage:  j.State == "failed" || j.State == "held" || j.State == "active" || j.State == "replaced" || (j.State == "review" && (j.Approved != nil || j.Lookup != nil)),
-		Instrumental: j.Instrumental != nil, Pending: j.Pending != nil,
+		Instrumental: j.Instrumental != nil, Pending: j.Pending != nil, CapacityHold: j.CapacityHold,
 		Review: j.State == "review", Skip: (j.State == "review" || j.State == "failed") && j.Pending == nil,
 		ReturnToReview: j.State == "skipped", Cancel: j.State == "queued" && j.Pending == nil,
 		CanRetry: (j.Approved != nil || j.SkippedSourceHash != "") && (j.State == "failed" || j.State == "held"),

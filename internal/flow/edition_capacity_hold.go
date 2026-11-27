@@ -13,7 +13,7 @@ import (
 
 // A capacity hold never rewrites the job. Its digest binds it to every byte,
 // including fields this version cannot interpret and any publication journal.
-const editionCapacityMessage = "The saved job cannot be updated safely. Processing is held. The hold did not change the saved job or journal. Stop the service and inspect the saved job, private staging and output using the operations guide. An interrupted publication may already have changed output."
+const editionCapacityMessage = "The saved job cannot be updated safely. Processing is held. The hold did not change the saved job or journal. Review the capacity hold on Jobs. An interrupted publication may already have changed output. If you suspect an interruption, stop the service and preserve the saved job, private staging and output using the operations guide."
 
 func checkHoldHash(hash string) error {
 	if len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" {

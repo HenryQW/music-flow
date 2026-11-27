@@ -1,0 +1,110 @@
+package web
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/HenryQW/music-flow/internal/flow"
+)
+
+func TestCapacityHoldReleaseRequiresProtectedConsent(t *testing.T) {
+	dir := t.TempDir()
+	input, data := filepath.Join(dir, "input"), filepath.Join(dir, "data")
+	if err := os.Mkdir(input, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := flow.Open(data, input, filepath.Join(dir, "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	db, err := sql.Open("sqlite", filepath.Join(data, "music-flow.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const raw = `{"ID":1,"Revision":1,"Source":"synthetic.flac","State":"review"}`
+	if _, err := db.Exec("INSERT INTO jobs(id,source,body) VALUES(1,'synthetic.flac',?)", raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO edition_capacity_holds(job,body_hash,cause) VALUES(1,?,?)", fmt.Sprintf("%x", sha256.Sum256([]byte(raw))), "prior <sample> update failed"); err != nil {
+		t.Fatal(err)
+	}
+	const secret = "synthetic-password-for-tests"
+	handler, err := New(s, secret, "http://localhost:8080", LidarrConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cookies []*http.Cookie
+	request := func(method, path string, form url.Values, partial bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if partial {
+			r.Header.Set("HX-Request", "true")
+		}
+		for _, cookie := range cookies {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	field := func(w *httptest.ResponseRecorder, name string) string {
+		t.Helper()
+		m := regexp.MustCompile(`name="` + name + `" value="([a-f0-9]+)"`).FindStringSubmatch(w.Body.String())
+		if len(m) != 2 {
+			t.Fatalf("missing %s field at status %d", name, w.Code)
+		}
+		return m[1]
+	}
+	const path = "/jobs/capacity-hold"
+	review, err := s.CapacityHoldReview(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"id": {"1"}, "token": {review.Token}, "rationale": {"Reviewed synthetic evidence."}, "confirm": {"yes"}}
+	if w := request("POST", path, form, false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated release returned %d", w.Code)
+	}
+	w := request("GET", "/login", nil, false)
+	cookies = w.Result().Cookies()
+	w = request("POST", "/login", url.Values{"csrf": {field(w, "csrf")}, "password": {secret}}, false)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("sign-in returned %d", w.Code)
+	}
+	cookies = w.Result().Cookies()
+	if w := request("POST", path, form, false); w.Code != http.StatusForbidden {
+		t.Fatalf("release without request token returned %d", w.Code)
+	}
+	w = request("GET", path+"?id=1", nil, false)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "prior &lt;sample&gt; update failed") {
+		t.Fatalf("review did not show escaped evidence: %d", w.Code)
+	}
+	form.Set("csrf", field(w, "csrf"))
+	form.Set("token", field(w, "token"))
+	form.Del("confirm")
+	if w := request("POST", path, form, true); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Release refused.") || strings.Contains(w.Body.String(), "<!doctype html>") {
+		t.Fatalf("missing consent did not return a refusal fragment: %d", w.Code)
+	}
+	if got, err := s.CapacityHoldReview(1); err != nil || got != review {
+		t.Fatalf("refusal changed the hold: %v", err)
+	}
+	form.Set("confirm", "yes")
+	w = request("POST", path, form, true)
+	if w.Code != http.StatusNoContent || !strings.HasPrefix(w.Header().Get("HX-Redirect"), "/jobs?notice=") {
+		t.Fatalf("release did not return a Jobs redirect: %d %s", w.Code, w.Body.String())
+	}
+	j, err := s.Get(1)
+	if err != nil || j.CapacityHold {
+		t.Fatalf("hold remained after signed-in consent: %v", err)
+	}
+}
