@@ -14,7 +14,7 @@
 
 - Live provider access, content rights, verified import completion, automatic matching, player behavior and production acceptance remain open. See [Milestones](docs/MILESTONES.md#not-delivered).
 - Release-wide iTunes album-artist refresh and direct musical work review for a changed source still need evidence checks. See [Milestones](docs/MILESTONES.md#not-delivered).
-- Changed hold records can still block startup. Pending journals can delay unrelated work. No capacity hold resolution is available in the app. See [Operations](docs/OPERATIONS.md#publication-holds-and-recovery) and the [delivery plan](docs/DELIVERY-PLAN.md).
+- Changed hold records can still block startup. Pending journals can delay unrelated work. See [publication recovery](docs/OPERATIONS.md#publication-holds-and-recovery) and the [remaining implementation](docs/DELIVERY-PLAN.md#remaining-implementation-after-the-november-28-audit).
 - Same-name staging cleanup races and scan recovery checks remain open. See the [intake safety gap](docs/DELIVERY-PLAN.md#active-intake-safety-gap).
 - The Review list can retain large individual records. See the [Review limits](docs/BOUNDED-REVIEW-PLAN.md).
 - Stop the service before host database inspection. Preserve the database, `-wal` and `-shm` together. See [Operations](docs/OPERATIONS.md).
