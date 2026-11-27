@@ -90,6 +90,8 @@ See [scope and remaining limits](DISCOVERY-OUTPUT-INTEGRITY.md).
 
 ## Active intake safety gap
 
+A prior review raised interactions that still need checks against the current scan recovery code. Check pending cleanup evidence after repair of a malformed legacy report, and agreement between the displayed proof and the saved snapshot during concurrent repair. A lock-based test covers recovery reads during stalled cleanup. A stalled kernel file operation still needs a separate probe.
+
 A synthetic browser check showed a missing-file report, its manual retry control and the pending state after retry. The synthetic track stayed unapproved and no output existed. Separate synthetic flow tests exercised source-change retries; the browser did not. Screenshot capture timed out.
 
 A synthetic association comparison reproduced a conflicting-total case that previously claimed all positions were covered despite a blocked join. Completeness now reports unknown for conflicting approved members. The full offline inventory and independent review passed; a browser check of this correction remains open.
