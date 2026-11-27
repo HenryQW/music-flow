@@ -41,7 +41,7 @@ func TestReleaseArrivalProtectedReadOnlyPage(t *testing.T) {
 	}
 	v := classicalApprovalForm(t, w.Body.String())
 	v.Set("complete", "yes")
-	v.Set("accept", "yes")
+
 	if w = f.request("POST", "/approve", v.Encode(), ""); w.Code != 303 {
 		t.Fatal("identity approval", w.Code, w.Body.String())
 	}
@@ -132,8 +132,8 @@ func TestReleaseArrivalProtectedReadOnlyPage(t *testing.T) {
 	if len(token) != 2 {
 		t.Fatal("missing existing association request token")
 	}
-	form := url.Values{"csrf": {token[1]}, "track": {"1", "2"}, "seen": {fmt.Sprintf("1:%d", peer.Revision), "2:1"}, "note": {"Independent <membership> evidence"}, "accept": {"yes"}}
-	for _, trial := range []string{"token", "origin", "consent", "identity", "stale"} {
+	form := url.Values{"csrf": {token[1]}, "track": {"1", "2"}, "seen": {fmt.Sprintf("1:%d", peer.Revision), "2:1"}, "note": {"Independent <membership> evidence"}}
+	for _, trial := range []string{"token", "origin", "identity", "stale"} {
 		v, _ := url.ParseQuery(form.Encode())
 		origin, code := "", 400
 		switch trial {
@@ -142,11 +142,9 @@ func TestReleaseArrivalProtectedReadOnlyPage(t *testing.T) {
 			code = 403
 		case "origin":
 			origin, code = "https://untrusted.invalid", 403
-		case "consent":
-			v.Del("accept")
 		case "identity": // All-agree rows cannot supply identity consent.
 		case "stale":
-			v.Set("identity", "yes")
+
 			v["seen"] = []string{"1:0", "2:1"}
 		}
 		w = f.request("POST", "/release", v.Encode(), origin)

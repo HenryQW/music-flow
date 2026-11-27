@@ -111,7 +111,7 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 	if !strings.Contains(page, "surrounding whitespace") || strings.Contains(page, `formaction="/review/title"`) {
 		t.Fatal("title changed by form normalization was offered")
 	}
-	form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "title_note": {"Booklet <edition> and listening"}, "confirm_title": {"yes"}, "note": {"Identity evidence"}}
+	form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "title_note": {"Booklet <edition> and listening"}, "note": {"Identity evidence"}}
 	form.Set(flow.TitleOrderField, strings.Join(s.Settings().Priority, "|"))
 	for _, k := range flow.Core {
 		form.Set(k, j.Shown(k))
@@ -125,7 +125,7 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 	}
 	// Input validation can fail before the blocked title check. Its summary
 	// must link only to controls that remain on this rejected form.
-	for _, key := range []string{"title_note", "confirm_title"} {
+	for _, key := range []string{"title_note"} {
 		trial, _ := url.ParseQuery(form.Encode())
 		trial.Set(key, "")
 		w := request("POST", "/review/title", trial, "")
@@ -155,17 +155,17 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 	j, _ = s.Get(1)
 	form.Set("revision", strconv.Itoa(j.Revision))
 	page = request("GET", "/review?id=1", nil, "").Body.String()
-	for _, want := range []string{`formaction="/review/title"`, "Original &lt;title&gt;", `for="title-note"`, `for="confirm-title"`, "never verifies outgoing identifier tags"} {
+	for _, want := range []string{`formaction="/review/title"`, "Original &lt;title&gt;", `for="title-note"`, "never verifies outgoing identifier tags"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("title review missing %q", want)
 		}
 	}
-	controls := regexp.MustCompile(`<(?:textarea|input)\b[^>]*\bid="(title-note|confirm-title)"[^>]*>`)
+	controls := regexp.MustCompile(`<(?:textarea|input)\b[^>]*\bid="(title-note)"[^>]*>`)
 	for _, tc := range []struct {
 		key, value, origin, invalid, message string
 		status                               int
 	}{
-		{"confirm_title", "", "", "confirm-title", "Title confirmation is required", 400},
+
 		{"title_note", "", "", "title-note", "Title evidence is required", 400},
 		{"title_note", " \t\n", "", "title-note", "Title evidence is required", 400},
 		{"title_note", strings.Repeat("x", 2001), "", "title-note", "Title evidence must be no more than 2000 characters", 400},
@@ -200,7 +200,7 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 			}
 		}
 		found := controls.FindAllStringSubmatch(body, -1)
-		if len(found) != 2 {
+		if len(found) != 1 {
 			t.Fatal("refusal lost title controls")
 		}
 		for _, control := range found {
@@ -211,9 +211,6 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 			}
 			if invalid && (!strings.Contains(tag, `aria-describedby="title-help error-`+target+`"`) || !strings.Contains(body, `id="error-`+target+`">`+tc.message)) {
 				t.Fatalf("%s: control has no error description", tc.key)
-			}
-			if target == "confirm-title" && strings.Contains(tag, "checked") != (tc.invalid == "title-note") {
-				t.Fatalf("%s: confirmation was lost or kept after the review changed", tc.key)
 			}
 		}
 	}
@@ -230,13 +227,8 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 		t.Fatal("stale evidence error did not show the current title and evidence error")
 	}
 	currentControls := controls.FindAllStringSubmatch(w.Body.String(), -1)
-	if len(currentControls) != 2 || !strings.Contains(w.Body.String(), `formaction="/review/title"`) {
+	if len(currentControls) != 1 || !strings.Contains(w.Body.String(), `formaction="/review/title"`) {
 		t.Fatal("current eligible title cannot receive renewed evidence and consent")
-	}
-	for _, control := range currentControls {
-		if control[1] == "confirm-title" && strings.Contains(control[0], "checked") {
-			t.Fatal("stale consent was transferred to a new title after an evidence error")
-		}
 	}
 	if got, _ := s.Get(1); !reflect.DeepEqual(got, j) {
 		t.Fatal("stale evidence error saved state")
@@ -266,7 +258,7 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 	form.Set("TITLE", j.Shown("TITLE"))
 	form.Set("complete", "yes")
 	form.Set("profile", "0")
-	form.Set("accept", "yes")
+
 	for _, k := range []string{"MUSICBRAINZ_ALBUMID", "MUSICBRAINZ_RELEASETRACKID", "MUSICBRAINZ_TRACKID"} {
 		form.Set("identifier:"+k, "omit")
 	}
@@ -368,7 +360,7 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 	}
 	j, _ = s.Get(1)
 	page = request("GET", "/refresh?id=1", nil, "").Body.String()
-	for _, want := range []string{"Refreshed &lt;title&gt;", "Original &lt;title&gt;", "Booklet &lt;edition&gt; and listening", `for="apply-TITLE"`, `for="note"`, `for="accept"`, `method="post" action="/refresh/apply"`} {
+	for _, want := range []string{"Refreshed &lt;title&gt;", "Original &lt;title&gt;", "Booklet &lt;edition&gt; and listening", `for="apply-TITLE"`, `for="note"`, `method="post" action="/refresh/apply"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("refresh missing %q", want)
 		}
@@ -380,7 +372,7 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 	refresh.Set("preview", strconv.Itoa(j.Refresh.Number))
 	refresh.Set("field", "TITLE")
 	refresh.Set("note", "New booklet <credit>")
-	refresh.Set("accept", "yes")
+
 	for _, tc := range []struct {
 		key, value, origin, target string
 		status                     int
@@ -388,7 +380,6 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 		{"field", "", "", "preview-title", 400},
 		{"note", " ", "", "note", 400},
 		{"note", strings.Repeat("x", 2001), "", "note", 400},
-		{"accept", "", "", "accept", 400},
 		{"revision", strconv.Itoa(j.Revision - 1), "", "", 400},
 		{"preview", strconv.Itoa(j.Refresh.Number + 1), "", "", 400},
 		{"provider", "iTunes", "", "", 400},
@@ -418,7 +409,7 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 			t.Fatal("provider switching retained old choices")
 		}
 	}
-	for _, key := range []string{"provider", "revision", "preview", "id", "note", "accept", "field"} {
+	for _, key := range []string{"provider", "revision", "preview", "id", "note", "field"} {
 		bad, _ := url.ParseQuery(refresh.Encode())
 		bad.Add(key, bad.Get(key))
 		if w := request("POST", "/refresh/apply", bad, ""); w.Code != 400 {
@@ -485,12 +476,12 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 	refresh.Set("preview", strconv.Itoa(j.Refresh.Number))
 	refresh.Set("field", "WORK")
 	refresh.Set("note", "Work <booklet>")
-	refresh.Set("accept", "yes")
+
 	for _, tc := range []struct {
 		key, value, origin string
 		status             int
 	}{
-		{"note", "", "", 400}, {"accept", "", "", 400}, {"field", "ARTIST", "", 400},
+		{"note", "", "", 400}, {"field", "ARTIST", "", 400},
 		{"provider", "MusicBrainz", "", 400}, {"provider", "iTunes", "", 400},
 		{"revision", strconv.Itoa(j.Revision - 1), "", 400}, {"preview", strconv.Itoa(j.Refresh.Number + 1), "", 400},
 		{"csrf", "forged", "", 403}, {"csrf", refresh.Get("csrf"), "https://untrusted.invalid", 403},
@@ -506,9 +497,6 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 		}
 		if tc.key == "note" && !strings.Contains(w.Body.String(), `href="#note"`) {
 			t.Fatal("missing evidence error link")
-		}
-		if tc.key == "accept" && (!strings.Contains(w.Body.String(), `href="#accept"`) || !strings.Contains(w.Body.String(), "Work &lt;booklet&gt;")) {
-			t.Fatal("missing consent link or escaped note")
 		}
 		if tc.key == "provider" && strings.Contains(w.Body.String(), `type="checkbox" checked`) {
 			t.Fatal("cross-provider choices retained")
@@ -573,7 +561,7 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 		t.Fatal(err)
 	}
 	j, _ = s.Get(2)
-	manual := url.Values{"csrf": {form.Get("csrf")}, "id": {"2"}, "revision": {strconv.Itoa(j.Revision)}, flow.TitleOrderField: {strings.Join(s.Settings().Priority, "|")}, "title_note": {"Independent <identity>"}, "confirm_title": {"yes"}, "note": {"Same exact edition and performance"}, "accept": {"yes"}, "complete": {"yes"}, "profile": {"0"}}
+	manual := url.Values{"csrf": {form.Get("csrf")}, "id": {"2"}, "revision": {strconv.Itoa(j.Revision)}, flow.TitleOrderField: {strings.Join(s.Settings().Priority, "|")}, "title_note": {"Independent <identity>"}, "note": {"Same exact edition and performance"}, "complete": {"yes"}, "profile": {"0"}}
 	for _, key := range flow.Core {
 		manual.Set(key, j.Shown(key))
 	}
@@ -616,12 +604,12 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 	refresh.Set("preview", strconv.Itoa(j.Refresh.Number))
 	refresh.Set("field", "WORK")
 	refresh.Set("note", "Separate <work> evidence")
-	refresh.Set("accept", "yes")
+
 	for _, tc := range []struct {
 		key, value, origin string
 		status             int
 	}{
-		{"note", "", "", 400}, {"accept", "", "", 400}, {"field", "TITLE", "", 400},
+		{"note", "", "", 400}, {"field", "TITLE", "", 400},
 		{"provider", "MusicBrainz", "", 400}, {"csrf", "forged", "", 403},
 		{"csrf", refresh.Get("csrf"), "https://untrusted.invalid", 403},
 	} {
@@ -634,8 +622,8 @@ func titleReviewOrdinaryForm(t *testing.T, refreshProvider string) {
 		if got, _ := s.Get(2); !reflect.DeepEqual(got, j) {
 			t.Fatal("refused relationship request changed approval")
 		}
-		if tc.key == "accept" && (!strings.Contains(w.Body.String(), "Separate &lt;work&gt; evidence") || !strings.Contains(w.Body.String(), `href="#accept"`)) {
-			t.Fatal("separate consent error lost escaped evidence or control link")
+		if tc.key == "field" && !strings.Contains(w.Body.String(), "Separate &lt;work&gt; evidence") {
+			t.Fatal("refused field selection lost escaped evidence")
 		}
 	}
 	if w := request("POST", "/refresh/apply", refresh, ""); w.Code != 303 {

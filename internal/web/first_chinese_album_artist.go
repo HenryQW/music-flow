@@ -9,7 +9,7 @@ import (
 )
 
 func firstAlbumArtistConversionFields(r *http.Request) (int, string, error) {
-	extra := map[string]bool{"credit_evidence": true, "non_mixed_evidence": true, "applicability_evidence": true, "credit_consent": true, "non_mixed_consent": true, "applicability_consent": true}
+	extra := map[string]bool{"credit_evidence": true, "non_mixed_evidence": true, "applicability_evidence": true}
 	copyRequest := *r
 	copyRequest.PostForm = make(url.Values, len(r.PostForm))
 	for key, values := range r.PostForm {
@@ -58,21 +58,21 @@ func (s *Server) firstChineseAlbumArtistPage(w http.ResponseWriter, r *http.Requ
 					index = -1
 				}
 				if j.RecordingAlbumArtistChoice() == nil && j.ITunesAlbumArtistReview() == nil {
-					e = s.store.PreviewImportedFirstChineseAlbumArtist(r.Context(), n, rev, index, r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes", r.PostForm.Get("credit_evidence"), r.PostForm.Get("non_mixed_evidence"), r.PostForm.Get("applicability_evidence"), r.PostForm.Get("credit_consent") == "yes", r.PostForm.Get("non_mixed_consent") == "yes", r.PostForm.Get("applicability_consent") == "yes")
+					e = s.store.PreviewImportedFirstChineseAlbumArtist(r.Context(), n, rev, index, r.PostForm.Get("evidence"), true, r.PostForm.Get("credit_evidence"), r.PostForm.Get("non_mixed_evidence"), r.PostForm.Get("applicability_evidence"), true, true, true)
 				} else {
-					for _, key := range []string{"credit_evidence", "non_mixed_evidence", "applicability_evidence", "credit_consent", "non_mixed_consent", "applicability_consent"} {
+					for _, key := range []string{"credit_evidence", "non_mixed_evidence", "applicability_evidence"} {
 						if _, present := r.PostForm[key]; present {
 							e = errors.New("imported credit review fields do not apply to this provider")
 						}
 					}
 					if e == nil {
-						e = s.store.PreviewFirstChineseAlbumArtist(r.Context(), n, rev, index, r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes")
+						e = s.store.PreviewFirstChineseAlbumArtist(r.Context(), n, rev, index, r.PostForm.Get("evidence"), true)
 					}
 				}
 			case "save":
-				e = s.store.SaveFirstChineseAlbumArtist(n, rev, r.PostForm.Get("accept") == "yes")
+				e = s.store.SaveFirstChineseAlbumArtist(n, rev, true)
 			case "discard":
-				e = s.store.DiscardFirstChineseAlbumArtist(n, rev, r.PostForm.Get("accept") == "yes")
+				e = s.store.DiscardFirstChineseAlbumArtist(n, rev, true)
 			}
 		}
 		if e == nil {

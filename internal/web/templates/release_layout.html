@@ -1,7 +1,6 @@
 {{define "release-layout"}}{{$p := .ReleaseLayout}}
 <p><a href="/releases">Back to releases</a> · <a href="/review?id={{$p.Anchor}}">Review the source identity</a> · <a href="/release/composers?release={{$p.Release}}&amp;track={{$p.Anchor}}">Separate human composer review</a></p>
-<div class="callout callout-warn"><div><h2>Unapproved release layout only</h2><p>This observation cannot accept classification, prove complete credits, select composers or performers, verify identifiers, approve a source or queue work. Imported tags, release groups, track artists and older title checks are not full-credit evidence.</p><p>The returned media are observations. Their count does not independently prove the release's total number of media.</p><p>No source, output, tag, job or queue changes. Normal individual and initial-library approval rules stay separate. Classification drafts still block approval until discarded.</p></div></div>
-{{if .ReleaseLayoutConsent}}<p><a href="#{{.ReleaseLayoutConsent}}">Check the separate lookup consent for this request</a>.</p>{{end}}
+<div class="callout callout-warn"><div><h2>Unapproved release layout only</h2><p>This observation cannot accept classification, prove complete credits, select composers or performers, verify identifiers, approve a source or queue work. Imported tags, release groups, track artists and older title checks are not full-credit evidence.</p><p>The returned media are observations. Their count does not independently prove the release's total number of media.</p><p>Discard classification drafts before approval.</p><details class="panel-details"><summary>Details</summary><p>Observation changes no files, tags, jobs or queue. Approval remains separate.</p></details></div></div>
 {{if $p.Record.Failure}}<div class="alert alert-danger" role="alert"><p>Latest request: {{$p.Record.Failure}} Earlier saved evidence, if present, is kept below.</p></div>{{end}}
 {{if $p.Stale}}<div class="alert alert-warning" role="alert"><p>{{$p.Stale}}</p></div>{{end}}
 {{if $p.Problem}}<div class="alert alert-warning" role="alert"><p>{{$p.Problem}}</p></div>{{else}}
@@ -16,7 +15,6 @@
 <p>One fresh release lookup bypasses the title cache. The existing client can retry one transient failure. A successful request replaces the one release-owned preview and clears all position relationship observations, regardless of which member requested it. A failure keeps the earlier preview with a visible error.</p>
 <p>Limits: 100 local members, 100 catalogue media and 1000 catalogue positions; 4194304 response bytes and 1048576 encoded saved bytes. Local records must fit 8388608 bytes in total and 524288 bytes each. Incomplete lists, repeated positions or release-track identifiers, pregaps, data tracks and missing, null or nonzero track offsets are refused.</p>
 {{if .Error}}<p>Reload this page for a changed membership or identity; a rejected submission gives no consent to a new request.</p>{{end}}
-<div class="consent"><input type="checkbox" id="layout-consent" name="consent" value="yes" required><label for="layout-consent">Request this fresh lookup for the exact displayed release and source identity. Save unapproved layout evidence only.</label></div>
 <button class="btn btn-primary" data-busy="Requesting layout…">Capture unapproved release layout</button>
 </form>{{end}}
 {{with $p.Record.Preview}}
@@ -43,7 +41,6 @@
 {{if .Token}}
 <form method="post" action="/release/layout/position" aria-labelledby="position-{{.Index}}">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$p.Release}}"><input type="hidden" name="track" value="{{$p.Anchor}}"><input type="hidden" name="position" value="{{.Index}}"><input type="hidden" name="binding" value="{{.Token}}">
-<div class="consent"><input type="checkbox" id="position-consent-{{.Index}}" name="consent" value="yes" required><label for="position-consent-{{.Index}}">Request one fresh recording relationship lookup for disc {{.Position.Disc}}, track {{.Position.Track}}, {{.Position.Title}}. Save unapproved evidence only.</label></div>
 <button class="btn btn-secondary" data-busy="Requesting relationships…">Observe relationships <span class="visually-hidden">for disc {{.Position.Disc}}, track {{.Position.Track}}, {{.Position.Title}}</span></button>
 </form>
 {{end}}</section>

@@ -239,7 +239,11 @@ func (s *Store) PreviewRelationshipRefresh(ctx context.Context, id int64, rev in
 	}
 	r.At = time.Now().UTC()
 	var provider *ProviderError
+	var mismatch *releaseIdentityMismatch
 	switch {
+	case errors.As(err, &mismatch):
+		r.Conflict = mismatch.Message
+		err = nil
 	case errors.As(err, &provider):
 		r.Failure = provider.Message
 	case err != nil:

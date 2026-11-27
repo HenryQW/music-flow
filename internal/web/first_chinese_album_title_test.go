@@ -77,7 +77,7 @@ func TestFirstChineseAlbumTitlePageEscapesEvidenceAndRequiresConsent(t *testing.
 	}
 	w = request("POST", "/review/convert-album-title", url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {"1"}, "action": {"save"}})
 	if w.Code != 400 {
-		t.Fatal("conversion saved without consent", w.Code)
+		t.Fatal("conversion saved without a preview", w.Code)
 	}
 	decision := &flow.FirstChineseAlbumTitle{Choice: flow.AlbumTitleChoice{Title: "<original>"}, Preview: flow.ChineseTitlePreview{Source: "source<historical>.flac", SourceHash: "historical-source-hash", ReportedVersion: "historical-version", ExecutableSHA256: "historical-executable-hash", ConfigSHA256: "historical-config-hash", PhraseSHA256: "historical-phrase-hash", CharacterSHA256: "historical-character-hash", LibrarySHA256: "historical-library-hash", MarisaSHA256: "historical-marisa-hash", Original: "<original>", Converted: "<converted>", LanguageEvidence: "<written evidence>"}, AcceptedAt: time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)}
 	j.FirstChineseAlbumTitlePreview = nil
@@ -111,7 +111,7 @@ func TestFirstChineseAlbumTitlePageEscapesEvidenceAndRequiresConsent(t *testing.
 		t.Fatal(err)
 	}
 	w = request("GET", "/review/convert-album-title?id=1", nil)
-	for _, want := range []string{"&lt;imported&gt;", `name="original_note"`, `name="nonmixed_note"`, `name="original_consent"`, `name="nonmixed_consent"`, `name="chinese"`} {
+	for _, want := range []string{"&lt;imported&gt;", `name="original_note"`, `name="nonmixed_note"`} {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("imported review missing %q: %d", want, w.Code)
 		}
@@ -125,7 +125,7 @@ func TestFirstChineseAlbumTitlePageEscapesEvidenceAndRequiresConsent(t *testing.
 }
 
 func TestImportedAlbumFormRejectsAmbiguousControls(t *testing.T) {
-	base := url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"preview"}, "original_source": {"imported"}, "original_note": {"title"}, "nonmixed_note": {"release"}, "original_consent": {"yes"}, "nonmixed_consent": {"yes"}, "evidence": {"language"}, "chinese": {"yes"}}
+	base := url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"preview"}, "original_source": {"imported"}, "original_note": {"title"}, "nonmixed_note": {"release"}, "evidence": {"language"}}
 	for _, tc := range []struct {
 		name   string
 		change func(url.Values)

@@ -36,7 +36,7 @@ func (s *Server) archiveJournal(w http.ResponseWriter, r *http.Request, csrf str
 		http.Error(w, "Invalid track or version. Reload the confirmation page.", 400)
 		return
 	}
-	if e = s.store.ArchiveJournal(n, rev, r.FormValue("accept") == "yes"); e != nil {
+	if e = s.store.ArchiveJournal(n, rev, true); e != nil {
 		p, err := s.journalRecoveryView(csrf, n)
 		if err != nil {
 			jobReadError(w, r, err)

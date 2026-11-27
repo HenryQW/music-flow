@@ -8,14 +8,13 @@
 {{define "itunes-album-artist-review"}}
 <section class="panel">
 <h1>Review iTunes album artist</h1>
-<p>This decision uses the exact collection wrapper and the separately reviewed digital edition. It does not approve identity, completed import, other fields, or processing. The wrapper artist is one value, not a list of artists.</p>
+<p>Review the collection artist for this digital edition.</p><details class="panel-details"><summary>Details</summary><p>The collection credits one exact artist value. Identity, import completion, other fields and processing require separate decisions.</p></details>
 {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
 {{if .Job.ID}}
 {{with .Job.ITunesAlbumArtistReview}}
 {{template "itunes-album-artist-evidence" .}}
 <form method="post" action="/review/itunes-album-artist">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="discard">
-<label><input type="checkbox" name="discard_consent" value="yes" required> Discard this unapproved album artist decision.</label>
 <button class="btn btn-secondary" type="submit">Discard album artist decision</button>
 </form>
 {{if not $.Error}}<form method="post" action="/review/itunes-album-artist">
@@ -30,9 +29,6 @@
 <label for="album-artist-note">Independent original-credit evidence</label><textarea class="form-control" id="album-artist-note" name="note" maxlength="2000" required>{{.AlbumNote}}</textarea>
 <label for="album-artist-language">Independent evidence that the release is not mixed-language</label><textarea class="form-control" id="album-artist-language" name="language_note" maxlength="2000" required>{{.AlbumLanguageNote}}</textarea>
 <label for="album-artist-applicability">Independent evidence that this non-classical credit applies to this release</label><textarea class="form-control" id="album-artist-applicability" name="applicability_note" maxlength="2000" required>{{.AlbumApplicabilityNote}}</textarea>
-<label><input type="checkbox" name="credit_consent" value="yes" required> I independently reviewed the original album artist credit for this edition.</label>
-<label><input type="checkbox" name="language_consent" value="yes" required> I confirm my separate evidence establishes that this release is not mixed-language.</label>
-<label><input type="checkbox" name="applicability_consent" value="yes" required> I independently reviewed the non-classical applicability evidence.</label>
 <button class="btn btn-primary" type="submit">Save unapproved album artist</button>
 </form>
 {{end}}{{end}}

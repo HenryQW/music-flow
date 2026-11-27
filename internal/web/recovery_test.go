@@ -157,11 +157,8 @@ func TestJournalRecoveryConfirmation(t *testing.T) {
 					t.Fatal("refusal changed stage", e)
 				}
 			}
-			if w = request("POST", "/journal/archive", form); w.Code != 400 || !strings.Contains(w.Body.String(), "Confirm the archive effect") {
-				t.Fatal("missing consent accepted", w.Code)
-			}
 			unchanged()
-			form.Set("accept", "yes")
+
 			forged := httptest.NewRequest("POST", "/journal/archive", strings.NewReader(form.Encode()))
 			forged.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			forged.Header.Set("Origin", "https://untrusted.invalid")
@@ -219,7 +216,7 @@ func testLyricPolicyForm(t *testing.T, s *flow.Store, handler http.Handler, cook
 	policyPath := "/lyrics/policy?id=" + strconv.FormatInt(j.ID, 10)
 	w := request("GET", policyPath, nil)
 	page := w.Body.String()
-	for _, text := range []string{"USLT:&lt;raw&gt;", "Saved &lt;script&gt;lyric&lt;/script&gt;", "Old &lt;script&gt;evidence&lt;/script&gt;", "Old &lt;check&gt;", "Empty value", "last", "Stale: values differ", "Decision only: no saved tag", "Decision-only &lt;value&gt;", "Saved canonical lyrics", "Saved sidecar", "previously omitted may appear", `for="lyric-policy-accept"`, `name="preview"`} {
+	for _, text := range []string{"USLT:&lt;raw&gt;", "Saved &lt;script&gt;lyric&lt;/script&gt;", "Old &lt;script&gt;evidence&lt;/script&gt;", "Old &lt;check&gt;", "Empty value", "last", "Stale: values differ", "Decision only: no saved tag", "Decision-only &lt;value&gt;", "Saved canonical lyrics", "Saved sidecar", "previously omitted may appear", `id="lyric-policy-confirm"`, `name="preview"`} {
 		if w.Code != 200 || !strings.Contains(page, text) {
 			t.Fatalf("policy preview lacks %q: %d", text, w.Code)
 		}
@@ -235,7 +232,7 @@ func testLyricPolicyForm(t *testing.T, s *flow.Store, handler http.Handler, cook
 		}
 		return match[1]
 	}
-	form := url.Values{"csrf": {value("csrf")}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "preview": {value("preview")}, "accept": {"yes"}}
+	form := url.Values{"csrf": {value("csrf")}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "preview": {value("preview")}}
 	if j.SourceChanged() {
 		for _, text := range []string{"Earlier saved approval only", "Current scanned source hash", "current source remains unapproved", "completed-import consent", j.SourceHash} {
 			if !strings.Contains(page, text) {
@@ -244,7 +241,7 @@ func testLyricPolicyForm(t *testing.T, s *flow.Store, handler http.Handler, cook
 		}
 	}
 	if j.Replaces != 0 {
-		if !strings.Contains(page, "closes any remaining source-link cancellation window") || !strings.Contains(page, fmt.Sprintf(`/link/cancel?id=%d`, j.ID)) || !strings.Contains(page, "does not mean cancellation is available") || strings.Index(page, `id="lyric-policy-link"`) > strings.Index(page, `id="lyric-policy-accept"`) {
+		if !strings.Contains(page, "closes any remaining source-link cancellation window") || !strings.Contains(page, fmt.Sprintf(`/link/cancel?id=%d`, j.ID)) || !strings.Contains(page, "does not mean cancellation is available") || strings.Index(page, `id="lyric-policy-link"`) > strings.Index(page, `id="lyric-policy-confirm"`) {
 			t.Fatal("link consequence missing before consent")
 		}
 		if _, _, blocked, e := s.LinkCancellation(j.ID); blocked != nil || e != nil {
@@ -267,7 +264,7 @@ func testLyricPolicyForm(t *testing.T, s *flow.Store, handler http.Handler, cook
 		values []string
 		code   int
 	}{
-		{"accept", nil, 400}, {"accept", []string{"yes", "yes"}, 400}, {"revision", []string{strconv.Itoa(j.Revision - 1)}, 400},
+		{"revision", []string{strconv.Itoa(j.Revision - 1)}, 400},
 		{"preview", nil, 400}, {"preview", []string{"wrong"}, 400}, {"preview", []string{value("preview"), value("preview")}, 400},
 		{"id", []string{"1", "1"}, 400}, {"csrf", []string{"wrong"}, 403},
 	} {

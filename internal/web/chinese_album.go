@@ -46,7 +46,7 @@ func (s *Server) previewChineseRelease(w http.ResponseWriter, r *http.Request, c
 		return
 	}
 	ambiguous := len(r.PostForm["release"]) != 1 || r.URL.RawQuery != ""
-	allowed := map[string]bool{"csrf": true, "release": true, "evidence": true, "chinese": true}
+	allowed := map[string]bool{"csrf": true, "release": true, "evidence": true}
 	if artist {
 		allowed["index"] = true
 		allowed["displayed"] = true
@@ -60,9 +60,9 @@ func (s *Server) previewChineseRelease(w http.ResponseWriter, r *http.Request, c
 					index = int(parsed)
 				}
 			}
-			err = s.store.PreviewChineseAlbumArtistConversion(r.Context(), n, index, r.PostForm.Get("displayed"), r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes")
+			err = s.store.PreviewChineseAlbumArtistConversion(r.Context(), n, index, r.PostForm.Get("displayed"), r.PostForm.Get("evidence"), true)
 		} else {
-			err = s.store.PreviewChineseAlbumConversion(r.Context(), n, r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes")
+			err = s.store.PreviewChineseAlbumConversion(r.Context(), n, r.PostForm.Get("evidence"), true)
 		}
 	} else if len(r.PostForm["release"]) == 1 {
 		// A uniquely identified replacement retires only its own old preview.
@@ -105,14 +105,14 @@ func (s *Server) applyChineseRelease(w http.ResponseWriter, r *http.Request, csr
 		http.Error(w, "Choose a release.", http.StatusBadRequest)
 		return
 	}
-	if err = albumConversionForm(r, map[string]bool{"csrf": true, "release": true, "preview": true, "note": true, "credit": true, "accept": true}); err == nil {
+	if err = albumConversionForm(r, map[string]bool{"csrf": true, "release": true, "preview": true, "note": true}); err == nil {
 		var preview int64
 		preview, err = number(r, "preview")
 		if err == nil {
 			if artist {
-				err = s.store.ApplyChineseAlbumArtistConversion(n, preview, r.PostForm.Get("note"), r.PostForm.Get("credit") == "yes", r.PostForm.Get("accept") == "yes")
+				err = s.store.ApplyChineseAlbumArtistConversion(n, preview, r.PostForm.Get("note"), true, true)
 			} else {
-				err = s.store.ApplyChineseAlbumConversion(n, preview, r.PostForm.Get("note"), r.PostForm.Get("credit") == "yes", r.PostForm.Get("accept") == "yes")
+				err = s.store.ApplyChineseAlbumConversion(n, preview, r.PostForm.Get("note"), true, true)
 			}
 		}
 	}

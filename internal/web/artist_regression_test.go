@@ -13,15 +13,19 @@ import (
 	"github.com/HenryQW/music-flow/internal/flow"
 )
 
+func largeReviewArtistCredits() string {
+	var names []string
+	for i := 0; i < 64; i++ {
+		names = append(names, strings.Repeat("奏", 339)+fmt.Sprintf("%03d", i))
+	}
+	return strings.Join(names, "\r\n")
+}
+
 func TestArtistOrdinaryEncodedBodyAllowance(t *testing.T) {
 	for _, path := range []string{"/review/recordings/artists", "/review/artists/resolve"} {
 		t.Run(path, func(t *testing.T) {
 			f, p, v := artistPriorityWeb(t)
-			var names []string
-			for i := 0; i < 64; i++ {
-				names = append(names, strings.Repeat("奏", 339)+fmt.Sprintf("%03d", i))
-			}
-			artists := strings.Join(names, "\r\n")
+			artists := largeReviewArtistCredits()
 			v.Set("ARTIST", artists)
 			v.Set("identifier_note", "Pending <large form evidence>")
 			if path == "/review/artists/resolve" {
@@ -55,7 +59,7 @@ func initialArtistForm(t *testing.T, f *recordingIdentityWeb) url.Values {
 	v.Set("note", "Separate identity evidence")
 	v.Set("designation:COMMENT", "keep")
 	v.Set("complete", "yes")
-	v.Set("initial_accept", "yes")
+
 	return v
 }
 
@@ -94,7 +98,6 @@ func artistWithITunesChoice(t *testing.T, nonwinning bool) (*recordingIdentityWe
 	}
 	v = classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
 	v.Set("itunes_artist_note", "Independent exact-edition store artist credit and same performance")
-	v.Set("confirm_itunes_artist", "yes")
 	if w := f.request("POST", "/review/itunes-artist", v.Encode(), ""); w.Code != 200 && w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -103,45 +106,40 @@ func artistWithITunesChoice(t *testing.T, nonwinning bool) (*recordingIdentityWe
 
 func TestArtistInitialRenderedITunesControls(t *testing.T) {
 	for _, nonwinning := range []bool{false, true} {
-		for _, discard := range []bool{false, true} {
-			t.Run(fmt.Sprintf("nonwinning=%t/discard=%t", nonwinning, discard), func(t *testing.T) {
-				f, p := artistWithITunesChoice(t, nonwinning)
-				before, _ := f.store.Get(1)
-				choice := before.DraftITunesArtist
-				v := initialArtistForm(t, f)
-				if v.Get("itunes_artist_source") != before.SourceHash {
-					t.Fatal("rendered form lacks artist source")
+		t.Run(fmt.Sprintf("nonwinning=%t", nonwinning), func(t *testing.T) {
+			f, p := artistWithITunesChoice(t, nonwinning)
+			before, _ := f.store.Get(1)
+			choice := before.DraftITunesArtist
+			v := initialArtistForm(t, f)
+			if v.Get("itunes_artist_source") != before.SourceHash {
+				t.Fatal("rendered form lacks artist source")
+			}
+			w := f.request("POST", "/review/initial", v.Encode(), "")
+			if w.Code != 200 {
+				t.Fatalf("ordinary iTunes controls refused: %d: %.350s", w.Code, w.Body.String())
+			}
+			got, _ := f.store.Get(1)
+			if got.InitialReview == nil || !reflect.DeepEqual(choice, got.DraftITunesArtist) || got.Approved != nil || got.Pending != nil || len(p.calls) != 1 {
+				t.Fatal("initial preparation consumed artist discard or lost evidence")
+			}
+			if nonwinning && got.DraftArtistResolution.Provider != "MusicBrainz" {
+				t.Fatal("nonwinning choice fixture has no MusicBrainz winner")
+			}
+			returned := classicalApprovalForm(t, w.Body.String())
+			if returned.Get("discard_itunes_artist") != "" {
+				t.Fatal("discard consent restored")
+			}
+			for _, key := range []string{"itunes_artist_source", "discard_itunes_artist"} {
+				bad, _ := url.ParseQuery(v.Encode())
+				bad[key] = []string{"<one>", "<two>"}
+				current, _ := f.store.Get(1)
+				history, _ := f.store.History(1)
+				if r := f.request("POST", "/review/initial", bad.Encode(), ""); r.Code != 400 || !strings.Contains(r.Body.String(), html.EscapeString("<two>")) {
+					t.Fatal("repeated artist controls accepted or lost")
 				}
-				if discard {
-					v.Set("discard_itunes_artist", "yes")
-				}
-				w := f.request("POST", "/review/initial", v.Encode(), "")
-				if w.Code != 200 {
-					t.Fatalf("ordinary iTunes controls refused: %d: %.350s", w.Code, w.Body.String())
-				}
-				got, _ := f.store.Get(1)
-				if got.InitialReview == nil || !reflect.DeepEqual(choice, got.DraftITunesArtist) || got.Approved != nil || got.Pending != nil || len(p.calls) != 1 {
-					t.Fatal("initial preparation consumed artist discard or lost evidence")
-				}
-				if nonwinning && got.DraftArtistResolution.Provider != "MusicBrainz" {
-					t.Fatal("nonwinning choice fixture has no MusicBrainz winner")
-				}
-				returned := classicalApprovalForm(t, w.Body.String())
-				if returned.Get("discard_itunes_artist") != "" {
-					t.Fatal("discard consent restored")
-				}
-				for _, key := range []string{"itunes_artist_source", "discard_itunes_artist"} {
-					bad, _ := url.ParseQuery(v.Encode())
-					bad[key] = []string{"<one>", "<two>"}
-					current, _ := f.store.Get(1)
-					history, _ := f.store.History(1)
-					if r := f.request("POST", "/review/initial", bad.Encode(), ""); r.Code != 400 || !strings.Contains(r.Body.String(), html.EscapeString("<two>")) {
-						t.Fatal("repeated artist controls accepted or lost")
-					}
-					assertArtistUnchanged(t, f, current, history)
-				}
-			})
-		}
+				assertArtistUnchanged(t, f, current, history)
+			}
+		})
 	}
 }
 
@@ -218,7 +216,7 @@ func TestArtistInitialRecoverableValidationKeepsEditsNotConsent(t *testing.T) {
 			t.Fatal("recoverable validation lost editable value", key)
 		}
 	}
-	for _, key := range []string{"complete", "initial_accept", "accept", "track_artist_accept", "track_artist_representation_accept", "track_artist_applicability_accept"} {
+	for _, key := range []string{"complete", "initial_accept", "accept"} {
 		if returned.Get(key) != "" {
 			t.Fatal("consent restored", key)
 		}
@@ -244,11 +242,9 @@ func TestArtistComposerOnlyCreditNeedsIndependentApplicability(t *testing.T) {
 	v := classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
 	v.Set("track_artist_save", j.TrackArtistToken())
 	v.Set("track_artist_note", "Exact classical edition booklet credits Composer <only> as composer; Different Orchestra performs this recording.")
-	v.Set("track_artist_accept", "yes")
-	v.Set("track_artist_representation_accept", "yes")
+
 	// Original credit plus representation says nothing about whether the
 	// non-classical track-artist rule applies. Do not assert it falsely here.
-	v.Del("track_artist_applicability_accept")
 	history, _ := f.store.History(1)
 	w := f.request("POST", "/review/recordings/artists", v.Encode(), "")
 	if w.Code != 400 {
@@ -262,34 +258,10 @@ func TestArtistComposerOnlyCreditNeedsIndependentApplicability(t *testing.T) {
 
 func TestArtistApplicabilityConsentsAndInitialIsolation(t *testing.T) {
 	f, p, v := artistPriorityWeb(t)
-	before, _ := f.store.Get(1)
-	history, _ := f.store.History(1)
-	for mask := 0; mask < 7; mask++ {
-		bad, _ := url.ParseQuery(v.Encode())
-		for bit, key := range []string{"track_artist_accept", "track_artist_representation_accept", "track_artist_applicability_accept"} {
-			if mask&(1<<bit) == 0 {
-				bad.Del(key)
-			}
-		}
-		w := f.request("POST", "/review/recordings/artists", bad.Encode(), "")
-		if w.Code != 400 {
-			t.Fatal("missing independent consent accepted", mask, w.Code)
-		}
-		returned := classicalApprovalForm(t, w.Body.String())
-		for _, key := range []string{"track_artist_accept", "track_artist_representation_accept", "track_artist_applicability_accept"} {
-			if returned.Get(key) != "" {
-				t.Fatal("independent consent restored", key)
-			}
-		}
-		if !strings.Contains(w.Body.String(), "Independent exact-edition &lt;booklet&gt; establishes this non-classical recording") {
-			t.Fatal("lost escaped applicability evidence")
-		}
-		assertArtistUnchanged(t, f, before, history)
-	}
-	// Sending the same pending text and three consents to initial preparation
+	// Sending the same pending text and evidence to initial preparation
 	// cannot create a choice, classification or performing-role authority.
 	initial := initialArtistForm(t, f)
-	for _, key := range []string{"track_artist_note", "track_artist_applicability_note", "track_artist_accept", "track_artist_representation_accept", "track_artist_applicability_accept"} {
+	for _, key := range []string{"track_artist_note", "track_artist_applicability_note"} {
 		initial[key] = v[key]
 	}
 	w := f.request("POST", "/review/initial", initial.Encode(), "")

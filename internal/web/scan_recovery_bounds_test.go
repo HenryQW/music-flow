@@ -116,16 +116,16 @@ func TestScanRecoveryBoundedPaginationAndAudit(t *testing.T) {
 		t.Fatalf("preview %d %s", w.Code, w.Body.String())
 	}
 	csrf, proof := field(w, "csrf"), field(w, "preview")
-	form := url.Values{"csrf": {csrf}, "preview": {proof}, "accept": {"yes"}}
-	if w = request("POST", "/scan-recovery", url.Values{"preview": {proof}, "accept": {"yes"}}); w.Code != 403 {
+	form := url.Values{"csrf": {csrf}, "preview": {proof}}
+	if w = request("POST", "/scan-recovery", url.Values{"preview": {proof}}); w.Code != 403 {
 		t.Fatalf("missing csrf %d", w.Code)
 	}
-	if w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {"forged"}, "accept": {"yes"}, "after": {"0"}}); w.Code != 400 || !strings.Contains(w.Body.String(), `href="/scan-recovery?after=0"`) {
+	if w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {"forged"}, "after": {"0"}}); w.Code != 400 || !strings.Contains(w.Body.String(), `href="/scan-recovery?after=0"`) {
 		t.Fatalf("forged proof %d %s", w.Code, w.Body.String())
 	}
 	for _, cursor := range []string{"", "0", "-9223372036854775808", "9223372036854775807"} {
 		target := "/scan-recovery"
-		values := url.Values{"csrf": {csrf}, "accept": {"yes"}}
+		values := url.Values{"csrf": {csrf}}
 		if cursor != "" {
 			target += "?after=" + cursor
 			values.Set("after", cursor)
@@ -257,12 +257,12 @@ func TestScanRecoveryBoundedPaginationAndAudit(t *testing.T) {
 		t.Error("acknowledgement form lost its list cursor")
 	} else {
 		for _, invalid := range [][]string{{""}, {"9223372036854775808"}, {"0", "1"}} {
-			w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {proof}, "accept": {"yes"}, "after": invalid})
+			w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {proof}, "after": invalid})
 			if w.Code != 400 {
 				t.Fatalf("invalid acknowledgement cursor %q: %d", invalid, w.Code)
 			}
 		}
-		w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {proof}, "accept": {"yes"}, "after": {cursorField[1]}})
+		w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {proof}, "after": {cursorField[1]}})
 		if w.Code != 303 || w.Header().Get("Location") != "/scan-recovery?after="+cursorField[1] {
 			t.Fatalf("zero acknowledgement: %d location %q", w.Code, w.Header().Get("Location"))
 		}
@@ -277,7 +277,7 @@ func TestScanRecoveryBoundedPaginationAndAudit(t *testing.T) {
 		t.Fatalf("zero cursor form: %d", page.Code)
 	}
 	proof = field(page, "preview")
-	w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {proof}, "accept": {"yes"}, "after": {"0"}})
+	w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {proof}, "after": {"0"}})
 	if w.Code != 303 || w.Header().Get("Location") != "/scan-recovery?after=0" {
 		t.Fatalf("zero cursor redirect: %d %q", w.Code, w.Header().Get("Location"))
 	}

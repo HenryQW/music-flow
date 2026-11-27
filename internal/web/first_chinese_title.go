@@ -11,7 +11,7 @@ func firstChineseFields(r *http.Request) (int, string, error) {
 	if r.URL.RawQuery != "" {
 		return 0, "", errors.New("conversion form must not include query fields")
 	}
-	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "evidence": true, "chinese": true, "credit_evidence": true, "credit_consent": true, "accept": true}
+	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "evidence": true, "credit_evidence": true}
 	for k, values := range r.PostForm {
 		if !allowed[k] || len(values) != 1 {
 			return 0, "", errors.New("conversion form contains an unexpected or repeated field")
@@ -29,11 +29,11 @@ func firstChineseFields(r *http.Request) (int, string, error) {
 	action := r.PostForm.Get("action")
 	switch action {
 	case "preview":
-		if len(r.PostForm["evidence"]) != 1 || len(r.PostForm["accept"]) != 0 {
+		if len(r.PostForm["evidence"]) != 1 {
 			return 0, "", errors.New("invalid preview fields")
 		}
 	case "save", "discard":
-		if len(r.PostForm["evidence"]) != 0 || len(r.PostForm["chinese"]) != 0 || len(r.PostForm["credit_evidence"]) != 0 || len(r.PostForm["credit_consent"]) != 0 {
+		if len(r.PostForm["evidence"]) != 0 || len(r.PostForm["credit_evidence"]) != 0 {
 			return 0, "", errors.New("invalid conversion decision fields")
 		}
 	default:
@@ -60,11 +60,11 @@ func (s *Server) firstChineseTitlePage(w http.ResponseWriter, r *http.Request, c
 		if e == nil {
 			switch action {
 			case "preview":
-				e = s.store.PreviewFirstImportedChineseTitle(r.Context(), n, rev, r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes", r.PostForm.Get("credit_evidence"), r.PostForm.Get("credit_consent") == "yes")
+				e = s.store.PreviewFirstImportedChineseTitle(r.Context(), n, rev, r.PostForm.Get("evidence"), true, r.PostForm.Get("credit_evidence"), true)
 			case "save":
-				e = s.store.SaveFirstChineseTitle(n, rev, r.PostForm.Get("accept") == "yes")
+				e = s.store.SaveFirstChineseTitle(n, rev, true)
 			case "discard":
-				e = s.store.DiscardFirstChineseTitle(n, rev, r.PostForm.Get("accept") == "yes")
+				e = s.store.DiscardFirstChineseTitle(n, rev, true)
 			}
 		}
 		if e == nil {

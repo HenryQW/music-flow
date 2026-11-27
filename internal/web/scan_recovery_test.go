@@ -81,11 +81,11 @@ func TestScanRecoveryPreviewAuthorizationAndAudit(t *testing.T) {
 		t.Fatalf("preview referrer policy = %q", got)
 	}
 	csrf, proof := field(w, "csrf"), field(w, "preview")
-	form := url.Values{"csrf": {csrf}, "preview": {proof}, "accept": {"yes"}}
-	if w = request("POST", "/scan-recovery", url.Values{"preview": {proof}, "accept": {"yes"}}); w.Code != 403 {
+	form := url.Values{"csrf": {csrf}, "preview": {proof}}
+	if w = request("POST", "/scan-recovery", url.Values{"preview": {proof}}); w.Code != 403 {
 		t.Fatalf("missing csrf %d", w.Code)
 	}
-	if w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {"forged"}, "accept": {"yes"}}); w.Code != 400 {
+	if w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {"forged"}}); w.Code != 400 {
 		t.Fatalf("forged proof %d", w.Code)
 	}
 	if _, err = db.Exec("UPDATE scan_intents SET body=? WHERE id=1", []byte(`changed`)); err != nil {

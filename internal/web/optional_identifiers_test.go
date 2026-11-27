@@ -84,7 +84,7 @@ func TestOptionalIdentifierForms(t *testing.T) {
 		}
 	}
 	j := get()
-	form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "note": {"Synthetic identity evidence"}, "complete": {"yes"}, "profile": {"1"}, "accept": {"yes"}, "designation:URL": {"verify"}}
+	form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "note": {"Synthetic identity evidence"}, "complete": {"yes"}, "profile": {"1"}, "designation:URL": {"verify"}}
 	for _, k := range flow.Core {
 		form.Set(k, j.Proposed.Value(k))
 	}

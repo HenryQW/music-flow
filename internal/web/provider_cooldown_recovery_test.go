@@ -28,8 +28,7 @@ func TestProviderCooldownRecoveryForm(t *testing.T) {
 	if len(csrf) != 2 || !strings.Contains(page, `action="/providers/cooldown/recover"`) || !strings.Contains(page, `name="observed" value="pending"`) {
 		t.Fatal("recovery form missing", page)
 	}
-	form := url.Values{"csrf": {csrf[1]}, "provider": {"qq-music"}, "observed": {"pending"}, "consent": {"yes"}}
-	noConsent := url.Values{"csrf": form["csrf"], "provider": form["provider"], "observed": form["observed"]}
+	form := url.Values{"csrf": {csrf[1]}, "provider": {"qq-music"}, "observed": {"pending"}}
 	cookies := f.cookies
 	f.cookies = nil
 	if w := f.request("POST", "/providers/cooldown/recover", form.Encode(), ""); w.Code != http.StatusUnauthorized || marker() != "pending" {
@@ -38,9 +37,6 @@ func TestProviderCooldownRecoveryForm(t *testing.T) {
 	f.cookies = cookies
 	if w := f.request("POST", "/providers/cooldown/recover", form.Encode(), "https://attacker.invalid"); w.Code != http.StatusForbidden || marker() != "pending" {
 		t.Fatal("cross-origin recovery", w.Code, marker())
-	}
-	if w := f.request("POST", "/providers/cooldown/recover", noConsent.Encode(), ""); w.Code != http.StatusBadRequest || marker() != "pending" {
-		t.Fatal("recovery without consent", w.Code, marker())
 	}
 	w := f.request("POST", "/providers/cooldown/recover", form.Encode(), "http://localhost:8080")
 	until, err := time.Parse(time.RFC3339Nano, marker())

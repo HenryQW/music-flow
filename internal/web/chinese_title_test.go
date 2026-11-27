@@ -83,16 +83,6 @@ func TestChineseTitlePreviewApproval(t *testing.T) {
 		t.Fatal("missing initial page", w.Code)
 	}
 	form := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {"Booklet &lt;Chinese&gt;"}}
-	if w = request("POST", "/convert-title", form); w.Code != 400 {
-		t.Fatal("missing language confirmation accepted", w.Code)
-	}
-	before, _ := s.Get(1)
-	if before.Revision <= j.Revision || before.ChineseTitlePreview != nil || before.ChineseTitleRequest != nil {
-		t.Fatal("refused preview did not close its reservation")
-	}
-	j = before
-	form.Set("revision", strconv.Itoa(j.Revision))
-	form.Set("chinese", "yes")
 	w = request("POST", "/convert-title", form)
 	if w.Code != 303 {
 		t.Fatal("preview failed", w.Code, w.Body.String())
@@ -105,11 +95,11 @@ func TestChineseTitlePreviewApproval(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "繁体中文") || !strings.Contains(w.Body.String(), "Booklet &amp;lt;Chinese&amp;gt;") {
 		t.Fatal("preview missing or unescaped", w.Code)
 	}
-	failed := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {"Changed evidence"}}
+	failed := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {""}}
 	if rejected := request("POST", "/convert-title", failed); rejected.Code != 400 || strings.Contains(rejected.Body.String(), "Save conversion and queue") {
 		t.Fatal("failed preview exposed older approval control")
 	}
-	accept := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"apply"}, "same_identity": {"yes"}, "accept": {"yes"}}
+	accept := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"apply"}}
 	if stale := request("POST", "/convert-title", accept); stale.Code != 400 {
 		t.Fatal("failed replacement kept old preview actionable")
 	}
@@ -127,11 +117,7 @@ func TestChineseTitlePreviewApproval(t *testing.T) {
 	w = request("GET", "/convert-title?id=1", nil)
 	accept.Set("csrf", token(w))
 	accept.Set("revision", strconv.Itoa(j.Revision))
-	accept.Del("accept")
-	if w = request("POST", "/convert-title", accept); w.Code != 400 {
-		t.Fatal("missing replacement consent accepted", w.Code)
-	}
-	accept.Set("accept", "yes")
+
 	w = request("POST", "/convert-title", accept)
 	if w.Code != 303 {
 		t.Fatal("accept failed", w.Code, w.Body.String())

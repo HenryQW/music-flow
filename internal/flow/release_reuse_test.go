@@ -140,7 +140,7 @@ func TestReleaseReuseDecodeErrorsPrecedeAuthority(t *testing.T) {
 				body            string
 				cause           string
 				newerMembership string
-			}{{older.ID, older.Source, `{"Release":{"ID":2},"Proposed":{"Artwork":"invalid"}}`, "illegal base64 data at input byte 4", ""}, {newer.ID, newer.Source, `{"Release":{"ID":2},"Attempt":"invalid"}`, "cannot unmarshal string into Go struct field Job.Attempt", ""}, {older.ID, older.Source, `{"Release":{"ID":2},"Proposed":{"Artwork":"invalid"}}`, "illegal base64 data at input byte 4", `{"Source":"newer unrelated","Release":{"ID":2,"id":3}}`}} {
+			}{{older.ID, older.Source, `{"Release":{"ID":2},"Proposed":{"Artwork":"YQ=="}}`, `unknown field "Artwork"`, ""}, {newer.ID, newer.Source, `{"Release":{"ID":2},"Attempt":"invalid"}`, "cannot unmarshal string into Go struct field Job.Attempt", ""}, {older.ID, older.Source, `{"Release":{"ID":2},"Proposed":{"Artwork":"YQ=="}}`, `unknown field "Artwork"`, `{"Source":"newer unrelated","Release":{"ID":2,"id":3}}`}} {
 				if corrupt.newerMembership != "" {
 					if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", corrupt.newerMembership, newer.ID); err != nil {
 						t.Fatal(err)

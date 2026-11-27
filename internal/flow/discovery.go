@@ -46,6 +46,37 @@ func (s *Store) Discovery() Discovery {
 	return s.discovery
 }
 
+// JobsProgress reads live progress without reading the saved track list.
+type JobsProgress struct {
+	Discovery  Discovery
+	Generation uint64
+	Scanning   bool
+	Processing map[int64]string
+	Queued     int
+	Paused     bool
+}
+
+func (s *Store) JobsProgress() JobsProgress {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := JobsProgress{Discovery: s.discovery, Generation: s.jobsGeneration, Scanning: s.scanning, Queued: len(s.queued), Paused: s.settings.Paused}
+	if len(s.processing) != 0 {
+		p.Processing = make(map[int64]string, len(s.processing))
+		for id, stage := range s.processing {
+			p.Processing[id] = stage.name
+		}
+	}
+	return p
+}
+
+func (p JobsProgress) Busy() bool {
+	return p.Scanning || len(p.Processing) > 0
+}
+
+func (p JobsProgress) PollQuickly() bool {
+	return p.Busy() || (p.Queued > 0 && !p.Paused)
+}
+
 func (s *Store) loadDiscovery() error {
 	var raw string
 	e := s.db.QueryRow("SELECT body FROM discovery WHERE id=1").Scan(&raw)
@@ -103,28 +134,43 @@ func (s *Store) Discover(ctx context.Context) error {
 // A scan hold keeps the service and this loop running. Acknowledgement in
 // Scan recovery wakes the next pass; the timer covers every other case.
 func (s *Store) discover(ctx context.Context, interval time.Duration) error {
-	for {
-		if ctx.Err() != nil {
-			return nil
+	var dryRunDone chan struct{}
+	defer func() {
+		if dryRunDone != nil {
+			<-dryRunDone
 		}
+	}()
+	for ctx.Err() == nil {
 		if _, err := s.Scan(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("scheduled discovery: %v", err)
 		}
-		// A dry-run pass records results only; it does nothing when the
-		// policy is off.
-		if _, err := s.EvaluateAutomation(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("automatic-intake dry-run: %v", err)
+		if ctx.Err() != nil {
+			break
 		}
 		timer := time.NewTimer(interval)
 		select {
+		case <-dryRunDone:
+			dryRunDone = nil
+		default:
+		}
+		if dryRunDone == nil {
+			dryRunDone = make(chan struct{})
+			go func(done chan struct{}) {
+				defer close(done)
+				if _, err := s.EvaluateAutomation(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("automatic-intake dry-run: %v", err)
+				}
+			}(dryRunDone)
+		}
+		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil
 		case <-s.scanWake:
 			timer.Stop()
 		case <-timer.C:
 		}
 	}
+	return nil
 }
 
 var errScanPartial = errors.New("scan pass limit reached; the next pass continues from the saved path")
@@ -142,7 +188,16 @@ func (s *Store) Scan(ctx context.Context) (int, error) {
 	if !s.scanMu.TryLock() {
 		return 0, errors.New("a scan is already running")
 	}
-	defer s.scanMu.Unlock()
+	s.mu.Lock()
+	s.scanning = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.scanning = false
+		s.jobsGeneration++
+		s.mu.Unlock()
+		s.scanMu.Unlock()
+	}()
 	// Check durable scan intents before every stage of the pass.
 	if e := s.scanHold(); e != nil {
 		return 0, e
@@ -294,7 +349,7 @@ type scanHashCloseError struct{ error }
 func (e scanHashCloseError) Unwrap() error { return e.error }
 
 // Only the first confined input open can schedule a missing-source retry.
-func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMissing bool) (hash string, witness fs.FileInfo, resultErr error) {
+func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMissing bool) (string, fs.FileInfo, error) {
 	f, e := openRegular(root, rel)
 	if e != nil {
 		if p, ok := e.(*fs.PathError); markMissing && ok && p.Op == "open" && p.Path == rel && p.Err == syscall.ENOENT {
@@ -305,10 +360,19 @@ func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMis
 		}
 		return "", nil, e
 	}
+	return scanHashOpened(ctx, f)
+}
+
+func scanHashOpened(ctx context.Context, f *os.File) (hash string, witness fs.FileInfo, resultErr error) {
 	defer func() {
 		if err := f.Close(); err != nil {
 			hash, witness = "", nil
-			resultErr = errors.Join(resultErr, scanHashCloseError{fmt.Errorf("close hashed file: %w", err)})
+			closeErr := scanHashCloseError{fmt.Errorf("close hashed file: %w", err)}
+			if resultErr == nil {
+				resultErr = closeErr
+			} else {
+				resultErr = errors.Join(resultErr, closeErr)
+			}
 		}
 	}()
 	before, e := f.Stat()
@@ -318,9 +382,13 @@ func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMis
 	if before.Size() > maxScanFileBytes {
 		return "", nil, safetyHold{errors.New("file exceeds 512 MiB")}
 	}
-	h, e := digest(contextReader{ctx, io.LimitReader(f, maxScanFileBytes+1)})
+	contents := &io.LimitedReader{R: f, N: maxScanFileBytes + 1}
+	h, e := digest(contextReader{ctx, contents})
 	if e != nil {
 		return "", nil, e
+	}
+	if contents.N == 0 {
+		return "", nil, safetyHold{errors.New("file exceeds 512 MiB")}
 	}
 	after, e := f.Stat()
 	if e != nil {
@@ -490,7 +558,8 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		duration = info.Duration
 	}
 	var ownedErr error
-	for _, f := range j.Owned {
+	var suspect int
+	for i, f := range j.Owned {
 		actual, _, err := scanHash(ctx, s.output, f.Path)
 		var inconclusive error
 		ownedErr, inconclusive = classifyScannedOutput(f, actual, err)
@@ -498,6 +567,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 			return false, errors.Join(inconclusive, ctx.Err())
 		}
 		if ownedErr != nil {
+			suspect = i
 			break
 		}
 	}
@@ -507,6 +577,26 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	}
 	if actual != h {
 		return false, errSourceChangedDuringInspection
+	}
+	// A repair can happen during the source recheck. Read the suspect and
+	// unseen outputs before taking the store lock.
+	var ownedWitness fs.FileInfo
+	var ownedReadErr error
+	if ownedErr != nil {
+		for i := suspect; i < len(j.Owned); i++ {
+			f := j.Owned[i]
+			var actual string
+			actual, ownedWitness, ownedReadErr = scanHash(ctx, s.output, f.Path)
+			var inconclusive error
+			ownedErr, inconclusive = classifyScannedOutput(f, actual, ownedReadErr)
+			if err := errors.Join(inconclusive, ctx.Err()); err != nil {
+				return false, err
+			}
+			if ownedErr != nil {
+				suspect = i
+				break
+			}
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -525,6 +615,22 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	}
 	if current.ID != j.ID || current.Revision != j.Revision || scanBusy(current) {
 		return false, errors.New("track changed during scan; the result was discarded")
+	}
+	if ownedErr != nil && (ownedWitness != nil || errors.Is(ownedReadErr, fs.ErrNotExist)) {
+		f, err := openRegular(s.output, j.Owned[suspect].Path)
+		if err != nil {
+			if ownedWitness != nil || !errors.Is(err, fs.ErrNotExist) {
+				return false, fmt.Errorf("cannot confirm owned output; result discarded: %w", err)
+			}
+		} else {
+			now, statErr := f.Stat()
+			if err := errors.Join(statErr, f.Close()); err != nil {
+				return false, err
+			}
+			if ownedWitness == nil || !sameSource(ownedWitness, now) {
+				return false, errors.New("owned output changed during check; result discarded")
+			}
+		}
 	}
 	f, e := openRegular(s.input, rel)
 	if e != nil {

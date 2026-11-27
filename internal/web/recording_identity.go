@@ -9,7 +9,6 @@ import (
 
 var recordingIdentityOrdinaryFields = []string{
 	"recording_identity_track", "recording_identity_note", "recording_edition_reference", "recording_inventory_note",
-	"recording_identity_accept", "recording_edition_accept", "recording_identity_discard_accept",
 }
 
 func recordingIdentityPending(r *http.Request, j flow.Job) bool {

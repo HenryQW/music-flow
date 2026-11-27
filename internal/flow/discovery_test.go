@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,6 +69,61 @@ func TestDiscoveryStartupPeriodicAndImportConsent(t *testing.T) {
 	}
 	if after, e := os.ReadFile(src); e != nil || string(after) != string(before) {
 		t.Fatal("source changed", e)
+	}
+}
+
+func TestDiscoveryScansDuringDryRun(t *testing.T) {
+	for _, timer := range []bool{true, false} {
+		name, interval := "timer", 25*time.Millisecond
+		if !timer {
+			name, interval = "wake", time.Hour
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newDryRunFixture(t)
+			s := f.s
+			startDryRun(t, s)
+			ctx, cancel := context.WithCancel(t.Context())
+			entered, cancelled, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+			s.MusicBrainz.client.Transport = dispatchTransport(func(req *http.Request) (*http.Response, error) {
+				close(entered)
+				<-req.Context().Done()
+				close(cancelled)
+				<-release
+				return nil, req.Context().Err()
+			})
+			go func() {
+				defer close(done)
+				_ = s.discover(ctx, interval)
+			}()
+			defer func() {
+				cancel()
+				close(release)
+				<-done
+			}()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("dry run did not reach the provider")
+			}
+			if err := copyDryRunSource(f.src, "later.flac"); err != nil {
+				t.Fatal(err)
+			}
+			if !timer {
+				s.scanWake <- struct{}{}
+			}
+			waitFor(t, func() bool { jobs, err := s.List(); return err == nil && len(jobs) == 2 })
+			cancel()
+			select {
+			case <-cancelled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("shutdown did not cancel the provider request")
+			}
+			select {
+			case <-done:
+				t.Fatal("discovery stopped before its dry run returned")
+			case <-time.After(25 * time.Millisecond):
+			}
+		})
 	}
 }
 

@@ -207,11 +207,45 @@ A fresh synthetic browser check passed at 390 and 1,440 pixels, with unchanged s
 NOT CHECKED: Assistive technology, race checks, live-media and production acceptance for this slice.
 Automatic matching, future-import approval and the full first release remain open.
 
+## Review and publication hardening
+
+| Area | Delivered | Remaining |
+| --- | --- | --- |
+| Review | Fewer confirmation controls, shorter guidance with keyboard-accessible Details, and corrected shared-form handling. | Acceptance with the private review library. |
+| Automatic intake | Opt-in dry-run, one Lidarr queue snapshot per pass, paged results, and stricter source, catalogue and metadata checks. | Live matching, a bounded approval preflight and separate consent for active operation. |
+| Providers | iTunes rate-limit pause and MusicBrainz release identity validation. | Provider use rights and live acceptance where the proposal requires them. |
+| Publication | Stable bounded hashes, directory sync, and parent-bound replacement and retirement. | Safe progress past a delayed journal and validation on the deployment filesystem. |
+
+See [the proposal](PROPOSAL.md#remaining-review-and-evidence-gates) for the remaining first-release checks.
+
+The [recording search form](../internal/web/recording_search.go) now uses one validator for text, fingerprint and imported-identifier searches. The [fingerprint regression](../internal/web/recording_fingerprint_discovery_test.go) checks that a pending date note and two relationship selections reach the provider stub without approving the review. A synthetic browser check opened a scanned track and confirmed that the import completion checkbox starts unchecked.
+
+The command `docker --context desktop-linux build --progress plain --tag music-flow:review-speed-local .` built the local image. Its tool checks ran as a non-root user. All web tests and `go vet ./...` passed offline in that image. The flow package reached the limit in `go test -count=1 -timeout=12m ./...`. The active test passed in 1.72 seconds when run alone with `go test -count=1 -timeout=90s -run '^TestIdentifierVerificationLifecycle$' -v ./internal/flow`.
+
+The whole-application audit changes are in the table below.
+
+| Area | Change |
+| --- | --- |
+| Dry-run report | Show results as historical. Flag older evaluations and results affected by saved job, edition evidence, or priority changes. |
+| Review links | Keep the selected track open when published link targets cannot be read. Show the error beside the optional link action. |
+| Jobs refresh | Poll the small progress panel. Refresh the track list when work completes or the administrator selects Refresh tracks. |
+| Edition checks | Read and validate edition membership once per dry-run pass. Check the saved job revision before saving each result. |
+| Discovery | Schedule scans independently of the dry run. Allow one dry-run pass at a time. |
+| Lidarr reports | Read the reports for the selected track on Review. Keep full evidence on Jobs for recovery. |
+| Review fields | Share form validation. Choose the field values once and reuse the settings snapshot. |
+
+The pinned Linux runtime passed `go vet ./...`, the startup tests, and focused tests for all seven fixes. The output ownership check and initial approval forms passed separately, including the 1,000-track check. In a synthetic browser, a completed scan refreshed the open Jobs list. With 1,000 synthetic tracks, a status-only poll returned 560 bytes of uncompressed markup. The full list returned 1,470,831 bytes. The full suite and live-library acceptance remain open for this change.
+
 ## Automatic-intake dry-run evaluator (slice 1)
 
 With the policy in `dry-run`, a bounded pass records for each Review job `approve`, or `review` with each failed rule and its reason. Rules and limits: [AUTOMATIC-INTAKE-PLAN.md](AUTOMATIC-INTAKE-PLAN.md) section 5.
-VERIFIED with focused offline synthetic checks: a dry-run changes no job, history, output or source; policy `off` sends no request; provider failures and a missing Lidarr queue fail their rules; a changed review or rules version shows as stale; a file changed after its scan starts no quiet period; the AcoustID 0.90 threshold and source binding hold; more than 1000 results do not block the database; the page needs sign-in. A job can reach `approve` in the dry-run; nothing approves it.
-NOT CHECKED: live providers, real media, the full Go suite and browser rendering. Exclusions cannot pass yet, so no job reaches `approve`. Active mode is not built.
+A dry-run can report `approve` as an advisory result. It saves only the report and the source observation. Active mode is unavailable.
+Synthetic checks cover the disabled policy, missing or failed providers, stale reviews and rules, changes after a source scan, the AcoustID score threshold of 0.90, and sign-in.
+The evaluator shares one Lidarr queue snapshot per pass and retains blockers from both reads of a paginated queue.
+The evaluator checks current consent before dispatch. Results are available in pages of up to 1,000 jobs.
+Rules version 3 applies ordinary approval's limits to the six core fields. It checks ordered album-artist values against saved folder approvals, including those of skipped peers.
+Dry-run refuses a mismatched source path before provider dispatch. Reports from an earlier policy revision show as stale.
+The combined audit passed the offline Go suite. After the later intake corrections, the offline automation tests and repository-wide Go static analysis passed. Live-provider and real-media acceptance remain open.
 
 ## Published artist-priority refresh
 

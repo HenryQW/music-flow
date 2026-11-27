@@ -17,7 +17,6 @@
  <p>Artist consent time: {{.ArtistAt}}. Representation consent time: {{.RepresentationAt}}. Applicability consent time: {{.ApplicabilityAt}}.</p>
  {{if .ApplicabilityAt.IsZero}}<p class="warn">Applicability consent is missing. Explicitly discard this older choice and review all three independent consents again.</p>{{end}}
  <p class="path">Original source: {{.Source}}. Version: {{.SourceHash}}. Identity: {{.Identity}}. Observation: {{.Observation}}.</p>
- <div class="consent"><input type="checkbox" id="track-artist-discard-accept" name="track_artist_discard_accept" value="yes"><label for="track-artist-discard-accept">Discard only this unapproved MusicBrainz artist choice and save current core edits against the old proposal.</label></div>
  <button class="btn btn-secondary" name="track_artist_discard" value="{{$.Job.TrackArtistDiscardToken}}" formaction="/review/recordings/artists" formnovalidate>Discard MusicBrainz artist choice</button>
  <p>The observation and previously resolved proposal stay. Explicitly resolve artists before final approval.</p>
  {{else}}
@@ -31,10 +30,7 @@
  <textarea class="form-control" id="track-artist-applicability-note" name="track_artist_applicability_note" rows="3" maxlength="2000" aria-describedby="track-artist-applicability-help"></textarea>
  <p id="track-artist-applicability-help">Use 1 to 2,000 valid bytes without surrounding whitespace. Cite independent material for this recording and exact edition.</p>
  <p>Explain why the non-classical track-artist rule applies and why every displayed name is an applicable performing artist, not merely a composer.</p>
- <div class="consent"><input type="checkbox" id="track-artist-accept" name="track_artist_accept" value="yes"><label for="track-artist-accept">My independent evidence establishes all these exact original track-artist credits for this recording and exact edition.</label></div>
- <div class="consent"><input type="checkbox" id="track-artist-representation-accept" name="track_artist_representation_accept" value="yes"><label for="track-artist-representation-accept">I explicitly approve every displayed exact credited name as a separate ordered ARTIST value, without the observed join phrases.</label></div>
- <div class="consent"><input type="checkbox" id="track-artist-applicability-accept" name="track_artist_applicability_accept" value="yes" aria-describedby="track-artist-applicability-help"><label for="track-artist-applicability-accept">Independent evidence establishes that the non-classical track-artist rule applies to this recording and exact edition. Every displayed name is an applicable performing artist, not merely a composer.</label></div>
- <button class="btn btn-secondary" name="track_artist_save" value="{{$.Job.TrackArtistToken}}" formaction="/review/recordings/artists" formnovalidate>Save all reviewed MusicBrainz artists and resolve with displayed order</button>
+ <button class="btn btn-secondary" name="track_artist_save" value="{{$.Job.TrackArtistToken}}" formaction="/review/recordings/artists" formnovalidate>Save and resolve reviewed MusicBrainz artists</button>
  {{end}}
  {{with .Job.TrackArtistProblem}}<p class="warn">MusicBrainz artists not selectable: {{.}} The exact observation remains evidence only.</p>{{end}}
  {{end}}
@@ -61,12 +57,12 @@
  <h2 id="artist-priority-heading">Separate first-approval artist priority</h2>
  <input type="hidden" name="artist_order" value="{{join .Settings.Priority "|"}}">
  <p>Current displayed Settings order: {{join .Settings.Priority " → "}}.</p>
- <p>Manual drafts stay first, including equal text. Independently eligible sources follow this order. Exact imported ordered artists are fallback.</p>
- <p>Display and ordinary submission never rerank a saved proposal. Changed settings or evidence require explicit resolution before either final approval.</p>
+ <details class="panel-details"><summary>Details</summary><p>Manual drafts stay first, including equal text. Eligible sources follow Settings order. Exact imported artists are the fallback.</p></details>
+ <p>Resolve again if the source order or evidence changes.</p>
  {{with .Job.DraftArtistResolution}}{{template "artist-resolution" .}}{{else}}<p>No explicit artist resolution is saved.</p>{{end}}
  {{with .Job.ArtistResolutionProblem .Settings.Priority}}<p class="warn">Final approval blocked: {{.}}</p>{{end}}
  <button class="btn btn-secondary" name="artist_resolve" value="yes" formaction="/review/artists/resolve" formnovalidate>Resolve artists with displayed current order</button>
- <p>This action saves current core edits against the old proposal. No provider request occurs. Final processing consent stays separate.</p>
+ <p>This saves core edits against the old proposal.</p>
 </section>
 {{end}}
 {{end}}

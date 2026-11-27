@@ -167,7 +167,7 @@ func (s *Server) relationshipInputs(r *http.Request, before flow.Job, p *Page, e
 			p.Chosen = r.PostForm["release_field"]
 		}
 		if sourceKey == "classification_source" || sourceKey == "itunes_artist_source" || recording {
-			p.ImportComplete, p.SameIdentity = r.PostForm.Get("complete") == "yes", r.PostForm.Get("same_identity") == "yes"
+			p.ImportComplete = r.PostForm.Get("complete") == "yes"
 			p.Chosen = append(append([]string{}, r.PostForm["relationship_field"]...), r.PostForm["release_field"]...)
 			if len(r.PostForm["relationship_field"]) > 0 && len(p.Job.RelationshipDraftFields()) == 0 {
 				p.RelationshipInputs = map[string][]string{"relationship_field": r.PostForm["relationship_field"]}
@@ -242,9 +242,6 @@ func (s *Server) relationshipDraft(w http.ResponseWriter, r *http.Request, csrf 
 		}
 		if r.PostForm.Get("relationship_action") == "preview" {
 			return s.store.PreviewRelationshipDraft(r.Context(), n, rev, source, draft)
-		}
-		if len(r.PostForm["relationship_accept"]) != 1 || r.PostForm.Get("relationship_accept") != "yes" {
-			return rev, errors.New("relationship consent is required once for this separate action")
 		}
 		switch r.PostForm.Get("relationship_action") {
 		case "select":

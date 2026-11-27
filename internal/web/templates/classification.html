@@ -2,9 +2,9 @@
 <section class="panel lookup" id="classification-draft" aria-labelledby="classification-heading">
   <div class="panel-head">
     <h2 id="classification-heading">Manual classification draft — UNAPPROVED</h2>
-    <p>This is a manual draft only, not automatic classification or complete classical mapping. Imported genre or composer text, matching names, candidate selection and earlier approvals give no classification authority. This draft never authorizes another release member.</p>
-    <p>Save or discard changes only this draft and History. No provider is asked; no tag, artist, approval, file or queue changes. Other form edits and evidence remain unsaved in this response; leaving or reloading can lose those inputs.</p>
-    <p class="warn">Every result, including Non-classical, blocks individual and initial-library final approval until you review the evidence and explicitly discard the draft. This per-track draft grants no accepted edition or mapping authority. A release with accepted composer authority uses the separate individual mapping form.</p>
+    <p>Record classification evidence for this track.</p><details class="panel-details"><summary>Details</summary><p>Imported tags, catalogue names and earlier approvals give no classification authority. Accepted composer authority requires a separate individual mapping.</p></details>
+    <p>Leaving or reloading can discard other edits.</p>
+    <p class="warn">You must explicitly discard this draft before either approval path, even for a Non-classical result.</p>
   </div>
   <div class="lookup-body">
     <input type="hidden" name="classification_source" value="{{.Job.SourceHash}}">
@@ -35,10 +35,8 @@
     <label for="classification-note" class="form-label">Separate classification reasoning</label>
     <textarea class="form-control" id="classification-note" name="classification_note" rows="3" maxlength="2000" aria-describedby="classification-note-error" {{if fieldError .Error "classification reasoning"}}aria-invalid="true"{{end}}>{{.ClassificationNote}}</textarea>
     <p class="field-error" id="classification-note-error">{{fieldError .Error "classification reasoning"}}</p>
-    <div class="form-check consent"><input class="form-check-input" type="checkbox" id="classification-accept" name="classification_accept" value="yes" aria-describedby="classification-consent-error" {{if fieldError .Error "classification consent"}}aria-invalid="true"{{end}}><label class="form-check-label" for="classification-accept">I confirm this separate manual classification draft and its written evidence, or explicitly discard the saved draft. This is not processing consent.</label></div>
-    <p class="field-error" id="classification-consent-error">{{fieldError .Error "classification consent"}}</p>
     {{if .Job.DraftClassification}}<button class="btn btn-secondary" name="classification_action" value="discard" formaction="/review/classification" formnovalidate>Discard classification draft</button>{{else if not .Job.ClassificationDraftProblem}}<button class="btn btn-secondary" name="classification_action" value="save" formaction="/review/classification" formnovalidate>Save classification draft unapproved</button>{{end}}
-    <p class="hint">A changed source, identity decision, replacement MusicBrainz title consent or Skip clears this draft. Linking saves it only in the prior review; permitted link cancellation restores it exactly. Later decisions close that cancellation window. Earlier metadata and output are not erased. Restart keeps a current draft. Discard before replacing its evidence.</p>
+    <p class="hint">Discard before replacing the evidence. A source change, identity decision, replacement MusicBrainz title consent or Skip clears this draft.</p>
   </div>
 </section>
 {{end}}

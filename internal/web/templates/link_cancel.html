@@ -29,8 +29,7 @@
     <li>No file is moved, rewritten or deleted. No work is queued. Retained external files stay unchanged; missing files stay missing.</li>
     <li>Both source versions, owned files, track versions and release consistency are checked again. Any later decision blocks cancellation, even if you return a track to Review. Older links without a saved prior review cannot be cancelled. This is not a general unlink or output rollback.</li>
   </ul>
-  <div class="form-check consent"><input class="form-check-input" id="cancel-link-accept" name="accept" value="yes" type="checkbox" aria-describedby="cancel-consequences" required><label class="form-check-label" for="cancel-link-accept">This source link was a mistake. Restore the earlier track's ownership and the new track's prior unapproved review, without changing files.</label></div>
-  <div class="form-actions"><button class="btn btn-primary" id="cancel-link-button">Cancel source link and restore review</button><a class="btn btn-secondary" href="/review?id={{.Job.ID}}">Keep source link</a></div>
+  <div class="form-actions"><button class="btn btn-primary" id="cancel-link-button" aria-describedby="cancel-consequences">Cancel source link and restore review</button><a class="btn btn-secondary" href="/review?id={{.Job.ID}}">Keep source link</a></div>
 </form>
 {{end}}
 </div>

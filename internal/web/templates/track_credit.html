@@ -2,9 +2,9 @@
 {{if or .Job.TrackCreditObservation .Job.TrackCreditToken}}
 <section class="panel" id="track-credit" aria-labelledby="track-credit-heading">
  <h2 id="track-credit-heading">Exact release-track artist-credit observation: UNAPPROVED</h2>
- <p id="track-credit-help">This explicit request reads one fresh exact MusicBrainz release and checks its complete supported inventory and durations.</p>
+ <p id="track-credit-help">Inspect the exact release’s track credits.</p>
  <p class="warn">MusicBrainz classical track credits may name composers. These entries do not establish performers or roles. Join phrases are exact text, not role evidence.</p>
- <p>No ARTIST, role, identifier, metadata, identity, completed-import, queue or processing authority is given. Only the separate artist review can select the complete exact-name representation.</p>
+ <details class="panel-details"><summary>Details</summary><p>Only separate artist review can select exact names. Observation supplies no field, identity, role, import or processing authority.</p></details>
  <p>Only this exact release-track occurrence supplies credit evidence. Recording and release credits are never substitutes.</p>
  <p>Core edits save unapproved. Other form choices remain unsaved. A new request retires this path's earlier observation and dependent artist choice.</p>
  <p>Display reads saved evidence, not current source bytes. Limits remain 131,072 encoded selected-observation bytes and 524,288 job bytes. Results must fit in full.</p>

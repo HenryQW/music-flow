@@ -26,7 +26,7 @@ func (s *Server) firstGenrePage(w http.ResponseWriter, r *http.Request, csrf str
 	if r.Method == http.MethodPost {
 		p.GenreValue, p.Note = r.PostForm.Get("genre"), r.PostForm.Get("rationale")
 		action := r.PostForm.Get("action")
-		allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "accept": true}
+		allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "action": true}
 		if action == "save" || action == "discard" {
 			allowed["source"], allowed["genre"], allowed["rationale"] = true, true, true
 		} else if action == "itunes-save" {
@@ -40,13 +40,13 @@ func (s *Server) firstGenrePage(w http.ResponseWriter, r *http.Request, csrf str
 				err = errors.New("genre form contains an unexpected, repeated or invalid field")
 			}
 		}
-		for _, k := range []string{"csrf", "id", "revision", "action", "accept"} {
+		for _, k := range []string{"csrf", "id", "revision", "action"} {
 			if len(r.PostForm[k]) != 1 {
 				err = errors.New("genre form is incomplete")
 			}
 		}
 		rev, parseErr := strconv.Atoi(r.PostForm.Get("revision"))
-		if parseErr != nil || rev < 1 || (action != "save" && action != "discard" && action != "itunes-save" && action != "itunes-discard") || r.PostForm.Get("accept") != "yes" {
+		if parseErr != nil || rev < 1 || (action != "save" && action != "discard" && action != "itunes-save" && action != "itunes-discard") {
 			err = errors.New("choose a current genre decision and give separate consent")
 		}
 		if action == "save" && (len(r.PostForm["genre"]) != 1 || len(r.PostForm["rationale"]) != 1) {

@@ -29,7 +29,7 @@ func genreHardeningImported(t *testing.T) (*recordingIdentityWeb, url.Values) {
 	if len(csrf) != 2 {
 		t.Fatal("missing csrf")
 	}
-	return f, url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {"Independent written language review"}, "chinese": {"yes"}, "credit_evidence": {"Independent original genre review"}}
+	return f, url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {"Independent written language review"}, "credit_evidence": {"Independent original genre review"}}
 }
 
 func TestGenreHardeningImportedRejectedFormPreservesNotes(t *testing.T) {
@@ -44,7 +44,7 @@ func TestGenreHardeningImportedRejectsNUL(t *testing.T) {
 	for _, field := range []string{"evidence", "credit_evidence"} {
 		t.Run(field, func(t *testing.T) {
 			f, form := genreHardeningImported(t)
-			form.Set("credit_consent", "yes")
+
 			form.Set(field, "Review\x00text")
 			w := f.request("POST", "/review/convert-genre", form.Encode(), "")
 			j, err := f.store.Get(1)
@@ -93,7 +93,7 @@ func TestGenreHardeningProviderFailedRetryKeepsEvidence(t *testing.T) {
 	if len(csrf) != 2 {
 		t.Fatal("missing csrf")
 	}
-	form := url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {"Provider language note kept across retry"}, "chinese": {"yes"}}
+	form := url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {"Provider language note kept across retry"}}
 	w := f.request("POST", "/review/convert-genre", form.Encode(), "")
 	if w.Code != 400 {
 		t.Fatal("expected unchanged conversion", w.Code)

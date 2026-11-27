@@ -54,8 +54,8 @@ func TestRecordingReleaseLinksProtectedForm(t *testing.T) {
 		}
 		values.Set(key, html.UnescapeString(m[1]))
 	}
-	values.Set("consent", "yes")
-	for _, key := range []string{"csrf", "id", "revision", "binding", "action", "consent"} {
+
+	for _, key := range []string{"csrf", "id", "revision", "binding", "action"} {
 		for _, duplicate := range []bool{false, true} {
 			v, _ := url.ParseQuery(values.Encode())
 			if duplicate {

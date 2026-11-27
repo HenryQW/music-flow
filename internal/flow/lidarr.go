@@ -258,7 +258,7 @@ func putLidarrHint(tx *sql.Tx, h LidarrHint) error {
 func (s *Store) RecordLidarr(report LidarrReport, prefix string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.update(func(tx *sql.Tx) error {
+	err := s.update(func(tx *sql.Tx) error {
 		var count int
 		if e := tx.QueryRow("SELECT count(*) FROM lidarr_hints").Scan(&count); e != nil {
 			return e
@@ -326,9 +326,23 @@ func (s *Store) RecordLidarr(report LidarrReport, prefix string) error {
 		_, e = tx.Exec("INSERT INTO lidarr_receipt VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", string(b))
 		return e
 	})
+	if err == nil {
+		s.jobsGeneration++
+	}
+	return err
 }
 
 func (s *Store) LidarrStatus() (LidarrStatus, error) {
+	return s.lidarrStatus("")
+}
+
+// ReviewLidarrStatus reads reports for one source using each report's saved
+// mapping. Old reports can use a different prefix than the current receiver.
+func (s *Store) ReviewLidarrStatus(source string) (LidarrStatus, error) {
+	return s.lidarrStatus("/" + source)
+}
+
+func (s *Store) lidarrStatus(sourceSuffix string) (LidarrStatus, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status := LidarrStatus{Counts: map[string]int{}}
@@ -348,7 +362,15 @@ func (s *Store) LidarrStatus() (LidarrStatus, error) {
 	} else if errors.Is(receiptErr, sql.ErrNoRows) {
 		receiptErr = nil
 	}
-	rows, e := s.db.Query("SELECT id,CASE WHEN typeof(path) IN ('text','blob') AND octet_length(path)<=8192 THEN CAST(path AS TEXT) END,CASE WHEN typeof(body) IN ('text','blob') AND octet_length(body)<=? THEN CAST(body AS TEXT) END FROM lidarr_hints ORDER BY id LIMIT 1001", lidarrHintBodyLimit)
+	query := "SELECT id,CASE WHEN typeof(path) IN ('text','blob') AND octet_length(path)<=8192 THEN CAST(path AS TEXT) END,CASE WHEN typeof(body) IN ('text','blob') AND octet_length(body)<=? THEN CAST(body AS TEXT) END FROM lidarr_hints"
+	args := []any{lidarrHintBodyLimit}
+	if sourceSuffix != "" {
+		// Every valid mapping ends with this exact path suffix. The full
+		// decoder below verifies the saved prefix and relative path.
+		query += " WHERE octet_length(path)<=8192 AND substr(CAST(path AS TEXT),-length(?2))=?2"
+		args = append(args, sourceSuffix)
+	}
+	rows, e := s.db.Query(query+" ORDER BY id LIMIT 1001", args...)
 	if e != nil {
 		return status, e
 	}
@@ -365,6 +387,9 @@ func (s *Store) LidarrStatus() (LidarrStatus, error) {
 				path = "Saved path is oversized or invalid"
 			}
 			h = LidarrHint{ID: h.ID, ReportedPath: path, State: "held", Invalid: true, Problem: "Saved Lidarr report is invalid; its original evidence is held for recovery."}
+		}
+		if sourceSuffix != "" && (h.Invalid || "/"+h.Relative != sourceSuffix) {
+			continue
 		}
 		status.Hints = append(status.Hints, h)
 		status.Counts[h.State]++
@@ -392,9 +417,14 @@ func (s *Store) lidarrCurrent(h LidarrHint) error {
 	return nil
 }
 
-func (s *Store) LidarrAction(id int64, revision int, action string) error {
+func (s *Store) LidarrAction(id int64, revision int, action string) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer func() {
+		if err == nil {
+			s.jobsGeneration++
+		}
+	}()
 	h, e := readLidarrHint(s.db.QueryRow("SELECT id,"+lidarrPathRead+","+lidarrBodyRead+" FROM lidarr_hints WHERE id=?", id))
 	if errors.Is(e, sql.ErrNoRows) || (e == nil && h.Revision != revision) {
 		return errors.New("path report changed; reload before retrying")

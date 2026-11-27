@@ -18,13 +18,13 @@
 
 {{define "initial-prepare"}}{{if .Job.CanPrepareInitial}}
 <section aria-labelledby="initial-prepare-title"><h3 id="initial-prepare-title">Save for reviewed initial-library processing</h3>
-<p>This saves every normal approval input and the existing separately reviewed drafts, but approves nothing. No work is queued and no output changes. Only tracks with no earlier approval, output, source link or processing attempt can use this path. A later review change requires a new complete save.</p>
+<p>Save this track for later initial-library selection.</p><details class="panel-details"><summary>Details</summary><p>This saves normal approval inputs and separately reviewed drafts. The track must have no prior approval, output, source link or processing attempt.</p></details>
+<p>Save the complete review again after any change.</p>
 {{with .Job.InitialReview}}<p><strong>Complete review saved UNAPPROVED</strong> at revision {{.Revision}}, source version <span class="path">{{.SourceHash}}</span>. Profile: {{profileSummary .Input.Profile}}. Completed import was explicitly confirmed. <a href="/initial">Select saved reviews</a> for separate processing consent.</p>{{end}}
 {{with .Job.DraftClassical}}{{template "initial-mapping" .}}{{end}}
 <input type="hidden" name="initial_source" value="{{.Job.SourceHash}}">
-<div class="form-check consent"><input class="form-check-input" type="checkbox" name="initial_accept" id="initial-accept" value="yes"><label class="form-check-label" for="initial-accept">Save this complete identity, metadata, evidence, completed-import confirmation and profile review UNAPPROVED. Do not process yet.</label></div>
 <button class="btn btn-secondary" formaction="/review/initial" formnovalidate>Save complete review unapproved</button>
-<p>The individual approval below is separate. It is not required to save an unapproved review.</p>
+
 </section>
 {{end}}{{end}}
 
@@ -48,7 +48,8 @@
 {{if not $.Initial.Problem}}
 <p>Approval retires any unapproved recording genre observations in these reviews. It does not select a genre.</p>
 <form method="post" action="/initial/apply"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="preview" value="{{.Number}}">
-<div class="form-check consent"><input class="form-check-input" type="checkbox" id="initial-consent" name="consent" value="yes" required><label class="form-check-label" for="initial-consent">Approve and process all {{len .Members}} exact saved reviews in selection {{.Number}}, with the metadata, evidence and profiles in every linked member detail. This consent covers the whole selection, not only details I opened. Unresolved, skipped and future tracks are not approved.</label></div><button class="btn btn-primary">Approve exact selection and queue</button></form>{{end}}
+<p>Approve all {{len .Members}} exact saved reviews in selection {{.Number}}, including any details you did not open. Skipped tracks and future arrivals are outside this selection.</p>
+<button class="btn btn-primary">Approve exact selection and queue</button></form>{{end}}
 </section>{{end}}
 {{end}}
 
@@ -76,7 +77,7 @@
 <p><strong>Effective output profile:</strong> {{profileSummary .After.Profile}}. Compatible lossy audio keeps its encoding and channels.</p>
 <p><strong>Identity evidence:</strong> <span class="value">{{.After.ApprovalNote}}</span></p><p>Completed import: explicitly confirmed in the saved review. No downloader was still writing this source.</p>
 <div class="table-responsive" role="region" tabindex="0" aria-label="Effective outgoing metadata for {{.Before.Source}}"><table class="table"><thead><tr><th scope="col">Outgoing field</th><th scope="col">Separate values in order</th><th scope="col">Saved field source</th></tr></thead><tbody>{{$row := .}}{{range $key, $values := .After.Approved.Published}}<tr><th scope="row" class="path">{{$key}}</th><td>{{range $values}}<div class="value">{{if .}}{{.}}{{else}}Empty{{end}}</div>{{end}}</td><td>{{index $row.After.FieldSources $key}}</td></tr>{{end}}</tbody></table></div>
-<p>Embedded artwork: {{len .After.Approved.Artwork}} bytes. Identifiers omitted from the listening copy: {{with .After.Approved.Unverified}}{{join . ", "}}{{else}}None{{end}}.</p>
+<p>Embedded artwork: {{.After.Approved.ArtworkBytes}} bytes. Identifiers omitted from the listening copy: {{with .After.Approved.Unverified}}{{join . ", "}}{{else}}None{{end}}.</p>
 {{with lyricsOf .After.Approved}}<p>Lyric sidecar: {{if .Ext}}{{.Ext}}{{else}}None{{end}}</p>{{if .Sidecar}}<pre class="value">{{.Sidecar}}</pre>{{end}}{{end}}
 <details><summary>Exact saved review decisions and evidence</summary><p class="warn">Raw evidence may contain old lookup numbers and storefront attempts that were not sealed and cannot be verified.</p><pre class="value">{{.Evidence}}</pre></details>
 </article>{{end}}

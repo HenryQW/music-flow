@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"modernc.org/sqlite"
 )
 
@@ -134,6 +136,113 @@ func TestPublicationRejectsExternallyChangedJournal(t *testing.T) {
 	}
 }
 
+func TestPublicationRequiresDurableAncestors(t *testing.T) {
+	if openat2Missing.Load() {
+		t.Skip("requires the confined directory-open fault probe")
+	}
+	for _, scenario := range []struct {
+		name, parent, failureStage string
+		fresh, moved               bool
+	}{
+		{name: "fresh staging", parent: ".staging", failureStage: "Output staging", fresh: true},
+		{name: "recovery staging", parent: ".staging", failureStage: "Publication"},
+		{name: "before destination move", parent: "library", failureStage: "Publication"},
+		{name: "after destination move", parent: "library", failureStage: "Publication", moved: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			s, _, first := retryFixture(t, false)
+			defer s.Close()
+			first.PublishedStem = "library/artist/album/track"
+			journal := first.Pending
+			for i := range journal.New {
+				f := &journal.New[i]
+				f.Path = first.PublishedStem + filepath.Ext(f.Path)
+			}
+			if scenario.fresh {
+				first.Pending = nil
+			}
+			if err := s.save(&first); err != nil {
+				t.Fatal(err)
+			}
+			audio := journal.New[0]
+			if scenario.moved {
+				if err := s.output.MkdirAll(filepath.Dir(audio.Path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := move(s.output, audio.Stage, audio.Path, unix.RENAME_NOREPLACE); err != nil {
+					t.Fatal(err)
+				}
+			}
+			originalOpen := openat2
+			defer func() { openat2 = originalOpen }()
+			// A directory-open failure prevents syncing this ancestor. File
+			// lookups and rename endpoints still use the real filesystem.
+			openat2 = func(dir int, path string, how *unix.OpenHow) (int, error) {
+				if path == scenario.parent && how.Flags&unix.O_DIRECTORY != 0 {
+					return -1, unix.ESTALE
+				}
+				return originalOpen(dir, path, how)
+			}
+			failed := runJob(t, s)
+			if failed.State != "queued" || failed.Retry == nil || failed.Retry.Count != 1 ||
+				!strings.HasPrefix(failed.Retry.Cause, scenario.failureStage+": ") || !reflect.DeepEqual(first.Pending, failed.Pending) {
+				t.Fatalf("ancestor failure lost the retry boundary: state=%s pending=%v message=%s", failed.State, failed.Pending, failed.Message)
+			}
+			if scenario.moved {
+				if err := checkHash(s.output, audio.Path, audio.Hash, "moved output changed"); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := s.output.Lstat(audio.Path); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal("file moved before its destination was durable", err)
+			}
+			openat2 = originalOpen
+			retryDue(t, s, failed)
+			got := runJob(t, s)
+			if got.State != "published" || got.Pending != nil || len(got.Owned) != 2 {
+				t.Fatal("retry did not complete publication", got.State, got.Message)
+			}
+		})
+	}
+}
+
+func TestPublicationHashRejectsGrowthBeyondLimit(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const name = "synthetic-audio"
+	if err := root.WriteFile(name, []byte("small file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	originalDigest := digest
+	defer func() { digest = originalDigest }()
+	var read int64
+	digest = func(r io.Reader) (string, error) {
+		// Extend the sparse fixture after the size check, without allocating media.
+		if err := os.Truncate(filepath.Join(dir, name), maxScanFileBytes+4096); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		read, err = io.Copy(io.Discard, r)
+		return "synthetic digest", err
+	}
+	hash, err := rootHashContext(t.Context(), root, name)
+	var hold safetyHold
+	if hash != "" || !errors.As(err, &hold) || read != maxScanFileBytes+1 {
+		t.Fatalf("growing file escaped the bounded integrity check: hash=%q read=%d error=%v", hash, read, err)
+	}
+}
+
+func hashReaderFile(r io.Reader) *os.File {
+	if limited, ok := r.(*io.LimitedReader); ok {
+		r = limited.R
+	}
+	f, _ := r.(*os.File)
+	return f
+}
+
 // Cancel while publish is hashing, then prove another SQLite connection cannot
 // change the active journal until the filesystem transition and completion commit.
 func TestPublicationWriterLockSurvivesCancellation(t *testing.T) {
@@ -156,11 +265,12 @@ func TestPublicationWriterLockSurvivesCancellation(t *testing.T) {
 	defer func() { digest = originalDigest }()
 	entered, gate := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
-	var enteredOnce sync.Once
 	digest = func(r io.Reader) (string, error) {
 		if cr, ok := r.(contextReader); ok {
-			if f, ok := cr.r.(*os.File); ok && strings.Contains(f.Name(), ".staging/job-") && strings.HasSuffix(f.Name(), "/audio.m4a") {
-				enteredOnce.Do(func() { close(entered); <-gate })
+			// Only publication opens the stage relative to its held parent.
+			if f := hashReaderFile(cr.r); f != nil && f.Name() == "audio.m4a" {
+				close(entered)
+				<-gate
 			}
 		}
 		return originalDigest(r)

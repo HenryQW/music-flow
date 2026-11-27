@@ -4,27 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/HenryQW/music-flow/internal/flow"
 	"net/http"
+
+	"github.com/HenryQW/music-flow/internal/flow"
 )
 
 func (s *Server) qqmusicSearch(w http.ResponseWriter, r *http.Request, csrf string) {
 	s.reviewRevisionStep(w, r, csrf, "/review?id=%d#qqmusic", func(id int64, rev int, draft map[string]string) (int, error) {
 		if err := recordingObservationFields(r, "qqmusic_search"); err != nil {
 			return rev, err
-		}
-		for _, key := range append([]string{"csrf", "id", "revision", "note", "qqmusic_search", "qqmusic_consent"}, flow.Core...) {
-			if len(r.PostForm[key]) != 1 {
-				return rev, fmt.Errorf("QQ Music field %s is missing or repeated", key)
-			}
-		}
-		for key, values := range r.PostForm {
-			if key != "relationship_field" && key != "release_field" && key != "conditional_relationship_field" && len(values) != 1 {
-				return rev, fmt.Errorf("QQ Music field %s is repeated", key)
-			}
-		}
-		if r.PostForm.Get("qqmusic_consent") != "yes" {
-			return rev, errors.New("confirm the QQ Music search before sending title and artist")
 		}
 		j, err := s.store.QQMusicReviewJob(id)
 		if err != nil {

@@ -334,7 +334,7 @@ func TestRecordingInspectionProtectedOrdinaryForms(t *testing.T) {
 			}
 			if !different {
 				actual := classicalApprovalForm(t, selected.Body.String())
-				actual.Set("initial_accept", "yes")
+
 				actual.Set("complete", "yes")
 				if w := request("POST", "/review/initial", actual, ""); w.Code != 200 {
 					t.Fatal("new release input broke ordinary initial-review saving", w.Code, w.Body.String())
@@ -450,7 +450,7 @@ func TestRecordingInspectionRefusals(t *testing.T) {
 	}
 	page = request("GET", "/review?id=1", "", "").Body.String()
 	form := classicalApprovalForm(t, page)
-	form.Del("accept") // Deliberately reject approval without saving any edit.
+	form.Del("complete") // Deliberately reject approval without saving any edit.
 	csrf := form.Get("csrf")
 	clone := func() url.Values { v, _ := url.ParseQuery(form.Encode()); return v }
 	assertUnchanged := func(t *testing.T) {
@@ -478,7 +478,7 @@ func TestRecordingInspectionRefusals(t *testing.T) {
 				v["recording_release"], v["revision"] = trial.releases, trial.revisions
 				w := request("POST", "/approve", v.Encode(), "")
 				body := w.Body.String()
-				if w.Code != 400 || !strings.Contains(body, "Confirm the identity, original credits and output profile") {
+				if w.Code != 400 {
 					t.Fatal("approval did not reach deliberate rejection", w.Code, regexp.MustCompile(`(?s)<div[^>]*role="alert".*?</div>`).FindString(body))
 				}
 				input := regexp.MustCompile(`<input[^>]*id="recording-release"[^>]*>`).FindString(body)

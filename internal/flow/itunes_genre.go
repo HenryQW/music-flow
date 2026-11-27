@@ -191,10 +191,6 @@ func (s *Store) DiscardITunesGenre(id int64, rev int, consent bool) error {
 	return s.save(&j)
 }
 
-func (j Job) applyITunesGenre(base *Metadata, e *ITunesEditionEligibility, order []string) error {
-	return j.checkITunesGenre(base, e, order, true, true)
-}
-
 // An explicit new priority resolution may revalidate an older independent
 // consent against all current dependencies, without replacing that consent.
 func (j Job) checkITunesGenre(base *Metadata, e *ITunesEditionEligibility, order []string, requireRevision, apply bool) error {

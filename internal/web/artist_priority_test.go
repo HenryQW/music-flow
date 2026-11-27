@@ -25,10 +25,9 @@ func artistPriorityWeb(t *testing.T) (*recordingIdentityWeb, *trackCreditWebTran
 	v = classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
 	v.Set("track_artist_save", j.TrackArtistToken())
 	v.Set("track_artist_note", "Independent exact-edition <booklet> original/performance credits")
-	v.Set("track_artist_accept", "yes")
-	v.Set("track_artist_representation_accept", "yes")
+
 	v.Set("track_artist_applicability_note", "Independent exact-edition <booklet> establishes this non-classical recording and every displayed name as an applicable performing artist, not merely a composer")
-	v.Set("track_artist_applicability_accept", "yes")
+
 	return f, p, v
 }
 
@@ -44,7 +43,7 @@ func TestArtistPriorityProtectedRepresentationForm(t *testing.T) {
 		}
 	}
 	v.Set("recording_title_note", "Pending <title>")
-	v.Set("recording_title_accept", "yes")
+
 	v.Set("itunes_artist_note", "Pending <store artist>")
 	v.Set("designation:COMMENT", "uncertain")
 	v.Set("identifier_note", "Pending <identifier>")
@@ -56,10 +55,7 @@ func TestArtistPriorityProtectedRepresentationForm(t *testing.T) {
 		values []string
 		status int
 	}{
-		{"track_artist_accept", nil, 400}, {"track_artist_representation_accept", nil, 400}, {"track_artist_applicability_accept", nil, 400},
-		{"track_artist_applicability_accept", []string{"yes", "yes"}, 400}, {"track_artist_applicability_accept", []string{"no"}, 400},
 		{"track_artist_applicability_note", nil, 400}, {"track_artist_applicability_note", []string{""}, 400}, {"track_artist_applicability_note", []string{"<one>", "<two>"}, 400}, {"track_artist_note", []string{"<one>", "<two>"}, 400},
-		{"track_artist_accept", []string{"yes", "yes"}, 400}, {"track_artist_representation_accept", []string{"no"}, 400},
 		{"track_artist_save", []string{"stale"}, 400}, {"track_artist_save", []string{v.Get("track_artist_save"), v.Get("track_artist_save")}, 400},
 		{"artist_order", nil, 400}, {"artist_order", []string{"iTunes|stale"}, 400}, {"artist_order", []string{v.Get("artist_order"), v.Get("artist_order")}, 400},
 		{"track_artist_value", []string{"partial list"}, 400}, {"artist_resolve", []string{"yes"}, 400}, {"recording_title_save", []string{"mixed"}, 400},
@@ -131,7 +127,7 @@ func TestArtistPriorityWebBothApprovalsAndFrozenEvidence(t *testing.T) {
 			v.Set("complete", "yes")
 			v.Set("profile", "1")
 			if initial {
-				v.Set("initial_accept", "yes")
+
 				if w := f.request("POST", "/review/initial", v.Encode(), ""); w.Code != 200 {
 					t.Fatal(w.Code, w.Body.String())
 				}
@@ -149,12 +145,12 @@ func TestArtistPriorityWebBothApprovalsAndFrozenEvidence(t *testing.T) {
 				if !strings.Contains(page, html.EscapeString(frozen.Preview.Members[0].Evidence())) || !strings.Contains(page, "TrackArtistChoice") {
 					t.Fatal("frozen detail lost complete evidence")
 				}
-				apply := url.Values{"csrf": {v.Get("csrf")}, "preview": {number}, "consent": {"yes"}}
+				apply := url.Values{"csrf": {v.Get("csrf")}, "preview": {number}}
 				if w := f.request("POST", "/initial/apply", apply.Encode(), ""); w.Code != 303 {
 					t.Fatal(w.Code, w.Body.String())
 				}
 			} else {
-				v.Set("accept", "yes")
+
 				if w := f.request("POST", "/approve", v.Encode(), ""); w.Code != 303 {
 					t.Fatal(w.Code, w.Body.String())
 				}
@@ -195,13 +191,12 @@ func TestArtistPriorityWebSettingsAndOtherActions(t *testing.T) {
 		t.Fatal("Settings/view silently resolved artists")
 	}
 	v = classicalApprovalForm(t, page)
-	v.Set("accept", "yes")
+
 	v.Set("complete", "yes")
 	v.Set("note", "Processing identity")
 	if w := f.request("POST", "/approve", v.Encode(), ""); w.Code != 400 {
 		t.Fatal("stale snapshot approved")
 	}
-	v.Del("accept")
 	v.Set("artist_resolve", "yes")
 	v.Set("track_artist_note", "Pending <new credit>")
 	if w := f.request("POST", "/review/artists/resolve", v.Encode(), ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Pending &lt;new credit&gt;") {

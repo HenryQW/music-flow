@@ -127,16 +127,25 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 			t.Fatal("missing comparison or honest provenance", want)
 		}
 	}
-	for _, key := range []string{"ALBUM", "ALBUMARTIST", "accept"} {
+	for _, key := range []string{"ALBUM", "ALBUMARTIST"} {
 		control := regexp.MustCompile(`<input[^>]*id="release-` + key + `"[^>]*>`).FindString(page)
 		if control == "" || strings.Contains(control, "checked") || strings.Contains(control, "required") {
 			t.Fatal("missing independent unchecked choice", key)
 		}
 	}
-	form := url.Values{"csrf": {hidden(page, "csrf")}, "id": {"2"}, "revision": {strconv.Itoa(j.Revision)}, "release_source": {j.SourceHash}, "release_token": {hidden(page, "release_token")}, "release_action": {"select"}, "release_accept": {"yes"}, "release_field": {"ALBUM", "ALBUMARTIST"}, "note": {"Identity <evidence>"}, "profile": {"7"}, "designation:COMMENT": {"uncertain"}, "designation:URL": {"verify"}, "identifier_note": {"Reference <script>evidence</script>"}, "relationship_note": {"Unsaved <credits>"}, "instrumental_note": {"Unsaved <instrumental>"}}
-	for _, key := range flow.Core {
-		form.Set(key, j.Shown(key))
+	form := classicalApprovalForm(t, page)
+	if form.Get("classification_source") != j.SourceHash || !strings.Contains(page, `name="release_action" value="select" formaction="/review/release-values"`) {
+		t.Fatal("missing rendered classification fields or release save button")
 	}
+	form.Set("release_action", "select")
+	form["release_field"] = []string{"ALBUM", "ALBUMARTIST"}
+	form.Set("note", "Identity <evidence>")
+	form.Set("profile", "7")
+	form.Set("designation:COMMENT", "uncertain")
+	form.Set("designation:URL", "verify")
+	form.Set("identifier_note", "Reference <script>evidence</script>")
+	form.Set("relationship_note", "Unsaved <credits>")
+	form.Set("instrumental_note", "Unsaved <instrumental>")
 	for _, tag := range j.IdentifierTags() {
 		form.Set("identifier:"+tag.Key, "omit")
 	}
@@ -150,11 +159,13 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 		origin string
 	}{
 		{"csrf", []string{"forged"}, 403, ""}, {"csrf", form["csrf"], 403, "https://untrusted.invalid"},
-		{"release_accept", nil, 400, ""}, {"release_accept", []string{"yes", "yes"}, 400, ""},
 		{"release_field", nil, 400, ""}, {"release_field", []string{"TITLE"}, 400, ""}, {"release_field", []string{"ALBUM", "ALBUM"}, 400, ""},
 		{"release_token", []string{"stale"}, 400, ""}, {"release_source", []string{"stale"}, 400, ""}, {"revision", []string{"0"}, 400, ""},
 		{"revision", []string{strconv.Itoa(j.Revision), strconv.Itoa(j.Revision)}, 400, ""}, {"ALBUM", []string{"Manual conflict"}, 400, ""}, {"ALBUM", []string{"one", "two"}, 400, ""},
-		{"release_unknown", []string{"inject"}, 400, ""}, {"designation:ALBUM", []string{"uncertain"}, 400, ""}, {"identifier_note", []string{"one", "two"}, 400, ""},
+		{"release_unknown", []string{"inject"}, 400, ""}, {"review_unknown", []string{"inject"}, 400, ""},
+		{"classification_action", []string{"save"}, 400, ""}, {"classification_note", []string{"one", "two"}, 400, ""},
+		{"release_action", []string{"select", "discard"}, 400, ""}, {"release_token", []string{"one", "two"}, 400, ""},
+		{"designation:ALBUM", []string{"uncertain"}, 400, ""}, {"identifier_note", []string{"one", "two"}, 400, ""},
 		{"keep_musicbrainz", []string{"yes", "yes"}, 400, ""}, {"keep_acoustid", []string{"yes", "yes"}, 400, ""},
 		{"note", []string{strings.Repeat("x", 129<<10)}, 400, ""},
 	} {
@@ -175,7 +186,7 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 				t.Error("empty release selection has no linked group error")
 			}
 		}
-		if tc.key == "release_accept" && len(tc.values) == 0 {
+		if tc.key == "release_field" && len(tc.values) == 0 {
 			if got := evidenceRetention(w.Body.String()); got.Get("keep_musicbrainz") != "yes" || got.Get("keep_acoustid") != "yes" {
 				t.Error("rejected release action lost evidence-retention choices")
 			}
@@ -185,9 +196,6 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 			if len(evidenceRetention(body)) != 0 || !strings.Contains(body, "<dt class=\"path\">keep_musicbrainz</dt>") || !strings.Contains(body, "<dt class=\"path\">keep_acoustid</dt>") {
 				t.Error("stale release evidence-retention choices were attached or lost")
 			}
-		}
-		if tc.key == "release_accept" && len(tc.values) == 0 && !strings.Contains(w.Body.String(), `href="#release-accept"`) {
-			t.Fatal("consent error has no link")
 		}
 		if tc.status == 400 && tc.key != "note" && tc.key != "identifier_note" {
 			if !strings.Contains(w.Body.String(), "Reference &lt;script&gt;evidence&lt;/script&gt;") || strings.Contains(w.Body.String(), "<script>evidence</script>") {
@@ -199,7 +207,7 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 	// it must not become the current Settings default on the returned form.
 	trial, _ := url.ParseQuery(form.Encode())
 	trial.Del("profile")
-	trial.Del("release_accept")
+	trial.Del("release_field")
 	w := request("POST", "/review/release-values", trial, "")
 	selector := regexp.MustCompile(`(?s)<select[^>]*name="profile"[^>]*>(.*?)</select>`)
 	if w.Code != 400 || strings.Contains(selector.FindString(w.Body.String()), " selected") {
@@ -267,8 +275,12 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 	if !strings.Contains(profile, `value="7" selected`) {
 		t.Fatal("lost profile")
 	}
-	form.Set("release_action", "discard")
-	w = request("POST", "/review/release-values", form, "")
+	if !strings.Contains(body, `name="release_action" value="discard" formaction="/review/release-values"`) {
+		t.Fatal("missing rendered release discard button")
+	}
+	discard := classicalApprovalForm(t, body)
+	discard.Set("release_action", "discard")
+	w = request("POST", "/review/release-values", discard, "")
 	j, _ = s.Get(j.ID)
 	if w.Code != 200 || j.DraftRelease != nil || j.Shown("TITLE") != "Manual <title>" || !strings.Contains(w.Body.String(), "Reference &lt;script&gt;evidence&lt;/script&gt;") {
 		t.Fatal("discard lost review edits or evidence", w.Code)
@@ -287,7 +299,7 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 	if w = request("POST", "/approve", form, ""); w.Code != 400 {
 		t.Fatal("release consent replaced final approval consent")
 	}
-	form.Set("accept", "yes")
+
 	if w = request("POST", "/approve", form, ""); w.Code != 400 {
 		t.Fatal("release consent replaced import completion")
 	}

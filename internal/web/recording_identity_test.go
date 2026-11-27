@@ -128,8 +128,7 @@ func (f *recordingIdentityWeb) form(t *testing.T) url.Values {
 	v.Set("recording_identity_note", `Source <performance> matches synthetic session A, take 7, and exact booklet position.`)
 	v.Set("recording_edition_reference", `Actual booklet <edition X>, pressing code X-1, pages 2-4.`)
 	v.Set("recording_inventory_note", `Actual tray and booklet: one medium, three positions, no hidden programme; every position agrees. <inventory>`)
-	v.Set("recording_identity_accept", "yes")
-	v.Set("recording_edition_accept", "yes")
+
 	v.Set("TITLE", "Manual <edit>")
 	v.Set("note", "Ordinary <identity>")
 	v.Set("identifier_note", "Pending <identifier>")
@@ -152,12 +151,12 @@ func TestRecordingIdentityProtectedForms(t *testing.T) {
 		status int
 	}{
 		{"csrf", []string{"forged"}, 403}, {"csrf", nil, 403},
-		{"recording_identity_accept", nil, 400}, {"recording_edition_accept", nil, 400}, {"recording_identity_accept", []string{"wrong"}, 400}, {"recording_edition_accept", []string{"wrong"}, 400},
+		{"recording_identity_accept", []string{"wrong"}, 400}, {"recording_edition_accept", []string{"wrong"}, 400},
 		{"recording_identity_note", []string{""}, 400}, {"recording_edition_reference", []string{""}, 400}, {"recording_inventory_note", []string{""}, 400},
 		{"recording_identity_track", []string{""}, 400}, {"recording_identity_track", []string{f.job.RecordingObservation().Inspection.Preview.Layout.Positions[1].ReleaseTrack}, 400},
 		{"recording_identity_track", []string{"Rejected <choice>"}, 400},
 		{"recording_identity_note", []string{"Repeated <one>", "Repeated <two>"}, 400}, {"recording_inventory_note", []string{strings.Repeat("x", 2001)}, 400},
-		{"recording_identity_accept", []string{"yes", "yes"}, 400}, {"revision", []string{"4"}, 400}, {"revision", []string{"5", "4"}, 400},
+		{"revision", []string{"4"}, 400}, {"revision", []string{"5", "4"}, 400},
 		{"recording_identity_save", []string{strings.Repeat("0", 64)}, 400}, {"recording_inspect", []string{"Mixed <action>"}, 400}, {"unknown", []string{"Unknown <field>"}, 400},
 	} {
 		t.Run(trial.key, func(t *testing.T) {
@@ -237,7 +236,7 @@ func TestRecordingIdentityProtectedForms(t *testing.T) {
 		t.Fatal("discard preselected")
 	}
 	actual := classicalApprovalForm(t, body)
-	actual.Set("accept", "yes")
+
 	actual.Set("complete", "yes")
 	// Keep refusal and explicit-discard coverage with an actually stale draft.
 	j.RecordingSearch.Selected.IdentityDraft.Binding.Observation = strings.Repeat("0", 64)
@@ -247,18 +246,14 @@ func TestRecordingIdentityProtectedForms(t *testing.T) {
 	}
 	for _, path := range []string{"/approve", "/review/initial"} {
 		copy, _ := url.ParseQuery(actual.Encode())
-		copy.Set("initial_accept", "yes")
+
 		w := f.request("POST", path, copy.Encode(), "")
 		if w.Code != 400 || !strings.Contains(w.Body.String(), "explicitly discard") {
 			t.Fatal("draft did not block approval path", path, w.Code)
 		}
 	}
-	actual.Del("accept")
 	actual.Set("recording_identity_discard", j.RecordingIdentityDiscardToken())
-	if w := f.request("POST", "/review/recordings/identity", actual.Encode(), ""); w.Code != 400 {
-		t.Fatal("discard consumed other consent")
-	}
-	actual.Set("recording_identity_discard_accept", "yes")
+
 	w = f.request("POST", "/review/recordings/identity", actual.Encode(), "")
 	if w.Code != 200 {
 		t.Fatal("explicit discard refused", w.Code, w.Body.String())
@@ -268,7 +263,7 @@ func TestRecordingIdentityProtectedForms(t *testing.T) {
 		t.Fatal("discard kept authority or sent request")
 	}
 	actual = classicalApprovalForm(t, w.Body.String())
-	actual.Set("accept", "yes")
+
 	actual.Set("complete", "yes")
 	if w := f.request("POST", "/approve", actual.Encode(), ""); w.Code != 303 {
 		t.Fatal("no-draft prior manual flow changed", w.Code, w.Body.String())
@@ -285,7 +280,6 @@ func TestRecordingIdentityUnsavedInputsAcrossActions(t *testing.T) {
 			switch action {
 			case "initial":
 				path = "/review/initial"
-				v.Del("initial_accept")
 			case "reselection":
 				path = "/review/recordings/select"
 				v.Set("recording_pick", f.job.RecordingSearch.ResultToken()+":"+mbRecording)
@@ -399,7 +393,7 @@ func TestRecordingIdentityApprovalRetainsPending(t *testing.T) {
 			f := recordingIdentityWebFixture(t)
 			v := f.form(t)
 			v.Del("recording_identity_save")
-			v.Set("accept", "yes")
+
 			v.Set("complete", "yes")
 			v.Set("recording_identity_note", "  Pending <performance> & \"quote\"\r\nExact second line  ")
 			v.Set("recording_edition_reference", " Unsaved <edition> material ")
@@ -419,8 +413,6 @@ func TestRecordingIdentityApprovalRetainsPending(t *testing.T) {
 					}
 				}
 				if trial != "consents only" {
-					v.Del("recording_identity_accept")
-					v.Del("recording_edition_accept")
 				}
 			case "stale review":
 				v.Set("revision", "4")

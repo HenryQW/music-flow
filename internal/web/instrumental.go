@@ -22,9 +22,6 @@ func (s *Server) instrumentalDraft(w http.ResponseWriter, r *http.Request, csrf 
 		if action != "save" && action != "discard" {
 			return rev, errors.New("choose save or discard for the instrumental draft")
 		}
-		if len(r.PostForm["instrumental_accept"]) != 1 || r.PostForm.Get("instrumental_accept") != "yes" {
-			return rev, errors.New("instrumental draft consent is required once for this separate draft action")
-		}
 		if len(r.PostForm["instrumental_note"]) != 1 {
 			return rev, errors.New("instrumental draft evidence is missing or repeated")
 		}
@@ -59,7 +56,7 @@ func (s *Server) instrumentalPage(w http.ResponseWriter, r *http.Request, csrf s
 		case action != "verify" && action != "withdraw":
 			p.Error = "Choose verification or withdrawal."
 		default:
-			if e = s.store.SetInstrumental(n, rev, action == "verify", p.Note, r.FormValue("accept") == "yes"); e != nil {
+			if e = s.store.SetInstrumental(n, rev, action == "verify", p.Note, true); e != nil {
 				p.Error = e.Error()
 			}
 		}

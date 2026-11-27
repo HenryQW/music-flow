@@ -5,7 +5,7 @@
   <p class="track-links"><a href="/jobs">Back to Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
-<div class="callout callout-warn">{{template "icon" "warning"}}<div><p>Stop all other processes that write the source, output or staging files. Pause the worker in Settings and wait for active work to finish.</p><p>These checks show the current file arrangement, not historical proof that no exchange ever occurred. This is not a rollback.</p></div></div>
+<div class="callout callout-warn">{{template "icon" "warning"}}<div><p>Stop all other processes that write the source, output or staging files. Pause the worker in Settings and wait for active work to finish.</p><p>The current file arrangement is not historical proof.</p></div></div>
 {{with .Job.Pending}}
 <section aria-labelledby="journal-files-title">
   <h2 id="journal-files-title">Complete journal file set</h2>
@@ -19,7 +19,7 @@
 <section aria-labelledby="archive-effect-title">
   <h2 id="archive-effect-title">Exact effect and limits</h2>
   <ul id="archive-consequences">
-    <li>Save the complete pre-action job and journal permanently in the database archive. Clear only the active publication journal. Keep the track Held, with a history event. Queue nothing.</li>
+    <li>Permanently archive the job and journal in the database. Clear the active journal, keep the track Held and queue nothing.</li>
     <li>Keep every output, stage and archive file in place. Keep approvals, corrections, identifier decisions, skips, ownership and earlier history. Normal cleanup never removes archived staging files.</li>
     <li>No rollback, tag change, staging deletion or backup restoration. No exchanged output is changed.</li>
     <li>A separate Check and retry may build a fresh copy from the approved source through normal validation. It checks the source, ownership and saved skip again. Resume the paused worker only when ready.</li>
@@ -34,8 +34,8 @@
 <form method="post" action="/journal/archive" class="panel approve-panel" aria-labelledby="archive-form-title">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   <h2 id="archive-form-title">Archive the journal and keep Held</h2>
-  <p>All checks run again before saving. Keep the archived directory as permanent evidence, including after a later retry.</p>
-  <div class="form-check consent"><input class="form-check-input" id="archive-accept" name="accept" value="yes" type="checkbox" aria-describedby="archive-consequences" required><label class="form-check-label" for="archive-accept">No other process writes these files. Archive this journal and clear its active reference, keep all files and the track Held, and queue nothing. I understand that the checks show the current arrangement, not its history.</label></div>
+  <p>Keep the archived directory and its files after retry.</p>
+
   <div class="form-actions"><button class="btn btn-primary" id="archive-button">Archive journal and keep Held</button><a class="btn btn-secondary" href="/jobs">Keep active journal</a></div>
 </form>
 {{end}}

@@ -15,7 +15,7 @@ func (s *Server) recordingReleaseLinks(w http.ResponseWriter, r *http.Request, c
 	allowed := []string{"id"}
 	if r.Method == "POST" {
 		values = r.PostForm
-		allowed = []string{"csrf", "id", "revision", "binding", "consent", "action"}
+		allowed = []string{"csrf", "id", "revision", "binding", "action"}
 		if r.URL.RawQuery != "" {
 			err = errors.New("URL observation submissions require body fields only")
 		}
@@ -44,8 +44,6 @@ func (s *Server) recordingReleaseLinks(w http.ResponseWriter, r *http.Request, c
 			err = errors.New("choose one canonical review revision")
 		case values.Get("action") != "observe":
 			err = errors.New("choose the explicit URL observation action")
-		case values.Get("consent") != "yes":
-			err = errors.New("separate MusicBrainz URL observation consent is required")
 		default:
 			err = s.store.ObserveRecordingReleaseLinks(r.Context(), id, rev, values.Get("binding"), true)
 		}

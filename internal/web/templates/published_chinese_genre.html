@@ -8,15 +8,14 @@
 {{if .Blocked}}<div class="callout callout-warn"><p>{{.Blocked}}</p></div>{{else}}
 <section class="panel">
   <h2>Check the language of one genre value</h2>
-  <p>Convert only a complete value that is Traditional Chinese. Keep Japanese, mixed-language and uncertain text unchanged. Shared characters or a storefront do not establish language. This preview grants no identity, classification or processing authority.</p>
+  <p>Convert a complete Traditional Chinese genre.</p><p>Keep Japanese, mixed-language and uncertain text unchanged.</p><details class="panel-details"><summary>Details</summary><p>Shared characters and storefronts do not establish language or original credit.</p></details>
   <form method="post" action="/convert-genre">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="action" value="preview">
     <label class="form-label" for="genre-index">Approved genre value</label>
     <select class="form-select" id="genre-index" name="index" required><option value="">Select one genre</option>{{range $index, $value := index .Job.Approved.Tags "GENRE"}}<option value="{{$index}}">{{$value}}</option>{{end}}</select>
     <label class="form-label" for="genre-language-evidence">Written language evidence for this exact value</label>
     <textarea class="form-control" id="genre-language-evidence" name="evidence" rows="3" required>{{.Note}}</textarea>
-    <div class="form-check consent"><input class="form-check-input" id="genre-chinese" type="checkbox" name="chinese" value="yes" required><label class="form-check-label" for="genre-chinese">I checked that this exact value is Traditional Chinese and eligible for conversion.</label></div>
-    <button class="btn btn-secondary">Preview conversion</button>
+    <button class="btn btn-secondary">Preview Traditional Chinese genre conversion</button>
   </form>
 </section>
 {{if not .Error}}{{with .Job.PublishedChineseGenrePreview}}
@@ -29,8 +28,6 @@
   <p>Approval keeps the other genre values in order, retains earlier decisions and queues a replacement. The published copy stays until validation succeeds.</p>
   <form method="post" action="/convert-genre">
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="apply">
-    <div class="form-check consent"><input class="form-check-input" id="genre-conversion-identity" type="checkbox" name="same_identity" value="yes" required><label class="form-check-label" for="genre-conversion-identity">The recording and exact edition remain unchanged.</label></div>
-    <div class="form-check consent"><input class="form-check-input" id="genre-conversion-accept" type="checkbox" name="accept" value="yes" required><label class="form-check-label" for="genre-conversion-accept">Save this converted genre as a manual correction and queue a validated replacement.</label></div>
     <button class="btn btn-primary">Save conversion and queue</button>
   </form>
 </section>

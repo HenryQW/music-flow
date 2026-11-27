@@ -50,12 +50,10 @@ func TestRecordingGenreProtectedFormAndDisplay(t *testing.T) {
 		}
 		values.Set(key, html.UnescapeString(m[1]))
 	}
-	values.Set("consent", "yes")
+
 	before, _ := f.store.Get(1)
 	for _, v := range []url.Values{
-		{"csrf": {values.Get("csrf")}, "id": {"1"}, "revision": {values.Get("revision")}, "binding": {values.Get("binding")}, "action": {"observe"}},
-		{"csrf": {values.Get("csrf")}, "id": {"1"}, "revision": {values.Get("revision")}, "binding": {values.Get("binding")}, "action": {"observe"}, "consent": {"yes", "yes"}},
-		{"csrf": {values.Get("csrf")}, "id": {"1"}, "revision": {values.Get("revision")}, "binding": {values.Get("binding")}, "action": {"observe"}, "consent": {"yes"}, "unexpected": {"value"}},
+		{"csrf": {values.Get("csrf")}, "id": {"1"}, "revision": {values.Get("revision")}, "binding": {values.Get("binding")}, "action": {"observe"}, "unexpected": {"value"}},
 	} {
 		if w := f.request("POST", "/review/recordings/genres", v.Encode(), ""); w.Code != 400 {
 			t.Fatal("invalid request accepted", w.Code)
@@ -89,7 +87,6 @@ func TestRecordingGenreProtectedFormAndDisplay(t *testing.T) {
 			for _, m := range regexp.MustCompile(`name="([^"]+)" value="([^"]*)"`).FindAllStringSubmatch(block, -1) {
 				v.Add(m[1], html.UnescapeString(m[2]))
 			}
-			v.Del("consent")
 			return v
 		}
 		t.Fatal("missing form", action)
@@ -98,10 +95,7 @@ func TestRecordingGenreProtectedFormAndDisplay(t *testing.T) {
 	choice := form("choose")
 	choice.Set("index", "0")
 	choice.Set("note", "Independent listening confirms the observed genre.")
-	if w := f.request("POST", "/review/recordings/genres", choice.Encode(), ""); w.Code != 400 {
-		t.Fatal("genre choice without consent", w.Code)
-	}
-	choice.Set("consent", "yes")
+
 	choice.Set("index", "1")
 	if w := f.request("POST", "/review/recordings/genres", choice.Encode(), ""); w.Code != 400 {
 		t.Fatal("unobserved genre accepted", w.Code)
@@ -120,10 +114,7 @@ func TestRecordingGenreProtectedFormAndDisplay(t *testing.T) {
 		t.Fatal("missing priority, escaping or separate consent", text)
 	}
 	resolution := form("resolve")
-	if w := f.request("POST", "/review/recordings/genres", resolution.Encode(), ""); w.Code != 400 {
-		t.Fatal("priority without consent", w.Code)
-	}
-	resolution.Set("consent", "yes")
+
 	if w := f.request("POST", "/review/recordings/genres", resolution.Encode(), ""); w.Code != 303 {
 		t.Fatal("priority review failed", w.Code, w.Body.String())
 	}

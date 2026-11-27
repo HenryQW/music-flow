@@ -158,7 +158,7 @@ func relationshipDraftForm(t *testing.T, different bool) {
 	if different && (!strings.Contains(page, "earlier approval") || strings.Contains(page, `name="release_source"`) || !strings.Contains(page, `name="instrumental_source"`)) {
 		t.Fatal("different-identity scope is missing or extended release reuse")
 	}
-	form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "relationship_source": {j.SourceHash}, "relationship_action": {"preview"}, "note": {"Identity <note>"}, "title_note": {"Exact edition <identity> and original title"}, "confirm_title": {"yes"}, flow.TitleOrderField: {strings.Join(s.Settings().Priority, "|")}}
+	form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "relationship_source": {j.SourceHash}, "relationship_action": {"preview"}, "note": {"Identity <note>"}, "title_note": {"Exact edition <identity> and original title"}, flow.TitleOrderField: {strings.Join(s.Settings().Priority, "|")}}
 	for _, key := range flow.Core {
 		form.Set(key, j.Shown(key))
 	}
@@ -184,12 +184,12 @@ func relationshipDraftForm(t *testing.T, different bool) {
 	}
 	j, _ = s.Get(1)
 	page = request("GET", "/review?id=1", nil, "").Body.String()
-	for _, want := range []string{"Imported &lt;composer&gt;", "Imported &lt;conductor&gt;", "Imported &lt;work&gt;", "Composer &lt;credit&gt;", "Conductor &lt;credit&gt;", "Work &lt;title&gt;", "Exact edition &lt;identity&gt;", `name="relationship_preview"`, `for="relationship-note"`, `for="relationship-accept"`} {
+	for _, want := range []string{"Imported &lt;composer&gt;", "Imported &lt;conductor&gt;", "Imported &lt;work&gt;", "Composer &lt;credit&gt;", "Conductor &lt;credit&gt;", "Work &lt;title&gt;", "Exact edition &lt;identity&gt;", `name="relationship_preview"`, `for="relationship-note"`} {
 		if !strings.Contains(page, want) {
 			t.Fatal("missing escaped comparison or ordinary control", want)
 		}
 	}
-	for _, key := range []string{"COMPOSER", "CONDUCTOR", "WORK", "accept"} {
+	for _, key := range []string{"COMPOSER", "CONDUCTOR", "WORK"} {
 		control := regexp.MustCompile(`<input[^>]*id="relationship-` + key + `"[^>]*>`).FindString(page)
 		if control == "" || strings.Contains(control, "checked") || strings.Contains(control, "required") {
 			t.Fatal("missing or preselected relationship choice", key)
@@ -199,7 +199,7 @@ func relationshipDraftForm(t *testing.T, different bool) {
 	form.Set("relationship_preview", strconv.Itoa(j.RelationshipPreview.Revision))
 	form.Set("relationship_action", "select")
 	form.Set("relationship_note", "Booklet <script>alert(1)</script>")
-	form.Set("relationship_accept", "yes")
+
 	form.Set("relationship_field", "WORK")
 	for _, tc := range []struct {
 		key, value, origin string
@@ -207,8 +207,8 @@ func relationshipDraftForm(t *testing.T, different bool) {
 		status             int
 	}{
 		{"csrf", "forged", "", false, 403}, {"csrf", form.Get("csrf"), "https://untrusted.invalid", false, 403},
-		{"relationship_note", "", "", false, 400}, {"relationship_note", "duplicate", "", true, 400}, {"relationship_accept", "", "", false, 400},
-		{"relationship_accept", "yes", "", true, 400}, {"relationship_field", "ARTIST", "", false, 400}, {"relationship_field", "WORK", "", true, 400},
+		{"relationship_note", "", "", false, 400}, {"relationship_note", "duplicate", "", true, 400},
+		{"relationship_field", "ARTIST", "", false, 400}, {"relationship_field", "WORK", "", true, 400},
 		{"designation:WORK", "uncertain", "", false, 400}, {"designation:WORK", "identifier", "", false, 400}, {"designation:WORK", "verify", "", false, 400},
 		{"relationship_preview", "0", "", false, 400}, {"relationship_source", "old", "", false, 400}, {"revision", "0", "", false, 400},
 		{"revision", form.Get("revision"), "", true, 400}, {"TITLE", "Other", "", true, 400},
@@ -231,9 +231,6 @@ func relationshipDraftForm(t *testing.T, different bool) {
 			body := w.Body.String()
 			if strings.Contains(body, "<script>alert(1)</script>") || !strings.Contains(body, ">Manual &lt;title&gt;</textarea>") {
 				t.Fatal("rejection lost escaped edits")
-			}
-			if tc.key == "relationship_accept" && !strings.Contains(body, `href="#relationship-accept"`) {
-				t.Fatal("consent error has no link")
 			}
 			if tc.key == "relationship_note" && !strings.Contains(body, `href="#relationship-note"`) {
 				t.Fatal("evidence error has no link")
@@ -457,10 +454,7 @@ func relationshipDraftForm(t *testing.T, different bool) {
 	// Approval ignores optional submitted values and applies only the exact saved WORK.
 	form.Set("revision", strconv.Itoa(j.Revision))
 	form.Set("profile", "0")
-	if w := request("POST", "/approve", form, ""); w.Code != 400 {
-		t.Fatal("evidence retention replaced final approval consent")
-	}
-	form.Set("accept", "yes")
+
 	if w := request("POST", "/approve", form, ""); w.Code != 400 {
 		t.Fatal("evidence retention replaced completed-import consent")
 	}

@@ -115,12 +115,12 @@ func TestGenreCorrectionProtectedOrdinaryPublication(t *testing.T) {
 			if profile == 0 && !strings.Contains(page, "No canonical genre values") {
 				t.Fatal("missing genre not shown")
 			}
-			for _, control := range []string{"genre-value", "genre-select", "genre-note", "genre-identity", "genre-accept"} {
+			for _, control := range []string{"genre-value", "genre-select", "genre-note"} {
 				if !strings.Contains(page, `for="`+control+`"`) || regexp.MustCompile(`id="`+control+`"[^>]*\bchecked\b`).MatchString(page) {
 					t.Fatal("unlabelled or preselected control", control)
 				}
 			}
-			form := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "GENRE": {"Classical; literal / 描述 <script>"}, "genre": {"yes"}, "note": {"My <script>descriptive judgement</script>"}, "same_identity": {"yes"}, "accept": {"yes"}}
+			form := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "GENRE": {"Classical; literal / 描述 <script>"}, "genre": {"yes"}, "note": {"My <script>descriptive judgement</script>"}}
 			history, err := s.History(j.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -188,7 +188,7 @@ func TestGenreCorrectionProtectedOrdinaryPublication(t *testing.T) {
 				}
 				unchanged()
 			}
-			for _, key := range []string{"csrf", "id", "revision", "GENRE", "genre", "note", "same_identity", "accept"} {
+			for _, key := range []string{"csrf", "id", "revision", "GENRE", "genre", "note"} {
 				for _, repeated := range []bool{false, true} {
 					bad, _ := url.ParseQuery(form.Encode())
 					if repeated {
@@ -216,7 +216,7 @@ func TestGenreCorrectionProtectedOrdinaryPublication(t *testing.T) {
 					unchanged()
 				}
 			}
-			for key, value := range map[string]string{"TITLE": "Must not authorize title", "ARTIST": "Must not authorize artist", "title": "yes", "artists": "yes", "csrf": "forged", "revision": "0", "GENRE": " padded", "genre": "no", "note": "", "same_identity": "no", "accept": "no"} {
+			for key, value := range map[string]string{"TITLE": "Must not authorize title", "ARTIST": "Must not authorize artist", "title": "yes", "artists": "yes", "csrf": "forged", "revision": "0", "GENRE": " padded", "genre": "no", "note": ""} {
 				bad, _ := url.ParseQuery(form.Encode())
 				bad.Set(key, value)
 				w = request("POST", "/correct-genre", bad, "")
@@ -310,7 +310,7 @@ func TestGenreCorrectionProtectedOrdinaryPublication(t *testing.T) {
 			}
 			// Existing direct title/artist forms still need their own evidence.
 			w = request("GET", "/correct-track?id=1", nil, "")
-			credit := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "TITLE": {"Independent corrected title"}, "ARTIST": {"Keep ignored edit"}, "title": {"yes"}, "note": {"Independent original credit"}, "same_identity": {"yes"}, "accept": {"yes"}}
+			credit := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "TITLE": {"Independent corrected title"}, "ARTIST": {"Keep ignored edit"}, "title": {"yes"}, "note": {"Independent original credit"}}
 			if w = request("POST", "/correct-track", credit, ""); w.Code != 303 {
 				t.Fatal("existing title correction broken", w.Code, w.Body.String())
 			}
@@ -392,7 +392,7 @@ func TestGenreCorrectionEncodedBody(t *testing.T) {
 		t.Fatal("no rendered genre form", w.Code)
 	}
 	genre, note := strings.Repeat("流", 16000), strings.Repeat("理", 666)+"ok"
-	form := url.Values{"csrf": {field(w.Body.String(), "csrf")}, "id": {field(w.Body.String(), "id")}, "revision": {field(w.Body.String(), "revision")}, "GENRE": {genre}, "note": {note}, "genre": {"yes"}, "same_identity": {"yes"}, "accept": {"yes"}}
+	form := url.Values{"csrf": {field(w.Body.String(), "csrf")}, "id": {field(w.Body.String(), "id")}, "revision": {field(w.Body.String(), "revision")}, "GENRE": {genre}, "note": {note}, "genre": {"yes"}}
 	before, err := s.List()
 	if err != nil {
 		t.Fatal(err)

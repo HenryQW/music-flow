@@ -15,7 +15,7 @@ func (s *Server) recordingCoverArt(w http.ResponseWriter, r *http.Request, csrf 
 	allowed := []string{"id"}
 	if r.Method == "POST" {
 		values = r.PostForm
-		allowed = []string{"csrf", "id", "revision", "binding", "consent", "action"}
+		allowed = []string{"csrf", "id", "revision", "binding", "action"}
 		if r.URL.RawQuery != "" {
 			err = errors.New("cover art listing submissions require body fields only")
 		}
@@ -44,8 +44,6 @@ func (s *Server) recordingCoverArt(w http.ResponseWriter, r *http.Request, csrf 
 			err = errors.New("choose one canonical review revision")
 		case values.Get("action") != "observe":
 			err = errors.New("choose the explicit cover art listing action")
-		case values.Get("consent") != "yes":
-			err = errors.New("separate Cover Art Archive listing consent is required")
 		default:
 			err = s.store.ObserveCoverArt(r.Context(), id, rev, values.Get("binding"), true)
 		}

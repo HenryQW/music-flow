@@ -23,7 +23,7 @@ func TestProviderAlbumArtistWebReview(t *testing.T) {
 	}
 	approve := classicalApprovalForm(t, identity.Body.String())
 	approve.Set("complete", "yes")
-	approve.Set("accept", "yes")
+
 	if w := f.request("POST", "/approve", approve.Encode(), ""); w.Code != http.StatusSeeOther {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -79,14 +79,11 @@ func TestProviderAlbumArtistWebReview(t *testing.T) {
 	if page.Code != 200 || len(csrf) != 2 || !strings.Contains(body, "First &lt;script&gt;") || !strings.Contains(body, " &amp; ") {
 		t.Fatal("credit page", page.Code, body)
 	}
-	if !strings.Contains(body, `for="nonmixed-note">Written evidence that this is not a mixed-language release`) || !strings.Contains(body, `for="nonmixed-consent">I confirm this is not a mixed-language release`) {
+	if !strings.Contains(body, `for="nonmixed-note">Written evidence that this is not a mixed-language release`) {
 		t.Fatal("consent does not identify mixed-language eligibility")
 	}
-	form := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "attempt": {"1"}, "credit_note": {"Original sleeve"}, "nonmixed_note": {"Not mixed"}, "nonclassical_note": {"Not classical"}, "credit_consent": {"yes"}, "nonmixed_consent": {"yes"}}
-	if w := f.request("POST", "/release/album-artist-refresh/preview", form.Encode(), ""); w.Code != 400 {
-		t.Fatal("missing consent", w.Code, w.Body.String())
-	}
-	form.Set("nonclassical_consent", "yes")
+	form := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "attempt": {"1"}, "credit_note": {"Original sleeve"}, "nonmixed_note": {"Not mixed"}, "nonclassical_note": {"Not classical"}}
+
 	if w := f.request("POST", "/release/album-artist-refresh/preview", form.Encode(), ""); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -97,10 +94,7 @@ func TestProviderAlbumArtistWebReview(t *testing.T) {
 		t.Fatal("preview", page.Code, body)
 	}
 	apply := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "preview": {preview[1]}}
-	if w := f.request("POST", "/release/album-artist-refresh/apply", apply.Encode(), ""); w.Code != 400 {
-		t.Fatal("missing application consent", w.Code)
-	}
-	apply.Set("consent", "yes")
+
 	if w := f.request("POST", "/release/album-artist-refresh/apply", apply.Encode(), ""); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
 	}

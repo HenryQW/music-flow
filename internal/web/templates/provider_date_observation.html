@@ -2,8 +2,8 @@
 {{$page := .ProviderDate}}
 <section class="panel">
   <h1>Observe the MusicBrainz release date</h1>
-  <p>This request observes one explicitly associated release. It does not apply metadata, establish identity, authorize processing, replace manual corrections or change correction previews.</p>
-  <p>The request checks each approved member's accepted source-bound recording and edition. It also checks every listed member, source and owned output again before dispatch and before saving.</p>
+  <p>Observe the date for one associated release.</p><details class="panel-details"><summary>Details</summary><p>Observation does not apply metadata, approve identity or processing, or replace corrections or previews.</p></details>
+  <p>Dispatch and save require valid member, source and output evidence.</p>
   <p><a href="/release/date-application?release={{$page.Release}}">Review the separate DATE preview and application history</a></p>
   <h2>Current members</h2>
   {{if $page.MembershipUnknown}}<p>Current membership is unknown because the saved jobs could not be checked safely. This saved request is read-only.</p>{{else if $page.Members}}<ul>{{range $page.Members}}<li><span class="value">{{.Source}}</span> · revision {{.Revision}} · {{if .Approved}}approved{{else}}not approved{{end}}</li>{{end}}</ul>{{else}}<p>No current members. This saved request is read-only.</p>{{end}}
@@ -59,7 +59,6 @@
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <input type="hidden" name="release" value="{{$page.Release}}">
   <input type="hidden" name="snapshot" value="{{$page.Token}}">
-  <div class="form-check"><input class="form-check-input" type="checkbox" id="date-request-consent" name="consent" value="yes" required><label class="form-check-label" for="date-request-consent">I consent to this MusicBrainz request for this associated release.</label></div>
   <button type="submit" class="btn btn-primary">Request date observation</button>
 </form>{{end}}
 {{end}}

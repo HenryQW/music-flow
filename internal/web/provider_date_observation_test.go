@@ -31,8 +31,7 @@ func TestProviderDateObservationProtectedAndEscaped(t *testing.T) {
 		t.Fatal("associated release has no observation link")
 	}
 	page := f.request("GET", "/release/date-observation?release=1", "", "")
-	checkbox := regexp.MustCompile(`<input[^>]*id="date-request-consent"[^>]*>`).FindString(page.Body.String())
-	if page.Code != 200 || !strings.Contains(page.Body.String(), "does not apply metadata") || !strings.Contains(checkbox, `type="checkbox"`) || !strings.Contains(checkbox, " required") || strings.Contains(checkbox, " checked") || !strings.Contains(page.Body.String(), `for="date-request-consent"`) {
+	if page.Code != 200 || !strings.Contains(page.Body.String(), "does not apply metadata") {
 		t.Fatalf("unsafe observation page: %d %s", page.Code, page.Body.String())
 	}
 	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(page.Body.String())
@@ -41,10 +40,7 @@ func TestProviderDateObservationProtectedAndEscaped(t *testing.T) {
 		t.Fatal("missing form tokens")
 	}
 	v := url.Values{"csrf": {csrf[1]}, "snapshot": {snapshot[1]}, "release": {"1"}}
-	if w := f.request("POST", "/release/date-observation", v.Encode(), ""); w.Code != 400 || f.provider.calls != 0 || !strings.Contains(w.Body.String(), "consent is required") {
-		t.Fatalf("missing consent dispatched or not shown: %d", w.Code)
-	}
-	v.Set("consent", "yes")
+
 	v.Set("csrf", "wrong")
 	if w := f.request("POST", "/release/date-observation", v.Encode(), ""); w.Code != 403 || f.provider.calls != 0 {
 		t.Fatal("invalid form token accepted", w.Code)
@@ -119,7 +115,7 @@ func TestProviderDateCanceledPostSkipsPageScan(t *testing.T) {
 	if len(csrf) != 2 || len(snapshot) != 2 {
 		t.Fatal("missing tokens")
 	}
-	v := url.Values{"csrf": {csrf[1]}, "snapshot": {snapshot[1]}, "release": {"1"}, "consent": {"yes"}}
+	v := url.Values{"csrf": {csrf[1]}, "snapshot": {snapshot[1]}, "release": {"1"}}
 	for _, deadline := range []bool{false, true} {
 		var ctx context.Context
 		var cancel context.CancelFunc
@@ -186,7 +182,7 @@ func TestProviderDateObservationRemainsVisibleAfterLastMemberLeaves(t *testing.T
 	if len(csrf) != 2 {
 		t.Fatal("missing form token")
 	}
-	form := url.Values{"csrf": {csrf[1]}, "snapshot": {"forged"}, "release": {"1"}, "consent": {"yes"}}
+	form := url.Values{"csrf": {csrf[1]}, "snapshot": {"forged"}, "release": {"1"}}
 	if w := f.request("POST", "/release/date-observation", form.Encode(), ""); w.Code != http.StatusBadRequest {
 		t.Fatalf("empty release accepted a request: %d", w.Code)
 	}
@@ -210,7 +206,7 @@ func TestProviderDateCanceledPostReportsOutcomeSaveFailure(t *testing.T) {
 	}
 	approve := classicalApprovalForm(t, identity.Body.String())
 	approve.Set("complete", "yes")
-	approve.Set("accept", "yes")
+
 	if w := f.request("POST", "/approve", approve.Encode(), ""); w.Code != http.StatusSeeOther {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -259,7 +255,7 @@ func TestProviderDateCanceledPostReportsOutcomeSaveFailure(t *testing.T) {
 		cancel()
 		return nil, context.Canceled
 	})
-	v := url.Values{"csrf": {csrf[1]}, "snapshot": {snapshot[1]}, "release": {"1"}, "consent": {"yes"}}
+	v := url.Values{"csrf": {csrf[1]}, "snapshot": {snapshot[1]}, "release": {"1"}}
 	r := httptest.NewRequest("POST", "/release/date-observation", strings.NewReader(v.Encode())).WithContext(ctx)
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	for _, cookie := range f.cookies {

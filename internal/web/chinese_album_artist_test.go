@@ -85,7 +85,7 @@ func TestChineseAlbumArtistWebControls(t *testing.T) {
 		}
 		return html.UnescapeString(match[1])
 	}
-	form := url.Values{"csrf": {csrf}, "release": {"1"}, "index": {"1"}, "displayed": {displayed(page)}, "evidence": {"Chinese artist on booklet"}, "chinese": {"yes"}}
+	form := url.Values{"csrf": {csrf}, "release": {"1"}, "index": {"1"}, "displayed": {displayed(page)}, "evidence": {"Chinese artist on booklet"}}
 	if w := request("POST", "/release/convert-album-artist", form); w.Code != 303 {
 		t.Fatalf("preview: %d %s", w.Code, w.Body.String())
 	}
@@ -204,7 +204,7 @@ func TestChineseAlbumArtistWebControls(t *testing.T) {
 	if len(match) != 2 {
 		t.Fatal("missing preview")
 	}
-	apply := url.Values{"csrf": {csrf}, "release": {"1"}, "preview": {match[1]}, "note": {"Booklet"}, "credit": {"yes"}, "accept": {"yes"}}
+	apply := url.Values{"csrf": {csrf}, "release": {"1"}, "preview": {match[1]}, "note": {"Booklet"}}
 	if w := request("POST", "/release/convert-album/apply", apply); w.Code != 400 {
 		t.Fatal("album route accepted artist preview")
 	}

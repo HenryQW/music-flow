@@ -15,7 +15,7 @@ func (s *Server) partialIdentifierReview(w http.ResponseWriter, r *http.Request,
 	allowed := []string{"id"}
 	if r.Method == "POST" {
 		values = r.PostForm
-		allowed = []string{"csrf", "id", "revision", "source", "consent"}
+		allowed = []string{"csrf", "id", "revision", "source"}
 		if r.URL.RawQuery != "" {
 			err = errors.New("candidate requests require body fields only")
 		}
@@ -49,8 +49,6 @@ func (s *Server) partialIdentifierReview(w http.ResponseWriter, r *http.Request,
 		switch {
 		case e != nil || rev < 1 || strconv.Itoa(rev) != values.Get("revision"):
 			err = errors.New("choose one canonical review revision")
-		case values.Get("consent") != "yes":
-			err = errors.New("separate consent to request candidates is required")
 		default:
 			var result flow.PartialIdentifierCandidates
 			result, err = s.store.ReviewPartialIdentifiers(r.Context(), id, rev, values.Get("source"), true)

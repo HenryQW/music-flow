@@ -2,7 +2,7 @@
 {{$page := .ProviderAlbumArtist}}
 <section class="panel">
   <h1>Review the MusicBrainz release album artist</h1>
-  <p>Review uses the retained release observation. It does not establish identity, approve import or authorize processing.</p>
+  <p>Review album artists from the retained release observation.</p><details class="panel-details"><summary>Details</summary><p>Observation gives no identity, import or processing approval.</p></details>
   <p><a href="/release/album-refresh?release={{$page.Release}}">View or request release evidence</a></p>
   <p>Changed published members are queued for validated replacement. Skipped and failed members keep their current state.</p>
   {{if $page.RequestBlocked}}<p role="alert">Review is blocked: {{$page.RequestBlocked}}</p>{{end}}
@@ -21,11 +21,8 @@
   <form method="post" action="/release/album-artist-refresh/preview">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="attempt" value="{{$page.Latest.Number}}">
     <label for="credit-note">Written evidence of the original release artist credit</label><textarea class="form-control" id="credit-note" name="credit_note" maxlength="2000" required></textarea>
-    <div class="form-check"><input class="form-check-input" type="checkbox" id="credit-consent" name="credit_consent" value="yes" required><label class="form-check-label" for="credit-consent">I confirm the original release artist credit.</label></div>
     <label for="nonmixed-note">Written evidence that this is not a mixed-language release</label><textarea class="form-control" id="nonmixed-note" name="nonmixed_note" maxlength="2000" required></textarea>
-    <div class="form-check"><input class="form-check-input" type="checkbox" id="nonmixed-consent" name="nonmixed_consent" value="yes" required><label class="form-check-label" for="nonmixed-consent">I confirm this is not a mixed-language release.</label></div>
     <label for="nonclassical-note">Written evidence that the release is not classical</label><textarea class="form-control" id="nonclassical-note" name="nonclassical_note" maxlength="2000" required></textarea>
-    <div class="form-check"><input class="form-check-input" type="checkbox" id="nonclassical-consent" name="nonclassical_consent" value="yes" required><label class="form-check-label" for="nonclassical-consent">I confirm this non-classical credit applies.</label></div>
     <button class="btn btn-secondary" type="submit">Preview ALBUMARTIST changes</button>
   </form>{{end}}{{end}}
 </section>
@@ -39,7 +36,7 @@
   <table class="table"><caption>Current values and effect for every member</caption><thead><tr><th scope="col">Member</th><th scope="col">Ordered current ALBUMARTIST</th><th scope="col">Source</th><th scope="col">Effect</th></tr></thead><tbody>
   {{range $page.Rows}}<tr><th scope="row">{{.Job.Source}}</th><td>{{if .Job.Approved}}{{range index .Job.Approved.Tags "ALBUMARTIST"}}<span class="value">{{.}}</span> {{end}}{{else}}not approved{{end}}</td><td>{{index .Sources "ALBUMARTIST"}}</td><td>{{.Effect}}</td></tr>{{end}}
   </tbody></table>
-  <form method="post" action="/release/album-artist-refresh/apply"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="preview" value="{{.Number}}"><div class="form-check"><input class="form-check-input" type="checkbox" id="artist-apply" name="consent" value="yes" required><label class="form-check-label" for="artist-apply">I consent to apply these album artists to the eligible approved members.</label></div><button class="btn btn-primary" type="submit">Apply ALBUMARTIST</button></form>
+  <form method="post" action="/release/album-artist-refresh/apply"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="preview" value="{{.Number}}"><button class="btn btn-primary" type="submit">Apply ALBUMARTIST</button></form>
   {{end}}
 </section>{{end}}
 <section class="panel"><h2>Saved ALBUMARTIST decisions</h2>

@@ -20,7 +20,7 @@ func testInstrumentalWithdrawalForm(t *testing.T, s *flow.Store, handler http.Ha
 	path := "/lyrics/policy?id=" + strconv.FormatInt(j.ID, 10)
 	w := request("GET", path, nil)
 	page := w.Body.String()
-	for _, text := range []string{"Private &lt;script&gt;instrumental evidence&lt;/script&gt;", "Old &lt;source&gt;", "Old &lt;version&gt;", "Saved consent time", "Saved &lt;script&gt;lyric&lt;/script&gt;", "still-blocking lyric policy", "fresh policy preview", "Current scanned source hash", `for="lyric-withdraw-accept"`, `action="/lyrics/policy/withdraw-instrumental"`} {
+	for _, text := range []string{"Private &lt;script&gt;instrumental evidence&lt;/script&gt;", "Old &lt;source&gt;", "Old &lt;version&gt;", "Saved consent time", "Saved &lt;script&gt;lyric&lt;/script&gt;", "still-blocking lyric policy", "fresh policy preview", "Current scanned source hash", `id="lyric-withdraw-confirm"`, `action="/lyrics/policy/withdraw-instrumental"`} {
 		if w.Code != 200 || !strings.Contains(page, text) {
 			t.Fatal("withdrawal scope or escaped evidence missing", text, w.Code)
 		}
@@ -36,7 +36,7 @@ func testInstrumentalWithdrawalForm(t *testing.T, s *flow.Store, handler http.Ha
 		}
 		return match[1]
 	}
-	form := url.Values{"csrf": {value(page, "csrf")}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "preview": {value(page, "preview")}, "withdraw_accept": {"yes"}}
+	form := url.Values{"csrf": {value(page, "csrf")}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "preview": {value(page, "preview")}}
 	unchanged := func() {
 		t.Helper()
 		got, e := s.Get(j.ID)
@@ -45,7 +45,7 @@ func testInstrumentalWithdrawalForm(t *testing.T, s *flow.Store, handler http.Ha
 		}
 	}
 	if j.Replaces != 0 {
-		if strings.Index(page, `id="lyric-policy-link"`) > strings.Index(page, `id="lyric-withdraw-accept"`) || !strings.Contains(page, "does not mean cancellation is available") || !strings.Contains(page, "withdrawal closes any remaining source-link cancellation window") {
+		if strings.Index(page, `id="lyric-policy-link"`) > strings.Index(page, `id="lyric-withdraw-confirm"`) || !strings.Contains(page, "does not mean cancellation is available") || !strings.Contains(page, "This applies to policy confirmation and to the separate instrumental withdrawal.") {
 			t.Fatal("missing cancellation warning before consent")
 		}
 		if _, _, blocked, e := s.LinkCancellation(j.ID); e != nil || blocked != nil {
@@ -56,15 +56,15 @@ func testInstrumentalWithdrawalForm(t *testing.T, s *flow.Store, handler http.Ha
 	if !strings.Contains(status.Body.String(), "separate audited instrumental withdrawal") || strings.Contains(status.Body.String(), `id="instrumental-save"`) {
 		t.Fatal("ordinary status offered unaudited withdrawal")
 	}
-	ordinary := url.Values{"csrf": form["csrf"], "id": form["id"], "revision": form["revision"], "action": {"withdraw"}, "accept": {"yes"}}
+	ordinary := url.Values{"csrf": form["csrf"], "id": form["id"], "revision": form["revision"], "action": {"withdraw"}}
 	if w = request("POST", "/instrumental", ordinary); w.Code != 400 {
 		t.Fatal("ordinary status bypassed audit", w.Code)
 	}
-	if w = request("POST", "/lyrics/policy", url.Values{"csrf": form["csrf"], "id": form["id"], "revision": form["revision"], "preview": form["preview"], "accept": {"yes"}}); w.Code != 400 {
+	if w = request("POST", "/lyrics/policy", url.Values{"csrf": form["csrf"], "id": form["id"], "revision": form["revision"], "preview": form["preview"]}); w.Code != 400 {
 		t.Fatal("policy consent withdrew conflict", w.Code)
 	}
 	unchanged()
-	for _, key := range []string{"csrf", "id", "revision", "preview", "withdraw_accept"} {
+	for _, key := range []string{"csrf", "id", "revision", "preview"} {
 		for _, repeated := range []bool{false, true} {
 			bad, _ := url.ParseQuery(form.Encode())
 			if repeated {
@@ -72,7 +72,7 @@ func testInstrumentalWithdrawalForm(t *testing.T, s *flow.Store, handler http.Ha
 			} else {
 				delete(bad, key)
 			}
-			bad.Set("accept", "yes") // Policy consent must not replace withdrawal consent.
+
 			want := 400
 			if key == "csrf" && !repeated {
 				want = 403
@@ -81,13 +81,10 @@ func testInstrumentalWithdrawalForm(t *testing.T, s *flow.Store, handler http.Ha
 			if w.Code != want {
 				t.Fatal("withdrawal field boundary", key, repeated, w.Code)
 			}
-			if key == "withdraw_accept" && (!strings.Contains(w.Body.String(), `href="#lyric-withdraw-accept"`) || !strings.Contains(w.Body.String(), "Private &lt;script&gt;instrumental evidence&lt;/script&gt;")) {
-				t.Fatal("missing error control or escaped rejected evidence")
-			}
 			unchanged()
 		}
 	}
-	for key, wrong := range map[string]string{"csrf": "wrong", "revision": strconv.Itoa(j.Revision - 1), "preview": "wrong", "withdraw_accept": "no"} {
+	for key, wrong := range map[string]string{"csrf": "wrong", "revision": strconv.Itoa(j.Revision - 1), "preview": "wrong"} {
 		bad, _ := url.ParseQuery(form.Encode())
 		bad.Set(key, wrong)
 		want := 400
@@ -140,7 +137,7 @@ func testInstrumentalWithdrawalForm(t *testing.T, s *flow.Store, handler http.Ha
 			t.Fatal("withdrawal kept cancellation open", e)
 		}
 	}
-	policy := url.Values{"csrf": form["csrf"], "id": form["id"], "revision": {strconv.Itoa(got.Revision)}, "preview": form["preview"], "accept": {"yes"}}
+	policy := url.Values{"csrf": form["csrf"], "id": form["id"], "revision": {strconv.Itoa(got.Revision)}, "preview": form["preview"]}
 	if w = request("POST", "/lyrics/policy", policy); w.Code != 400 {
 		t.Fatal("old policy preview accepted after withdrawal")
 	}

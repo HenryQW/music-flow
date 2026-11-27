@@ -3,7 +3,7 @@
 <section class="panel" id="recording-title" aria-labelledby="recording-title-heading">
  <h2 id="recording-title-heading">Conditional original title: UNAPPROVED</h2>
  <p>This separate choice can use only the exact release-track title from your saved identity draft at first processing approval.</p>
- <p>Identity alone grants no original-title consent. This action changes no approval, identifiers, artists, relationships, classification, layout, mapping, files or queue.</p>
+ <details class="panel-details"><summary>Details</summary><p>Identity consent does not cover original titles. This choice remains separate from other fields and processing.</p></details>
  {{if .Job.RecordingTitleChoice}}
  <p>The conditional choice is saved. Discarding its identity draft also retires this choice. New inspections and selections retire both.</p>
  {{else if .Job.RecordingTitleToken}}
@@ -13,7 +13,6 @@
  <label class="form-label" for="recording-title-note">Independent written original-title evidence</label>
  <textarea class="form-control" name="recording_title_note" id="recording-title-note" maxlength="2000" rows="3"></textarea>
  <p>Use 1 to 2,000 bytes without surrounding whitespace. Cover the imported-edition title for instrumentals. Rejected text stays read-only.</p>
- <div class="consent"><input class="form-check-input" type="checkbox" id="recording-title-accept" name="recording_title_accept" value="yes"><label class="form-check-label" for="recording-title-accept">My independent evidence establishes this exact original release-track title. Save only a conditional, unapproved title choice, not identity or processing approval.</label></div>
  <button class="btn btn-secondary" name="recording_title_save" value="{{.Job.RecordingTitleToken}}" formaction="/review/recordings/title" formnovalidate>Save conditional original title unapproved</button>
  {{else}}<p class="warn">The saved identity cannot currently offer an exact conditional title. Review or explicitly discard it.</p>{{end}}
 </section>

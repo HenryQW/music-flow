@@ -12,7 +12,7 @@ import (
 func (s *Server) recoverProviderCooldown(w http.ResponseWriter, r *http.Request, csrf string) {
 	var err error
 	for key, values := range r.PostForm {
-		if !slices.Contains([]string{"csrf", "provider", "observed", "consent"}, key) || len(values) != 1 {
+		if !slices.Contains([]string{"csrf", "provider", "observed"}, key) || len(values) != 1 {
 			err = errors.New("cooldown recovery fields must be known and occur at most once; nothing was changed")
 		}
 	}
@@ -21,7 +21,7 @@ func (s *Server) recoverProviderCooldown(w http.ResponseWriter, r *http.Request,
 	}
 	notice := ""
 	if err == nil {
-		notice, err = s.store.RecoverProviderCooldown(r.PostForm.Get("provider"), r.PostForm.Get("observed"), r.PostForm.Get("consent") == "yes")
+		notice, err = s.store.RecoverProviderCooldown(r.PostForm.Get("provider"), r.PostForm.Get("observed"), true)
 	}
 	if err != nil {
 		p, _ := s.jobPage(csrf)

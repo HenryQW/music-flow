@@ -150,7 +150,7 @@ func TestReleaseLayoutProtectedOrdinaryForm(t *testing.T) {
 	}
 	j, _ = s.Get(j.ID)
 	formForPage := func(page string) url.Values {
-		v := url.Values{"consent": {"yes"}}
+		v := url.Values{}
 		for _, key := range []string{"csrf", "release", "track", "number", "binding"} {
 			v.Set(key, field(page, key))
 		}
@@ -168,7 +168,7 @@ func TestReleaseLayoutProtectedOrdinaryForm(t *testing.T) {
 		values []string
 		code   int
 	}{
-		{"consent", nil, 400}, {"consent", []string{"no"}, 400}, {"consent", []string{"yes", "yes"}, 400}, {"csrf", []string{"bad"}, 403}, {"csrf", []string{form.Get("csrf"), form.Get("csrf")}, 400}, {"release", []string{"1", "1"}, 400}, {"number", []string{"-1"}, 400}, {"binding", []string{strings.Repeat("0", 64)}, 400}, {"TITLE", []string{"Injected"}, 400}, {"accept", []string{"yes"}, 400}, {"binding", []string{strings.Repeat("x", 129<<10)}, 400},
+		{"csrf", []string{"bad"}, 403}, {"csrf", []string{form.Get("csrf"), form.Get("csrf")}, 400}, {"release", []string{"1", "1"}, 400}, {"number", []string{"-1"}, 400}, {"binding", []string{strings.Repeat("0", 64)}, 400}, {"TITLE", []string{"Injected"}, 400}, {"binding", []string{strings.Repeat("x", 129<<10)}, 400},
 	} {
 		v, _ := url.ParseQuery(form.Encode())
 		if trial.values == nil {
@@ -209,7 +209,7 @@ func TestReleaseLayoutProtectedOrdinaryForm(t *testing.T) {
 	if len(positionForms) != 3 || regexp.MustCompile(`id="position-consent-[^"]*"[^>]*\bchecked\b`).MatchString(page) {
 		t.Fatal("missing independent unchecked position forms")
 	}
-	positionForm := url.Values{"consent": {"yes"}}
+	positionForm := url.Values{}
 	for _, key := range []string{"csrf", "release", "track", "position", "binding"} {
 		positionForm.Set(key, field(positionForms[1], key))
 	}
@@ -219,7 +219,6 @@ func TestReleaseLayoutProtectedOrdinaryForm(t *testing.T) {
 		values []string
 		code   int
 	}{
-		{"consent", nil, 400}, {"consent", []string{"no"}, 400}, {"consent", []string{"yes", "yes"}, 400},
 		{"csrf", []string{"bad"}, 403}, {"csrf", []string{positionForm.Get("csrf"), positionForm.Get("csrf")}, 400},
 		{"position", []string{"1", "1"}, 400}, {"position", []string{"0"}, 400}, {"position", []string{"-1"}, 400},
 		{"position", []string{"1000"}, 400}, {"release", []string{"1", "1"}, 400}, {"track", []string{strconv.FormatInt(other.ID, 10)}, 400},

@@ -7,7 +7,7 @@
     {{with .Result.Artist}}<p>Supplied recording artist credit: {{.}}.</p>{{end}}
     <p>Source: <span class="path">{{.Source}}</span>. Source version: <span class="path">{{.SourceHash}}</span>.</p>
     <p>Selection time: {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>
-    <p id="recording-inspection-overview">This is observation only, not accepted identity, an exact edition, original credit, completed import or processing permission. No title, artist, identifier or release-track decision is saved. No membership, tags, files or queue change.</p>
+    <p id="recording-inspection-overview">Inspect one MusicBrainz release for the selected recording.</p>
   </div>
   <div class="lookup-body">
     <label class="form-label" for="recording-release">MusicBrainz release identifier for inspection</label>
@@ -16,7 +16,7 @@
     <p class="field-error" id="recording-release-error">{{fieldError $.Error "recording release identifier"}}</p>
     <button class="btn btn-secondary" id="recording-inspect-button" name="recording_inspect" value="{{.RequestToken}}" formaction="/review/recordings/release" formnovalidate aria-describedby="recording-inspection-help" data-busy="Inspecting MusicBrainz release…">Inspect release for selected recording</button>
     <p id="recording-inspection-help">Inspection is a separate fresh request. Discard any unapproved manual release date separately before inspection. Starting it removes saved edition reuse proposals, the identity draft and the unapproved recording genre observation. It also removes the conditional track title, provider release date, album title, album-title conversion, album artist, album-artist conversion, relationship and track artist choices, plus their relationship and track-credit observations. Any conditional track-title conversion is also removed. This happens even if the request fails. Core edits stay unapproved; other form choices stay unsaved.</p>
-    <p>At most 131,072 encoded observation bytes and 524,288 projected job bytes can be saved. Larger supported layouts are refused without truncation.</p>
+    <details class="panel-details"><summary>Details</summary><p>Larger observations are refused without truncation. The limit is 131,072 encoded observation bytes and 524,288 projected job bytes. A separate review must establish identity and original credits.</p></details>
     {{if $.Job.RecordingGenreToken}}<p><a href="/review/recordings/genres?id={{$.Job.ID}}">Observe MusicBrainz community genre tags for this separately reviewed recording</a>. This does not save unsaved Review edits or choose a genre.</p>{{end}}
     {{with .GenreObservation}}<p>Recording genre observation: latest attempt {{.Number}}, {{.Status}}. It is unapproved and retires with this recording selection, identity or source, or on approval. <a href="/review/recordings/genres?id={{$.Job.ID}}">View attempts and retained evidence</a>.</p>{{end}}
     {{with .Inspection}}

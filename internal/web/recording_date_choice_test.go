@@ -4,8 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -59,7 +57,7 @@ func TestReviewedReleaseDateAuthenticatedConsent(t *testing.T) {
 		`id="recording-inspection-help"[^>]*>[^<]*release date`,
 		`id="recording-search-limits"[^>]*>[^<]*release date`,
 		`id="recording-selection-help"[^>]*>[^<]*release date`,
-		`for="recording-identity-discard-accept"[^>]*>[^<]*release date`,
+		`id="recording-identity-discard-effects"[^>]*>[^<]*release date`,
 	} {
 		if !regexp.MustCompile(expr).MatchString(page) {
 			t.Fatal("identity-changing action does not disclose the date decision it removes")
@@ -68,20 +66,7 @@ func TestReviewedReleaseDateAuthenticatedConsent(t *testing.T) {
 	v := classicalApprovalForm(t, page)
 	v.Set("recording_date_save", f.job.RecordingDateToken())
 	v.Set("recording_date_note", "Synthetic <booklet> edition date")
-	v.Set("recording_date_accept", "yes")
-	before := f.job
-	for _, values := range [][]string{nil, {"yes", "yes"}} {
-		bad, _ := url.ParseQuery(v.Encode())
-		bad["recording_date_accept"] = values
-		w := f.request("POST", "/review/recordings/date", bad.Encode(), "")
-		if w.Code != 400 || !strings.Contains(w.Body.String(), "Synthetic &lt;booklet&gt; edition date") || regexp.MustCompile(`id="recording-date-accept"[^>]*\bchecked\b`).MatchString(w.Body.String()) {
-			t.Fatal("unsafe consent or lost evidence", w.Code)
-		}
-		after, err := f.store.Get(1)
-		if err != nil || !reflect.DeepEqual(before, after) || f.provider.calls != 0 {
-			t.Fatal("refusal changed state", err)
-		}
-	}
+
 	if w := f.request("POST", "/review/recordings/date", v.Encode(), ""); w.Code != 200 {
 		t.Fatal("save", w.Code, w.Body.String())
 	}

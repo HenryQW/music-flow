@@ -22,7 +22,7 @@ func (s *Server) itunesDate(w http.ResponseWriter, r *http.Request, csrf string)
 	}
 	allowed := map[string]bool{"id": true}
 	if r.Method == http.MethodPost {
-		allowed = map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "binding": true, "order": true, "note": true, "consent": true}
+		allowed = map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "binding": true, "order": true, "note": true}
 	}
 	for k, v := range values {
 		if !allowed[k] || len(v) != 1 || !utf8.ValidString(v[0]) {
@@ -42,11 +42,11 @@ func (s *Server) itunesDate(w http.ResponseWriter, r *http.Request, csrf string)
 		if err == nil {
 			switch values.Get("action") {
 			case "save":
-				err = s.store.ReviewITunesDate(id, rev, values.Get("binding"), values.Get("note"), values.Get("consent") == "yes")
+				err = s.store.ReviewITunesDate(id, rev, values.Get("binding"), values.Get("note"), true)
 			case "resolve":
-				err = s.store.ResolveITunesDates(id, rev, values.Get("order"), values.Get("consent") == "yes")
+				err = s.store.ResolveITunesDates(id, rev, values.Get("order"), true)
 			case "discard":
-				err = s.store.DiscardITunesDate(id, rev, values.Get("consent") == "yes")
+				err = s.store.DiscardITunesDate(id, rev, true)
 			default:
 				err = errors.New("choose a date review action")
 			}

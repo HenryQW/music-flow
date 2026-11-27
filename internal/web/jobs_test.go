@@ -36,7 +36,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 	defer db.Close()
 	// These are saved records, not new approvals. Display must retain the old
 	// conditions even for states that no current action would create.
-	rich := `"Approved":{"Tags":{"TITLE":["<Saved>","Second"],"ARTIST":["A & B","C"],"ALBUM":["<Album>"],"MUSICBRAINZ_TRACKID":["unverified"],"LYRICS:eng:ID":["saved content"]},"Artwork":"YQ=="},"SourceHash":"version","ApprovedSourceHash":"version","ApprovalNote":"written evidence","Selected":{"SourceHash":"version"},"Owned":[{"Path":"library/<copy>.m4a"}],"Release":{"ID":4}`
+	rich := `"Approved":{"Tags":{"TITLE":["<Saved>","Second"],"ARTIST":["A & B","C"],"ALBUM":["<Album>"],"MUSICBRAINZ_TRACKID":["unverified"],"LYRICS:eng:ID":["saved content"]},"ArtworkSHA256":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb","ArtworkBytes":1},"SourceHash":"version","ApprovedSourceHash":"version","ApprovalNote":"written evidence","Selected":{"SourceHash":"version"},"Owned":[{"Path":"library/<copy>.m4a"}],"Release":{"ID":4}`
 	bodies := []string{
 		`"State":"published",` + rich,
 		`"State":"published",` + rich + `,"Pending":{}`,
@@ -228,7 +228,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 	}
 	// Corrupt the oldest record: all newer rows are decoded first, but none
 	// may escape in a partial successful response. Non-display fields count.
-	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"replaced","Retry":{"Due":"invalid"}}`, `{"State":"unknown","Proposed":{"Artwork":"invalid"}}`} {
+	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"replaced","Retry":{"Due":"invalid"}}`, `{"State":"unknown","Proposed":{"Artwork":"YQ=="}}`} {
 		if _, e := db.Exec("UPDATE jobs SET body=? WHERE id=1", corrupt); e != nil {
 			t.Fatal(e)
 		}

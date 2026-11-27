@@ -220,7 +220,7 @@ func TestWorkerPreflightAllowsProgressAndCancellation(t *testing.T) {
 			count := 0
 			digest = func(r io.Reader) (string, error) {
 				if c, ok := r.(contextReader); ok {
-					if f, ok := c.r.(*os.File); ok && f.Name() == "library/track.m4a" {
+					if f := hashReaderFile(c.r); f != nil && f.Name() == "library/track.m4a" {
 						count++
 						if count == 3 {
 							c.r = &stalledOwnedRead{Reader: c.r, entered: entered, release: release}

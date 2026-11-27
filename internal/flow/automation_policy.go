@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -17,7 +18,7 @@ const (
 // AutomationRuleVersion names the completion and identity rules that a dry-run
 // evaluates. Change it whenever a rule or threshold changes, so recorded
 // results from older rules are never read as current.
-const AutomationRuleVersion = 1
+const AutomationRuleVersion = 3
 
 const automationPolicySchema = `
 CREATE TABLE IF NOT EXISTS automation_policy(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision > 0),
@@ -27,7 +28,7 @@ CREATE TABLE IF NOT EXISTS automation_policy_changes(id INTEGER PRIMARY KEY, rev
 
 // AutomationDryRunConsent is the exact text the administrator confirms before
 // a dry-run starts. History of each change keeps the text that was confirmed.
-const AutomationDryRunConsent = "Evaluate every Review job against the automatic-intake rules. This sends MusicBrainz, AcoustID and Lidarr queue requests within the existing limits. It records results only; it approves, queues and publishes nothing."
+const AutomationDryRunConsent = "Evaluate each Review job against the automatic-intake rules. Music Flow can send MusicBrainz and Lidarr queue requests. It uses saved AcoustID results and records the evaluation without approving, queueing or publishing tracks."
 
 // AutomationPolicy is the saved automation decision. Revision 0 means no
 // decision was ever saved; the mode is then off.
@@ -44,17 +45,17 @@ func (p AutomationPolicy) DryRun() bool {
 	return p.Mode == AutomationDryRun && p.Rules == AutomationRuleVersion
 }
 
-func readAutomationPolicy(q interface {
-	QueryRow(string, ...any) *sql.Row
+func readAutomationPolicy(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) (AutomationPolicy, error) {
 	var p AutomationPolicy
 	var at string
-	err := q.QueryRow("SELECT revision, mode, rules, at FROM automation_policy WHERE id=1").Scan(&p.Revision, &p.Mode, &p.Rules, &at)
+	err := q.QueryRowContext(ctx, "SELECT revision, mode, rules, at FROM automation_policy WHERE id=1").Scan(&p.Revision, &p.Mode, &p.Rules, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		// No saved decision is off, unless changes were recorded: then the
 		// policy record was removed and must not read as a fresh start.
 		var changes int
-		if err = q.QueryRow("SELECT count(*) FROM automation_policy_changes").Scan(&changes); err != nil {
+		if err = q.QueryRowContext(ctx, "SELECT count(*) FROM automation_policy_changes").Scan(&changes); err != nil {
 			return AutomationPolicy{}, err
 		}
 		if changes > 0 {
@@ -77,7 +78,7 @@ func readAutomationPolicy(q interface {
 // AutomationPolicy returns the saved policy. A read error is returned, never
 // treated as off, so a damaged record stays visible.
 func (s *Store) AutomationPolicy() (AutomationPolicy, error) {
-	return readAutomationPolicy(s.db)
+	return readAutomationPolicy(context.Background(), s.db)
 }
 
 // SetAutomationPolicy saves a new mode when the caller saw the current
@@ -95,11 +96,15 @@ func (s *Store) SetAutomationPolicy(mode string, observed int64, consent bool) (
 	if mode == AutomationDryRun && !consent {
 		return AutomationPolicy{}, errors.New("confirm the dry-run statement before starting it")
 	}
+	// Let an admitted request reach response headers before committing a
+	// policy change. Waiting providers have not acquired the read lock.
+	s.automationDispatch.Lock()
+	defer s.automationDispatch.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var saved AutomationPolicy
 	err := s.update(func(tx *sql.Tx) error {
-		current, err := readAutomationPolicy(tx)
+		current, err := readAutomationPolicy(context.Background(), tx)
 		if err != nil {
 			return err
 		}
@@ -126,4 +131,14 @@ func (s *Store) SetAutomationPolicy(mode string, observed int64, consent bool) (
 		return AutomationPolicy{}, fmt.Errorf("save automation policy: %w", err)
 	}
 	return saved, nil
+}
+
+// automationDispatchKey carries the policy check of one dry-run pass.
+type automationDispatchKey struct{}
+
+func lockAutomationDispatch(ctx context.Context) (func(), error) {
+	if lock, ok := ctx.Value(automationDispatchKey{}).(func(context.Context) (func(), error)); ok {
+		return lock(ctx)
+	}
+	return func() {}, nil
 }

@@ -1,9 +1,7 @@
 package web
 
 import (
-	"bytes"
 	"encoding/json"
-	"html/template"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -27,7 +25,7 @@ func TestITunesAlbumRefreshWebConsentAndEscaping(t *testing.T) {
 	}
 	approve := classicalApprovalForm(t, identity.Body.String())
 	approve.Set("complete", "yes")
-	approve.Set("accept", "yes")
+
 	if w := f.request("POST", "/approve", approve.Encode(), ""); w.Code != http.StatusSeeOther {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -67,36 +65,7 @@ func TestITunesAlbumRefreshWebConsentAndEscaping(t *testing.T) {
 	if w.Code != 200 || len(csrf) != 2 || !strings.Contains(body, "Fresh &lt;script&gt; title") || strings.Contains(body, "Fresh <script> title") {
 		t.Fatal("observation was not rendered safely", w.Code, body)
 	}
-	for _, id := range []string{"album-request-consent", "album-title-consent", "album-nonmixed-consent"} {
-		if !strings.Contains(body, `id="`+id+`"`) {
-			t.Fatal("missing separate consent", id)
-		}
-	}
-	form := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "attempt": {"1"}, "title_note": {"Original sleeve"}, "nonmixed_note": {"Not mixed language"}, "title_consent": {"yes"}}
-	if w := f.request("POST", "/release/itunes-album-refresh/preview", form.Encode(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), "separate consents") {
-		t.Fatal("missing non-mixed consent accepted", w.Code, w.Body.String())
-	}
-	form["nonmixed_consent"] = []string{"yes", "yes"}
-	if w := f.request("POST", "/release/itunes-album-refresh/preview", form.Encode(), ""); w.Code != 400 {
-		t.Fatal("duplicate consent accepted", w.Code)
-	}
-	tmpl, err := template.New("review").ParseFS(assets, "templates/itunes_album_refresh.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rendered bytes.Buffer
-	review := Page{CSRF: csrf[1], ITunesAlbumRefresh: flow.ITunesAlbumRefreshPage{Release: 1, Preview: &flow.ITunesAlbumRefreshPreview{Number: 1, Attempt: attempt}}}
-	if err := tmpl.ExecuteTemplate(&rendered, "itunes-album-refresh", review); err != nil {
-		t.Fatal(err)
-	}
-	checkbox := regexp.MustCompile(`<input[^>]*id="album-apply-consent"[^>]*>`).FindString(rendered.String())
-	if !strings.Contains(checkbox, `type="checkbox"`) || !strings.Contains(checkbox, " required") || strings.Contains(checkbox, " checked") {
-		t.Fatal("application consent is not a separate unchecked requirement", checkbox)
-	}
 	apply := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "preview": {"1"}}
-	if w := f.request("POST", "/release/itunes-album-refresh/apply", apply.Encode(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), "application consent") {
-		t.Fatal("missing application consent accepted", w.Code, w.Body.String())
-	}
 	if _, err := f.db.Exec(`UPDATE settings SET body=json_set(body,'$.FutureConfig','keep') WHERE id=1`); err != nil {
 		t.Fatal(err)
 	}

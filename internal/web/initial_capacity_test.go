@@ -118,6 +118,10 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		note = "Synthetic <identity> evidence."
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(payload))
+	var artworkSHA256 string
+	if art.Len() != 0 {
+		artworkSHA256 = fmt.Sprintf("%x", sha256.Sum256(art.Bytes()))
+	}
 	for i := range n {
 		id := int64(math.MaxInt64 - n + i)
 		path := fmt.Sprintf("synthetic-%04d.flac", i)
@@ -127,7 +131,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		m := flow.Metadata{Tags: map[string][]string{"TITLE": {path}, "ARTIST": {"Artist"}, "ALBUM": {"Album"}, "ALBUMARTIST": {"Artist"}, "DISCNUMBER": {"1"}, "TRACKNUMBER": {strconv.Itoa(i + 1)}}}
 		in := flow.ApprovalInput{Metadata: flow.Metadata{Tags: maps.Clone(m.Tags), Designated: map[string]string{"COMMENT": "uncertain"}}, Note: note, ImportComplete: true, Profile: 7}
 		j := flow.Job{ID: id, Revision: math.MaxInt64 - 1, Source: path, SourceHash: hash, State: "review", Proposed: m}
-		j.Proposed.Artwork = art.Bytes()
+		j.Proposed.ArtworkSHA256, j.Proposed.ArtworkBytes = artworkSHA256, art.Len()
 		j.Proposed.Tags["COMMENT"] = []string{strings.Repeat("Synthetic exact optional evidence <credit>. ", 100)}
 		if n == flow.MaxInitialTracks {
 			j.Revision = math.MaxInt64 - 2
@@ -179,7 +183,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			form := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "note": {note}, "identifier_note": {"Synthetic optional evidence"}, "profile": {"7"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}, "initial_accept": {"yes"}}
+			form := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "note": {note}, "identifier_note": {"Synthetic optional evidence"}, "profile": {"7"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}}
 			for _, key := range flow.Core {
 				form.Set(key, j.Proposed.Value(key))
 			}
@@ -343,7 +347,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		if err = os.WriteFile(sourcePath, payload, 0600); err != nil {
 			t.Fatal(err)
 		}
-		w = request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {number}, "consent": {"yes"}})
+		w = request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {number}})
 		if w.Code != http.StatusConflict || w.Body.Len() > 4096 || !strings.Contains(w.Body.String(), "proposed saved jobs do not fit") {
 			t.Fatal("projected apply refusal was not small and classified", w.Code, w.Body.Len())
 		}
@@ -362,7 +366,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 				t.Fatal(err)
 			}
 		}
-		submitted := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(first, 10)}, "revision": {strconv.Itoa(math.MaxInt64 - 1)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "profile": {"7"}, "note": {"Submitted <identity>"}, "identifier_note": {"Submitted <identifier>"}, "instrumental_note": {"Submitted <instrumental>"}, "relationship_note": {"Submitted <relationship>"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}, "initial_accept": {"yes"}}
+		submitted := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(first, 10)}, "revision": {strconv.Itoa(math.MaxInt64 - 1)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "profile": {"7"}, "note": {"Submitted <identity>"}, "identifier_note": {"Submitted <identifier>"}, "instrumental_note": {"Submitted <instrumental>"}, "relationship_note": {"Submitted <relationship>"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}}
 		for _, key := range flow.Core {
 			submitted.Set(key, "Submitted <"+key+">")
 		}
@@ -401,9 +405,6 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 	}
 	if n == flow.MaxInitialTracks {
 		consent := url.Values{"csrf": {csrf}, "preview": {number}}
-		if w = request("POST", "/initial/apply", consent); w.Code != 400 {
-			t.Fatal("missing consent accepted", w.Code)
-		}
 		var history int
 		var preview string
 		if err = db.QueryRow("SELECT count(*) FROM history").Scan(&history); err != nil {
@@ -415,7 +416,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		if _, err = db.Exec(fmt.Sprintf("CREATE TRIGGER refuse_initial_capacity BEFORE INSERT ON history WHEN NEW.job=%d AND NEW.state='queued' BEGIN SELECT RAISE(ABORT,'late History write'); END", first)); err != nil {
 			t.Fatal(err)
 		}
-		consent.Set("consent", "yes")
+
 		if w = request("POST", "/initial/apply", consent); w.Code != 400 {
 			t.Fatal("late transaction failure accepted", w.Code)
 		}
@@ -438,7 +439,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		t.Fatal(err)
 	}
 	start = time.Now()
-	if w = request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {number}, "consent": {"yes"}}); w.Code != 303 {
+	if w = request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {number}}); w.Code != 303 {
 		t.Fatal("single consent refused", w.Code)
 	}
 	t.Logf("final consent handler: elapsed=%s", time.Since(start))
@@ -457,12 +458,12 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 	if err = db.QueryRow("SELECT count(*) FROM initial_previews").Scan(&previews); err != nil || previews != 0 {
 		t.Fatal("consumed preview remains", err)
 	}
-	if w = request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {number}, "consent": {"yes"}}); w.Code != 400 {
+	if w = request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {number}}); w.Code != 400 {
 		t.Fatal("consent replay accepted", w.Code)
 	}
 	for i := range n {
 		j, err := s.Get(int64(math.MaxInt64 - n + i))
-		if err != nil || j.Approved == nil || j.InitialReview != nil || j.ApprovalNote != strings.TrimSpace(note) || j.ApprovedSourceHash != hash || j.Approved.Designated["COMMENT"] != "uncertain" || !bytes.Equal(j.Approved.Artwork, art.Bytes()) || !maps.EqualFunc(j.Approved.Tags, j.Proposed.Tags, func(a, b []string) bool { return slices.Equal(a, b) }) {
+		if err != nil || j.Approved == nil || j.InitialReview != nil || j.ApprovalNote != strings.TrimSpace(note) || j.ApprovedSourceHash != hash || j.Approved.Designated["COMMENT"] != "uncertain" || j.Approved.ArtworkSHA256 != artworkSHA256 || j.Approved.ArtworkBytes != art.Len() || !maps.EqualFunc(j.Approved.Tags, j.Proposed.Tags, func(a, b []string) bool { return slices.Equal(a, b) }) {
 			t.Fatal("approval lost exact reviewed values", i, err)
 		}
 		data, err := os.ReadFile(filepath.Join(input, j.Source))

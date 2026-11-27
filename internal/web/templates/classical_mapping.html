@@ -2,7 +2,7 @@
 <section class="panel" aria-labelledby="mapping-heading">
 <h2 id="mapping-heading">Individual classical mapping</h2>
 <p>Accepted composers are immutable edition authority, not approval of this audio. This job needs its own reviewed release, release-track and recording identity. Principal performers, names and order are never inferred.</p>
-<p>Only exact ALBUMARTIST, ARTIST and COMPOSER tags change in a metadata copy. ALBUMARTIST uses the accepted shared composer order. ARTIST uses your ordered principal performers and ensembles. COMPOSER uses the accepted composers at this exact position. Conflicting decisions, tag-name collisions, duplicate names and more than 64 values are refused.</p>
+<details class="panel-details"><summary>Details</summary><p>The copy uses accepted shared composers for ALBUMARTIST, selected principal performers for ARTIST and accepted position composers for COMPOSER. Conflicts, duplicate names and more than 64 values are refused.</p></details>
 <p>Saving these separate consents queues nothing. Return to Review for independent completed-import, identity and output-profile review. You can approve individually, or save the complete first-approval review unapproved, select it in Reviewed initial library and give separate processing consent. Accepted mappings remain outside initial-library processing. Different-identity replacement and changes to accepted credits are not supported.</p>
 {{with .MappingSubmitted}}<section aria-labelledby="mapping-rejected"><h3 id="mapping-rejected">Submitted fields — not saved</h3><p>These fields were rejected. Check the current review and enter the intended choices again. Consent is not restored.</p><dl>{{range $key, $values := .}}<dt>{{$key}}</dt>{{range $values}}<dd class="value">{{.}}</dd>{{end}}{{end}}</dl></section>{{end}}
 {{with .ClassicalMapping}}
@@ -27,8 +27,6 @@
 <p id="mapping-format">One line per principal, in output order: performer or ensemble | stable identity | exact credited name | written original-credit evidence. Use an explicit identity, not a name as identity. Maximum 64 lines and 32768 bytes. A pipe separates fields and cannot be part of a name. No role or order is inferred.</p>
 <textarea class="form-control" id="mapping-principals" name="principals" rows="6" maxlength="32768" required aria-describedby="mapping-format mapping-error" {{if $.Error}}aria-invalid="true"{{end}}></textarea>
 <p id="mapping-error" class="field-error">{{$.Error}}</p>
-<div class="form-check consent"><input class="form-check-input" id="mapping-performer-consent" type="checkbox" name="performer_consent" value="yes" required aria-describedby="mapping-error"><label class="form-check-label" for="mapping-performer-consent">I independently confirm each principal's type, identity, exact original-credit name, written evidence and order for this source.</label></div>
-<div class="form-check consent"><input class="form-check-input" id="mapping-tag-consent" type="checkbox" name="mapping_consent" value="yes" required aria-describedby="mapping-error"><label class="form-check-label" for="mapping-tag-consent">I separately confirm the exact three-field mapping from this immutable edition record and this source's reviewed position. This is not completed-import or processing approval.</label></div>
 <button class="btn btn-primary">Save mapping unapproved</button>
 </form>
 {{end}}{{end}}{{end}}

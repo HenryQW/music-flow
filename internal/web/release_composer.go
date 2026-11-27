@@ -33,7 +33,7 @@ func (s *Server) releaseComposers(w http.ResponseWriter, r *http.Request, csrf s
 		case "assessment":
 			allowed = append(allowed, "edition", "inventory", "coverage", "classification", "reason")
 		case "accept":
-			allowed = append(allowed, "classification", "classification_consent", "consent")
+			allowed = append(allowed, "classification")
 		default:
 			err = errors.New("unknown composer action")
 		}
@@ -82,7 +82,7 @@ func (s *Server) releaseComposers(w http.ResponseWriter, r *http.Request, csrf s
 		}
 		if err == nil {
 			if action == "accept" {
-				err = s.store.AcceptReleaseComposers(release, anchor, revision, values.Get("binding"), values.Get("classification"), values.Get("classification_consent") == "yes", values.Get("consent") == "yes")
+				err = s.store.AcceptReleaseComposers(release, anchor, revision, values.Get("binding"), values.Get("classification"), true, true)
 			} else {
 				err = s.store.EditReleaseComposers(release, anchor, revision, values.Get("binding"), edit)
 			}

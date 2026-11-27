@@ -67,16 +67,8 @@ func TestCoverArtProtectedForm(t *testing.T) {
 		}
 		values.Set(key, html.UnescapeString(m[1]))
 	}
-	if w := f.request("POST", "/review/recordings/cover-art", values.Encode(), ""); w.Code != 400 {
-		t.Fatal("missing consent", w.Code)
-	}
-	values.Set("consent", "yes")
+
 	invalid, _ := url.ParseQuery(values.Encode())
-	invalid.Add("consent", "yes")
-	if w := f.request("POST", "/review/recordings/cover-art", invalid.Encode(), ""); w.Code != 400 {
-		t.Fatal("repeated consent", w.Code)
-	}
-	invalid, _ = url.ParseQuery(values.Encode())
 	invalid.Set("TITLE", "<script>edit</script>")
 	if w := f.request("POST", "/review/recordings/cover-art", invalid.Encode(), ""); w.Code != 400 || strings.Contains(w.Body.String(), "<script>edit</script>") || !strings.Contains(w.Body.String(), "&lt;script&gt;edit&lt;/script&gt;") {
 		t.Fatal("unexpected extra field handling", w.Code)

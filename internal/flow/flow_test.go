@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -1086,7 +1087,7 @@ func TestDifferentIdentityReview(t *testing.T) {
 		t.Fatal(e)
 	}
 	j = runJob(t, s)
-	if j.State != "published" || len(j.Owned) != 2 || len(j.Approved.Artwork) == 0 {
+	if j.State != "published" || len(j.Owned) != 2 || j.Approved.ArtworkBytes == 0 {
 		t.Fatalf("first publication: %s", j.Message)
 	}
 	if got, e := readMetadata(filepath.Join(s.OutputPath, j.Owned[0].Path)); e != nil || got.Value("MUSICBRAINZ_TRACKID") != oldTags["MUSICBRAINZ_TRACKID"][0] {
@@ -1175,7 +1176,7 @@ func TestDifferentIdentityReview(t *testing.T) {
 	}
 	j = mustJob(t, s)
 	a := j.Approved
-	if a.Value("TITLE") != "Saved title" || a.Value("ARTIST") != "丙" || a.Value("COMPOSER") != "New composer" || a.Value("MUSICBRAINZ_TRACKID") != newTags["MUSICBRAINZ_TRACKID"][0] || len(a.Artwork) != 0 || a.Value("LYRICS") != "" || len(a.Verified) != 0 {
+	if a.Value("TITLE") != "Saved title" || a.Value("ARTIST") != "丙" || a.Value("COMPOSER") != "New composer" || a.Value("MUSICBRAINZ_TRACKID") != newTags["MUSICBRAINZ_TRACKID"][0] || a.ArtworkBytes != 0 || a.Value("LYRICS") != "" || len(a.Verified) != 0 {
 		t.Fatalf("old metadata or identifier verification carried to the new identity: %v %v", a.Tags, a.Verified)
 	}
 	if j.FieldSources["TITLE"] != "manual" || j.FieldSources["ARTIST"] != "imported" {
@@ -1215,7 +1216,7 @@ func TestDifferentIdentityReview(t *testing.T) {
 	}
 	got, e := readMetadata(output)
 	// The new identity's identifier was not verified, so the copy omits it.
-	if e != nil || got.Value("TITLE") != "Saved title" || got.Value("COMPOSER") != "New composer" || got.Tags["MUSICBRAINZ_TRACKID"] != nil || len(got.Artwork) != 0 || got.Value("LYRICS") != "" {
+	if e != nil || got.Value("TITLE") != "Saved title" || got.Value("COMPOSER") != "New composer" || got.Tags["MUSICBRAINZ_TRACKID"] != nil || got.ArtworkBytes != 0 || got.Value("LYRICS") != "" {
 		t.Fatalf("published tags: %v %v", got.Tags, e)
 	}
 }
@@ -2746,6 +2747,38 @@ func TestMusicBrainzCachesOnlyValidReleases(t *testing.T) {
 	}
 	if e := release(2); e != nil {
 		t.Fatal("corrected release was not cached:", e)
+	}
+}
+
+func TestMusicBrainzReleaseMatchesRequestedIdentity(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	c := s.MusicBrainz
+	c.interval = 0
+	var key string
+	calls, id := 0, mbOther
+	c.client = &http.Client{Transport: dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		key = r.URL.RequestURI()
+		body := fmt.Sprintf(`{"id":%q,"title":"Synthetic release"}`, id)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	if _, err := c.Release(t.Context(), mbReleaseID, true); err == nil {
+		t.Error("accepted a different release from MusicBrainz")
+	}
+	var saved int
+	if err := s.db.QueryRow("SELECT count(*) FROM musicbrainz_cache").Scan(&saved); err != nil || saved != 0 {
+		t.Errorf("cached the wrong release: %d entries, error %v", saved, err)
+	}
+	if err := keep(s.db, "musicbrainz_cache", key, time.Now(), c.ttl, mbRelease{ID: mbOther, Title: "Older wrong release"}); err != nil {
+		t.Fatal(err)
+	}
+	id = mbReleaseID
+	for range 2 {
+		release, err := c.Release(t.Context(), mbReleaseID, false)
+		if err != nil || release.ID != mbReleaseID || calls != 2 {
+			t.Fatalf("lookup did not replace the mismatched cache entry: %s, %d requests, %v", release.ID, calls, err)
+		}
 	}
 }
 

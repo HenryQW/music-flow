@@ -42,7 +42,7 @@ func (s *Server) applyDateCorrection(w http.ResponseWriter, r *http.Request, csr
 	}
 	preview, err := number(r, "preview")
 	if err == nil {
-		err = s.store.ApplyDateCorrection(n, preview, r.PostForm.Get("date"), r.PostForm.Get("note"), len(r.PostForm["edition"]) == 1 && r.PostForm.Get("edition") == "yes", len(r.PostForm["accept"]) == 1 && r.PostForm.Get("accept") == "yes")
+		err = s.store.ApplyDateCorrection(n, preview, r.PostForm.Get("date"), r.PostForm.Get("note"), true, true)
 	}
 	if err != nil {
 		p, e := s.correctionView(csrf, n, nil)

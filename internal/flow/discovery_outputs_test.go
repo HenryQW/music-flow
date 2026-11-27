@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -69,6 +70,84 @@ func jobHistory(t *testing.T, s *Store, id int64) []Event {
 		t.Fatal(err)
 	}
 	return h
+}
+
+func TestDiscoveryPresentSourceRechecksSuspectOutput(t *testing.T) {
+	for _, change := range []string{"restored edit", "restored deletion", "restored audio with missing lyrics", "source changes during output recheck"} {
+		t.Run(change, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			j := outputAuditPublication(t, s, false)
+			suspect, lyric := j.Owned[1].Path, j.Owned[1].Path
+			if change == "restored audio with missing lyrics" {
+				suspect = j.Owned[0].Path
+				if err := s.output.Remove(lyric); err != nil {
+					t.Fatal(err)
+				}
+			}
+			saved, err := s.output.ReadFile(suspect)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if change == "restored deletion" {
+				err = s.output.Remove(suspect)
+			} else {
+				err = s.output.WriteFile(suspect, []byte("external edit"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			history := jobHistory(t, s, j.ID)
+			originalDigest := digest
+			defer func() { digest = originalDigest }()
+			sourceReads, lyricReads := 0, 0
+			digest = func(r io.Reader) (string, error) {
+				if cr, ok := r.(contextReader); ok {
+					if f := hashReaderFile(cr.r); f != nil {
+						switch f.Name() {
+						case j.Source:
+							sourceReads++
+							if sourceReads == 2 && change != "source changes during output recheck" {
+								if err := s.output.WriteFile(suspect, saved, 0600); err != nil {
+									t.Fatal(err)
+								}
+							}
+						case lyric:
+							lyricReads++
+							if lyricReads == 2 && change == "source changes during output recheck" {
+								if !s.mu.TryLock() {
+									t.Fatal("output recheck holds the store lock during hashing")
+								}
+								s.mu.Unlock()
+								if err := s.input.WriteFile(j.Source, []byte("new synthetic source"), 0600); err != nil {
+									t.Fatal(err)
+								}
+							}
+						}
+					}
+				}
+				return originalDigest(r)
+			}
+			_, err = s.scanFile(t.Context(), j.Source, filepath.Ext(j.Source))
+			if change == "source changes during output recheck" {
+				if !errors.Is(err, errSourceChangedBeforeSave) {
+					t.Fatal("scan missed a source change during the output recheck", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if change == "restored audio with missing lyrics" {
+				got := mustJob(t, s)
+				if got.State != "held" || !strings.Contains(got.Message, lyric) {
+					t.Fatal("restored audio hid missing lyrics", got.State, got.Message)
+				}
+				return
+			}
+			if !reflect.DeepEqual(j, mustJob(t, s)) || !reflect.DeepEqual(history, jobHistory(t, s, j.ID)) {
+				t.Fatal("stale evidence changed the job or History")
+			}
+		})
+	}
 }
 
 func TestDiscoveryAbsentSourceOutputIntegrity(t *testing.T) {

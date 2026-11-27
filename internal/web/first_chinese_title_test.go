@@ -12,9 +12,9 @@ func TestFirstChineseTitleFormRejectsAmbiguousControls(t *testing.T) {
 		name, path string
 		form       url.Values
 	}{
-		{"duplicate revision", "/review/convert-title", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2", "3"}, "action": {"save"}, "accept": {"yes"}}},
-		{"query override", "/review/convert-title?id=2", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "accept": {"yes"}}},
-		{"unknown control", "/review/convert-title", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "accept": {"yes"}, "other": {"yes"}}},
+		{"duplicate revision", "/review/convert-title", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2", "3"}, "action": {"save"}}},
+		{"query override", "/review/convert-title?id=2", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}}},
+		{"unknown control", "/review/convert-title", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "other": {"yes"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.form.Encode()))

@@ -45,7 +45,7 @@ func conditionalRelationshipForm(t *testing.T, f *recordingIdentityWeb) url.Valu
 	v.Set("recording_relationship_select", f.job.RecordingRelationshipSelectionToken())
 	v["conditional_relationship_field"] = []string{"COMPOSER", "CONDUCTOR", "WORK"}
 	v.Set("conditional_relationship_note", "Independent original <credits> from actual booklet, not identity consent.")
-	v.Set("conditional_relationship_accept", "yes")
+
 	return v
 }
 
@@ -61,7 +61,7 @@ func TestConditionalRelationshipProtectedForms(t *testing.T) {
 		values []string
 		status int
 	}{
-		{"csrf", []string{"forged"}, 403}, {"conditional_relationship_accept", nil, 400}, {"conditional_relationship_accept", []string{"forged"}, 400}, {"conditional_relationship_accept", []string{"yes", "yes"}, 400},
+		{"csrf", []string{"forged"}, 403}, {"conditional_relationship_accept", []string{"forged"}, 400},
 		{"conditional_relationship_note", []string{""}, 400}, {"conditional_relationship_note", []string{"bad\x00note"}, 400}, {"conditional_relationship_note", []string{"Repeated <one>", "Repeated <two>"}, 400},
 		{"conditional_relationship_field", nil, 400}, {"conditional_relationship_field", []string{"WORK", "WORK"}, 400}, {"conditional_relationship_field", []string{"ARTIST"}, 400}, {"conditional_relationship_field", []string{"MUSICBRAINZ_WORKID"}, 400},
 		{"COMPOSER", []string{"Client <value>"}, 400}, {"recording_relationship_select", []string{strings.Repeat("0", 64)}, 400}, {"revision", []string{"0"}, 400},
@@ -126,14 +126,14 @@ func TestConditionalRelationshipProtectedForms(t *testing.T) {
 	}
 	// Approval consumes the saved selection, not new pending field controls.
 	v = classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
-	v.Set("accept", "yes")
+
 	v.Set("complete", "yes")
 	v.Set("note", "Separate processing identity evidence")
 	v.Set("conditional_relationship_note", "Pending <new credits>")
-	v.Set("conditional_relationship_accept", "yes")
+
 	v["conditional_relationship_field"] = []string{"WORK"}
 	selected, _ := f.store.Get(1)
-	for _, missing := range []string{"accept", "complete", "profile"} {
+	for _, missing := range []string{"complete", "profile"} {
 		bad, _ := url.ParseQuery(v.Encode())
 		bad.Del(missing)
 		if refusal := f.request("POST", "/approve", bad.Encode(), ""); refusal.Code != 400 {
@@ -184,7 +184,7 @@ func TestConditionalRelationshipOtherButtonsAndInitial(t *testing.T) {
 			f, provider := conditionalRelationshipWeb(t)
 			v := conditionalRelationshipForm(t, f)
 			v.Del("recording_relationship_select")
-			v.Set("initial_accept", "yes")
+
 			v.Set("complete", "yes")
 			v.Set("note", "Independent initial identity")
 			w := f.request("POST", path, v.Encode(), "")
@@ -202,11 +202,11 @@ func TestConditionalRelationshipOtherButtonsAndInitial(t *testing.T) {
 	j, _ := f.store.Get(1)
 	choice := j.RecordingRelationshipChoice()
 	v = classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
-	v.Set("initial_accept", "yes")
+
 	v.Set("complete", "yes")
 	v.Set("note", "Independent initial processing identity")
 	v.Set("conditional_relationship_note", "Initial pending <credits>")
-	v.Set("conditional_relationship_accept", "yes")
+
 	if w := f.request("POST", "/review/initial", v.Encode(), ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Initial pending &lt;credits&gt;") {
 		t.Fatal("initial preparation lost pending note", w.Code)
 	}
@@ -219,7 +219,7 @@ func TestConditionalRelationshipOtherButtonsAndInitial(t *testing.T) {
 	if !strings.Contains(page, "Frozen proposed conditional relationship fields, not approved for processing") || !strings.Contains(page, "Independent original &lt;credits&gt;") {
 		t.Fatal("initial detail hid exact proposed provenance")
 	}
-	apply := url.Values{"csrf": {v.Get("csrf")}, "preview": {fmt.Sprint(n)}, "consent": {"yes"}}
+	apply := url.Values{"csrf": {v.Get("csrf")}, "preview": {fmt.Sprint(n)}}
 	if w := f.request("POST", "/initial/apply", apply.Encode(), ""); w.Code != 303 {
 		t.Fatal("initial apply", w.Code, w.Body.String())
 	}
@@ -247,10 +247,7 @@ func TestConditionalRelationshipStaleDiscardForm(t *testing.T) {
 	}
 	v = classicalApprovalForm(t, page)
 	v.Set("recording_relationship_discard", j.RecordingRelationshipDiscardToken())
-	if w := f.request("POST", "/review/recordings/relationship-fields", v.Encode(), ""); w.Code != 400 {
-		t.Fatal("discard consumed another consent")
-	}
-	v.Set("conditional_relationship_discard_accept", "yes")
+
 	w := f.request("POST", "/review/recordings/relationship-fields", v.Encode(), "")
 	if w.Code != 200 {
 		t.Fatal("stale discard refused", w.Code, w.Body.String())

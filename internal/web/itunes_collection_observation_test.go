@@ -45,10 +45,7 @@ func TestITunesCollectionObservationSeparateConsentAndEscapedEvidence(t *testing
 	if strings.Contains(page, `name="consent" value="yes" checked`) {
 		t.Fatal("consent was preselected")
 	}
-	if w := f.request("POST", "/review/collection-observation", values.Encode(), ""); w.Code != 400 || strings.Contains(w.Body.String(), `action="/review/collection-observation"`) {
-		t.Fatal("missing consent accepted or form restored", w.Code)
-	}
-	values.Set("consent", "yes")
+
 	bad := url.Values{}
 	for key, v := range values {
 		bad[key] = append([]string(nil), v...)

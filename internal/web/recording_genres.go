@@ -16,7 +16,7 @@ func (s *Server) recordingGenres(w http.ResponseWriter, r *http.Request, csrf st
 	allowed := []string{"id"}
 	if r.Method == "POST" {
 		values = r.PostForm
-		allowed = []string{"csrf", "id", "revision", "consent", "action"}
+		allowed = []string{"csrf", "id", "revision", "action"}
 		switch values.Get("action") {
 		case "observe":
 			allowed = append(allowed, "binding")
@@ -54,8 +54,6 @@ func (s *Server) recordingGenres(w http.ResponseWriter, r *http.Request, csrf st
 		switch {
 		case e != nil || rev < 1 || strconv.Itoa(rev) != values.Get("revision"):
 			err = errors.New("choose one canonical review revision")
-		case values.Get("consent") != "yes":
-			err = errors.New("separate consent for this recording genre action is required")
 		default:
 			switch values.Get("action") {
 			case "observe":

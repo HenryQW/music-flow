@@ -1,7 +1,7 @@
 {{define "itunes-edition-eligibility"}}
 <section class="panel">
   <h1>iTunes digital-edition eligibility</h1>
-  <p>This separate decision permits a later field review. It does not select metadata, approve identity or complete import, or consent to processing.</p>
+  <p>Review edition eligibility for later field choices.</p><details class="panel-details"><summary>Details</summary><p>Eligibility does not approve metadata, identity, import completion or processing.</p></details>
   {{if .Job.ID}}
   <p>Review the <a href="/review?id={{.Job.ID}}#recording-observation">recording and edition identity</a>, <a href="/review/recordings/links?id={{.Job.ID}}">exact release URL response</a>, <a href="/review/collection-observation?id={{.Job.ID}}">exact iTunes collection response</a>, and <a href="/review/tracklists?id={{.Job.ID}}">tracklist observations</a>.</p>
   <p>Provider observations, matching titles and counts do not prove correspondence. Compare every track title and version label, and resolve any contradictions. Supply an independent source and explain how it establishes the complete tracklist correspondence. Automatic checks recognize only some explicit version labels.</p>
@@ -12,7 +12,6 @@
     <p>A later evidence, identity or membership change can make this decision stale. Discard it before reviewing again.</p>
     <form method="post" action="/review/itunes-edition">
       <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="action" value="discard">
-      <label><input type="checkbox" name="consent" value="yes" required> I consent to discard this unapproved eligibility decision.</label>
       <button class="btn btn-secondary" type="submit">Discard decision</button>
     </form>
   {{else}}
@@ -20,7 +19,6 @@
       <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="binding" value="{{.ITunesEditionToken}}"><input type="hidden" name="action" value="save">
       <label for="edition-reference">Independent source reference</label><textarea class="form-control" id="edition-reference" name="reference" maxlength="2000" required></textarea>
       <label for="edition-note">Written evidence of complete tracklist correspondence</label><textarea class="form-control" id="edition-note" name="note" maxlength="2000" required></textarea>
-      <label><input type="checkbox" name="consent" value="yes" required> I independently reviewed the exact recording and digital edition, the release-level Apple collection relationship, all track titles, versions, positions and supplied durations, and the independent evidence above. I found no contradictory evidence. I consent to this eligibility decision only.</label>
       <button class="btn btn-primary" type="submit">Save unapproved eligibility decision</button>
     </form>
   {{end}}

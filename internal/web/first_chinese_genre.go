@@ -30,17 +30,14 @@ func (s *Server) firstChineseGenrePage(w http.ResponseWriter, r *http.Request, c
 				}
 			}
 		}
-		if e == nil && action == "preview" && (r.PostForm.Get("chinese") != "yes" || strings.TrimSpace(r.PostForm.Get("evidence")) == "" || len(r.PostForm.Get("evidence")) > 2000) {
-			e = errors.New("confirm the exact genre language and provide written evidence")
-		}
-		if e == nil && (action == "save" || action == "discard") && r.PostForm.Get("accept") != "yes" {
-			e = errors.New("give separate consent for this conversion decision")
+		if e == nil && action == "preview" && (strings.TrimSpace(r.PostForm.Get("evidence")) == "" || len(r.PostForm.Get("evidence")) > 2000) {
+			e = errors.New("provide written evidence for the exact genre language")
 		}
 		if e == nil {
 			switch action {
 			case "preview":
-				if len(r.PostForm["credit_evidence"]) != 0 || len(r.PostForm["credit_consent"]) != 0 {
-					e = s.store.PreviewImportedChineseGenre(r.Context(), n, rev, r.PostForm.Get("evidence"), true, r.PostForm.Get("credit_evidence"), r.PostForm.Get("credit_consent") == "yes")
+				if len(r.PostForm["credit_evidence"]) != 0 {
+					e = s.store.PreviewImportedChineseGenre(r.Context(), n, rev, r.PostForm.Get("evidence"), true, r.PostForm.Get("credit_evidence"), true)
 				} else {
 					e = s.store.PreviewFirstChineseGenre(r.Context(), n, rev, r.PostForm.Get("evidence"), true)
 				}

@@ -28,11 +28,9 @@ func (s *Server) lyricPolicyPage(w http.ResponseWriter, r *http.Request, csrf st
 		}
 		if p.Error == "" {
 			if withdraw {
-				consent := len(r.PostForm["withdraw_accept"]) == 1 && r.PostForm.Get("withdraw_accept") == "yes"
-				e = s.store.WithdrawConflictingInstrumental(n, rev, r.PostForm.Get("preview"), consent)
+				e = s.store.WithdrawConflictingInstrumental(n, rev, r.PostForm.Get("preview"), true)
 			} else {
-				consent := len(r.PostForm["accept"]) == 1 && r.PostForm.Get("accept") == "yes"
-				e = s.store.ConfirmLyricPolicy(n, rev, r.PostForm.Get("preview"), consent)
+				e = s.store.ConfirmLyricPolicy(n, rev, r.PostForm.Get("preview"), true)
 			}
 			if e != nil {
 				p.Error = e.Error()

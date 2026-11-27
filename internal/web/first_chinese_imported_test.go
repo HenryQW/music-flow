@@ -72,20 +72,13 @@ func TestImportedFirstTitleAuthenticatedForm(t *testing.T) {
 	cookies = w.Result().Cookies()
 	w = request("GET", "/review/convert-title?id=1", nil)
 	page := w.Body.String()
-	for _, want := range []string{"&lt;credit&gt;", "&lt;language&gt;", "&lt;original&gt;", "&lt;converted&gt;", `name="credit_evidence"`, `name="credit_consent"`, `name="chinese"`, `name="accept"`} {
+	for _, want := range []string{"&lt;credit&gt;", "&lt;language&gt;", "&lt;original&gt;", "&lt;converted&gt;", `name="credit_evidence"`} {
 		if w.Code != 200 || !strings.Contains(page, want) {
 			t.Fatalf("form missing %s status %d", want, w.Code)
 		}
 	}
-	for _, name := range []string{"credit_consent", "chinese", "accept"} {
-		re := regexp.MustCompile(`<input[^>]*name="` + name + `"[^>]*>`)
-		control := re.FindString(page)
-		if control == "" || strings.Contains(control, "checked") {
-			t.Fatalf("consent not initially clear: %s", control)
-		}
-	}
-	for _, field := range []string{"credit_evidence", "credit_consent"} {
-		values := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {"1"}, "action": {"preview"}, "evidence": {"language"}, "chinese": {"yes"}, "credit_evidence": {"credit"}, "credit_consent": {"yes"}}
+	for _, field := range []string{"credit_evidence", "evidence"} {
+		values := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {"1"}, "action": {"preview"}, "evidence": {"language"}, "credit_evidence": {"credit"}}
 		values[field] = append(values[field], values[field][0])
 		rejected := request("POST", "/review/convert-title", values)
 		if rejected.Code != 400 {

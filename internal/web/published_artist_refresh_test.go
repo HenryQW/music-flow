@@ -45,16 +45,14 @@ func publishedArtistWeb(t *testing.T, mbFirst bool) (*recordingIdentityWeb, *int
 	v.Set("track_artist_save", j.TrackArtistToken())
 	v.Set("track_artist_note", "Independent exact-edition original/performance credits")
 	v.Set("track_artist_applicability_note", "Independent evidence of non-classical performance and each exact credited performing artist")
-	v.Set("track_artist_accept", "yes")
-	v.Set("track_artist_representation_accept", "yes")
-	v.Set("track_artist_applicability_accept", "yes")
+
 	if w := f.request("POST", "/review/recordings/artists", v.Encode(), ""); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	v = classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
 	v.Set("note", "Separate source/identity processing approval")
 	v.Set("complete", "yes")
-	v.Set("accept", "yes")
+
 	v.Set("profile", "1")
 	v.Set("designation:COMMENT", "keep")
 	if w := f.request("POST", "/approve", v.Encode(), ""); w.Code != 303 {
@@ -125,7 +123,7 @@ func TestPublishedArtistPriorityProtectedFormsAndExactEvidence(t *testing.T) {
 				t.Fatal("GET sent provider or failed", page.Code)
 			}
 			v := artistRefreshWebForm(t, page.Body.String(), "/refresh/artists/preview")
-			v.Set("lookup_accept", "yes")
+
 			before, _ := f.store.Get(1)
 			history, _ := f.store.History(1)
 			for _, tc := range []struct {
@@ -133,7 +131,7 @@ func TestPublishedArtistPriorityProtectedFormsAndExactEvidence(t *testing.T) {
 				values []string
 				status int
 			}{
-				{"lookup_accept", nil, 400}, {"artist_order", nil, 400}, {"artist_order", []string{"stale"}, 400}, {"revision", []string{"1"}, 400}, {"revision", []string{v.Get("revision"), v.Get("revision")}, 400}, {"csrf", []string{"invalid"}, 403}, {"id", []string{"1", "1"}, 400}, {"provider", []string{"Title priority"}, 400}, {"artist_note", []string{"Pending <note>"}, 400},
+				{"artist_order", nil, 400}, {"artist_order", []string{"stale"}, 400}, {"revision", []string{"1"}, 400}, {"revision", []string{v.Get("revision"), v.Get("revision")}, 400}, {"csrf", []string{"invalid"}, 403}, {"id", []string{"1", "1"}, 400}, {"provider", []string{"Title priority"}, 400}, {"artist_note", []string{"Pending <note>"}, 400},
 			} {
 				// Form shape validation is shared by both provider orders.
 				if mbFirst {
@@ -197,26 +195,19 @@ func TestPublishedArtistPriorityProtectedFormsAndExactEvidence(t *testing.T) {
 			}
 			apply := artistRefreshWebForm(t, text, "/refresh/artists/apply")
 			apply.Set("artist_note", "Fresh independent <original credit>")
-			apply.Set("artist_accept", "yes")
+
 			if mbFirst {
 				apply.Set("applicability_note", "Fresh independent <non-classical performance evidence>")
-				apply.Set("representation_accept", "yes")
-				apply.Set("applicability_accept", "yes")
+
 			}
 			before, _ = f.store.Get(1)
 			history, _ = f.store.History(1)
 			cases := []struct {
 				key    string
 				values []string
-			}{{"artist_accept", nil}, {"artist_note", nil}, {"artist_note", []string{"<one>", "<two>"}}, {"artist_preview", []string{"stale"}}, {"artist_order", []string{"stale"}}, {"preview", []string{"1", "1"}}, {"field", []string{"TITLE"}}, {"note", []string{"Pending <title>"}}, {"artist_accept", []string{"no"}}, {"artist_accept", []string{"yes", "yes"}}}
+			}{{"artist_note", nil}, {"artist_note", []string{"<one>", "<two>"}}, {"artist_preview", []string{"stale"}}, {"artist_order", []string{"stale"}}, {"preview", []string{"1", "1"}}, {"field", []string{"TITLE"}}, {"note", []string{"Pending <title>"}}}
 			if mbFirst {
 				cases = append(cases, struct {
-					key    string
-					values []string
-				}{"representation_accept", nil}, struct {
-					key    string
-					values []string
-				}{"applicability_accept", nil}, struct {
 					key    string
 					values []string
 				}{"applicability_note", nil})
@@ -250,7 +241,7 @@ func TestPublishedArtistPriorityProtectedFormsAndExactEvidence(t *testing.T) {
 				})
 			}
 			// The old named artist endpoint cannot apply a priority preview.
-			old := url.Values{"csrf": {apply.Get("csrf")}, "id": {"1"}, "revision": {apply.Get("revision")}, "preview": {apply.Get("preview")}, "provider": {"iTunes"}, "itunes_artist_note": {"Wrong path"}, "confirm_itunes_artist": {"yes"}}
+			old := url.Values{"csrf": {apply.Get("csrf")}, "id": {"1"}, "revision": {apply.Get("revision")}, "preview": {apply.Get("preview")}, "provider": {"iTunes"}, "itunes_artist_note": {"Wrong path"}}
 			if w := f.request("POST", "/refresh/artist", old.Encode(), ""); w.Code != 400 {
 				t.Fatal("named path widened")
 			}
@@ -289,11 +280,9 @@ func TestPublishedArtistPriorityUnreadableTrackPreservesSubmittedFields(t *testi
 				if route == "apply" {
 					v.Set("preview", "1")
 					v.Set("artist_preview", "submitted evidence token")
-					v.Set("artist_accept", "yes")
-					v.Set("representation_accept", "yes")
-					v.Set("applicability_accept", "yes")
+
 				} else {
-					v.Set("lookup_accept", "yes")
+
 				}
 				w := f.request("POST", "/refresh/artists/"+route, v.Encode(), "")
 				if w.Code != http.StatusBadRequest {
@@ -333,7 +322,7 @@ func TestPublishedArtistPriorityWebBodyBoundAndStaleOrder(t *testing.T) {
 	f, calls := publishedArtistWeb(t, true)
 	page := f.request("GET", "/refresh?id=1", "", "").Body.String()
 	v := artistRefreshWebForm(t, page, "/refresh/artists/preview")
-	v.Set("lookup_accept", "yes")
+
 	bad, _ := url.ParseQuery(v.Encode())
 	bad.Set("unknown", strings.Repeat("x", 128<<10))
 	if w := f.request("POST", "/refresh/artists/preview", bad.Encode(), ""); w.Code != 400 || *calls != 0 {
@@ -355,7 +344,7 @@ func TestPublishedArtistPriorityWebBodyBoundAndStaleOrder(t *testing.T) {
 	if *calls != 1 {
 		t.Fatal("display queried")
 	}
-	v = url.Values{"csrf": {v.Get("csrf")}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "artist_order": {strings.Join(order, "|")}, "artist_preview": {j.PriorityArtistPreviewToken()}, "preview": {strconv.Itoa(j.Refresh.Number)}, "artist_note": {"Stale <evidence>"}, "applicability_note": {"Evidence"}, "artist_accept": {"yes"}, "representation_accept": {"yes"}, "applicability_accept": {"yes"}}
+	v = url.Values{"csrf": {v.Get("csrf")}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "artist_order": {strings.Join(order, "|")}, "artist_preview": {j.PriorityArtistPreviewToken()}, "preview": {strconv.Itoa(j.Refresh.Number)}, "artist_note": {"Stale <evidence>"}, "applicability_note": {"Evidence"}}
 	if w := f.request("POST", "/refresh/artists/apply", v.Encode(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), "Stale &lt;evidence&gt;") {
 		t.Fatal("stale order applied or lost escaped evidence")
 	}

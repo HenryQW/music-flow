@@ -47,8 +47,8 @@ func TestLyricPolicyReadErrors(t *testing.T) {
 		{"POST", "/journal/archive?id=1", url.Values{"csrf": {csrf[1]}, "revision": {"1"}}.Encode()},
 		{"GET", "/review/itunes-album?id=1", ""},
 		{"GET", "/review/itunes-album-artist?id=1", ""},
-		{"POST", "/review/itunes-album", url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"1"}, "action": {"discard"}, "discard_consent": {"yes"}}.Encode()},
-		{"POST", "/review/itunes-album-artist", url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"1"}, "action": {"discard"}, "discard_consent": {"yes"}}.Encode()},
+		{"POST", "/review/itunes-album", url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"1"}, "action": {"discard"}}.Encode()},
+		{"POST", "/review/itunes-album-artist", url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"1"}, "action": {"discard"}}.Encode()},
 	} {
 		w := f.request(request.method, request.path, request.body, "")
 		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read job") {

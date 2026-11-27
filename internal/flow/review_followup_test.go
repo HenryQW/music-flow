@@ -151,4 +151,17 @@ func TestReviewLidarrHintStorageClasses(t *testing.T) {
 	if err != nil || len(status.Hints) != 2 || status.Hints[0].Invalid || status.Hints[0].ReportedPath != h.ReportedPath || !status.Hints[1].Invalid || status.Hints[1].State != "held" {
 		t.Fatalf("blob evidence or held diagnostic lost: %+v %v", status, err)
 	}
+	other := h
+	other.ReportedPath, other.Relative = "/synthetic/nested/one.flac", "nested/one.flac"
+	body, err = json.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("INSERT INTO lidarr_hints(path,body) VALUES(?,?)", other.ReportedPath, string(body)); err != nil {
+		t.Fatal(err)
+	}
+	status, err = s.ReviewLidarrStatus(h.Relative)
+	if err != nil || len(status.Hints) != 1 || status.Hints[0].ReportedPath != h.ReportedPath {
+		t.Fatalf("scoped read lost the legacy mapping or included an unrelated path: %+v %v", status, err)
+	}
 }

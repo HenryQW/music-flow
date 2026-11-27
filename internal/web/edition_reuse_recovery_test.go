@@ -76,7 +76,7 @@ func TestEditionReuseFreshDiscardRecovery(t *testing.T) {
 				t.Fatal(w.Code, w.Body.String())
 			}
 			j, _ = f.store.Get(j.ID)
-			old := url.Values{"csrf": v["csrf"], "id": {fmt.Sprint(j.ID)}, "revision": {fmt.Sprint(j.Revision)}, "source": {j.SourceHash}, "token": {j.EditionReuseDiscardToken()}, "action": {"discard"}, "consent": {"yes"}}
+			old := url.Values{"csrf": v["csrf"], "id": {fmt.Sprint(j.ID)}, "revision": {fmt.Sprint(j.Revision)}, "source": {j.SourceHash}, "token": {j.EditionReuseDiscardToken()}, "action": {"discard"}}
 			draft := `{"Unknown":"changed <evidence>"}`
 			if kind == "oversized" {
 				draft = `{"Unknown":"` + strings.Repeat("changed evidence; ", 9000) + `"}`
@@ -112,9 +112,9 @@ func TestEditionReuseFreshDiscardRecovery(t *testing.T) {
 			if !reflect.DeepEqual(before, editionRecoveryState(t, f)) {
 				t.Fatal("fresh recovery GET wrote state")
 			}
-			for _, trial := range []string{"old-token", "raw-hash", "consent", "repeat", "origin", "csrf", "save", "approve"} {
+			for _, trial := range []string{"old-token", "raw-hash", "origin", "csrf", "save", "approve"} {
 				bad, _ := url.ParseQuery(form.Encode())
-				bad.Set("consent", "yes")
+
 				origin := ""
 				code := 400
 				path := "/review/edition"
@@ -123,10 +123,6 @@ func TestEditionReuseFreshDiscardRecovery(t *testing.T) {
 					bad.Set("token", old.Get("token"))
 				case "raw-hash":
 					bad.Set("token", fmt.Sprintf("%x", sha256.Sum256([]byte(draft))))
-				case "consent":
-					bad.Del("consent")
-				case "repeat":
-					bad.Add("consent", "yes")
 				case "origin":
 					origin = "https://untrusted.invalid"
 					code = 403
@@ -154,7 +150,7 @@ func TestEditionReuseFreshDiscardRecovery(t *testing.T) {
 			if err := f.db.QueryRow("SELECT count(*),coalesce(max(id),0) FROM history").Scan(&count, &last); err != nil {
 				t.Fatal(err)
 			}
-			form.Set("consent", "yes")
+
 			w := f.request("POST", "/review/edition", form.Encode(), "")
 			if kind == "history-failure" {
 				if w.Code != 400 || !reflect.DeepEqual(before, editionRecoveryState(t, f)) || !reflect.DeepEqual(files, editionRecoveryFiles(t, f)) || f.provider.calls != 0 {
@@ -314,7 +310,7 @@ func TestEditionReuseFreshRecoveryBinding(t *testing.T) {
 				t.Fatal(page.Code, page.Body.String())
 			}
 			form := freshEditionDiscardForm(t, page.Body.String())
-			form.Set("consent", "yes")
+
 			path, value := "$.Revision", any(j.Revision+100)
 			switch change {
 			case "source-path":
@@ -373,7 +369,7 @@ func TestEditionReuseRecoveryOwnedAmbiguity(t *testing.T) {
 				t.Fatal(page.Code, page.Body.String())
 			}
 			form := freshEditionDiscardForm(t, page.Body.String())
-			form.Set("consent", "yes")
+
 			value := string(good)
 			valid := false
 			switch kind {
@@ -425,7 +421,7 @@ func TestEditionReuseRecoveryOwnedAmbiguity(t *testing.T) {
 					t.Fatal("valid distinct fields or map keys refused", page.Code, page.Body.String())
 				}
 				form = freshEditionDiscardForm(t, page.Body.String())
-				form.Set("consent", "yes")
+
 			} else if page.Code != 400 || strings.Contains(page.Body.String(), `<form`) {
 				t.Error("ambiguous Owned provenance offered recovery", page.Code)
 			}
@@ -535,7 +531,7 @@ func TestEditionReuseOrdinaryWhitespaceDiscard(t *testing.T) {
 					t.Fatal("whitespace-only draft change reused a token")
 				}
 			}
-			old.Set("consent", "yes")
+
 			if w := f.request("POST", "/review/edition", old.Encode(), ""); w.Code != 400 {
 				t.Fatal("stale form was accepted", w.Code)
 			}
@@ -551,7 +547,7 @@ func TestEditionReuseOrdinaryWhitespaceDiscard(t *testing.T) {
 			if err = f.db.QueryRow("SELECT count(*),coalesce(max(id),0) FROM history").Scan(&count, &last); err != nil {
 				t.Fatal(err)
 			}
-			form.Set("consent", "yes")
+
 			w := f.request("POST", "/review/edition", form.Encode(), "")
 			if kind == "history-failure" {
 				if w.Code != 400 || !strings.Contains(w.Body.String(), "whitespace discard History failure") || !reflect.DeepEqual(before, editionRecoveryState(t, f)) {

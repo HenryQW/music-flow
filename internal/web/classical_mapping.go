@@ -15,7 +15,7 @@ func (s *Server) classicalMapping(w http.ResponseWriter, r *http.Request, csrf s
 	allowed := []string{"id"}
 	if r.Method == "POST" {
 		values = r.PostForm
-		allowed = append(allowed, "csrf", "revision", "source", "authority", "principals", "performer_consent", "mapping_consent")
+		allowed = append(allowed, "csrf", "revision", "source", "authority", "principals")
 		if r.URL.RawQuery != "" {
 			err = errors.New("classical mapping submissions require body fields only")
 		}
@@ -47,7 +47,7 @@ func (s *Server) classicalMapping(w http.ResponseWriter, r *http.Request, csrf s
 			principals, err = flow.ParsePrincipalCredits(values.Get("principals"))
 		}
 		if err == nil {
-			err = s.store.SaveClassicalMapping(n, revision, values.Get("source"), values.Get("authority"), principals, values.Get("performer_consent") == "yes", values.Get("mapping_consent") == "yes")
+			err = s.store.SaveClassicalMapping(n, revision, values.Get("source"), values.Get("authority"), principals, true, true)
 		}
 		if err == nil {
 			http.Redirect(w, r, fmt.Sprintf("/review?id=%d", n), http.StatusSeeOther)

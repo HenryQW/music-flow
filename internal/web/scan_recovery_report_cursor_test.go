@@ -102,7 +102,7 @@ func TestScanRecoveryReportCursor(t *testing.T) {
 		t.Fatalf("preview lost cursors: %d", w.Code)
 	}
 	csrf, proof := field(w, "csrf"), field(w, "preview")
-	form := url.Values{"csrf": {csrf}, "preview": {proof}, "accept": {"yes"}, "after": {"-5"}, "reports-after": {"0"}}
+	form := url.Values{"csrf": {csrf}, "preview": {proof}, "after": {"-5"}, "reports-after": {"0"}}
 	for _, key := range []string{"after", "reports-after"} {
 		for _, invalid := range [][]string{{""}, {"0", "1"}, {"abc"}, {"9223372036854775808"}, {"-9223372036854775809"}} {
 			bad := url.Values{}
@@ -194,7 +194,7 @@ func TestScanRecoveryReportCursor(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `name="after" value="0"`) || !strings.Contains(w.Body.String(), `name="reports-after" value="0"`) {
 		t.Fatalf("intent form lost cursors: %d", w.Code)
 	}
-	w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {proof}, "accept": {"yes"}, "after": {"0"}, "reports-after": {"0"}}, "")
+	w = request("POST", "/scan-recovery", url.Values{"csrf": {csrf}, "preview": {proof}, "after": {"0"}, "reports-after": {"0"}}, "")
 	if w.Code != 303 || w.Header().Get("Location") != "/scan-recovery?after=0&reports-after=0" {
 		t.Fatalf("intent redirect: %d %s", w.Code, w.Header().Get("Location"))
 	}

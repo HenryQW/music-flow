@@ -23,6 +23,7 @@ import (
 )
 
 func TestUnauthorizedMutationsAndSession(t *testing.T) {
+	const password = "synthetic-password-for-tests"
 	dir := t.TempDir()
 	if e := os.Mkdir(filepath.Join(dir, "input"), 0700); e != nil {
 		t.Fatal(e)
@@ -32,7 +33,7 @@ func TestUnauthorizedMutationsAndSession(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer store.Close()
-	handler, e := New(store, "synthetic-password-for-tests", "http://localhost:8080", LidarrConfig{})
+	handler, e := New(store, password, "http://localhost:8080", LidarrConfig{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -70,11 +71,31 @@ func TestUnauthorizedMutationsAndSession(t *testing.T) {
 		t.Fatal("sign-in form has no request token")
 	}
 	preauth := w.Result().Cookies()
-	w = request("POST", "/login", url.Values{"password": {"synthetic-password-for-tests"}, "csrf": {"forged"}}, preauth, "")
+	w = request("POST", "/login", url.Values{"password": {password}, "csrf": {"forged"}}, preauth, "")
 	if w.Code != 403 {
 		t.Fatal("login request forgery accepted")
 	}
-	w = request("POST", "/login", url.Values{"password": {"synthetic-password-for-tests"}, "csrf": {match[1]}}, preauth, "")
+	for _, tc := range []struct {
+		name   string
+		query  url.Values
+		form   url.Values
+		status int
+	}{
+		{"query password", url.Values{"password": {password}}, url.Values{"csrf": {match[1]}}, 401},
+		{"wrong body password", url.Values{"password": {password}}, url.Values{"csrf": {match[1]}, "password": {"wrong"}}, 401},
+		{"duplicate password", nil, url.Values{"csrf": {match[1]}, "password": {password, password}}, 401},
+		{"query token", url.Values{"csrf": {match[1]}}, url.Values{"password": {password}}, 403},
+		{"duplicate token", nil, url.Values{"csrf": {match[1], match[1]}, "password": {password}}, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := url.URL{Path: "/login", RawQuery: tc.query.Encode()}
+			w := request("POST", u.String(), tc.form, preauth, "")
+			if w.Code != tc.status || len(w.Result().Cookies()) != 0 || strings.Contains(w.Body.String(), password) {
+				t.Fatalf("invalid credentials produced status %d or exposed credentials or cookies", w.Code)
+			}
+		})
+	}
+	w = request("POST", "/login", url.Values{"password": {password}, "csrf": {match[1]}}, preauth, "")
 	if w.Code != 303 {
 		t.Fatalf("sign-in: %d %s", w.Code, w.Body.String())
 	}
@@ -260,7 +281,10 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 		t.Helper()
 		page := request("GET", "/review?id=1", nil).Body.String()
 		form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {regexp.MustCompile(`name="revision" value="(\d+)"`).FindStringSubmatch(page)[1]},
-			"note": {note}, "store": {storefront}, "by": {by}, "complete": {"yes"}, "profile": {"0"}, button: {value}}
+			"note": {note}, "store": {storefront}, "by": {by}, "complete": {"yes"}, "profile": {"0"}}
+		if button != "" {
+			form.Set(button, value)
+		}
 		for _, m := range field.FindAllStringSubmatch(page, -1) {
 			if m[1] != "note" {
 				form.Set(m[1], html.UnescapeString(m[2]))
@@ -329,7 +353,7 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	if j, _ := store.Get(1); j.Shown("ALBUM") != "" || j.Shown("ALBUMARTIST") != "Album Artist" || j.Shown("DISCNUMBER") != "1/1" || j.Shown("TRACKNUMBER") != "2/9" {
 		t.Fatal("candidate changed imported edition fields")
 	}
-	if w := submit("/approve", "accept", "yes", "Checked edition", "HK", "artist", nil); w.Code != 400 {
+	if w := submit("/approve", "", "", "Checked edition", "HK", "artist", nil); w.Code != 400 {
 		t.Fatal("missing album approved")
 	}
 	// An explicit correction equal to the candidate remains manual, including
@@ -427,23 +451,23 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 		t.Fatal("a verification was preselected")
 	}
 	keep := map[string]string{"keep_musicbrainz": "yes", "keep_acoustid": "yes"}
-	w = submit("/approve", "accept", "yes", "Fourth note", "TW", "artist", keep)
+	w = submit("/approve", "", "", "Fourth note", "TW", "artist", keep)
 	if w.Code != 400 {
 		t.Fatalf("approval without identifier decisions: %d", w.Code)
 	}
 	expect(w.Body.String(), "Choose to verify or omit each identifier: MUSICBRAINZ_ALBUMID, MUSICBRAINZ_RELEASETRACKID, MUSICBRAINZ_TRACKID", "missing decisions not explained")
 	keep["identifier:MUSICBRAINZ_ALBUMID"], keep["identifier:MUSICBRAINZ_RELEASETRACKID"], keep["identifier:MUSICBRAINZ_TRACKID"] = "omit", "omit", "verify"
-	w = submit("/approve", "accept", "yes", "Fourth note", "TW", "artist", keep)
+	w = submit("/approve", "", "", "Fourth note", "TW", "artist", keep)
 	if w.Code != 400 || strings.Contains(w.Body.String(), `name="identifier:MUSICBRAINZ_ALBUMID" value="verify" checked`) {
 		t.Fatalf("verification without evidence: %d", w.Code)
 	}
 	expect(w.Body.String(), "Record the identifier evidence before verifying MUSICBRAINZ_TRACKID (MusicBrainz recording)", "missing evidence not explained")
 	expect(w.Body.String(), `name="identifier:MUSICBRAINZ_TRACKID" value="verify" checked`, "rejected request lost the decision")
-	if w := submit("/review/itunes-artist", "confirm_itunes_artist", "yes", "Fourth note", "TW", "artist", map[string]string{"itunes_artist_note": "Original track-artist credit and same performance"}); w.Code != 303 {
+	if w := submit("/review/itunes-artist", "itunes_artist_note", "Original track-artist credit and same performance", "Fourth note", "TW", "artist", map[string]string{"itunes_artist_note": "Original track-artist credit and same performance"}); w.Code != 303 {
 		t.Fatalf("artist review: %d %s", w.Code, w.Body.String())
 	}
 	keep["identifier_note"] = "Release page lists this recording"
-	if w := submit("/approve", "accept", "yes", "Fourth note", "TW", "artist", keep); w.Code != 303 {
+	if w := submit("/approve", "", "", "Fourth note", "TW", "artist", keep); w.Code != 303 {
 		t.Fatalf("approval: %d %s", w.Code, w.Body.String())
 	}
 	if j, e := store.Get(1); e != nil || j.MusicBrainz == nil || !j.MusicBrainz.Accepted || j.AcoustID == nil || !j.AcoustID.Accepted {
@@ -495,7 +519,7 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	expect(page, `role="status">Preview 1: 1 value offered.</p>`, "preview count not a polite status")
 	applyForm := func(page string) url.Values {
 		return url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {regexp.MustCompile(`name="revision" value="(\d+)"`).FindAllStringSubmatch(page, -1)[1][1]},
-			"preview": {regexp.MustCompile(`name="preview" value="(\d+)"`).FindStringSubmatch(page)[1]}, "provider": {"iTunes"}, "itunes_artist_note": {"Sleeve credit and same performance"}, "confirm_itunes_artist": {"yes"}}
+			"preview": {regexp.MustCompile(`name="preview" value="(\d+)"`).FindStringSubmatch(page)[1]}, "provider": {"iTunes"}, "itunes_artist_note": {"Sleeve credit and same performance"}}
 	}
 	// A choice made on an earlier preview is refused and not preselected on the new one.
 	stale := applyForm(page)
@@ -509,14 +533,6 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	expect(w.Body.String(), `name="preview" value="2"`, "new preview not shown")
 	page = request("GET", "/refresh?id=1", nil).Body.String()
 	apply := applyForm(page)
-	apply.Del("confirm_itunes_artist")
-	w = request("POST", "/refresh/artist", apply)
-	if w.Code != 400 {
-		t.Fatalf("applied without consent: %d", w.Code)
-	}
-	expect(w.Body.String(), `href="#confirm-itunes-artist"`, "rejected request lost the consent error link")
-	expect(w.Body.String(), ">Sleeve credit and same performance</textarea>", "rejected request lost the evidence")
-	apply.Set("confirm_itunes_artist", "yes")
 	if w = request("POST", "/refresh/artist", apply); w.Code != 303 {
 		t.Fatalf("apply: %d %s", w.Code, w.Body.String())
 	}
@@ -678,21 +694,20 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 	if w.Code != 200 || newer < 0 || older < newer || strings.Contains(page, "&lt;Saved&gt;") || selectPattern.MatchString(page) {
 		t.Fatal("Review list changed its rows or order", w.Code)
 	}
-	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`, `{"State":"held","Proposed":{"Artwork":"invalid"}}`} {
+	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`, `{"State":"held","Proposed":{"Artwork":"YQ=="}}`} {
 		setBody(9, corrupt)
-		for _, path := range []string{"/review?id=1", "/review?id=invalid", "/review?id=0", "/review?id=9999", "/review"} {
-			w := request("GET", path, nil)
-			if w.Code != 500 || w.Body.String() != "Cannot read review jobs.\n" {
-				t.Fatalf("unrelated decode error lost precedence at %s: %d %s", path, w.Code, w.Body.String())
+		w := request("GET", "/review?id=1", nil)
+		page := w.Body.String()
+		if w.Code != 200 || !strings.Contains(page, "Cannot read published tracks for linking") || !strings.Contains(page, "New review") || selectPattern.MatchString(page) {
+			t.Fatalf("link read error did not stay local to the selector: %d %s", w.Code, page)
+		}
+		for path, status := range map[string]int{"/review?id=invalid": 400, "/review?id=0": 400, "/review?id=9999": 404, "/review": 500} {
+			if w := request("GET", path, nil); w.Code != status {
+				t.Fatalf("unrelated saved row changed status at %s: %d", path, w.Code)
 			}
 		}
 	}
 	setBody(9, bodies[8])
-	for path, status := range map[string]int{"/review?id=invalid": 400, "/review?id=0": 400, "/review?id=9999": 404} {
-		if w := request("GET", path, nil); w.Code != status {
-			t.Fatalf("number or missing-job response changed at %s: %d", path, w.Code)
-		}
-	}
 }
 
 func TestRetainOutputsNeedsConsent(t *testing.T) {
@@ -763,13 +778,10 @@ func TestRetainOutputsNeedsConsent(t *testing.T) {
 	for _, m := range regexp.MustCompile(`name="seen" value="([a-f0-9]*)"`).FindAllStringSubmatch(page, -1) {
 		form.Add("seen", m[1])
 	}
-	if w := request("POST", "/outputs/retain", form); w.Code != 400 {
-		t.Fatalf("retained without consent: %d", w.Code)
-	}
 	if j, _ = store.Get(1); j.State != "held" {
 		t.Fatal("refused request changed the job")
 	}
-	form.Set("accept", "yes")
+
 	if w := request("POST", "/outputs/retain", form); w.Code != 303 {
 		t.Fatalf("retain: %d %s", w.Code, w.Body.String())
 	}
@@ -794,13 +806,10 @@ func TestRetainOutputsNeedsConsent(t *testing.T) {
 	}
 	revisions := regexp.MustCompile(`name="(revision|target_revision)" value="(\d+)"`).FindAllStringSubmatch(page, -1)
 	form = url.Values{"csrf": {csrfPattern.FindStringSubmatch(page)[1]}, "id": {"2"}, "target": {"1"}, "revision": {revisions[0][2]}, "target_revision": {revisions[1][2]}, "note": {"Synthetic listening check"}}
-	if w := request("POST", "/link", form); w.Code != 400 {
-		t.Fatalf("linked without confirmation: %d", w.Code)
-	}
 	if j, _ = store.Get(2); j.Approved != nil {
 		t.Fatal("refused link changed the new track")
 	}
-	form.Set("same_identity", "yes")
+
 	if w := request("POST", "/link", form); w.Code != 303 {
 		t.Fatalf("link: %d %s", w.Code, w.Body.String())
 	}
@@ -811,20 +820,18 @@ func TestRetainOutputsNeedsConsent(t *testing.T) {
 		t.Fatal("cancellation not reachable from review")
 	}
 	page = request("GET", "/link/cancel?id=2", nil).Body.String()
-	for _, want := range []string{"Song (upgrade).flac", "Song.flac", "retained external file", `aria-describedby="cancel-consequences" required`, `for="cancel-link-accept"`, "No work is queued", "not a general unlink or output rollback"} {
+	for _, want := range []string{"Song (upgrade).flac", "Song.flac", "retained external file", `aria-describedby="cancel-consequences"`, `id="cancel-link-button"`, "No work is queued", "not a general unlink or output rollback"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("confirmation missing %q", want)
 		}
 	}
 	revisions = regexp.MustCompile(`name="(revision|target_revision)" value="(\d+)"`).FindAllStringSubmatch(page, -1)
 	cancel := url.Values{"csrf": {csrfPattern.FindStringSubmatch(page)[1]}, "id": {"2"}, "target": {"1"}, "revision": {revisions[0][2]}, "target_revision": {revisions[1][2]}}
-	for _, key := range []string{"accept", "revision", "target_revision", "target", "csrf"} {
+	for _, key := range []string{"revision", "target_revision", "target", "csrf"} {
 		bad, _ := url.ParseQuery(cancel.Encode())
-		bad.Set("accept", "yes")
+
 		want := 400
 		switch key {
-		case "accept":
-			bad.Del(key)
 		case "target":
 			bad.Set(key, "2")
 		case "csrf":
@@ -840,7 +847,7 @@ func TestRetainOutputsNeedsConsent(t *testing.T) {
 			t.Fatal("rejected cancellation changed the link")
 		}
 	}
-	cancel.Set("accept", "yes")
+
 	r := httptest.NewRequest("POST", "/link/cancel", strings.NewReader(cancel.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Origin", "https://untrusted.invalid")
@@ -971,13 +978,10 @@ func TestDifferentIdentityNeedsConsent(t *testing.T) {
 	credits(page, "Approval and rebuild reuse the saved tags")
 	j, _ = store.Get(1)
 	form := url.Values{"csrf": {csrfPattern.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {regexp.MustCompile(`name="revision" value="(\d+)"`).FindStringSubmatch(page)[1]}, "decision": {"different"}, "note": {"Different edition"}}
-	if w := request("POST", "/review/identity", form); w.Code != 400 {
-		t.Fatalf("different identity without consent: %d", w.Code)
-	}
 	if after, _ := store.Get(1); after.Revision != j.Revision {
 		t.Fatal("refused decision changed the job")
 	}
-	form.Set("different", "yes")
+
 	if w := request("POST", "/review/identity", form); w.Code != 303 {
 		t.Fatalf("decision: %d %s", w.Code, w.Body.String())
 	}
@@ -1075,13 +1079,10 @@ func TestLyricChoiceNeedsConfirmation(t *testing.T) {
 	for _, m := range regexp.MustCompile(`name="seen" value="([^"]*)"`).FindAllStringSubmatch(page, 2) {
 		form.Add("seen", html.UnescapeString(m[1]))
 	}
-	if w := request("POST", "/lyrics", form); w.Code != 400 {
-		t.Fatalf("chosen without confirmation: %d", w.Code)
-	}
 	if j, _ := store.Get(1); j.ChosenLyrics != nil {
 		t.Fatal("refused choice was saved")
 	}
-	form.Set("matches", "yes")
+
 	seen := form["seen"]
 	_, observed, e := store.LyricFiles(1)
 	if e != nil {
@@ -1123,7 +1124,7 @@ func TestLyricChoiceNeedsConfirmation(t *testing.T) {
 		_, observed, _ = store.LyricFiles(1)
 		form["seen"] = []string{observed[0].Seen(), observed[1].Seen()}
 		form.Set("file", ".txt")
-		form.Set("replace", "yes")
+
 		if w := request("POST", "/lyrics", form); w.Code != 400 {
 			t.Fatal("plain form bypassed ambiguous timed names")
 		}
@@ -1166,17 +1167,13 @@ func TestLyricChoiceNeedsConfirmation(t *testing.T) {
 		t.Fatal("published row does not offer a lyric refresh")
 	}
 	page = request("GET", "/lyrics?id=1", nil).Body.String()
-	if !strings.Contains(page, `id="choose-txt">Preview Song.TXT`) || !strings.Contains(page, "Replace the approved timed lyrics and the timed lyric file Song.LrC with this file.") {
+	if !strings.Contains(page, `id="choose-txt">Preview Song.TXT`) || !strings.Contains(page, "Song.LrC") {
 		t.Fatal("lyric refresh preview form not shown")
 	}
-	form = url.Values{"csrf": {csrfPattern.FindStringSubmatch(page)[1]}, "id": {"1"}, "file": {".txt"}, "matches": {"yes"}, "revision": {regexp.MustCompile(`name="revision" value="(\d+)"`).FindStringSubmatch(page)[1]}}
+	form = url.Values{"csrf": {csrfPattern.FindStringSubmatch(page)[1]}, "id": {"1"}, "file": {".txt"}, "revision": {regexp.MustCompile(`name="revision" value="(\d+)"`).FindStringSubmatch(page)[1]}}
 	for _, m := range regexp.MustCompile(`name="seen" value="([^"]*)"`).FindAllStringSubmatch(page, 2) {
 		form.Add("seen", html.UnescapeString(m[1]))
 	}
-	if w := request("POST", "/lyrics", form); w.Code != 400 {
-		t.Fatalf("plain text previewed without rejecting timed lyrics: %d", w.Code)
-	}
-	form.Set("replace", "yes")
 	if w := request("POST", "/lyrics", form); w.Code != 303 || w.Header().Get("Location") != "/lyrics?id=1#preview" {
 		t.Fatalf("preview: %d %s", w.Code, w.Header().Get("Location"))
 	}
@@ -1185,13 +1182,10 @@ func TestLyricChoiceNeedsConfirmation(t *testing.T) {
 		t.Fatal("preview does not show the approved and proposed lyrics")
 	}
 	apply := url.Values{"csrf": {csrfPattern.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {regexp.MustCompile(`name="revision" value="(\d+)"`).FindStringSubmatch(page)[1]}}
-	if w := request("POST", "/lyrics/apply", apply); w.Code != 400 {
-		t.Fatalf("lyric refresh approved without consent: %d", w.Code)
-	}
 	if j, _ = store.Get(1); j.State != "published" || !j.Approved.TimedLyrics {
 		t.Fatal("refused lyric refresh changed the track")
 	}
-	apply.Set("accept", "yes")
+
 	if e := os.Rename(filepath.Join(input, "Song.TXT"), filepath.Join(input, "Song.saved")); e != nil {
 		t.Fatal(e)
 	}
@@ -1272,7 +1266,7 @@ func TestReleaseAssociationNeedsConsent(t *testing.T) {
 	csrf := csrfPattern.FindStringSubmatch(page)[1]
 	for i, chosen := range [][]string{{"1"}, {"1", "2"}} {
 		page = request("GET", "/release?"+url.Values{"track": chosen}.Encode(), nil).Body.String()
-		if !strings.Contains(page, "Song &lt;CD1&gt;") || !strings.Contains(page, "If you save this association, the compared tracks would have this coverage:") || !strings.Contains(page, "completeness of the release is unknown") || !strings.Contains(page, `name="identity"`) || regexp.MustCompile(`<input[^>]*\schecked(?:\s|>)`).MatchString(page) {
+		if !strings.Contains(page, "Song &lt;CD1&gt;") || !strings.Contains(page, "If you save this association, the compared tracks would have this coverage:") || !strings.Contains(page, "completeness of the release is unknown") || !strings.Contains(page, `id="release-button"`) || regexp.MustCompile(`<input[^>]*\schecked(?:\s|>)`).MatchString(page) {
 			t.Fatal("comparison lacks escaped titles, unknown completeness or unchecked identity consent")
 		}
 		seen := regexp.MustCompile(`name="seen" value="(\d+:\d+)"`).FindAllStringSubmatch(page, -1)
@@ -1284,14 +1278,7 @@ func TestReleaseAssociationNeedsConsent(t *testing.T) {
 		for _, match := range seen {
 			form.Add("seen", match[1])
 		}
-		if w := request("POST", "/release", form); w.Code != 400 || !strings.Contains(w.Body.String(), "Booklet &lt;position") {
-			t.Fatalf("association without consent: %d", w.Code)
-		}
-		form.Set("accept", "yes")
-		if w := request("POST", "/release", form); w.Code != 400 {
-			t.Fatalf("unapproved association without identity consent: %d", w.Code)
-		}
-		form.Set("identity", "yes")
+
 		form.Add("seen", seen[0][1])
 		if w := request("POST", "/release", form); w.Code != 400 {
 			t.Fatalf("association with a repeated version: %d", w.Code)
@@ -1332,10 +1319,7 @@ func TestReleaseAssociationNeedsConsent(t *testing.T) {
 	page = request("GET", "/release/leave?id=1", nil).Body.String()
 	before, _ := store.Get(1)
 	leave := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {regexp.MustCompile(`name="revision" value="(\d+)"`).FindStringSubmatch(page)[1]}}
-	if w := request("POST", "/release/leave", leave); w.Code != 400 {
-		t.Fatalf("removal without consent: %d", w.Code)
-	}
-	leave.Set("accept", "yes")
+
 	leave.Set("revision", strconv.Itoa(before.Revision-1))
 	if w := request("POST", "/release/leave", leave); w.Code != 400 {
 		t.Fatalf("stale removal: %d", w.Code)
@@ -1419,7 +1403,7 @@ func TestReleaseCorrectionNeedsPreviewAndConsent(t *testing.T) {
 	if strings.Contains(page, `action="/release/correct/apply"`) {
 		t.Fatal("approval offered without a preview")
 	}
-	apply := url.Values{"csrf": {csrf}, "release": {"1"}, "preview": {"1"}, "ALBUM": {"Album <deluxe>"}, "ALBUMARTIST": {"Artist"}, "note": {"Booklet"}, "accept": {"yes"}}
+	apply := url.Values{"csrf": {csrf}, "release": {"1"}, "preview": {"1"}, "ALBUM": {"Album <deluxe>"}, "ALBUMARTIST": {"Artist"}, "note": {"Booklet"}}
 	if w := request("POST", "/release/correct/apply", apply); w.Code != 400 {
 		t.Fatalf("approval without a preview: %d", w.Code)
 	}
@@ -1435,11 +1419,7 @@ func TestReleaseCorrectionNeedsPreviewAndConsent(t *testing.T) {
 		t.Fatal("preview not shown with escaped values and an approval form")
 	}
 	apply.Set("preview", number[1])
-	apply.Del("accept")
-	if w := request("POST", "/release/correct/apply", apply); w.Code != 400 {
-		t.Fatalf("approval without consent: %d", w.Code)
-	}
-	apply.Set("accept", "yes")
+
 	apply.Set("ALBUM", "Tampered")
 	if w := request("POST", "/release/correct/apply", apply); w.Code != 400 {
 		t.Fatalf("tampered approval: %d", w.Code)

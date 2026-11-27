@@ -27,9 +27,9 @@ func (s *Server) publishedChineseGenrePage(w http.ResponseWriter, r *http.Reques
 				if parseErr != nil {
 					index = -1
 				}
-				e = s.store.PreviewPublishedChineseGenreConversion(r.Context(), n, rev, index, r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes")
+				e = s.store.PreviewPublishedChineseGenreConversion(r.Context(), n, rev, index, r.PostForm.Get("evidence"), true)
 			case "apply":
-				e = s.store.ApplyPublishedChineseGenreConversion(n, rev, r.PostForm.Get("same_identity") == "yes", r.PostForm.Get("accept") == "yes")
+				e = s.store.ApplyPublishedChineseGenreConversion(n, rev, true, true)
 			}
 		}
 		if e == nil {

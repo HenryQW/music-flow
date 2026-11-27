@@ -27,15 +27,11 @@ func TestQQMusicAuthenticatedReviewSearch(t *testing.T) {
 	provider := &qqMusicWebTransport{}
 	f.store.QQMusic.Transport = provider
 	page := f.request("GET", "/review?id=1", "", "").Body.String()
-	if !strings.Contains(page, `name="qqmusic_consent"`) {
-		t.Fatal("missing consent control")
+	if strings.Contains(page, "qqmusic_consent") {
+		t.Fatal("QQ Music search still asks for a consent box")
 	}
 	form := classicalApprovalForm(t, page)
 	form.Set("qqmusic_search", f.job.SourceHash)
-	if w := f.request("POST", "/review/qqmusic", form.Encode(), ""); w.Code != 400 || provider.calls != 0 {
-		t.Fatal("missing consent", w.Code, provider.calls)
-	}
-	form.Set("qqmusic_consent", "yes")
 	unauth := httptest.NewRequest("POST", "/review/qqmusic", strings.NewReader(form.Encode()))
 	unauth.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	denied := httptest.NewRecorder()
@@ -49,10 +45,9 @@ func TestQQMusicAuthenticatedReviewSearch(t *testing.T) {
 	}
 	form = classicalApprovalForm(t, page)
 	form.Set("qqmusic_search", f.job.SourceHash)
-	form.Set("qqmusic_consent", "yes")
 	w := f.request("POST", "/review/qqmusic", form.Encode(), "")
 	if w.Code != 200 || provider.calls != 1 {
-		t.Fatal("consented search failed", w.Code, provider.calls, w.Body.String())
+		t.Fatal("search failed", w.Code, provider.calls, w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), "<script>bad</script>") || !strings.Contains(w.Body.String(), "&lt;script&gt;bad&lt;/script&gt;") || !strings.Contains(w.Body.String(), "play 1") {
 		t.Fatal("missing or unsafe candidate", w.Body.String())

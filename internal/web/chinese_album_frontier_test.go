@@ -34,7 +34,7 @@ func TestAlbumPreviewReadFailureWarnsPriorMayRemain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"csrf": {"dummy"}, "release": {"1"}, "evidence": {"one", "two"}, "chinese": {"yes"}}
+	form := url.Values{"csrf": {"dummy"}, "release": {"1"}, "evidence": {"one", "two"}}
 	r := httptest.NewRequest(http.MethodPost, "/release/convert-album", strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if err := r.ParseForm(); err != nil {

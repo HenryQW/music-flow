@@ -41,17 +41,7 @@ func TestEnglishCollectionLinkConsentAndFallback(t *testing.T) {
 			form.Set("plan", "english")
 			form.Set("store", "JP")
 			form.Set("collection", "https://music.apple.com/jp/album/20")
-			form.Del("consent")
-			form.Set("fallback_consent", "yes")
-			if w := f.request("POST", "/review/collection", form.Encode(), ""); w.Code != 400 || len(stores) != 0 {
-				t.Fatal("missing collection consent dispatched")
-			}
-			form.Set("consent", "yes")
-			form.Del("fallback_consent")
-			if w := f.request("POST", "/review/collection", form.Encode(), ""); w.Code != 400 || len(stores) != 0 {
-				t.Fatal("missing fallback consent dispatched")
-			}
-			form.Set("fallback_consent", "yes")
+
 			form.Set("store", "US")
 			if w := f.request("POST", "/review/collection", form.Encode(), ""); w.Code != 400 || len(stores) != 0 {
 				t.Fatal("mismatched link dispatched")

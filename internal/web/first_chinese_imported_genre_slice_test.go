@@ -29,15 +29,12 @@ func TestFirstChineseGenreWebImportedConsent(t *testing.T) {
 	if len(csrf) != 2 {
 		t.Fatal("missing csrf")
 	}
-	form := url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {"Traditional Chinese independent language assessment"}, "chinese": {"yes"}, "credit_evidence": {"Independent original genre evidence"}}
-	if w := f.request("POST", "/review/convert-genre", form.Encode(), ""); w.Code != 400 {
-		t.Fatal("accepted without original consent", w.Code)
-	}
+	form := url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {"Traditional Chinese independent language assessment"}, "credit_evidence": {"Independent original genre evidence"}}
 	current, err := f.store.Get(1)
 	if err != nil || current.FirstChineseGenre != nil {
 		t.Fatal("invalid review changed job", err)
 	}
-	form.Set("credit_consent", "yes")
+
 	if w := f.request("POST", "/review/convert-genre", form.Encode(), ""); w.Code != 303 {
 		t.Fatal("imported preview", w.Code, w.Body.String())
 	}
@@ -50,10 +47,7 @@ func TestFirstChineseGenreWebImportedConsent(t *testing.T) {
 		t.Fatal("review evidence absent", page.Code)
 	}
 	form = url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {strconv.Itoa(current.Revision)}, "action": {"save"}}
-	if w := f.request("POST", "/review/convert-genre", form.Encode(), ""); w.Code != 400 {
-		t.Fatal("conversion accepted without consent", w.Code)
-	}
-	form.Set("accept", "yes")
+
 	if w := f.request("POST", "/review/convert-genre", form.Encode(), ""); w.Code != 303 {
 		t.Fatal("save", w.Code, w.Body.String())
 	}

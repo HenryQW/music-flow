@@ -19,18 +19,7 @@ func TestFirstGenreProtectedReview(t *testing.T) {
 	main := f.form(t)
 	v := url.Values{"csrf": {main.Get("csrf")}, "id": {"1"}, "revision": {fmt.Sprint(f.job.Revision)}, "source": {f.job.SourceHash}, "action": {"save"}, "genre": {"Alternative"}, "rationale": {"Independent <listening>"}}
 	before := f.job
-	for _, consent := range [][]string{nil, {"yes", "yes"}} {
-		v["accept"] = consent
-		w := f.request("POST", "/review/genre", v.Encode(), "")
-		if w.Code != 400 || !strings.Contains(w.Body.String(), "Independent &lt;listening&gt;") {
-			t.Fatal("consent refusal lost pending values", w.Code)
-		}
-		got, err := f.store.Get(1)
-		if err != nil || !reflect.DeepEqual(before, got) {
-			t.Fatal("refusal changed state", err)
-		}
-	}
-	v.Set("accept", "yes")
+
 	v.Set("rationale", "Independent\x00evidence")
 	w := f.request("POST", "/review/genre", v.Encode(), "")
 	if w.Code != 400 {
@@ -54,7 +43,7 @@ func TestFirstGenreProtectedReview(t *testing.T) {
 func TestFirstGenreEncodedBoundary(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
 	main := f.form(t)
-	v := url.Values{"csrf": {main.Get("csrf")}, "id": {"1"}, "revision": {fmt.Sprint(f.job.Revision)}, "source": {f.job.SourceHash}, "action": {"save"}, "genre": {strings.Repeat("界", 20000)}, "rationale": {"Independent listening judgement"}, "accept": {"yes"}}
+	v := url.Values{"csrf": {main.Get("csrf")}, "id": {"1"}, "revision": {fmt.Sprint(f.job.Revision)}, "source": {f.job.SourceHash}, "action": {"save"}, "genre": {strings.Repeat("界", 20000)}, "rationale": {"Independent listening judgement"}}
 	w := f.request("POST", "/review/genre", v.Encode(), "")
 	if w.Code != 303 {
 		t.Fatal("valid encoded genre refused", w.Code, w.Body.String())
@@ -64,7 +53,7 @@ func TestFirstGenreEncodedBoundary(t *testing.T) {
 func TestITunesGenreFormRequiresEdition(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
 	main := f.form(t)
-	v := url.Values{"csrf": {main.Get("csrf")}, "id": {"1"}, "revision": {fmt.Sprint(f.job.Revision)}, "action": {"itunes-save"}, "binding": {"forged"}, "order": {strings.Join(f.store.Settings().Priority, "|")}, "rationale": {"Independent descriptive review"}, "accept": {"yes"}}
+	v := url.Values{"csrf": {main.Get("csrf")}, "id": {"1"}, "revision": {fmt.Sprint(f.job.Revision)}, "action": {"itunes-save"}, "binding": {"forged"}, "order": {strings.Join(f.store.Settings().Priority, "|")}, "rationale": {"Independent descriptive review"}}
 	before := f.job
 	w := f.request("POST", "/review/genre", v.Encode(), "")
 	if w.Code != 400 {

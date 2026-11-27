@@ -2,14 +2,13 @@
 {{if and (not .Job.Approved) .Job.CanLookup .Job.RecordingIdentityDraft}}
 <section class="panel" id="recording-date">
  <h2>Release date: UNAPPROVED</h2>
- <p>Independent evidence must establish this exact edition date. A manual date takes priority. If an iTunes date is also reviewed, resolve the displayed provider order separately. Processing approval remains separate.</p>
+ <p>Provide independent evidence for the exact edition date.</p><details class="panel-details"><summary>Details</summary><p>Manual dates take priority. When both provider dates qualify, resolve the displayed order separately. Processing approval stays separate.</p></details>
  {{with index .Job.Proposed.Tags "YEAR"}}<p>The input also has YEAR: {{range .}}<span class="value">{{.}}</span> {{end}}This is a separate input tag. Players can display dates differently.</p>{{end}}
  {{with .Job.RecordingDateChoice}}{{template "release-date-choice-evidence" .}}<p>Discard the identity draft to remove this choice.</p>
  {{else}}{{if .Job.RecordingDateToken}}
  {{with .Job.RecordingObservation.ReleaseDateObservation}}<p>Observed date, {{.Precision}} precision: {{range .Fields}}<span class="value">{{.Value}}</span>{{end}}</p>{{end}}
  <label for="recording-date-note">Independent written evidence for this release date</label>
  <textarea class="form-control" name="recording_date_note" id="recording-date-note" maxlength="2000" rows="3"></textarea>
- <div class="consent"><input type="checkbox" id="recording-date-accept" name="recording_date_accept" value="yes"><label for="recording-date-accept">My independent evidence establishes this exact edition date at the displayed precision.</label></div>
  <button class="btn btn-secondary" name="recording_date_save" value="{{.Job.RecordingDateToken}}" formaction="/review/recordings/date" formnovalidate>Save release date unapproved</button>
  {{else}}<p>The date is unavailable, invalid, ambiguous or stale.</p>{{end}}{{end}}
 </section>

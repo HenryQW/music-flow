@@ -10,7 +10,7 @@ func firstArtistConversionFields(r *http.Request) (int, string, error) {
 	if r.URL.RawQuery != "" {
 		return 0, "", errors.New("conversion form must not include query fields")
 	}
-	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "evidence": true, "chinese": true, "accept": true, "index": true, "credit_evidence": true, "credit_consent": true}
+	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "evidence": true, "index": true, "credit_evidence": true}
 	for key, values := range r.PostForm {
 		if !allowed[key] || len(values) != 1 {
 			return 0, "", errors.New("conversion form contains an unexpected or repeated field")
@@ -28,11 +28,11 @@ func firstArtistConversionFields(r *http.Request) (int, string, error) {
 	action := r.PostForm.Get("action")
 	switch action {
 	case "preview":
-		if len(r.PostForm["index"]) != 1 || len(r.PostForm["evidence"]) != 1 || len(r.PostForm["accept"]) != 0 {
+		if len(r.PostForm["index"]) != 1 || len(r.PostForm["evidence"]) != 1 {
 			return 0, "", errors.New("invalid conversion preview fields")
 		}
 	case "save", "discard":
-		if len(r.PostForm["index"]) != 0 || len(r.PostForm["evidence"]) != 0 || len(r.PostForm["chinese"]) != 0 || len(r.PostForm["credit_evidence"]) != 0 || len(r.PostForm["credit_consent"]) != 0 {
+		if len(r.PostForm["index"]) != 0 || len(r.PostForm["evidence"]) != 0 || len(r.PostForm["credit_evidence"]) != 0 {
 			return 0, "", errors.New("invalid conversion decision fields")
 		}
 	default:
@@ -64,16 +64,16 @@ func (s *Server) firstChineseArtistPage(w http.ResponseWriter, r *http.Request, 
 					index = -1
 				}
 				if j.DraftArtistResolution != nil && j.DraftArtistResolution.Provider == "imported" {
-					e = s.store.PreviewImportedFirstChineseArtist(r.Context(), n, rev, index, r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes", r.PostForm.Get("credit_evidence"), r.PostForm.Get("credit_consent") == "yes")
-				} else if len(r.PostForm["credit_evidence"]) != 0 || len(r.PostForm["credit_consent"]) != 0 {
+					e = s.store.PreviewImportedFirstChineseArtist(r.Context(), n, rev, index, r.PostForm.Get("evidence"), true, r.PostForm.Get("credit_evidence"), true)
+				} else if len(r.PostForm["credit_evidence"]) != 0 {
 					e = errors.New("imported credit fields require an imported winner")
 				} else {
-					e = s.store.PreviewFirstChineseArtist(r.Context(), n, rev, index, r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes")
+					e = s.store.PreviewFirstChineseArtist(r.Context(), n, rev, index, r.PostForm.Get("evidence"), true)
 				}
 			case "save":
-				e = s.store.SaveFirstChineseArtist(n, rev, r.PostForm.Get("accept") == "yes")
+				e = s.store.SaveFirstChineseArtist(n, rev, true)
 			case "discard":
-				e = s.store.DiscardFirstChineseArtist(n, rev, r.PostForm.Get("accept") == "yes")
+				e = s.store.DiscardFirstChineseArtist(n, rev, true)
 			}
 		}
 		if e == nil {

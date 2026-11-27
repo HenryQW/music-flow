@@ -44,12 +44,7 @@ func TestCollectionShareLinkDiscovery(t *testing.T) {
 			v := collectionWebForm(t, f)
 			v.Set("store", tc.store)
 			v.Set("collection", tc.link)
-			withoutConsent := v.Get("consent")
-			v.Del("consent")
-			if w := f.request("POST", "/review/collection", v.Encode(), ""); w.Code != http.StatusBadRequest || calls.Load() != 0 {
-				t.Fatal("link bypassed lookup consent", w.Code)
-			}
-			v.Set("consent", withoutConsent)
+
 			if w := f.request("POST", "/review/collection", v.Encode(), ""); w.Code != http.StatusSeeOther {
 				t.Fatal("link discovery failed", w.Code, w.Body.String())
 			}

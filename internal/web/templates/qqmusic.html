@@ -1,12 +1,11 @@
 {{define "qqmusic-search"}}{{if not .Job.Approved}}
 <section class="panel lookup" id="qqmusic" aria-labelledby="qqmusic-title">
 <div class="panel-head"><h2 id="qqmusic-title">Search QQ Music candidates</h2>
-<p>Send the current title and artist to QQ Music. This search returns up to 10 candidates and does not fetch lyrics.</p>
-<p>These unapproved clues do not establish identity, content-use rights, processing permission or catalogue coverage. Provider and third-party rights remain unverified.</p></div>
+<p>Send the title and artist to QQ Music.</p>
+<details class="panel-details"><summary>Details</summary><p>Up to 10 candidates include paid tracks. Payment codes are unverified. The search does not fetch lyrics. Results give no identity, metadata, processing or content-use authority. Provider and third-party rights remain unverified.</p></details></div>
 <div class="lookup-body">
-<label><input type="checkbox" name="qqmusic_consent" value="yes"> I agree to send this title and artist to QQ Music for this search.</label>
 <button class="btn btn-secondary" name="qqmusic_search" value="{{.Job.SourceHash}}" formaction="/review/qqmusic" formnovalidate>Search QQ Music</button>
-<p>This saves core review edits as unapproved. Other form choices remain unsaved. Paid candidates are included; payment codes are provider-reported and their meanings are not verified.</p>
+<p>Search saves only core Review edits as unapproved.</p>
 {{with .Job.QQMusicSearch}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash)}}
 <p role="status">Attempt {{.Number}}: {{.Status}}. Title: {{.Title}}. Artist: {{.Artist}}.</p>
 {{if eq .Status "incomplete"}}<p>The attempt did not complete. Search again for the current review.</p>{{end}}

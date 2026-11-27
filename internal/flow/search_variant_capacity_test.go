@@ -128,8 +128,12 @@ func TestSearchVariantUnknownEvidenceIsHeld(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", raw, j.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ProcessOne(t.Context()); err != nil {
-		t.Fatalf("unknown search evidence stopped processing: %v", err)
+	generation := s.JobsProgress().Generation
+	if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+		t.Fatalf("unknown search evidence reserved processing: %v %v", ran, err)
+	}
+	if s.JobsProgress().Generation == generation {
+		t.Fatal("hold-only reservation did not signal a Jobs refresh")
 	}
 	if recoveryBody(t, s, j.ID) != raw {
 		t.Fatal("unknown search evidence was rewritten")

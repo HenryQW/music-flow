@@ -49,7 +49,7 @@ func (s *Server) editionReuse(w http.ResponseWriter, r *http.Request, csrf strin
 		return
 	}
 	required := []string{"csrf", "id", "revision", "source", "token", "action"}
-	allowed := map[string]bool{"occurrence": true, "applicability": true, "consent": true}
+	allowed := map[string]bool{"occurrence": true, "applicability": true}
 	for _, key := range required {
 		allowed[key] = true
 		if len(r.PostForm[key]) != 1 {
@@ -71,10 +71,6 @@ func (s *Server) editionReuse(w http.ResponseWriter, r *http.Request, csrf strin
 	rev, err := strconv.Atoi(r.PostForm.Get("revision"))
 	if err != nil || rev < 1 {
 		refuse(errors.New("invalid edition review revision"))
-		return
-	}
-	if r.PostForm.Get("consent") != "yes" {
-		refuse(errors.New("edition reuse requires its separate explicit consent"))
 		return
 	}
 	switch r.PostForm.Get("action") {

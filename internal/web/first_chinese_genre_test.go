@@ -33,10 +33,10 @@ func TestFirstChineseGenreWebForms(t *testing.T) {
 	if page.Code != 200 || len(csrf) != 2 {
 		t.Fatal("page", page.Code, page.Body.String())
 	}
-	base := url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"5"}, "action": {"preview"}, "evidence": {"Independent written evidence"}, "chinese": {"yes"}}
+	base := url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"5"}, "action": {"preview"}, "evidence": {"Independent written evidence"}}
 	for _, bad := range []url.Values{
 		{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"5"}, "action": {"preview"}, "evidence": {"Independent written evidence"}},
-		{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"5"}, "action": {"preview"}, "evidence": {""}, "chinese": {"yes"}},
+		{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"5"}, "action": {"preview"}, "evidence": {""}},
 		{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"5"}, "action": {"preview"}, "evidence": {"Independent written evidence"}, "chinese": {"yes", "yes"}},
 		{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"5"}, "action": {"save"}},
 		{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"5"}, "action": {"discard"}},
@@ -114,10 +114,7 @@ func TestFirstChineseGenreWebPreviewAndDiscard(t *testing.T) {
 		t.Fatal("missing csrf token")
 	}
 	initialDiscard := url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"9"}, "action": {"discard"}}
-	if w := f.request("POST", "/review/convert-genre", initialDiscard.Encode(), ""); w.Code != 400 {
-		t.Fatal("discard without consent", w.Code)
-	}
-	initialDiscard.Set("accept", "yes")
+
 	if w := f.request("POST", "/review/convert-genre", initialDiscard.Encode(), ""); w.Code != 303 {
 		t.Fatal("discard initial conversion", w.Code, w.Body.String())
 	}
@@ -147,20 +144,19 @@ func TestFirstChineseGenreWebPreviewAndDiscard(t *testing.T) {
 			for _, m := range regexp.MustCompile(`name="([^"]+)" value="([^"]*)"`).FindAllStringSubmatch(block, -1) {
 				v.Add(m[1], html.UnescapeString(m[2]))
 			}
-			v.Del("accept")
 			return v
 		}
 		t.Fatal("missing form", action)
 		return nil
 	}
 	save := form("save")
-	save.Set("accept", "yes")
+
 	if w := f.request("POST", "/review/convert-genre", save.Encode(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), "stale or unavailable") {
 		t.Fatal("invalid provider dependencies accepted", w.Code)
 	}
 	discard := form("discard")
 	discard.Set("revision", "6")
-	discard.Set("accept", "yes")
+
 	if w := f.request("POST", "/review/convert-genre", discard.Encode(), ""); w.Code != 400 {
 		t.Fatal("stale discard", w.Code)
 	}
@@ -226,7 +222,7 @@ func TestFirstChineseGenreWebFailedPreviewCanRetry(t *testing.T) {
 		t.Fatal("resolution", err)
 	}
 	j = get()
-	form := url.Values{"csrf": {f.form(t).Get("csrf")}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {"Written evidence for Chinese text"}, "chinese": {"yes"}}
+	form := url.Values{"csrf": {f.form(t).Get("csrf")}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"preview"}, "evidence": {"Written evidence for Chinese text"}}
 	w := f.request("POST", "/review/convert-genre", form.Encode(), "")
 	j = get()
 	if w.Code != 400 || j.FirstChineseGenre == nil || j.FirstChineseGenre.Phase != "reserved" || j.Approved != nil {
@@ -297,7 +293,7 @@ func TestFirstChineseGenreStaleInitialCanBeDiscarded(t *testing.T) {
 	initial.Set("profile", "1")
 	initial.Set("designation:COMMENT", "uncertain")
 	initial.Set("complete", "yes")
-	initial.Set("initial_accept", "yes")
+
 	if w := f.request("POST", "/review/initial", initial.Encode(), ""); w.Code != 200 {
 		t.Fatal("initial review", w.Code, w.Body.String())
 	}
@@ -326,7 +322,7 @@ func TestFirstChineseGenreStaleInitialCanBeDiscarded(t *testing.T) {
 	if len(csrf) != 2 {
 		t.Fatal("missing csrf")
 	}
-	discard := url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"discard"}, "accept": {"yes"}}
+	discard := url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"discard"}}
 	if w := f.request("POST", "/review/convert-genre", discard.Encode(), ""); w.Code != 303 {
 		t.Fatal("discard", w.Code, w.Body.String())
 	}
@@ -385,7 +381,6 @@ func TestFirstChineseGenreWebRealProviderPreviewAndSave(t *testing.T) {
 				v.Add(m[1], html.UnescapeString(m[2]))
 			}
 			v.Del("chinese")
-			v.Del("accept")
 			return v
 		}
 		t.Fatal("missing form", action)
@@ -393,7 +388,7 @@ func TestFirstChineseGenreWebRealProviderPreviewAndSave(t *testing.T) {
 	}
 	preview := extract(page.Body.String(), "preview")
 	preview.Set("evidence", "Independent Chinese text evidence")
-	preview.Set("chinese", "yes")
+
 	if w := f.request("POST", "/review/convert-genre", preview.Encode(), ""); w.Code != 303 {
 		t.Fatal("preview", w.Code, w.Body.String())
 	}
@@ -406,7 +401,7 @@ func TestFirstChineseGenreWebRealProviderPreviewAndSave(t *testing.T) {
 		t.Fatal("winning provider", page.Code)
 	}
 	save := extract(page.Body.String(), "save")
-	save.Set("accept", "yes")
+
 	if w := f.request("POST", "/review/convert-genre", save.Encode(), ""); w.Code != 303 {
 		t.Fatal("save", w.Code, w.Body.String())
 	}
@@ -422,17 +417,17 @@ func TestFirstChineseGenreWebRealProviderPreviewAndSave(t *testing.T) {
 	approval.Set("note", "Separate identity evidence for this synthetic track")
 	approval.Set("profile", "1")
 	approval.Set("designation:COMMENT", "uncertain")
-	for _, missing := range []string{"complete", "accept"} {
+	for _, missing := range []string{"complete"} {
 		trial, _ := url.ParseQuery(approval.Encode())
 		trial.Set("complete", "yes")
-		trial.Set("accept", "yes")
+
 		trial.Del(missing)
 		if w := f.request("POST", "/approve", trial.Encode(), ""); w.Code != 400 || get().Approved != nil {
 			t.Fatal("missing processing consent granted approval", missing, w.Code)
 		}
 	}
 	approval.Set("complete", "yes")
-	approval.Set("accept", "yes")
+
 	if w := f.request("POST", "/approve", approval.Encode(), ""); w.Code != 303 {
 		t.Fatal("separately approved conversion", w.Code, w.Body.String())
 	}

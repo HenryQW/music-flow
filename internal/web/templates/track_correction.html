@@ -65,7 +65,7 @@
 {{if $credits}}
 <section class="panel" aria-labelledby="track-correction-evidence-title">
   <h2 id="track-correction-evidence-title">Saved track correction evidence</h2>
-  <p>This is separate from identity approval and provider decisions. Same-identity upgrades and links keep the original evidence source version. A different identity receives no earlier correction evidence, even if you choose to carry a manual value forward.</p>
+  <details class="panel-details"><summary>Details</summary><p>Same-identity changes keep the original evidence version. Different identities do not inherit correction evidence.</p></details>
   {{range $key, $decision := .}}{{if ne $key "GENRE"}}
   <h3>{{$key}} — manual correction</h3>
   <p>Previous values, in order:</p><ol>{{range .Before}}<li class="value">{{.}}</li>{{end}}</ol>
@@ -155,8 +155,6 @@
 {{$titleError := or (fieldError .Error "TITLE") (fieldError .Error "correction field TITLE") (fieldError .Error "correction field title")}}
 {{$artistsError := or (fieldError .Error "ARTIST") (fieldError .Error "correction field ARTIST") (fieldError .Error "correction field artists")}}
 {{$noteError := or (fieldError .Error "correction evidence") (fieldError .Error "correction field note")}}
-{{$identityError := or (fieldError .Error "confirm that the recording") (fieldError .Error "correction field same_identity")}}
-{{$consentError := or (fieldError .Error "correction consent") (fieldError .Error "correction field accept")}}
 <form method="post" action="/correct-track" class="panel approve-panel" aria-labelledby="correction-action-title">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   <h2 id="correction-action-title">Choose only the values to change</h2>
@@ -179,10 +177,6 @@
   <label class="form-label" for="correction-note">Written original-credit evidence for each selected value</label><textarea class="form-control" id="correction-note" name="note" rows="4" required aria-describedby="correction-note-help{{if $noteError}} correction-note-error{{end}}" {{if $noteError}}aria-invalid="true"{{end}}>{{.Note}}</textarea>
   {{with $noteError}}<p class="field-error" id="correction-note-error">{{.}}</p>{{end}}
   <p class="hint" id="correction-note-help">Use 1 to 2000 bytes after surrounding whitespace removal. Name the documented credits checked for this recording and exact edition. For an instrumental title, establish the imported-edition title. Text is not translated or converted. Empty or unchanged selected values are refused. Remove whitespace before or after the whole title, before the first artist and after the last artist; ordinary Review cannot preserve it. Internal whitespace and artist order stay unchanged.</p>
-  <div class="form-check consent"><input class="form-check-input" id="correction-identity" name="same_identity" value="yes" type="checkbox" required {{if $identityError}}aria-invalid="true" aria-describedby="correction-identity-error"{{end}}><label class="form-check-label" for="correction-identity">I checked the written evidence. The recording and exact edition remain unchanged.</label></div>
-  {{with $identityError}}<p class="field-error" id="correction-identity-error">{{.}}</p>{{end}}
-  <div class="form-check consent"><input class="form-check-input" id="correction-accept" name="accept" value="yes" type="checkbox" required aria-describedby="correction-consequences{{if $consentError}} correction-consent-error{{end}}" {{if $consentError}}aria-invalid="true"{{end}}><label class="form-check-label" for="correction-accept">Save only my selected values as manual corrections and queue a validated replacement with the saved output profile.</label></div>
-  {{with $consentError}}<p class="field-error" id="correction-consent-error">{{.}}</p>{{end}}
   <button class="btn btn-primary" id="correction-save">Save selected corrections and queue</button>
 </form>
 {{end}}

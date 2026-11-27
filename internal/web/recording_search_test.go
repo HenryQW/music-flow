@@ -118,7 +118,7 @@ func TestRecordingSearchProtectedOrdinaryForm(t *testing.T) {
 			if calls.Load() != 0 {
 				t.Fatal("opening Review sent a request")
 			}
-			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "recording_search": {j.SourceHash}, "note": {"Unsaved <identity>"}, "profile": {"1"}, "identifier_note": {"Unsaved <identifier>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsaved <instrumental>"}, "relationship_note": {"Unsaved <relationship>"}, "classification_result": {"Uncertain"}, "classification_reference": {"Unsaved <reference>"}, "classification_note": {"Unsaved <reason>"}, "accept": {"yes"}, "complete": {"yes"}, "initial_accept": {"yes"}}
+			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "recording_search": {j.SourceHash}, "note": {"Unsaved <identity>"}, "profile": {"1"}, "identifier_note": {"Unsaved <identifier>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsaved <instrumental>"}, "relationship_note": {"Unsaved <relationship>"}, "classification_result": {"Uncertain"}, "classification_reference": {"Unsaved <reference>"}, "classification_note": {"Unsaved <reason>"}, "complete": {"yes"}}
 			for _, key := range flow.Core {
 				form.Set(key, j.Shown(key))
 			}
@@ -229,7 +229,7 @@ func TestRecordingSearchProtectedOrdinaryForm(t *testing.T) {
 				// Search must not add hidden controls that another action refuses.
 				page = request("GET", "/review?id=1", nil, "").Body.String()
 				ordinaryValues := classicalApprovalForm(t, page)
-				ordinaryValues.Set("initial_accept", "yes")
+
 				ordinaryValues.Set("complete", "yes")
 				if w := request("POST", "/review/initial", ordinaryValues, ""); w.Code != 200 {
 					t.Fatal("search broke the ordinary first-approval save", w.Code, w.Body.String())

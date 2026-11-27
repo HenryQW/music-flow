@@ -61,22 +61,13 @@ func TestPartialIdentifierReviewProtectedDisplay(t *testing.T) {
 		values.Set(key, html.UnescapeString(m[1]))
 	}
 	before, _ := f.store.Get(1)
-	if w := f.request("POST", "/review/recordings/identifiers", values.Encode(), ""); w.Code != 400 {
-		t.Fatal("missing consent", w.Code)
-	}
-	values.Set("consent", "yes")
+
 	if w := f.request("POST", "/review/recordings/identifiers?id=1", values.Encode(), ""); w.Code != 400 {
 		t.Fatal("query mixing", w.Code)
 	}
 	if w := f.request("POST", "/review/recordings/identifiers", values.Encode(), "https://untrusted.invalid"); w.Code != 403 {
 		t.Fatal("origin", w.Code)
 	}
-	values.Add("consent", "yes")
-	if w := f.request("POST", "/review/recordings/identifiers", values.Encode(), ""); w.Code != 400 {
-		t.Fatal("duplicate consent", w.Code)
-	}
-	values.Del("consent")
-	values.Set("consent", "yes")
 	if calls != 0 {
 		t.Fatal("refusal sent a request")
 	}

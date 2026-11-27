@@ -107,7 +107,7 @@ func TestClassificationProtectedOrdinaryForm(t *testing.T) {
 			if strings.Contains(page, `formaction="/review/classification"`) {
 				t.Fatal("unreviewed catalogue check supplied authority")
 			}
-			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "classification_source": {j.SourceHash}, "classification_action": {"save"}, "classification_result": {"Uncertain"}, "classification_reference": {"Catalogue <script>reference</script>"}, "classification_note": {"Separate <reasoning>"}, "classification_accept": {"yes"}, "note": {"Unsaved <identity>"}, "profile": {"1"}, "identifier_note": {"Unsaved <identifier>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsaved <instrumental>"}, "relationship_note": {"Unsaved <relationship>"}, "title_note": {"Reviewed <identity>"}, "confirm_title": {"yes"}, "accept": {"yes"}, "complete": {"yes"}, "initial_accept": {"yes"}, "keep_musicbrainz": {"yes"}}
+			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "classification_source": {j.SourceHash}, "classification_action": {"save"}, "classification_result": {"Uncertain"}, "classification_reference": {"Catalogue <script>reference</script>"}, "classification_note": {"Separate <reasoning>"}, "note": {"Unsaved <identity>"}, "profile": {"1"}, "identifier_note": {"Unsaved <identifier>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsaved <instrumental>"}, "relationship_note": {"Unsaved <relationship>"}, "title_note": {"Reviewed <identity>"}, "complete": {"yes"}, "keep_musicbrainz": {"yes"}}
 			for _, key := range flow.Core {
 				form.Set(key, j.Shown(key))
 			}
@@ -138,7 +138,6 @@ func TestClassificationProtectedOrdinaryForm(t *testing.T) {
 				values  []string
 				control string
 			}{
-				{"classification_accept", nil, "classification-accept"}, {"classification_accept", []string{"yes", "yes"}, "classification-accept"},
 				{"classification_result", []string{""}, "classification-result"}, {"classification_result", []string{"Classical", "Uncertain"}, "classification-result"},
 				{"classification_reference", []string{" "}, "classification-reference"}, {"classification_reference", []string{"one", "<two>"}, "classification-reference"},
 				{"classification_note", []string{strings.Repeat("界", 667)}, "classification-note"}, {"classification_note", nil, "classification-note"},
@@ -242,11 +241,7 @@ func TestClassificationProtectedOrdinaryForm(t *testing.T) {
 				}
 			}
 			form.Set("classification_action", "discard")
-			form.Del("classification_accept")
-			if w = request("POST", "/review/classification", form, ""); w.Code != 400 {
-				t.Fatal("approval consent discarded draft")
-			}
-			form.Set("classification_accept", "yes")
+
 			if w = request("POST", "/review/classification", form, ""); w.Code != 200 {
 				t.Fatal("discard failed", w.Code)
 			}

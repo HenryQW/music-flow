@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,7 +93,7 @@ func evaluate(t *testing.T, s *Store, want int) AutomationDryRunReport {
 	if n, e := s.EvaluateAutomation(context.Background()); e != nil || n != want {
 		t.Fatalf("evaluated %d, want %d: %v", n, want, e)
 	}
-	r, e := s.AutomationDryRuns()
+	r, e := s.AutomationDryRuns(nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -224,7 +225,7 @@ func TestAutomationDryRunProviderFailures(t *testing.T) {
 	f.useLidarr(t, []queueItem{{"Wanted release", queueGroup}})
 	r := evaluate(t, s, 1)
 	wantFailed(t, r.Runs[0], map[string]string{RuleQuietPeriod: "first sighting", RuleLidarrQueue: "still busy", RuleCatalogue: "Proposed track",
-		RuleDuration: "more than 3 s apart", RuleEdition: "disc 1 track 2"})
+		RuleDuration: "more than 3 s apart", RuleEdition: "invalid release layout"})
 	f.mb.respond(func(w http.ResponseWriter, r *http.Request) bool {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return true
@@ -242,6 +243,139 @@ func TestAutomationDryRunProviderFailures(t *testing.T) {
 	}
 	if !strings.Contains(got[RuleLidarrQueue], "not set up") {
 		t.Fatalf("missing queue check passed: %v", got)
+	}
+}
+
+func TestAutomationDryRunSharesLidarrSnapshot(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	items := make([]queueItem, lidarrQueuePageSize+1)
+	for i := range items {
+		items[i] = queueItem{fmt.Sprintf("Import %d", i), otherGroup}
+	}
+	f.useLidarr(t, items)
+	j := Job{Source: "Synthetic/other.flac", SourceHash: digestText("other"), State: "review",
+		Proposed: Metadata{Tags: map[string][]string{"MUSICBRAINZ_RELEASEGROUPID": {otherGroup}}}}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	startDryRun(t, s)
+	r := evaluate(t, s, 2)
+	if clear, busy := failedRules(r.Runs[0])[RuleLidarrQueue], failedRules(r.Runs[1])[RuleLidarrQueue]; clear != "" || !strings.Contains(busy, "26 queue item(s)") || f.lidarr.Load() != 4 {
+		t.Fatalf("clear group %q, busy group %q; %d queue requests", clear, busy, f.lidarr.Load())
+	}
+}
+
+func TestAutomationLidarrSnapshotIgnoresCanceledJobRead(t *testing.T) {
+	f := newDryRunFixture(t)
+	q := f.s.LidarrQueue
+	transport := q.client.Transport
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	requests := 0
+	q.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if requests == 1 {
+			cancel()
+			return nil, r.Context().Err()
+		}
+		return transport.RoundTrip(r)
+	})
+	var queue automationQueue
+	j := mustJob(t, f.s)
+	if result := f.s.lidarrRule(ctx, j, &queue); result.Pass {
+		t.Fatal("cancelled read passed the queue rule")
+	}
+	if result := f.s.lidarrRule(t.Context(), j, &queue); !result.Pass || requests != 2 {
+		t.Fatalf("next job inherited the cancellation: %+v, %d attempts", result, requests)
+	}
+}
+
+func TestAutomationDryRunStopsSendingAfterPolicyChanges(t *testing.T) {
+	t.Run("MusicBrainz retry", func(t *testing.T) {
+		f := newDryRunFixture(t)
+		startDryRun(t, f.s)
+		f.s.MusicBrainz.interval = 25 * time.Millisecond
+		requests := 0
+		f.s.MusicBrainz.client.Transport = dispatchTransport(func(*http.Request) (*http.Response, error) {
+			requests++
+			return &http.Response{StatusCode: http.StatusBadGateway, Body: relationshipResponseBody{
+				Reader: strings.NewReader(""), close: func() {
+					if requests != 1 {
+						return
+					}
+					// Restarting does not authorize the earlier pass.
+					off, err := f.s.SetAutomationPolicy(AutomationOff, 1, false)
+					if err == nil {
+						_, err = f.s.SetAutomationPolicy(AutomationDryRun, off.Revision, true)
+					}
+					if err != nil {
+						t.Errorf("switch dry-run policy: %v", err)
+					}
+				},
+			}}, nil
+		})
+		if r := evaluate(t, f.s, 0); len(r.Runs) != 0 || requests != 1 || f.lidarr.Load() != 0 {
+			t.Fatalf("results %d, MusicBrainz requests %d, Lidarr requests %d", len(r.Runs), requests, f.lidarr.Load())
+		}
+	})
+	t.Run("Lidarr next page", func(t *testing.T) {
+		f := newDryRunFixture(t)
+		startDryRun(t, f.s)
+		items := make([]queueItem, lidarrQueuePageSize+1)
+		for i := range items {
+			items[i] = queueItem{fmt.Sprintf("Import %d", i), otherGroup}
+		}
+		f.useLidarr(t, items)
+		q := f.s.LidarrQueue
+		transport := q.client.Transport
+		q.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+			resp, err := transport.RoundTrip(r)
+			if err == nil && f.lidarr.Load() == 1 {
+				resp.Body = &coverArtChangeOnClose{ReadCloser: resp.Body, change: func() {
+					if _, err := f.s.SetAutomationPolicy(AutomationOff, 1, false); err != nil {
+						t.Errorf("stop dry-run: %v", err)
+					}
+				}}
+			}
+			return resp, err
+		})
+		if r := evaluate(t, f.s, 0); len(r.Runs) != 0 || f.lidarr.Load() != 1 {
+			t.Fatalf("results %d, Lidarr requests %d", len(r.Runs), f.lidarr.Load())
+		}
+	})
+}
+
+func TestAutomationDryRunLidarrFallbackNeedsObservedSource(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := Job{Source: "Synthetic/track.flac", SourceHash: digestText("observed bytes")}
+	at := time.Now().UTC().Truncate(time.Second)
+	hint := LidarrHint{Revision: 1, ReportedPath: "/reported/" + j.Source, Prefix: "/reported",
+		Relative: j.Source, ReleaseGroup: queueGroup, State: "observed", Received: at, Observed: at, SourceHash: j.SourceHash}
+	putHint := func(h LidarrHint) {
+		if err := s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, h) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putHint(hint)
+	olderPath := hint
+	olderPath.ReportedPath, olderPath.Prefix = "/older/"+j.Source, "/older"
+	putHint(olderPath)
+	if group, reason := s.releaseGroup(j); group != queueGroup || reason != "" {
+		t.Fatalf("observed source: group %q, reason %q", group, reason)
+	}
+	replacement := j
+	replacement.SourceHash = digestText("replacement bytes")
+	if group, reason := s.releaseGroup(replacement); group != "" || !strings.Contains(reason, "did not observe this source version") {
+		t.Fatalf("replacement source: group %q, reason %q", group, reason)
+	}
+	// A new event can update the lower row ID under an earlier mapping.
+	if err := s.RecordLidarr(LidarrReport{Files: []LidarrFile{{Path: hint.ReportedPath}}}, hint.Prefix); err != nil {
+		t.Fatal(err)
+	}
+	if group, reason := s.releaseGroup(j); group != "" || !strings.Contains(reason, "did not observe this source version") {
+		t.Fatalf("fresh pending report: group %q, reason %q", group, reason)
 	}
 }
 
@@ -266,7 +400,7 @@ func TestAutomationDryRunOffAndBounded(t *testing.T) {
 	}
 	wantFailed(t, r.Runs[1], map[string]string{RuleQuietPeriod: "cannot read", RuleLidarrQueue: "no release group", RuleIdentifiers: "",
 		RuleCatalogue: "no MusicBrainz", RuleDuration: "no MusicBrainz", RuleAudio: "no fingerprint result for this source",
-		RuleEdition: "no MusicBrainz", RuleCore: "TITLE is empty"})
+		RuleEdition: "no MusicBrainz", RuleCore: "TITLE is required"})
 	if r = evaluate(t, s, AutomationDryRunLimit); r.Pending != 0 {
 		t.Fatalf("the last job waited: pending %d", r.Pending)
 	}
@@ -290,13 +424,122 @@ func TestAutomationDryRunStale(t *testing.T) {
 	if e := s.save(&j); e != nil {
 		t.Fatal(e)
 	}
-	r, e := s.AutomationDryRuns()
+	r, e := s.AutomationDryRuns(nil)
 	if e != nil || r.Runs[0].Stale != "the review changed" || r.Stale != 1 || r.Waiting[0].Count != 0 {
 		t.Fatalf("report %+v %v", r, e)
 	}
 	if r = evaluate(t, s, 1); r.Runs[0].Stale != "" || r.Stale != 0 {
 		t.Fatalf("report %+v", r)
 	}
+	if _, err := s.SetAutomationPolicy(AutomationOff, r.Policy.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	startDryRun(t, s)
+	r, e = s.AutomationDryRuns(nil)
+	if e != nil || r.Runs[0].Stale != "the automation policy changed" || r.Stale != 1 || r.Approve != 0 || r.Waiting[0].Count != 0 {
+		t.Fatalf("report after renewed consent %+v %v", r, e)
+	}
+	if r = evaluate(t, s, 1); r.Runs[0].Stale != "" || r.Stale != 0 {
+		t.Fatalf("report after re-evaluation %+v", r)
+	}
+}
+
+func TestAutomationDryRunStalePriorityAndMembership(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	j := mustJob(t, s)
+	order := s.Settings().Priority
+	j.DraftResolution = j.resolveTitles(order, j.Shown)
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(json_remove(body,'$.State'),'$.state','review') WHERE id=?`, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	startDryRun(t, s)
+	evaluate(t, s, 1)
+	if _, err := s.db.Exec("UPDATE automation_source_witness SET first_seen=?", time.Now().UTC().Add(-11*time.Minute).Format(automationTime)); err != nil {
+		t.Fatal(err)
+	}
+	if r := evaluate(t, s, 1); r.Approve != 1 {
+		t.Fatalf("initial evaluation did not pass: %+v", r.Runs)
+	}
+	checkStale := func(want string) {
+		t.Helper()
+		r, err := s.AutomationDryRuns(nil)
+		if err != nil || r.Approve != 0 || r.Stale != 1 || len(r.Runs) != 1 || r.Runs[0].Outcome != "approve" || r.Runs[0].Stale != want {
+			t.Fatalf("saved result after %q: %+v, %v", want, r, err)
+		}
+	}
+	if _, err := s.db.Exec("DELETE FROM automation_run_basis"); err != nil {
+		t.Fatal(err)
+	}
+	checkStale("this evaluation predates the saved priority and membership checks")
+	evaluate(t, s, 1)
+	order[0], order[1] = order[1], order[0]
+	if err := s.SetPriority(order); err != nil {
+		t.Fatal(err)
+	}
+	checkStale("metadata source priority changed")
+	if core := failedRules(evaluate(t, s, 1).Runs[0])[RuleCore]; !strings.Contains(core, "source order changed") {
+		t.Fatalf("changed priority passed Core: %q", core)
+	}
+	j.DraftResolution = j.resolveTitles(order, j.Shown)
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	before := evaluate(t, s, 1)
+	if before.Approve != 1 {
+		t.Fatalf("new resolution did not pass: %+v", before.Runs)
+	}
+	if _, err := s.db.Exec(`INSERT INTO edition_capacity_holds(job,body_hash) VALUES(?,?)`, j.ID, editionBodyDigest("synthetic hold")); err != nil {
+		t.Fatal(err)
+	}
+	checkStale("saved library jobs or edition evidence changed")
+	if _, err := s.db.Exec("DELETE FROM edition_capacity_holds WHERE job=?", j.ID); err != nil {
+		t.Fatal(err)
+	}
+	before = evaluate(t, s, 1)
+	if before.Approve != 1 {
+		t.Fatalf("evaluation after removing the hold did not pass: %+v", before.Runs)
+	}
+	// The provider response arrives after a second track has entered the group.
+	q := s.LidarrQueue
+	transport := q.client.Transport
+	q.client.Transport = dispatchTransport(func(req *http.Request) (*http.Response, error) {
+		resp, err := transport.RoundTrip(req)
+		if err == nil {
+			resp.Body = &coverArtChangeOnClose{ReadCloser: resp.Body, change: func() {
+				if err := copyDryRunSource(f.src, "Duplicate.flac"); err != nil {
+					t.Error(err)
+					return
+				}
+				if n, err := s.Scan(t.Context()); err != nil || n != 1 {
+					t.Errorf("scan changes=%d: %v", n, err)
+				}
+			}}
+		}
+		return resp, err
+	})
+	after := evaluate(t, s, 0)
+	if len(after.Runs) != 1 || !after.Runs[0].At.Equal(before.Runs[0].At) {
+		t.Fatalf("changed membership replaced the last result: %+v", after.Runs)
+	}
+	checkStale("saved library jobs or edition evidence changed")
+	q.client.Transport = transport
+	for _, run := range evaluate(t, s, 2).Runs {
+		if reason := failedRules(run)[RuleEdition]; !strings.Contains(reason, "2 jobs, need exactly one") {
+			t.Fatalf("job %d did not detect its duplicate: %q", run.Job, reason)
+		}
+	}
+}
+
+func copyDryRunSource(source, name string) error {
+	raw, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(filepath.Dir(source), name), raw, 0600)
 }
 
 // Jobs that cannot be evaluated record a failure and take their turn at the
@@ -321,7 +564,7 @@ func TestAutomationDryRunUnreadableDoesNotBlock(t *testing.T) {
 			t.Fatalf("pass error = %v", e)
 		}
 	}
-	r, e := s.AutomationDryRuns()
+	r, e := s.AutomationDryRuns(nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -332,6 +575,26 @@ func TestAutomationDryRunUnreadableDoesNotBlock(t *testing.T) {
 		if run.JobRevision == automationUnreadable && (run.Outcome != "review" || run.Stale != "" || !strings.Contains(run.Results[0].Reason, "could not be evaluated")) {
 			t.Fatalf("unreadable run %+v", run)
 		}
+	}
+}
+
+func TestAutomationDryRunRefusesMismatchedSource(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	j := mustJob(t, s)
+	if _, err := s.db.Exec("UPDATE jobs SET source=? WHERE id=?", "Other/source.flac", j.ID); err != nil {
+		t.Fatal(err)
+	}
+	startDryRun(t, s)
+	if _, err := s.EvaluateAutomation(t.Context()); !errors.Is(err, errJobMembership) {
+		t.Fatalf("evaluation error = %v, want membership refusal", err)
+	}
+	if f.mb.count() != 0 || f.lidarr.Load() != 0 {
+		t.Fatal("a source mismatch sent provider requests")
+	}
+	r, err := s.AutomationDryRuns(nil)
+	if err != nil || r.Unreadable != 1 || len(r.Runs) != 1 || r.Runs[0].Outcome != "review" {
+		t.Fatalf("report = %+v, error = %v", r, err)
 	}
 }
 
@@ -383,12 +646,38 @@ func TestAutomationDryRunFileChangedAfterScan(t *testing.T) {
 	}
 }
 
+func TestAutomationDryRunRefusesInvalidCoreMetadata(t *testing.T) {
+	f := newDryRunFixture(t)
+	startDryRun(t, f.s)
+	for _, tc := range []struct{ field, value, reason string }{
+		{"DISCNUMBER", "1/10000", "DISCNUMBER total"},
+		{"ALBUMARTIST", "Artist\tEnsemble", "unsupported control character or length in ALBUMARTIST"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			j := mustJob(t, f.s)
+			original := j.Proposed.Tags[tc.field]
+			j.Proposed.Tags[tc.field] = []string{tc.value}
+			if err := f.s.save(&j); err != nil {
+				t.Fatal(err)
+			}
+			r := evaluate(t, f.s, 1)
+			if got := failedRules(r.Runs[0])[RuleCore]; !strings.Contains(got, tc.reason) {
+				t.Errorf("core refusal = %q, want %q", got, tc.reason)
+			}
+			j.Proposed.Tags[tc.field] = original
+			if err := f.s.save(&j); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // Each saved or pending decision that needs a person fails Exclusions.
 func TestAutomationDryRunExclusions(t *testing.T) {
 	f := newDryRunFixture(t)
 	s := f.s
 	base := mustJob(t, s)
-	if r := s.exclusionsRule(base); !r.Pass {
+	if r := s.exclusionsRule(t.Context(), base, nil, nil); !r.Pass {
 		t.Fatalf("clean job failed: %s", r.Reason)
 	}
 	for name, c := range map[string]struct {
@@ -403,7 +692,7 @@ func TestAutomationDryRunExclusions(t *testing.T) {
 	} {
 		j := base
 		c.change(&j)
-		if r := s.exclusionsRule(j); r.Pass || !strings.Contains(r.Reason, c.want) {
+		if r := s.exclusionsRule(t.Context(), j, nil, nil); r.Pass || !strings.Contains(r.Reason, c.want) {
 			t.Fatalf("%s: %+v", name, r)
 		}
 	}
@@ -419,7 +708,7 @@ func TestAutomationDryRunReportLimits(t *testing.T) {
 	if _, e := s.db.Exec("UPDATE automation_dry_runs SET rules_version=0"); e != nil {
 		t.Fatal(e)
 	}
-	if r, e := s.AutomationDryRuns(); e != nil || r.Runs[0].Stale != "the rules changed" {
+	if r, e := s.AutomationDryRuns(nil); e != nil || r.Runs[0].Stale != "the rules changed" {
 		t.Fatalf("report %+v %v", r, e)
 	}
 	if _, e := s.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i+1 FROM n WHERE i < 2001)
@@ -429,9 +718,18 @@ func TestAutomationDryRunReportLimits(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		r, e := s.AutomationDryRuns()
-		if e == nil && !r.Truncated {
-			e = errors.New("report not truncated")
+		r, e := s.AutomationDryRuns(nil)
+		if e != nil {
+			done <- e
+			return
+		}
+		if len(r.Runs) != automationReportLimit || r.Runs[0].Job != 1 || r.NextAfter == nil || *r.NextAfter != 1998 {
+			done <- fmt.Errorf("first page has %d results and cursor %v", len(r.Runs), r.NextAfter)
+			return
+		}
+		next, e := s.AutomationDryRuns(r.NextAfter)
+		if e == nil && (len(next.Runs) != 3 || next.Runs[0].Job != 1999 || next.Runs[2].Job != 2001 || next.NextAfter != nil) {
+			e = fmt.Errorf("unexpected final page: %+v", next)
 		}
 		done <- e
 	}()
@@ -445,26 +743,119 @@ func TestAutomationDryRunReportLimits(t *testing.T) {
 	}
 }
 
-// A track in no release fails Exclusions when an approved track in its
-// folder has another album, as approval refuses it.
+func TestAutomationDryRunRefusesAmbiguousCatalogueLayout(t *testing.T) {
+	f := newDryRunFixture(t)
+	f.mb.respond(func(w http.ResponseWriter, _ *http.Request) bool {
+		credit := []any{map[string]any{"name": "Artist"}}
+		track := map[string]any{"id": mbTrack, "position": 1, "title": "Track", "length": 1000, "artist-credit": credit,
+			"recording": map[string]any{"id": mbRecording, "title": "Track", "artist-credit": credit}}
+		json.NewEncoder(w).Encode(map[string]any{"id": mbReleaseID, "title": "Album", "artist-credit": credit,
+			"media": []any{map[string]any{"position": 1, "track-count": 2, "tracks": []any{track, track}}}})
+		return true
+	})
+	startDryRun(t, f.s)
+	if reason := failedRules(evaluate(t, f.s, 1).Runs[0])[RuleEdition]; !strings.Contains(reason, "invalid release layout") {
+		t.Fatalf("edition refusal = %q", reason)
+	}
+}
+
+// A saved release membership can use a legacy JSON key spelling. A second
+// job for the same release-track must still block the edition rule.
+func TestAutomationDryRunCountsLegacyEditionMember(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	j := mustJob(t, s)
+	j.Release = &Membership{ID: 1}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`WITH RECURSIVE unrelated(id) AS (VALUES(3) UNION ALL SELECT id+1 FROM unrelated WHERE id<1102)
+		INSERT INTO jobs(id,source,body) SELECT id, printf('Unrelated/%d.flac',id),
+		json_object('ID',id,'Source',printf('Unrelated/%d.flac',id),'State','skipped',
+		'Release',CASE WHEN id<=203 THEN json_object('ID',1) END) FROM unrelated`); err != nil {
+		t.Fatal(err)
+	}
+	startDryRun(t, s)
+	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; reason != "" {
+		t.Fatalf("complete edition failed: %s", reason)
+	}
+	const peerSource = "Another folder/duplicate.flac"
+	if _, err := s.db.Exec(`INSERT INTO jobs(id,source,body)
+		SELECT 2, ?, json_set(json_remove(body,'$.Release'), '$.release', json_object('id',1), '$.ID',2, '$.Source',?,
+			'$.State','published', '$.Approved',json_extract(body,'$.Proposed'), '$.ApprovedSourceHash',json_extract(body,'$.SourceHash'))
+		FROM jobs WHERE id=?`, peerSource, peerSource, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; !strings.Contains(reason, "2 jobs, need exactly one") {
+		t.Fatalf("edition refusal = %q", reason)
+	}
+	if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body, '$.state','skipped') WHERE id=2`); err != nil {
+		t.Fatal(err)
+	}
+	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; !strings.Contains(reason, "repeated State field") {
+		t.Fatalf("ambiguous edition member refusal = %q", reason)
+	}
+	peer := Job{ID: 2, Source: peerSource, State: "published", Release: &Membership{ID: 1}}
+	raw, err := json.Marshal(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", string(raw)+strings.Repeat(" ", MaxInitialRecordBytes), peer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; !strings.Contains(reason, "cannot determine membership of job 2") {
+		t.Fatalf("oversized edition member refusal = %q", reason)
+	}
+}
+
+// A track in no release must agree with the approved album and ordered
+// album-artist values of tracks in its folder.
 func TestAutomationDryRunFolderAlbum(t *testing.T) {
 	f := newDryRunFixture(t)
 	s := f.s
 	j := mustJob(t, s)
-	other := Job{Source: filepath.Join(filepath.Dir(j.Source), "approved.flac"), SourceHash: digestText("approved"), State: "done",
-		Approved: &Metadata{Tags: map[string][]string{"ALBUM": {j.Shown("ALBUM") + " (Remastered)"}, "ALBUMARTIST": {j.Shown("ALBUMARTIST")}}}}
+	j.Proposed.Tags["ALBUMARTIST"] = []string{"Artist", "Ensemble"}
+	check := func() AutomationRuleResult {
+		group := &automationGroup{}
+		err := s.readAutomationGroups(t.Context(), map[automationGroupKey]*automationGroup{automationGroupOf(j): group})
+		members, err := group.forJob(j, err)
+		return s.exclusionsRule(t.Context(), j, members, err)
+	}
+	other := Job{Source: filepath.Join(filepath.Dir(j.Source), "approved.flac"), SourceHash: digestText("approved"), State: "failed",
+		Approved: &Metadata{Tags: map[string][]string{"ALBUM": {j.Shown("ALBUM") + " (Remastered)"}, "ALBUMARTIST": {"Artist", "Ensemble"}}}}
 	other.ApprovedSourceHash = other.SourceHash
 	if e := s.save(&other); e != nil {
 		t.Fatal(e)
 	}
-	if r := s.exclusionsRule(j); r.Pass || !strings.Contains(r.Reason, "ALBUM must agree") {
+	if r := check(); r.Pass || !strings.Contains(r.Reason, "ALBUM must agree") {
 		t.Fatalf("%+v", r)
 	}
 	other.Approved.Tags["ALBUM"] = []string{j.Shown("ALBUM")}
 	if e := s.save(&other); e != nil {
 		t.Fatal(e)
 	}
-	if r := s.exclusionsRule(j); !r.Pass {
+	if r := check(); !r.Pass {
 		t.Fatalf("agreeing folder failed: %s", r.Reason)
+	}
+	other.Approved.Tags["ALBUMARTIST"] = []string{"Ensemble", "Artist"}
+	if e := s.save(&other); e != nil {
+		t.Fatal(e)
+	}
+	if r := check(); r.Pass || !strings.Contains(r.Reason, "ALBUMARTIST must agree") {
+		t.Fatalf("reordered album artists: %+v", r)
+	}
+	if err := s.Action(other.ID, other.Revision, "skip"); err != nil {
+		t.Fatal(err)
+	}
+	if r := check(); r.Pass || !strings.Contains(r.Reason, "ALBUMARTIST must agree") {
+		t.Fatalf("skipped peer with a saved approval: %+v", r)
+	}
+	j.Approved = &Metadata{Tags: map[string][]string{"ALBUM": {j.Shown("ALBUM")}, "ALBUMARTIST": {"Artist", "Ensemble"}}}
+	j.ApprovedSourceHash = j.SourceHash
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if r := check(); !r.Pass {
+		t.Fatalf("unchanged approval failed: %s", r.Reason)
 	}
 }

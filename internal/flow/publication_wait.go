@@ -46,6 +46,7 @@ func (s *Store) finishPublicationAttempt(id int64, attempt int, p *publicationAt
 	defer s.mu.Unlock()
 	if current, ok := s.processing[id]; ok && current.attempt == attempt && current.publication == p {
 		delete(s.processing, id)
+		s.jobsGeneration++
 	}
 	p.succeeded = succeeded
 	close(p.done)

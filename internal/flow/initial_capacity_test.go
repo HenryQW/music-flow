@@ -31,6 +31,7 @@ func initialLibrary(t *testing.T, s *Store, n int) (map[int64]int, []byte, []byt
 		t.Fatal(err)
 	}
 	source := bytes.Repeat([]byte("synthetic source bytes only\n"), 40)
+	artworkSHA256 := artworkHash(artwork.Bytes())
 	seen := map[int64]int{}
 	for i := range n {
 		path := fmt.Sprintf("track-%04d.flac", i)
@@ -41,7 +42,7 @@ func initialLibrary(t *testing.T, s *Store, n int) (map[int64]int, []byte, []byt
 		if err != nil {
 			t.Fatal(err)
 		}
-		j := Job{Source: path, SourceHash: hash, State: "review", Proposed: Metadata{Tags: releaseTags("1/1", fmt.Sprintf("%d/%d", i+1, n), path), Artwork: artwork.Bytes()}}
+		j := Job{Source: path, SourceHash: hash, State: "review", Proposed: Metadata{Tags: releaseTags("1/1", fmt.Sprintf("%d/%d", i+1, n), path), ArtworkSHA256: artworkSHA256, ArtworkBytes: artwork.Len()}}
 		if n == 100 {
 			j.Release = &Membership{ID: 1, Note: "Explicit synthetic exact-edition membership", At: time.Unix(1, 0).UTC()}
 		}
@@ -192,9 +193,10 @@ func TestInitialLibraryCapacity(t *testing.T) {
 				}
 			}
 			measureInitial(t, "single consent", func() error { return s.ApplyInitial(number, true) })
+			artworkSHA256 := artworkHash(artwork)
 			for id := range seen {
 				j, err := s.Get(id)
-				if err != nil || j.State != "queued" || j.Approved == nil || j.InitialReview != nil || j.Profile != int(id-1)%len(Profiles) || j.ApprovalNote != strings.TrimSpace(strings.Repeat("Synthetic identity evidence. ", 60)) || j.ApprovedSourceHash != j.SourceHash || !bytes.Equal(j.Approved.Artwork, artwork) || j.Approved.Designated["COMMENT"] != "uncertain" {
+				if err != nil || j.State != "queued" || j.Approved == nil || j.InitialReview != nil || j.Profile != int(id-1)%len(Profiles) || j.ApprovalNote != strings.TrimSpace(strings.Repeat("Synthetic identity evidence. ", 60)) || j.ApprovedSourceHash != j.SourceHash || j.Approved.ArtworkSHA256 != artworkSHA256 || j.Approved.ArtworkBytes != len(artwork) || j.Approved.Designated["COMMENT"] != "uncertain" {
 					t.Fatal("approval lost exact review, source, profile or artwork", id, err)
 				}
 			}

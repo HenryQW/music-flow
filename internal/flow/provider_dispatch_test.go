@@ -165,6 +165,32 @@ func TestProviderDispatchUnusedCapacity(t *testing.T) {
 	}
 }
 
+func TestITunesRetryAfterDelaysOtherLookups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sent []time.Time
+		c := newITunes(nil)
+		c.client = &http.Client{Transport: dispatchTransport(func(*http.Request) (*http.Response, error) {
+			sent = append(sent, time.Now())
+			if len(sent) == 1 {
+				return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"120"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}
+			return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader(""))}, nil
+		})}
+		if _, err := c.get(t.Context(), "/search", url.Values{}, true); err == nil || len(sent) != 1 {
+			t.Fatalf("rate-limited search was accepted or retried: %v, %d requests", err, len(sent))
+		}
+		short, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := c.get(short, "/lookup", url.Values{}, true); err == nil || !strings.Contains(err.Error(), "asked for a pause") || len(sent) != 1 {
+			t.Fatalf("lookup did not honor the pause: %v, %d requests", err, len(sent))
+		}
+		_, _ = c.get(t.Context(), "/lookup", url.Values{}, true)
+		if len(sent) != 2 || sent[1].Sub(sent[0]) != 2*time.Minute {
+			t.Fatalf("lookup did not resume at the end of the pause: %v", sent)
+		}
+	})
+}
+
 func TestAcoustIDBusyRetryChecksSource(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var sent []time.Time

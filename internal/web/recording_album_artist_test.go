@@ -51,8 +51,7 @@ func TestRecordingAlbumArtistAuthenticatedForm(t *testing.T) {
 	v.Set("recording_album_artist_save", f.job.RecordingAlbumArtistToken())
 	v.Set("recording_album_artist_note", "Original <credit> evidence")
 	v.Set("recording_album_artist_language_note", "Full language inventory")
-	v.Set("recording_album_artist_accept", "yes")
-	v.Set("recording_album_artist_nonmixed_accept", "yes")
+
 	if v.Get("recording_album_artist_save") == "" {
 		t.Fatal("no eligible credit")
 	}
@@ -60,9 +59,9 @@ func TestRecordingAlbumArtistAuthenticatedForm(t *testing.T) {
 		t.Fatal("missing non-classical applicability evidence and consent was accepted", w.Code)
 	}
 	v.Set("recording_album_artist_applicability_note", "Independent non-classical evidence")
-	v.Set("recording_album_artist_applicability_accept", "yes")
+
 	before := f.job
-	for _, key := range []string{"recording_album_artist_accept", "recording_album_artist_nonmixed_accept", "recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note", "recording_album_artist_applicability_accept"} {
+	for _, key := range []string{"recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note"} {
 		bad, _ := url.ParseQuery(v.Encode())
 		bad.Del(key)
 		if w := f.request("POST", "/review/recordings/album-artist", bad.Encode(), ""); w.Code != 400 {
@@ -74,16 +73,22 @@ func TestRecordingAlbumArtistAuthenticatedForm(t *testing.T) {
 		}
 	}
 	bad, _ := url.ParseQuery(v.Encode())
-	bad.Add("recording_album_artist_nonmixed_accept", "yes")
+	bad.Add("recording_album_artist_note", v.Get("recording_album_artist_note"))
 	if w := f.request("POST", "/review/recordings/album-artist", bad.Encode(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), "Original &lt;credit&gt; evidence") {
-		t.Fatal("repeated consent or lost pending evidence", w.Code)
+		t.Fatal("repeated evidence or lost pending evidence", w.Code)
 	}
-	if w := f.request("POST", "/review/recordings/album-artist", v.Encode(), ""); w.Code != 200 {
+	artists := largeReviewArtistCredits()
+	v.Set("ARTIST", artists)
+	body := v.Encode()
+	if len(body) <= 128<<10 {
+		t.Fatal("fixture fits the smaller form limit", len(body))
+	}
+	if w := f.request("POST", "/review/recordings/album-artist", body, ""); w.Code != 200 {
 		t.Fatal("save", w.Code, w.Body.String())
 	}
 	got, _ := f.store.Get(1)
-	if got.RecordingAlbumArtistChoice() == nil || got.Approved != nil || f.provider.calls != 0 {
-		t.Fatal("choice missing or granted approval")
+	if got.RecordingAlbumArtistChoice() == nil || got.Approved != nil || f.provider.calls != 0 || got.Draft["ARTIST"] != strings.ReplaceAll(artists, "\r\n", "\n") {
+		t.Fatal("save lost the choice or artist edits, or changed approval or provider state")
 	}
 	page = f.request("GET", "/review?id=1", "", "").Body.String()
 	if !regexp.MustCompile(`(?s)id="origin-ALBUMARTIST"[^>]*>\s*<span[^>]*>MusicBrainz — unapproved</span>`).MatchString(page) {

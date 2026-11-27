@@ -22,7 +22,7 @@ func (s *Server) itunesAlbumArtist(w http.ResponseWriter, r *http.Request, csrf 
 	}
 	allowed := map[string]bool{"id": true}
 	if r.Method == http.MethodPost {
-		allowed = map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "binding": true, "order": true, "note": true, "language_note": true, "applicability_note": true, "credit_consent": true, "language_consent": true, "applicability_consent": true, "discard_consent": true}
+		allowed = map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "binding": true, "order": true, "note": true, "language_note": true, "applicability_note": true}
 	}
 	for k, v := range values {
 		if !allowed[k] || len(v) != 1 || !utf8.ValidString(v[0]) {
@@ -42,11 +42,11 @@ func (s *Server) itunesAlbumArtist(w http.ResponseWriter, r *http.Request, csrf 
 		if err == nil {
 			switch values.Get("action") {
 			case "save":
-				err = s.store.ReviewITunesAlbumArtist(id, rev, values.Get("binding"), values.Get("order"), values.Get("note"), values.Get("language_note"), values.Get("applicability_note"), values.Get("credit_consent") == "yes", values.Get("language_consent") == "yes", values.Get("applicability_consent") == "yes")
+				err = s.store.ReviewITunesAlbumArtist(id, rev, values.Get("binding"), values.Get("order"), values.Get("note"), values.Get("language_note"), values.Get("applicability_note"), true, true, true)
 			case "resolve":
 				err = s.store.ResolveITunesAlbumArtist(id, rev, values.Get("order"))
 			case "discard":
-				err = s.store.DiscardITunesAlbumArtist(id, rev, values.Get("discard_consent") == "yes")
+				err = s.store.DiscardITunesAlbumArtist(id, rev, true)
 			default:
 				err = errors.New("choose an album artist review action")
 			}

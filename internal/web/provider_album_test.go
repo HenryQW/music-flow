@@ -23,7 +23,7 @@ func TestProviderAlbumWebConsentAndHistory(t *testing.T) {
 	}
 	approve := classicalApprovalForm(t, identity.Body.String())
 	approve.Set("complete", "yes")
-	approve.Set("accept", "yes")
+
 	if w := f.request("POST", "/approve", approve.Encode(), ""); w.Code != http.StatusSeeOther {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -80,44 +80,32 @@ func TestProviderAlbumWebConsentAndHistory(t *testing.T) {
 	page := f.request("GET", "/release/album-refresh?release=1", "", "")
 	body := page.Body.String()
 	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(body)
-	if page.Code != 200 || len(csrf) != 2 || !strings.Contains(body, "Fresh &lt;script&gt; title") || strings.Contains(body, "Fresh <script> title") || !strings.Contains(body, "id=\"album-title-consent\"") || !strings.Contains(body, "id=\"album-nonmixed-consent\"") {
+	if page.Code != 200 || len(csrf) != 2 || !strings.Contains(body, "Fresh &lt;script&gt; title") || strings.Contains(body, "Fresh <script> title") || !strings.Contains(body, "id=\"album-title-note\"") || !strings.Contains(body, "id=\"album-nonmixed-note\"") {
 		t.Fatal("unsafe or incomplete observation page", page.Code, body)
 	}
-	if !strings.Contains(body, `for="album-nonmixed-note">Written evidence that this is not a mixed-language release`) || !strings.Contains(body, `for="album-nonmixed-consent">I confirm this is not a mixed-language release`) {
+	if !strings.Contains(body, `for="album-nonmixed-note">Written evidence that this is not a mixed-language release`) {
 		t.Fatal("review does not identify the mixed-language restriction")
 	}
-	form := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "attempt": {"1"}, "title_note": {"Original sleeve"}, "nonmixed_note": {"Release is not mixed"}, "title_consent": {"yes"}}
-	if w := f.request("POST", "/release/album-refresh/preview", form.Encode(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), "separate consents") {
-		t.Fatal("missing non-mixed consent accepted", w.Code, w.Body.String())
-	}
-	form.Set("nonmixed_consent", "yes")
+	form := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "attempt": {"1"}, "title_note": {"Original sleeve"}, "nonmixed_note": {"Release is not mixed"}}
+
 	if w := f.request("POST", "/release/album-refresh/preview", form.Encode(), ""); w.Code != http.StatusSeeOther {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	page = f.request("GET", "/release/album-refresh?release=1", "", "")
 	body = page.Body.String()
-	consentAt := strings.Index(body, `id="album-apply-consent"`)
+	consentAt := strings.Index(body, `>Apply this ALBUM<`)
 	queueAt := strings.Index(body, "Applying a preview queues changed published members.")
-	checkbox := regexp.MustCompile(`<input[^>]*id="album-apply-consent"[^>]*>`).FindString(body)
 	preview := regexp.MustCompile(`name="preview" value="([0-9]+)"`).FindStringSubmatch(body)
-	if page.Code != 200 || consentAt < 0 || queueAt < 0 || queueAt > consentAt || len(preview) != 2 || !strings.Contains(checkbox, `type="checkbox"`) || !strings.Contains(checkbox, " required") || strings.Contains(checkbox, " checked") || !strings.Contains(body, `for="album-apply-consent"`) {
+	if page.Code != 200 || consentAt < 0 || queueAt < 0 || queueAt > consentAt || len(preview) != 2 {
 		t.Fatal("unsafe application preview", page.Code, body)
 	}
 	apply := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "preview": {preview[1]}}
-	if w := f.request("POST", "/release/album-refresh/apply", apply.Encode(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), "consent is required") {
-		t.Fatal("missing apply consent accepted", w.Code, w.Body.String())
-	}
-	apply.Set("consent", "yes")
+
 	apply.Set("csrf", "forged")
 	if w := f.request("POST", "/release/album-refresh/apply", apply.Encode(), ""); w.Code != 403 {
 		t.Fatal("forged csrf accepted", w.Code)
 	}
 	apply.Set("csrf", csrf[1])
-	apply["consent"] = []string{"yes", "yes"}
-	if w := f.request("POST", "/release/album-refresh/apply", apply.Encode(), ""); w.Code != 400 {
-		t.Fatal("duplicate consent accepted", w.Code)
-	}
-	apply.Set("consent", "yes")
 	if w := f.request("POST", "/release/album-refresh/apply", apply.Encode(), ""); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
 	}

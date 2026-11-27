@@ -18,14 +18,14 @@
 {{define "recording-identity"}}
 <section class="panel" id="recording-identity" aria-labelledby="recording-identity-title">
   <h2 id="recording-identity-title">Draft one exact recording and edition identity</h2>
-  <p id="recording-identity-help">This separate action saves an UNAPPROVED draft and valid core review edits only. Both processing approval paths revalidate a saved draft before promoting its identity evidence. Other buttons never save these choices.</p>
+  <p id="recording-identity-help">Save an unapproved identity draft and valid core edits.</p>
   <p>Discard any unapproved manual release date separately before saving or discarding this identity draft.</p>
 <p>Observed media do not independently prove complete physical-edition inventory. Cite actual edition material and explain every medium and position independently. No evidence address is fetched.</p>
-  <p>No title, artist, original-credit, outgoing identifier, release membership, approval, file or queue changes. Source and output checks remain required. Written evidence has a 2,000-byte limit per field.</p>
+  <details class="panel-details"><summary>Details</summary><p>Both approval paths recheck this draft, source and output. Other controls do not save this draft. Evidence fields allow 2,000 bytes each.</p></details>
   {{if .Job.RecordingIdentityDraft}}
   <p>Explicit discard is required before replacement. Reselection, a new inspection attempt, a new accepted search list, source change, identity decision or Skip clears this draft and its unapproved recording genre observation.</p>
-  <div class="consent"><input class="form-check-input" type="checkbox" id="recording-identity-discard-accept" name="recording_identity_discard_accept" value="yes"><label class="form-check-label" for="recording-identity-discard-accept">Discard this unapproved identity draft, its recording genre observation and its conditional choices, including any album-title or album-artist conversion and release date choice. Any conditional track-title conversion is also removed. Save my valid core edits. Nothing is approved.</label></div>
-  <button class="btn btn-secondary" name="recording_identity_discard" value="{{.Job.RecordingIdentityDiscardToken}}" formaction="/review/recordings/identity" formnovalidate aria-describedby="recording-identity-help">Discard unapproved recording identity draft</button>
+  <p id="recording-identity-discard-effects">Discard the draft, its recording genre observation and its conditional choices, including any album-title or album-artist conversion and release date choice. Any conditional track-title conversion is also removed. Valid core edits are saved without approval.</p>
+  <button class="btn btn-secondary" name="recording_identity_discard" value="{{.Job.RecordingIdentityDiscardToken}}" formaction="/review/recordings/identity" formnovalidate aria-describedby="recording-identity-discard-effects">Discard unapproved recording identity draft</button>
   {{else}}
   {{with .Job.RecordingIdentityProblem}}<p class="warn">{{.}}</p>{{end}}
   {{if .Job.RecordingIdentityToken}}
@@ -38,12 +38,10 @@
   {{with .RecordingTrack}}<p class="value">Submitted release-track choice: {{.}}</p>{{end}}
   <label class="form-label" for="recording-identity-note">Independent source recording, performance and position evidence</label>
   <textarea class="form-control" id="recording-identity-note" name="recording_identity_note" maxlength="2000" rows="3">{{.RecordingIdentityNote}}</textarea>
-  <div class="consent"><input class="form-check-input" type="checkbox" id="recording-identity-accept" name="recording_identity_accept" value="yes"><label class="form-check-label" for="recording-identity-accept">My independent evidence establishes this source recording/performance and this exact saved position. This is not original-credit or processing consent.</label></div>
   <label class="form-label" for="recording-edition-reference">Actual exact-edition material and reference</label>
   <textarea class="form-control" id="recording-edition-reference" name="recording_edition_reference" maxlength="2000" rows="3">{{.RecordingEditionReference}}</textarea>
   <label class="form-label" for="recording-inventory-note">Independent evidence of the complete edition inventory</label>
   <textarea class="form-control" id="recording-inventory-note" name="recording_inventory_note" maxlength="2000" rows="3">{{.RecordingInventoryNote}}</textarea>
-  <div class="consent"><input class="form-check-input" type="checkbox" id="recording-edition-accept" name="recording_edition_accept" value="yes"><label class="form-check-label" for="recording-edition-accept">I checked actual material for this exact edition and independently established its complete inventory. Every observed medium and position agrees. A complete provider array alone is not my evidence.</label></div>
   <button class="btn btn-secondary" name="recording_identity_save" value="{{.Job.RecordingIdentityToken}}" formaction="/review/recordings/identity" formnovalidate aria-describedby="recording-identity-help">Save recording identity draft unapproved</button>
   {{end}}
   {{end}}

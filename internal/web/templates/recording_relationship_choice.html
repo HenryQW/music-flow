@@ -3,7 +3,7 @@
 <section class="panel" id="conditional-relationships" aria-labelledby="conditional-relationships-heading">
  <h2 id="conditional-relationships-heading">Conditional relationship selections: UNAPPROVED</h2>
  <p>Identity consent permits observation only. Select each field independently with written original-credit evidence and separate consent.</p>
- <p>No provider request occurs here. No title, artist, edition, identifiers, shared identity, files or queue changes.</p>
+ <details class="panel-details"><summary>Details</summary><p>Selection makes no provider request and changes no other approval evidence, files or queue.</p></details>
  <p>Only separate first processing approval can promote valid saved fields. Identity, completed import and output profile remain independent.</p>
  {{with .Job.RecordingRelationshipChoice}}
  <h3>Saved conditional choices, not approved field provenance</h3>
@@ -12,7 +12,6 @@
  <p class="path">Complete identity reference: {{.Identity}}. Complete observation reference: {{.Observation}}.</p>
  {{with $.Job.RecordingRelationshipChoiceProblem}}<p class="warn">Conditional relationship choice is stale or conflicting: {{.}} Discard remains separate.</p>{{end}}
  <ul>{{range $.Job.SelectedRecordingRelationshipFields}}<li>{{label .Key}}: <span class="value">{{.Fetched}}</span></li>{{end}}</ul>
- <div class="consent"><input type="checkbox" id="conditional-relationship-discard-accept" name="conditional_relationship_discard_accept" value="yes"><label for="conditional-relationship-discard-accept">Discard only these conditional relationship selections. Preserve identity, conditional title and observation. Save current valid core edits unapproved.</label></div>
  <button class="btn btn-secondary" name="recording_relationship_discard" value="{{$.Job.RecordingRelationshipDiscardToken}}" formaction="/review/recordings/relationship-fields" formnovalidate>Discard conditional relationship selections</button>
  {{else}}
  {{$fields := .Job.RecordingRelationshipFields}}
@@ -24,7 +23,6 @@
  <label class="form-label" for="conditional-relationship-note">Independent written original-credit evidence for the selected fields</label>
  <textarea class="form-control" id="conditional-relationship-note" name="conditional_relationship_note" maxlength="2000" rows="3"></textarea>
  <p>Use 1 to 2,000 valid bytes without surrounding whitespace. Rejected and pending text stays escaped and read-only.</p>
- <div class="consent"><input type="checkbox" id="conditional-relationship-accept" name="conditional_relationship_accept" value="yes"><label for="conditional-relationship-accept">My independent evidence establishes each selected original credit. Save these fields conditionally, not processing approval.</label></div>
  <button class="btn btn-secondary" name="recording_relationship_select" value="{{.Job.RecordingRelationshipSelectionToken}}" formaction="/review/recordings/relationship-fields" formnovalidate>Save selected conditional relationships unapproved</button>
  {{else}}<p class="warn">Discard competing legacy relationship choices separately before selecting conditional fields.</p>{{end}}
  {{end}}

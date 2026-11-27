@@ -2,7 +2,7 @@
 {{$page := .ITunesAlbumRefresh}}
 <section class="panel">
   <h1>Refresh the iTunes release title</h1>
-  <p>Observation does not establish identity, approve import or authorize processing.</p>
+  <details class="panel-details"><summary>Details</summary><p>Observation supplies evidence only. Identity, import and processing require separate approval.</p></details>
   <p>Applying a preview queues changed published members. Existing output stays until a validated replacement is ready. Skipped and failed members stay in their current state.</p>
   <p>Each approved member must have separately accepted recording and edition evidence. The complete fresh release layout must match.</p>
   <p>Only iTunes is queried here. Other providers are unqueried by this feature. The request requires iTunes first in the configured source order.</p>
@@ -26,10 +26,8 @@
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="attempt" value="{{.Number}}">
     <label for="album-title-note">Written evidence for the original release title</label>
     <textarea class="form-control" id="album-title-note" name="title_note" maxlength="2000" required></textarea>
-    <div class="form-check"><input class="form-check-input" type="checkbox" id="album-title-consent" name="title_consent" value="yes" required><label class="form-check-label" for="album-title-consent">I confirm this title is the original release title.</label></div>
     <label for="album-nonmixed-note">Written evidence that this is not a mixed-language release</label>
     <textarea class="form-control" id="album-nonmixed-note" name="nonmixed_note" maxlength="2000" required></textarea>
-    <div class="form-check"><input class="form-check-input" type="checkbox" id="album-nonmixed-consent" name="nonmixed_consent" value="yes" required><label class="form-check-label" for="album-nonmixed-consent">I confirm this is not a mixed-language release.</label></div>
     <button type="submit" class="btn btn-secondary">Preview ALBUM changes</button>
   </form>
   {{end}}
@@ -40,7 +38,6 @@
   <h2>Request a fresh observation</h2>
   <p>iTunes receives the accepted store and collection identifier. This request changes no metadata.</p>
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="snapshot" value="{{$page.Token}}">
-  <div class="form-check"><input class="form-check-input" type="checkbox" id="album-request-consent" name="consent" value="yes" required><label class="form-check-label" for="album-request-consent">I consent to this iTunes request.</label></div>
   <button type="submit" class="btn btn-primary">Request release title</button>
 </form>
 {{end}}
@@ -57,7 +54,6 @@
   </tbody></table>
   <form method="post" action="/release/itunes-album-refresh/apply">
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="preview" value="{{.Number}}">
-    <div class="form-check"><input class="form-check-input" type="checkbox" id="album-apply-consent" name="consent" value="yes" required><label class="form-check-label" for="album-apply-consent">I consent to apply this title to the eligible approved members shown above.</label></div>
     <button type="submit" class="btn btn-primary">Apply this ALBUM</button>
   </form>
   {{end}}
