@@ -186,11 +186,11 @@ func hasSearchVariantEvidence(j Job) bool {
 
 // Inspect search and recording fields in Job and its saved link review. JSON
 // keys use Go's Unicode case folding, including duplicate and unsupported values.
-func storedSearchVariantMarker(tx *sql.Tx, id int64) (bool, error) {
+func storedSearchVariantMarker(tx holdQuery, id int64) (bool, error) {
 	return storedSearchVariantMarkerExceptPublishedGenre(tx, id, false)
 }
 
-func storedSearchVariantMarkerExceptPublishedGenre(tx *sql.Tx, id int64, excludePublishedGenre bool) (bool, error) {
+func storedSearchVariantMarkerExceptPublishedGenre(tx holdQuery, id int64, excludePublishedGenre bool) (bool, error) {
 	rows, err := tx.Query(`WITH fields AS (SELECT id,parent,key,type FROM json_tree((SELECT body FROM jobs WHERE id=?)))
  SELECT CASE WHEN octet_length(c.key)<=256 THEN c.key END,
  CASE WHEN octet_length(p.key)<=256 THEN p.key END,
@@ -236,7 +236,7 @@ func storedSearchVariantMarkerExceptPublishedGenre(tx *sql.Tx, id int64, exclude
 
 // Locate fallback plans even if duplicate ancestors hide them from typed decoding.
 // Keep four-rune non-ASCII keys for the Unicode-aware comparison below.
-func storedCollectionPlanMarker(tx *sql.Tx, id int64) (bool, error) {
+func storedCollectionPlanMarker(tx holdQuery, id int64) (bool, error) {
 	rows, err := tx.Query(`WITH fields AS (SELECT id,parent,key FROM json_tree((SELECT body FROM jobs WHERE id=?)))
  SELECT CASE WHEN octet_length(c.key)<=256 THEN c.key END,
  CASE WHEN octet_length(p.key)<=256 THEN p.key END,
@@ -272,6 +272,20 @@ func storedCollectionPlanMarker(tx *sql.Tx, id int64) (bool, error) {
 // proposed draft, while a first save after discard has no current edition field.
 // Explicit discard uses native field-only updates and does not enter this guard.
 func guardEditionSaves(tx *sql.Tx, jobs ...*Job) error {
+	return checkEditionSaveGuards(tx, correctionNoteCapture(tx), jobs...)
+}
+
+func correctionNoteCapture(tx *sql.Tx) func(Job) error {
+	return func(before Job) error {
+		lifetime, err := jobLifetime(tx, before.ID)
+		if err != nil {
+			return err
+		}
+		return retainCorrectionNote(tx, lifetime, before, before.Correction, time.Now().UTC())
+	}
+}
+
+func checkEditionSaveGuards(tx holdQuery, captureCorrection func(Job) error, jobs ...*Job) error {
 	for _, j := range jobs {
 		if j.ID == 0 {
 			continue
@@ -555,12 +569,8 @@ func guardEditionSaves(tx *sql.Tx, jobs ...*Job) error {
 		}
 		// Capture the stored note only after all raw-evidence checks pass.
 		// The surrounding save transaction holds the SQLite writer lock.
-		if before.Correction != nil && !reflect.DeepEqual(before.Correction, j.Correction) {
-			lifetime, err := jobLifetime(tx, before.ID)
-			if err != nil {
-				return err
-			}
-			if err = retainCorrectionNote(tx, lifetime, before, before.Correction, time.Now().UTC()); err != nil {
+		if captureCorrection != nil && before.Correction != nil && !reflect.DeepEqual(before.Correction, j.Correction) {
+			if err = captureCorrection(before); err != nil {
 				return err
 			}
 		}

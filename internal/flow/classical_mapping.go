@@ -295,7 +295,7 @@ func (j Job) mappingConflicts(tags map[string][]string, m Metadata) error {
 	return nil
 }
 
-func (s *Store) applyClassical(j *Job, base *Metadata, composers map[int64]mappingAuthority, observations composerObservations) error {
+func (s *Store) applyClassical(q holdQuery, j *Job, base *Metadata, composers map[int64]mappingAuthority, observations composerObservations) error {
 	if j.Classical != nil {
 		if j.Fresh() {
 			return errors.New("different-identity replacement of classical mapping is not supported")
@@ -310,7 +310,7 @@ func (s *Store) applyClassical(j *Job, base *Metadata, composers map[int64]mappi
 	}
 	p, cached := composers[j.Release.ID]
 	if !cached {
-		record, err := composerRecordObserved(s.db, j.Release.ID, observations)
+		record, err := composerRecordObserved(q, j.Release.ID, observations)
 		if err != nil {
 			return err
 		}
@@ -383,7 +383,7 @@ func checkMappedMetadata(j Job, m Metadata) error {
 
 // Check all writes at the existing transaction boundary. This protects the
 // same three fields across corrections, refresh, identifier and lifecycle paths.
-func guardClassicalSave(tx *sql.Tx, jobs ...*Job) error {
+func guardClassicalSave(tx holdQuery, jobs ...*Job) error {
 	composers := map[int64]mappingAuthority{}
 	readComposer := func(release int64) (mappingAuthority, error) {
 		if p, ok := composers[release]; ok {

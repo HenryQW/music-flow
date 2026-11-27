@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,18 +38,19 @@ var AutomationRules = []string{RuleQuietPeriod, RuleLidarrQueue, RuleIdentifiers
 
 const (
 	// AutomationDryRunLimit bounds the evaluations of one pass.
-	AutomationDryRunLimit    = 20
-	automationJobTimeout     = 2 * time.Minute // one job, including a first-sighting hash
-	automationPassTimeout    = 5 * time.Minute // one pass; later jobs wait for the next pass
-	automationQuiet          = 10 * time.Minute
-	automationMinScore       = 0.90
-	automationDurationLimit  = 3000 // milliseconds
-	automationEditionLimit   = 200  // matching jobs retained for one edition check
-	automationMembershipPage = 16   // release the database connection between pages
-	automationReportLimit    = 1000 // rows shown on the page
-	automationReasonLimit    = 1024 // bytes kept of one reason
-	automationResultsLimit   = 64 << 10
-	automationTime           = "2006-01-02T15:04:05.000000000Z"
+	AutomationDryRunLimit           = 20
+	automationJobTimeout            = 2 * time.Minute // one job, including a first-sighting hash
+	automationPassTimeout           = 5 * time.Minute // one pass; later jobs wait for the next pass
+	automationQuiet                 = 10 * time.Minute
+	automationMinScore              = 0.90
+	automationDurationLimit         = 3000     // milliseconds
+	automationEditionLimit          = 200      // matching jobs retained for one edition check
+	automationMembershipPage        = 16       // release the database connection between pages
+	automationMembershipRecordLimit = 16 << 20 // read an oversized membership record one at a time
+	automationReportLimit           = 1000     // rows shown on the page
+	automationReasonLimit           = 1024     // bytes kept of one reason
+	automationResultsLimit          = 64 << 10
+	automationTime                  = "2006-01-02T15:04:05.000000000Z"
 )
 
 // One row a job keeps the latest result; one row a job keeps the source
@@ -86,6 +88,15 @@ CREATE TRIGGER IF NOT EXISTS automation_composer_update AFTER UPDATE ON release_
  UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
 END;
 CREATE TRIGGER IF NOT EXISTS automation_composer_delete AFTER DELETE ON release_composers BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS automation_hint_insert AFTER INSERT ON lidarr_hints BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS automation_hint_update AFTER UPDATE ON lidarr_hints WHEN OLD.id!=NEW.id OR OLD.path!=NEW.path OR OLD.body!=NEW.body BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS automation_hint_delete AFTER DELETE ON lidarr_hints BEGIN
  UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
 END;
 CREATE TABLE IF NOT EXISTS automation_run_basis(job INTEGER PRIMARY KEY, at TEXT NOT NULL, membership_revision INTEGER NOT NULL, priority_version TEXT NOT NULL);
@@ -135,7 +146,7 @@ type AutomationDryRunReport struct {
 }
 
 var errAutomationPolicyChanged = errors.New("the automatic-intake policy changed during the dry-run pass")
-var errAutomationBasisChanged = errors.New("saved jobs or source priority changed during the dry-run pass")
+var errAutomationBasisChanged = errors.New("saved jobs, Lidarr reports or source priority changed during the dry-run pass")
 
 const automationMembershipRevision = "SELECT revision FROM automation_membership_revision WHERE id=1"
 
@@ -239,7 +250,13 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 		}
 		candidates = append(candidates, candidate{id, j, err})
 		if err == nil {
-			groups[automationGroupOf(j)] = &automationGroup{}
+			key := automationGroupOf(j)
+			g := groups[key]
+			if g == nil {
+				g = &automationGroup{}
+				groups[key] = g
+			}
+			g.complete = g.complete || j.Release != nil && (j.DraftRelease != nil || j.ITunesEditionDraft() != nil)
 		}
 	}
 	membershipErr := s.readAutomationGroups(ctx, groups)
@@ -291,15 +308,18 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 			}
 			// A per-job deadline bounds the time spent in provider and metadata slots.
 			jobCtx, cancel := context.WithTimeout(ctx, automationJobTimeout)
-			run, witness, err = s.evaluateAutomationJob(jobCtx, candidate.job, settings.Priority, &queue,
+			run, witness, err = s.evaluateAutomationJob(jobCtx, candidate.job, settings, basis.membership, &queue,
 				groups[automationGroupOf(candidate.job)], membershipErr)
+			if err == nil && run.Outcome == "approve" {
+				err = jobCtx.Err()
+			}
 			cancel()
 			done()
 		}
 		if ctx.Err() != nil {
 			return n, ctx.Err()
 		}
-		if errors.Is(err, errAutomationPolicyChanged) {
+		if errors.Is(err, errAutomationPolicyChanged) || errors.Is(err, errAutomationBasisChanged) {
 			return n, nil
 		}
 		if err != nil {
@@ -344,7 +364,7 @@ func (s *Store) automationJob(ctx context.Context, id int64) (Job, error) {
 }
 
 // evaluateAutomationJob evaluates every rule. It saves nothing.
-func (s *Store) evaluateAutomationJob(ctx context.Context, j Job, order []string, queue *automationQueue, group *automationGroup, membershipErr error) (AutomationResult, *sourceWitness, error) {
+func (s *Store) evaluateAutomationJob(ctx context.Context, j Job, settings Settings, membership int64, queue *automationQueue, group *automationGroup, membershipErr error) (AutomationResult, *sourceWitness, error) {
 	run := AutomationResult{Job: j.ID, Source: j.Source, JobRevision: j.Revision, SourceHash: j.SourceHash, At: time.Now().UTC()}
 	quiet, witness := s.quietPeriod(ctx, j, run.At)
 	tagged := j.identifierMetadata()
@@ -381,8 +401,33 @@ func (s *Store) evaluateAutomationJob(ctx context.Context, j Job, order []string
 		durationRule(j, ids, release, releaseErr),
 		audioRule(j, ids),
 		editionRule(release, releaseErr, members, memberErr),
-		coreRule(j, order),
+		coreRule(j, settings.Priority),
 		s.exclusionsRule(ctx, j, members, memberErr),
+	}
+	fingerprint := j.AcoustID
+	if !currentFingerprint(j) && s.AcoustID.Ready() {
+		ready := true
+		for _, rule := range run.Results {
+			ready = ready && (rule.Pass || rule.Rule == RuleAudio)
+		}
+		if ready {
+			var err error
+			fingerprint, err = s.automationFingerprint(ctx, j, witness.witness)
+			if errors.Is(err, errAutomationPolicyChanged) {
+				return AutomationResult{}, nil, err
+			}
+			for i, rule := range run.Results {
+				if rule.Rule == RuleAudio {
+					if err != nil {
+						run.Results[i] = fail(RuleAudio, "fingerprint lookup: "+err.Error())
+					} else {
+						j.AcoustID = fingerprint
+						run.Results[i] = audioRule(j, ids)
+					}
+					break
+				}
+			}
+		}
 	}
 	run.Outcome = "approve"
 	for i := range run.Results {
@@ -391,7 +436,98 @@ func (s *Store) evaluateAutomationJob(ctx context.Context, j Job, order []string
 			run.Outcome = "review"
 		}
 	}
+	if run.Outcome == "approve" {
+		err := s.checkAutomationApproval(ctx, j, settings, membership, group, evidence(*release, ids), fingerprint, run.At)
+		if errors.Is(err, errAutomationBasisChanged) {
+			return AutomationResult{}, nil, err
+		}
+		// Recheck the quiet-period observation after construction and the read
+		// guards. A same-byte rewrite also restarts the quiet period.
+		seen, witnessErr := s.automationFileWitness(j.Source)
+		if witnessErr != nil || seen != witness.witness {
+			witness = nil
+			err = errors.Join(errors.New("the source changed during the dry-run pass"), err)
+		}
+		if err != nil {
+			run.Results[len(run.Results)-1] = fail(RuleExclusions, clip("approval check: "+err.Error()))
+			run.Outcome = "review"
+		} else {
+			run.Results[len(run.Results)-1] = pass(RuleExclusions, "approval construction and save guards passed on the observed inputs")
+		}
+	}
 	return run, witness, nil
+}
+
+func (s *Store) checkAutomationApproval(ctx context.Context, j Job, settings Settings, membership int64, g *automationGroup, catalogue Evidence, fingerprint *Fingerprint, at time.Time) error {
+	// Decode a new copy so approval cannot mutate values in the group snapshot.
+	candidate, err := decodeJob(j.ID, g.raw[j.ID])
+	if err != nil {
+		return err
+	}
+	// Use the reviewed core values and saved profile. Apply no new identifier
+	// or designation permissions. The completion and identity rules above
+	// supply the hypothetical consent for this observation.
+	metadata := automationCore(candidate)
+	metadata.Verified = candidate.identifierMetadata().Verified
+	catalogue.SourceHash, catalogue.At = candidate.SourceHash, at
+	audio := *fingerprint
+	candidate.AcoustID = &audio
+	group := &approvalGroupSnapshot{jobs: g.members, raw: g.raw}
+	view := &Store{db: s.db, input: s.input, output: s.output, settings: settings}
+	type observedPath struct {
+		root *os.Root
+		path string
+	}
+	files := map[observedPath]fs.FileInfo{}
+	ctx = context.WithValue(ctx, hashObservationKey{}, func(root *os.Root, path string, info fs.FileInfo) {
+		key := observedPath{root, path}
+		if _, seen := files[key]; !seen {
+			files[key] = info
+		}
+	})
+	if err := view.constructApprovalObserved(ctx, &candidate, j.Revision, metadata,
+		"Automatic intake: quiet source, clear Lidarr queue, complete edition, and matching catalogue and audio evidence.",
+		!j.Fresh(), true, true, true, j.Profile, g.members, nil, false, group, nil, &catalogue); err != nil {
+		return err
+	}
+	// Hashing above holds neither the Store lock nor a database connection.
+	// Read all save guards in one snapshot, then recheck the generation in the
+	// separate report transaction. Never take the approval writer path.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var current int64
+	if err := tx.QueryRowContext(ctx, automationMembershipRevision).Scan(&current); err != nil {
+		return err
+	}
+	if current != membership {
+		return errAutomationBasisChanged
+	}
+	if err := checkJobSaveGuards(automationQueries{ctx, tx}, nil, &candidate); err != nil {
+		return err
+	}
+	next, body, err := prepareJobSave(candidate)
+	if err != nil {
+		return err
+	}
+	if err := checkJobSaveSize(next, body); err != nil {
+		return err
+	}
+	if err := tx.Rollback(); err != nil {
+		return err
+	}
+	for file, before := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		info, err := regularFileInfo(file.root, file.path)
+		if err != nil || !sameSource(before, info) {
+			return fmt.Errorf("%s changed after its approval hash check", file.path)
+		}
+	}
+	return ctx.Err()
 }
 
 func pass(rule, reason string) AutomationRuleResult { return AutomationRuleResult{rule, true, reason} }
@@ -412,20 +548,10 @@ func clip(s string) string {
 // quietPeriod compares the source file state with the state that an earlier
 // evaluation saw. It returns the witness to save, or nil to remove it.
 func (s *Store) quietPeriod(ctx context.Context, j Job, now time.Time) (AutomationRuleResult, *sourceWitness) {
-	f, err := openRegularMetadata(s.input, j.Source)
+	w, err := s.automationFileWitness(j.Source)
 	if err != nil {
 		return fail(RuleQuietPeriod, "cannot read the source file state: "+err.Error()), nil
 	}
-	info, err := f.Stat()
-	f.Close()
-	if err != nil {
-		return fail(RuleQuietPeriod, "cannot read the source file state: "+err.Error()), nil
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fail(RuleQuietPeriod, "the source file state has no inode and change time"), nil
-	}
-	w := fileWitness(info, st)
 	current := &sourceWitness{hash: j.SourceHash, witness: w, first: now}
 	// A new quiet period starts only for the bytes that the last scan saw:
 	// tags, duration and fingerprint describe those bytes.
@@ -464,6 +590,27 @@ func (s *Store) quietPeriod(ctx context.Context, j Job, now time.Time) (Automati
 	return pass(RuleQuietPeriod, fmt.Sprintf("unchanged since %s", seen.Format("2006-01-02 15:04 UTC"))), current
 }
 
+func (s *Store) automationFileWitness(source string) (string, error) {
+	info, err := regularFileInfo(s.input, source)
+	if err != nil {
+		return "", err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", errors.New("the source file state has no inode and change time")
+	}
+	return fileWitness(info, st), nil
+}
+
+func regularFileInfo(root *os.Root, path string) (fs.FileInfo, error) {
+	f, err := openRegularMetadata(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
 // fileWitness names the file state that a quiet period compares.
 func fileWitness(info fs.FileInfo, st *syscall.Stat_t) string {
 	return fmt.Sprintf("size=%d mtime=%d ctime=%d dev=%d ino=%d", info.Size(), info.ModTime().UnixNano(), st.Ctim.Nano(), st.Dev, st.Ino)
@@ -476,7 +623,7 @@ type automationQueue struct {
 }
 
 func (s *Store) lidarrRule(ctx context.Context, j Job, queue *automationQueue) AutomationRuleResult {
-	group, problem := s.releaseGroup(j)
+	group, problem := s.releaseGroup(ctx, j)
 	if problem != "" {
 		return fail(RuleLidarrQueue, problem)
 	}
@@ -501,7 +648,7 @@ func (s *Store) lidarrRule(ctx context.Context, j Job, queue *automationQueue) A
 
 // releaseGroup reads the tagged release group, else the one that a Lidarr
 // report gave for these source bytes.
-func (s *Store) releaseGroup(j Job) (string, string) {
+func (s *Store) releaseGroup(ctx context.Context, j Job) (string, string) {
 	for _, t := range j.IdentifierTags() {
 		if t.Family != "MusicBrainz release group" {
 			continue
@@ -516,7 +663,7 @@ func (s *Store) releaseGroup(j Job) (string, string) {
 	}
 	// A redelivery updates its existing row. Sort by receipt time before
 	// checking the source evidence. Strip the UTC suffix to sort fractions.
-	row := s.db.QueryRow(`SELECT id,`+lidarrPathRead+`,`+lidarrBodyRead+` FROM lidarr_hints
+	row := s.db.QueryRowContext(ctx, `SELECT id,`+lidarrPathRead+`,`+lidarrBodyRead+` FROM lidarr_hints
 		WHERE octet_length(body) <= ? AND json_valid(body) AND json_extract(body,'$.Relative')=?
 		ORDER BY rtrim(json_extract(body,'$.Received'),'Z') DESC, id DESC LIMIT 1`, lidarrHintBodyLimit, j.Source)
 	h, err := readLidarrHint(row)
@@ -590,11 +737,15 @@ func durationRule(j Job, ids Identifiers, r *mbRelease, err error) AutomationRul
 	return pass(RuleDuration, fmt.Sprintf("source %.1f s, MusicBrainz %.1f s", j.Duration, float64(e.Millis)/1000))
 }
 
-// audioRule uses only the saved fingerprint result for this source version.
+func currentFingerprint(j Job) bool {
+	return j.AcoustID != nil && !j.AcoustID.At.IsZero() && j.AcoustID.SourceHash == j.SourceHash
+}
+
+// audioRule compares fingerprint evidence bound to this source version.
 func audioRule(j Job, ids Identifiers) AutomationRuleResult {
 	f := j.AcoustID
 	switch {
-	case f == nil || f.At.IsZero() || f.SourceHash != j.SourceHash:
+	case !currentFingerprint(j):
 		return fail(RuleAudio, "no fingerprint result for this source")
 	case f.Failure != "":
 		return fail(RuleAudio, "the fingerprint lookup failed: "+f.Failure)
@@ -602,13 +753,20 @@ func audioRule(j Job, ids Identifiers) AutomationRuleResult {
 		return fail(RuleAudio, "no tagged recording to compare")
 	}
 	best := 0.0
+	competing := false
 	for _, m := range f.Results {
+		if m.Score >= automationMinScore && slices.ContainsFunc(m.Recordings, func(id string) bool { return id != ids.Recording }) {
+			competing = true
+		}
 		if slices.Contains(m.Recordings, ids.Recording) && m.Score > best {
 			best = m.Score
 		}
 	}
 	if best < automationMinScore {
 		return fail(RuleAudio, fmt.Sprintf("the best fingerprint score for the tagged recording is %.2f; it must be at least %.2f", best, automationMinScore))
+	}
+	if competing {
+		return fail(RuleAudio, "the fingerprint also matches a different recording at or above the score threshold")
 	}
 	return pass(RuleAudio, fmt.Sprintf("fingerprint score %.2f for the tagged recording", best))
 }
@@ -690,9 +848,11 @@ func automationGroupOf(j Job) automationGroupKey {
 }
 
 type automationGroup struct {
-	members []Job
-	bytes   int
-	err     error
+	members  []Job
+	raw      map[int64]string
+	complete bool // a draft uses even peers without approval
+	bytes    int
+	err      error
 }
 
 func (g *automationGroup) forJob(j Job, membershipErr error) ([]Job, error) {
@@ -726,6 +886,14 @@ func (s *Store) readAutomationGroups(ctx context.Context, groups map[automationG
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if !row.body.Valid && row.source.Valid {
+				// The page stays small. Decode larger records separately before
+				// deciding whether they belong to a retained group.
+				if err := s.db.QueryRowContext(ctx, `SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?`,
+					automationMembershipRecordLimit, row.id).Scan(&row.body); err != nil {
+					return err
+				}
+			}
 			if !row.source.Valid || !row.body.Valid {
 				return fmt.Errorf("cannot determine membership of job %d: its source or record exceeds the read limit", row.id)
 			}
@@ -752,20 +920,27 @@ func (s *Store) readAutomationGroups(ctx context.Context, groups map[automationG
 					continue
 				}
 			}
-			folderPeer := key.release == 0 && m.Approved != nil && m.State != "replaced"
-			if !editionInventoryMember(m) && !folderPeer {
+			approvalPeer := m.Approved != nil && (key.release != 0 || m.State != "replaced")
+			if !editionInventoryMember(m) && !approvalPeer && !g.complete {
 				continue
 			}
 			size := len(row.source.String) + len(row.body.String)
 			if len(g.members) >= automationEditionLimit || size > MaxInitialJobBytes-g.bytes {
 				g.err = errors.New("the group exceeds the safe edition check limit")
-				g.members = nil
+				g.members, g.raw = nil, nil
 				continue
 			}
 			g.bytes += size
 			g.members = append(g.members, m)
+			if g.raw == nil {
+				g.raw = map[int64]string{}
+			}
+			g.raw[m.ID] = row.body.String
 		}
 		if len(rows) < automationMembershipPage || rows[len(rows)-1].id == math.MaxInt64 {
+			for _, g := range groups {
+				slices.Reverse(g.members) // ordinary approval reads descending job ID
+			}
 			return nil
 		}
 		after = rows[len(rows)-1].id + 1
@@ -799,13 +974,17 @@ func (s *Store) automationMembershipPage(ctx context.Context, from int64) ([]aut
 
 // coreRule needs title, track artist, album, album artist and position to
 // resolve through the existing priority checks without a conflict.
-func coreRule(j Job, order []string) AutomationRuleResult {
-	var problems []string
+func automationCore(j Job) Metadata {
 	m := Metadata{Tags: make(map[string][]string, len(Core))}
 	for _, k := range Core {
 		m.Tags[k] = strings.Split(j.Shown(k), "\n")
 	}
-	if err := m.Validate(); err != nil {
+	return m
+}
+
+func coreRule(j Job, order []string) AutomationRuleResult {
+	var problems []string
+	if err := automationCore(j).Validate(); err != nil {
 		problems = append(problems, err.Error())
 	}
 	for _, k := range []string{"TITLE", "ALBUM"} {
@@ -838,7 +1017,7 @@ func (s *Store) exclusionsRule(ctx context.Context, j Job, members []Job, member
 	if err := checkNoEditionHold(automationQueries{ctx, s.db}, j.ID); err != nil {
 		problems = append(problems, err.Error())
 	}
-	if j.Approved != nil && j.ApprovedSourceHash != j.SourceHash {
+	if j.Approved != nil && (j.Fresh() || j.ApprovedSourceHash != j.SourceHash) {
 		problems = append(problems, "an approval exists for another source version")
 	}
 	if len(j.Draft) > 0 || len(j.Corrections()) > 0 {
@@ -864,6 +1043,8 @@ func (s *Store) exclusionsRule(ctx context.Context, j Job, members []Job, member
 		"date choice":           j.DraftDate != nil,
 		"genre choice":          j.DraftGenre != nil,
 		"edition-only reuse":    len(j.DraftEditionReuse) > 0,
+		"relationship choice": j.RelationshipPreview != nil || j.DraftRelationships != nil ||
+			j.RecordingRelationshipChoice() != nil || j.RecordingRelationshipObservation() != nil,
 	} {
 		if started {
 			problems = append(problems, "the review has a started "+name)
@@ -879,7 +1060,7 @@ func (s *Store) exclusionsRule(ctx context.Context, j Job, members []Job, member
 			problems = append(problems, err.Error())
 		}
 	}
-	if err := s.checkTrackArtistClassical(j); err != nil {
+	if err := checkTrackArtistClassicalUsing(automationQueries{ctx, s.db}, j, nil); err != nil {
 		problems = append(problems, "classical mapping needed: "+err.Error())
 	}
 	if j.hasChineseChoice() {
@@ -922,10 +1103,6 @@ func (j Job) hasChineseChoice() bool {
 // saveAutomationDryRun writes the witness and the result in one transaction,
 // only while the policy, saved jobs and priority still match the pass.
 func (s *Store) saveAutomationDryRun(ctx context.Context, run AutomationResult, w *sourceWitness, basis automationBasis) error {
-	results, err := json.Marshal(run.Results)
-	if err != nil {
-		return err
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -952,6 +1129,19 @@ func (s *Store) saveAutomationDryRun(ctx context.Context, run AutomationResult, 
 	}
 	if membership != basis.membership || settings.PriorityVersion() != basis.priority {
 		return errAutomationBasisChanged
+	}
+	// The source can change while this save waits for the writer lock.
+	if w != nil {
+		seen, err := s.automationFileWitness(run.Source)
+		if err != nil || seen != w.witness {
+			w = nil
+			run.Outcome = "review"
+			run.Results[0] = fail(RuleQuietPeriod, "the source changed before the dry-run report was saved")
+		}
+	}
+	results, err := json.Marshal(run.Results)
+	if err != nil {
+		return err
 	}
 	if w == nil {
 		_, err = tx.ExecContext(ctx, "DELETE FROM automation_source_witness WHERE job=?", run.Job)
@@ -1063,7 +1253,7 @@ func (s *Store) AutomationDryRuns(after *int64) (AutomationDryRunReport, error) 
 		case priority.String != priorityVersion:
 			r.Stale = "metadata source priority changed"
 		case membership.Int64 != membershipRevision:
-			r.Stale = "saved library jobs or edition evidence changed"
+			r.Stale = "saved library jobs, edition evidence or Lidarr reports changed"
 		}
 		switch {
 		case r.JobRevision == automationUnreadable:

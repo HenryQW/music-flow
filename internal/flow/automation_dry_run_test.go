@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"go.senan.xyz/taglib"
+	"modernc.org/sqlite"
 )
 
 type dryRunFixture struct {
@@ -216,6 +218,130 @@ func TestAutomationDryRunRecordsWithoutChange(t *testing.T) {
 	wantFailed(t, r.Runs[0], map[string]string{RuleQuietPeriod: "source changed"})
 }
 
+func TestAutomationDryRunApprovalRefusal(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	j := mustJob(t, s)
+	j.Owned = []OwnedFile{{Path: "missing.flac", Hash: digestText("owned")}}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	startDryRun(t, s)
+	evaluate(t, s, 1)
+	matureAutomationWitness(t, s)
+	before := snapshot(t, s)
+	r := evaluate(t, s, 1)
+	wantFailed(t, r.Runs[0], map[string]string{RuleExclusions: "approval check: check file integrity missing.flac"})
+	if r.Approve != 0 || snapshot(t, s) != before {
+		t.Fatal("refused approval changed saved jobs or files")
+	}
+}
+
+func TestAutomationDryRunSaveGuardRefusal(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	// Typed decoding accepts the duplicate, but the save guard must preserve
+	// ambiguous saved edition evidence instead of allowing a rewrite.
+	if _, err := s.db.Exec(`UPDATE jobs SET body=substr(body,1,length(body)-1)||',"DraftDate":null,"draftDate":null}'`); err != nil {
+		t.Fatal(err)
+	}
+	startDryRun(t, s)
+	wantFailed(t, evaluate(t, s, 1).Runs[0], map[string]string{RuleQuietPeriod: "first sighting"})
+	matureAutomationWitness(t, s)
+	before := snapshot(t, s)
+	r := evaluate(t, s, 1)
+	wantFailed(t, r.Runs[0], map[string]string{RuleExclusions: "approval check: " + ErrEditionUnsupported.Error()})
+	if r.Runs[0].Outcome != "review" || snapshot(t, s) != before {
+		t.Fatal("save guard refusal changed saved jobs or files")
+	}
+}
+
+func TestAutomationDryRunSourceChangesDuringPass(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	startDryRun(t, s)
+	evaluate(t, s, 1)
+	matureAutomationWitness(t, s)
+	q := s.LidarrQueue
+	transport := q.client.Transport
+	var afterExternalChange string
+	q.client.Transport = dispatchTransport(func(req *http.Request) (*http.Response, error) {
+		resp, err := transport.RoundTrip(req)
+		if err == nil {
+			resp.Body = &coverArtChangeOnClose{ReadCloser: resp.Body, change: func() {
+				later := time.Now().Add(time.Minute)
+				if err := os.Chtimes(f.src, later, later); err != nil {
+					t.Error(err)
+				}
+				afterExternalChange = snapshot(t, s)
+			}}
+		}
+		return resp, err
+	})
+	r := evaluate(t, s, 1)
+	wantFailed(t, r.Runs[0], map[string]string{RuleExclusions: "source changed during the dry-run pass"})
+	if r.Approve != 0 || snapshot(t, s) != afterExternalChange {
+		t.Fatal("changed source passed or dry-run changed saved jobs or files")
+	}
+	q.client.Transport = transport
+	wantFailed(t, evaluate(t, s, 1).Runs[0], map[string]string{RuleQuietPeriod: "first sighting"})
+}
+
+func TestAutomationDryRunSourceChangesBeforeReportTransaction(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	startDryRun(t, s)
+	evaluate(t, s, 1)
+	matureAutomationWitness(t, s)
+
+	const replacement = "replacement.flac"
+	if err := copyDryRunSource(f.src, replacement); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite")
+	base, err := sqlite.NewConnector(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	begins := 0
+	wrapped := sql.OpenDB(albumGapConnector{Connector: base, beforeBegin: func() error {
+		begins++
+		// The save guards use the first transaction. The report uses the second.
+		if begins == 2 {
+			return os.Rename(filepath.Join(filepath.Dir(f.src), replacement), f.src)
+		}
+		return nil
+	}})
+	wrapped.SetMaxOpenConns(1)
+	original := s.db
+	s.db = wrapped
+	t.Cleanup(func() {
+		wrapped.Close()
+		s.db = original
+	})
+
+	r := evaluate(t, s, 1)
+	if begins != 3 {
+		t.Fatalf("expected guard, save and report read transactions, got %d", begins)
+	}
+	if r.Runs[0].Outcome != "review" {
+		t.Fatalf("source replacement passed: %+v", r.Runs[0])
+	}
+	wantFailed(t, r.Runs[0], map[string]string{RuleQuietPeriod: "source changed before the dry-run report was saved"})
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM automation_source_witness").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("kept an old quiet-period observation: %d, %v", n, err)
+	}
+	wantFailed(t, evaluate(t, s, 1).Runs[0], map[string]string{RuleQuietPeriod: "first sighting"})
+}
+
+func matureAutomationWitness(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.db.Exec("UPDATE automation_source_witness SET first_seen=?", time.Now().UTC().Add(-11*time.Minute).Format(automationTime)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Provider failures and disagreements fail their rules with a reason.
 func TestAutomationDryRunProviderFailures(t *testing.T) {
 	f := newDryRunFixture(t)
@@ -362,19 +488,19 @@ func TestAutomationDryRunLidarrFallbackNeedsObservedSource(t *testing.T) {
 	olderPath := hint
 	olderPath.ReportedPath, olderPath.Prefix = "/older/"+j.Source, "/older"
 	putHint(olderPath)
-	if group, reason := s.releaseGroup(j); group != queueGroup || reason != "" {
+	if group, reason := s.releaseGroup(t.Context(), j); group != queueGroup || reason != "" {
 		t.Fatalf("observed source: group %q, reason %q", group, reason)
 	}
 	replacement := j
 	replacement.SourceHash = digestText("replacement bytes")
-	if group, reason := s.releaseGroup(replacement); group != "" || !strings.Contains(reason, "did not observe this source version") {
+	if group, reason := s.releaseGroup(t.Context(), replacement); group != "" || !strings.Contains(reason, "did not observe this source version") {
 		t.Fatalf("replacement source: group %q, reason %q", group, reason)
 	}
 	// A new event can update the lower row ID under an earlier mapping.
 	if err := s.RecordLidarr(LidarrReport{Files: []LidarrFile{{Path: hint.ReportedPath}}}, hint.Prefix); err != nil {
 		t.Fatal(err)
 	}
-	if group, reason := s.releaseGroup(j); group != "" || !strings.Contains(reason, "did not observe this source version") {
+	if group, reason := s.releaseGroup(t.Context(), j); group != "" || !strings.Contains(reason, "did not observe this source version") {
 		t.Fatalf("fresh pending report: group %q, reason %q", group, reason)
 	}
 }
@@ -495,7 +621,7 @@ func TestAutomationDryRunStalePriorityAndMembership(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO edition_capacity_holds(job,body_hash) VALUES(?,?)`, j.ID, editionBodyDigest("synthetic hold")); err != nil {
 		t.Fatal(err)
 	}
-	checkStale("saved library jobs or edition evidence changed")
+	checkStale("saved library jobs, edition evidence or Lidarr reports changed")
 	if _, err := s.db.Exec("DELETE FROM edition_capacity_holds WHERE job=?", j.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +651,7 @@ func TestAutomationDryRunStalePriorityAndMembership(t *testing.T) {
 	if len(after.Runs) != 1 || !after.Runs[0].At.Equal(before.Runs[0].At) {
 		t.Fatalf("changed membership replaced the last result: %+v", after.Runs)
 	}
-	checkStale("saved library jobs or edition evidence changed")
+	checkStale("saved library jobs, edition evidence or Lidarr reports changed")
 	q.client.Transport = transport
 	for _, run := range evaluate(t, s, 2).Runs {
 		if reason := failedRules(run)[RuleEdition]; !strings.Contains(reason, "2 jobs, need exactly one") {
@@ -627,6 +753,115 @@ func TestAutomationDryRunAudioEvidence(t *testing.T) {
 	}
 }
 
+func TestAutomationDryRunFingerprintLookup(t *testing.T) {
+	match := fmt.Sprintf(`{"id":%q}`, mbRecording)
+	for _, tc := range []struct {
+		name, recordings, rule, refusal string
+		status                          int
+		selection                       *RecordingObservation
+	}{
+		{name: "match", recordings: match},
+		{name: "mismatch", recordings: fmt.Sprintf(`{"id":%q}`, mbTrack), rule: RuleAudio, refusal: "best fingerprint score"},
+		{name: "ambiguous", recordings: fmt.Sprintf(`{"id":%q},{"id":%q}`, mbRecording, mbTrack), rule: RuleAudio, refusal: "also matches a different recording"},
+		{name: "provider failure", status: http.StatusBadRequest, rule: RuleAudio, refusal: "fingerprint lookup: AcoustID returned an unexpected response (HTTP 400)"},
+		{name: "version 3 consent", recordings: match},
+		{name: "conditional relationship choice", recordings: match, rule: RuleExclusions, refusal: "started relationship choice",
+			selection: &RecordingObservation{RelationshipChoice: &RecordingRelationshipChoice{}}},
+		{name: "conditional relationship preview", recordings: match, rule: RuleExclusions, refusal: "started relationship choice",
+			selection: &RecordingObservation{RelationshipObservation: &RecordingRelationshipObservation{Status: "observed"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDryRunFixture(t)
+			s := f.s
+			j := mustJob(t, s)
+			if _, err := tool(t.Context(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=12", "-ac", "2", f.src); err != nil {
+				t.Fatal(err)
+			}
+			if err := taglib.WriteTags(f.src, j.Proposed.Tags, taglib.Clear); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Scan(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.serveRelease(1, 12000)
+			if tc.selection != nil {
+				j := mustJob(t, s)
+				j.RecordingSearch = &RecordingSearch{Selected: tc.selection}
+				if err := s.save(&j); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var calls atomic.Int32
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if err := r.ParseForm(); err != nil || r.Method != http.MethodPost || r.URL.Path != "/v2/lookup" ||
+					r.Form.Get("fingerprint") == "" || r.Form.Get("duration") != "12" || r.Form.Get("client") != "synthetic-key" {
+					t.Error("invalid fingerprint request")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if tc.status != 0 {
+					w.WriteHeader(tc.status)
+					return
+				}
+				fmt.Fprintf(w, `{"status":"ok","results":[{"id":%q,"score":0.95,"recordings":[%s]}]}`, mbReleaseID, tc.recordings)
+			}))
+			defer provider.Close()
+			s.AcoustID.Base = provider.URL
+			if err := s.AcoustID.SetKey("synthetic-key"); err != nil {
+				t.Fatal(err)
+			}
+			before := snapshot(t, s)
+			evaluate(t, s, 0)
+			startDryRun(t, s)
+			evaluate(t, s, 1)
+			if calls.Load() != 0 {
+				t.Fatal("sent a fingerprint before the quiet period")
+			}
+			matureAutomationWitness(t, s)
+			if tc.name == "version 3 consent" {
+				if _, err := s.db.Exec("UPDATE automation_policy SET rules=3"); err != nil {
+					t.Fatal(err)
+				}
+				evaluate(t, s, 0)
+				if calls.Load() != 0 {
+					t.Fatal("sent a fingerprint under version 3 consent")
+				}
+				startDryRun(t, s)
+			}
+			if tc.selection != nil {
+				r := evaluate(t, s, 1)
+				if calls.Load() != 0 || r.Runs[0].Outcome != "review" || mustJob(t, s).State != "review" || snapshot(t, s) != before {
+					t.Fatalf("pending choice: %d fingerprint requests, dry-run outcome %q", calls.Load(), r.Runs[0].Outcome)
+				}
+				wantFailed(t, r.Runs[0], map[string]string{RuleAudio: "no fingerprint result for this source", tc.rule: tc.refusal})
+				return
+			}
+			passes := 2
+			if tc.status != 0 {
+				passes = 1
+			}
+			for range passes {
+				r := evaluate(t, s, 1)
+				if tc.refusal == "" {
+					wantFailed(t, r.Runs[0], nil)
+				} else {
+					wantFailed(t, r.Runs[0], map[string]string{tc.rule: tc.refusal})
+					if r.Runs[0].Outcome != "review" {
+						t.Fatalf("unexpected dry-run outcome %q", r.Runs[0].Outcome)
+					}
+				}
+				if (r.Approve == 1) != (tc.refusal == "") {
+					t.Fatalf("unexpected approval count %d", r.Approve)
+				}
+			}
+			if calls.Load() != 1 || snapshot(t, s) != before {
+				t.Fatalf("dry-run made %d requests or changed saved jobs or files", calls.Load())
+			}
+		})
+	}
+}
+
 // A file that changed after its last scan starts no quiet period: its tags,
 // duration and fingerprint describe the old bytes.
 func TestAutomationDryRunFileChangedAfterScan(t *testing.T) {
@@ -689,6 +924,7 @@ func TestAutomationDryRunExclusions(t *testing.T) {
 		"skipped source":       {func(j *Job) { j.SkippedSourceHash = j.SourceHash }, "skipped"},
 		"pending journal":      {func(j *Job) { j.Pending = &Journal{} }, "journal is pending"},
 		"started date":         {func(j *Job) { j.DraftDate = &FirstDate{} }, "started date choice"},
+		"relationship draft":   {func(j *Job) { j.DraftRelationships = &RelationshipDraft{} }, "started relationship choice"},
 	} {
 		j := base
 		c.change(&j)
@@ -795,15 +1031,24 @@ func TestAutomationDryRunCountsLegacyEditionMember(t *testing.T) {
 	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; !strings.Contains(reason, "repeated State field") {
 		t.Fatalf("ambiguous edition member refusal = %q", reason)
 	}
-	peer := Job{ID: 2, Source: peerSource, State: "published", Release: &Membership{ID: 1}}
+	peer := Job{ID: 2, Source: peerSource, State: "published", Release: &Membership{ID: 1}, Approved: &j.Proposed}
+	if _, err := s.db.Exec("UPDATE jobs SET body=body||? WHERE id=1102", strings.Repeat(" ", MaxInitialRecordBytes)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("DELETE FROM jobs WHERE id=2"); err != nil {
+		t.Fatal(err)
+	}
+	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; reason != "" {
+		t.Fatalf("unrelated oversized job blocked edition: %q", reason)
+	}
 	raw, err := json.Marshal(peer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", string(raw)+strings.Repeat(" ", MaxInitialRecordBytes), peer.ID); err != nil {
+	if _, err := s.db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", peer.ID, peer.Source, string(raw)+strings.Repeat(" ", MaxInitialRecordBytes)); err != nil {
 		t.Fatal(err)
 	}
-	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; !strings.Contains(reason, "cannot determine membership of job 2") {
+	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; !strings.Contains(reason, "2 jobs, need exactly one") {
 		t.Fatalf("oversized edition member refusal = %q", reason)
 	}
 }

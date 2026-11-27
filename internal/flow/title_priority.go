@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"slices"
@@ -166,7 +167,11 @@ func (s *Store) ReviewITunesTitle(id int64, rev int, draft map[string]string, or
 }
 
 func (s *Store) checkTitleSource(j Job) error {
-	h, err := rootHash(s.input, j.Source)
+	return s.checkTitleSourceContext(context.Background(), j)
+}
+
+func (s *Store) checkTitleSourceContext(ctx context.Context, j Job) error {
+	h, err := rootHashContext(ctx, s.input, j.Source)
 	if err != nil {
 		return err
 	}

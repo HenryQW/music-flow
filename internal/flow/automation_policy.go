@@ -18,7 +18,7 @@ const (
 // AutomationRuleVersion names the completion and identity rules that a dry-run
 // evaluates. Change it whenever a rule or threshold changes, so recorded
 // results from older rules are never read as current.
-const AutomationRuleVersion = 3
+const AutomationRuleVersion = 4
 
 const automationPolicySchema = `
 CREATE TABLE IF NOT EXISTS automation_policy(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision > 0),
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS automation_policy_changes(id INTEGER PRIMARY KEY, rev
 
 // AutomationDryRunConsent is the exact text the administrator confirms before
 // a dry-run starts. History of each change keeps the text that was confirmed.
-const AutomationDryRunConsent = "Evaluate each Review job against the automatic-intake rules. Music Flow can send MusicBrainz and Lidarr queue requests. It uses saved AcoustID results and records the evaluation without approving, queueing or publishing tracks."
+const AutomationDryRunConsent = "Evaluate each Review job against the automatic-intake rules. Music Flow can send MusicBrainz and Lidarr queue requests. It uses saved AcoustID results or sends an audio fingerprint and duration to AcoustID for an eligible source. It records the evaluation without approving, queueing or publishing tracks."
 
 // AutomationPolicy is the saved automation decision. Revision 0 means no
 // decision was ever saved; the mode is then off.

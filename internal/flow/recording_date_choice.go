@@ -251,6 +251,34 @@ func (s *Store) checkReviewedDateEvidenceSnapshot(jobs []Job, ignoreSavedDate in
 
 // A positive limit applies only to callers with bounded admission.
 func (s *Store) checkReviewedDateEvidenceBounded(jobs []Job, ignoreSavedDate int64, bodies map[int64]reviewJobBody, limit int) error {
+	return checkReviewedDateEvidenceUsing(jobs, ignoreSavedDate, s.reviewedDateBody(bodies, limit))
+}
+
+func (s *Store) reviewedDateBody(bodies map[int64]reviewJobBody, limit int) func(int64) (string, error) {
+	return func(id int64) (string, error) {
+		var raw string
+		if limit > 0 {
+			var bounded sql.NullString
+			if err := s.db.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", limit, id).Scan(&bounded); err != nil {
+				return "", err
+			}
+			if !bounded.Valid {
+				return "", ErrInitialCapacity
+			}
+			raw = bounded.String
+		} else if err := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&raw); err != nil {
+			return "", err
+		}
+		if bodies != nil {
+			if body, ok := bodies[id]; !ok || body.hash != sha256.Sum256([]byte(raw)) {
+				return "", errors.New("a track changed during review; reload and try again")
+			}
+		}
+		return raw, nil
+	}
+}
+
+func checkReviewedDateEvidenceUsing(jobs []Job, ignoreSavedDate int64, readBody func(int64) (string, error)) error {
 	if len(jobs) < 2 {
 		return nil
 	}
@@ -262,23 +290,9 @@ func (s *Store) checkReviewedDateEvidenceBounded(jobs []Job, ignoreSavedDate int
 			continue
 		}
 		reviewed = reviewed || j.hasReviewedDate()
-		var raw string
-		if limit > 0 {
-			var bounded sql.NullString
-			if err := s.db.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", limit, j.ID).Scan(&bounded); err != nil {
-				return err
-			}
-			if !bounded.Valid {
-				return ErrInitialCapacity
-			}
-			raw = bounded.String
-		} else if err := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&raw); err != nil {
+		raw, err := readBody(j.ID)
+		if err != nil {
 			return err
-		}
-		if bodies != nil {
-			if body, ok := bodies[j.ID]; !ok || body.hash != sha256.Sum256([]byte(raw)) {
-				return errors.New("a track changed during review; reload and try again")
-			}
 		}
 		count++
 		if evidenceErr == nil {
@@ -388,6 +402,10 @@ func (s *Store) checkReviewedDateGroup(jobs []Job, j Job, base Metadata) error {
 }
 
 func (s *Store) checkReviewedDateGroupSnapshot(jobs []Job, j Job, base Metadata, bodies map[int64]reviewJobBody) error {
+	return checkReviewedDateGroupUsing(jobs, j, base, s.reviewedDateBody(bodies, 0))
+}
+
+func checkReviewedDateGroupUsing(jobs []Job, j Job, base Metadata, readBody func(int64) (string, error)) error {
 	if strings.TrimSpace(base.Value("DATE")) == "" {
 		return nil
 	}
@@ -410,7 +428,7 @@ func (s *Store) checkReviewedDateGroupSnapshot(jobs []Job, j Job, base Metadata,
 		delete(prospective.TrackCorrections, "DATE")
 		ignoreSavedDate = j.ID
 	}
-	if err := s.checkReviewedDateEvidenceSnapshot(append(group, prospective), ignoreSavedDate, bodies); err != nil {
+	if err := checkReviewedDateEvidenceUsing(append(group, prospective), ignoreSavedDate, readBody); err != nil {
 		return err
 	}
 	return checkReviewedDateValues(group, j, base)

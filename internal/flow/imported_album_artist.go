@@ -144,7 +144,7 @@ func hasImportedAlbumArtist(j Job, d *FirstChineseAlbumArtist) bool {
 
 // Protect consent before jobForSave invalidates a preview. All changes and the
 // corresponding history event commit together, or the save fails.
-func guardImportedAlbumArtistSaves(tx *sql.Tx, jobs ...*Job) error {
+func guardImportedAlbumArtistSaves(tx holdQuery, jobs ...*Job) error {
 	for _, j := range jobs {
 		if j.ID == 0 {
 			continue
