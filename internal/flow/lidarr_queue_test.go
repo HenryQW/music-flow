@@ -184,6 +184,7 @@ func TestLidarrQueueChangesDuringRead(t *testing.T) {
 	// The wanted item moves to the first page after the first page was read.
 	after := append([]queueItem{before[n-1]}, before[:n-1]...)
 	grown := append(append([]queueItem{}, before...), queueItem{"New", otherGroup})
+	duplicate := append(append([]queueItem{}, before[:n-1]...), before[0])
 	for _, c := range []struct {
 		name  string
 		queue func(int32) []queueItem
@@ -194,6 +195,7 @@ func TestLidarrQueueChangesDuringRead(t *testing.T) {
 			}
 			return after
 		}},
+		{"a later page repeats an item", func(int32) []queueItem { return duplicate }},
 		{"total changes on a later page", func(r int32) []queueItem {
 			if r == 1 {
 				return before
@@ -214,6 +216,33 @@ func TestLidarrQueueChangesDuringRead(t *testing.T) {
 				t.Fatalf("check = %+v, %v, want a changed-queue provider error", got, err)
 			}
 		})
+	}
+}
+
+func TestLidarrQueueKeepsBlockingEvidenceFromEitherRead(t *testing.T) {
+	var requests atomic.Int32
+	before := make([]queueItem, lidarrQueuePageSize+1)
+	for i := range before {
+		before[i] = queueItem{"Import " + strconv.Itoa(i), otherGroup}
+	}
+	before[0].group = queueGroup
+	before[1].group = queueGroup
+	after := append([]queueItem(nil), before...)
+	after[0].group = otherGroup
+	after[len(after)-1].group = queueGroup
+	server := changingLidarr(t, func(n int32) []queueItem {
+		if n <= 2 {
+			return before
+		}
+		return after
+	}, &requests)
+	q, err := NewLidarrQueue(server.URL+"/lidarr", lidarrKeyFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := q.Check(t.Context(), queueGroup)
+	if err != nil || !got.Busy || got.Blocking != 3 || strings.Join(got.Titles, ", ") != "Import 0, Import 1, Import 25" || requests.Load() != 4 {
+		t.Fatalf("check %+v after %d requests: %v", got, requests.Load(), err)
 	}
 }
 

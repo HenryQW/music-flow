@@ -23,6 +23,7 @@ import (
 )
 
 func TestUnauthorizedMutationsAndSession(t *testing.T) {
+	const password = "synthetic-password-for-tests"
 	dir := t.TempDir()
 	if e := os.Mkdir(filepath.Join(dir, "input"), 0700); e != nil {
 		t.Fatal(e)
@@ -32,7 +33,7 @@ func TestUnauthorizedMutationsAndSession(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer store.Close()
-	handler, e := New(store, "synthetic-password-for-tests", "http://localhost:8080", LidarrConfig{})
+	handler, e := New(store, password, "http://localhost:8080", LidarrConfig{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -70,11 +71,31 @@ func TestUnauthorizedMutationsAndSession(t *testing.T) {
 		t.Fatal("sign-in form has no request token")
 	}
 	preauth := w.Result().Cookies()
-	w = request("POST", "/login", url.Values{"password": {"synthetic-password-for-tests"}, "csrf": {"forged"}}, preauth, "")
+	w = request("POST", "/login", url.Values{"password": {password}, "csrf": {"forged"}}, preauth, "")
 	if w.Code != 403 {
 		t.Fatal("login request forgery accepted")
 	}
-	w = request("POST", "/login", url.Values{"password": {"synthetic-password-for-tests"}, "csrf": {match[1]}}, preauth, "")
+	for _, tc := range []struct {
+		name   string
+		query  url.Values
+		form   url.Values
+		status int
+	}{
+		{"query password", url.Values{"password": {password}}, url.Values{"csrf": {match[1]}}, 401},
+		{"wrong body password", url.Values{"password": {password}}, url.Values{"csrf": {match[1]}, "password": {"wrong"}}, 401},
+		{"duplicate password", nil, url.Values{"csrf": {match[1]}, "password": {password, password}}, 401},
+		{"query token", url.Values{"csrf": {match[1]}}, url.Values{"password": {password}}, 403},
+		{"duplicate token", nil, url.Values{"csrf": {match[1], match[1]}, "password": {password}}, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := url.URL{Path: "/login", RawQuery: tc.query.Encode()}
+			w := request("POST", u.String(), tc.form, preauth, "")
+			if w.Code != tc.status || len(w.Result().Cookies()) != 0 || strings.Contains(w.Body.String(), password) {
+				t.Fatalf("invalid credentials produced status %d or exposed credentials or cookies", w.Code)
+			}
+		})
+	}
+	w = request("POST", "/login", url.Values{"password": {password}, "csrf": {match[1]}}, preauth, "")
 	if w.Code != 303 {
 		t.Fatalf("sign-in: %d %s", w.Code, w.Body.String())
 	}

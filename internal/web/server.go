@@ -438,7 +438,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
+	mux.HandleFunc("GET /healthz", processHealth)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("GET /{$}", s.auth(s.jobs))
@@ -645,7 +645,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 				// Each decoded principal byte can need three encoded bytes.
 				// The remaining exact fields fit within 4096 encoded bytes.
 				limit = 3*32768 + 4096
-			case "/review/search-variant/preview", "/approve", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/album-title", "/review/recordings/date", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
+			case "/review/search-variant/preview", "/approve", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/album-title", "/review/recordings/album-artist", "/review/recordings/date", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
 				"/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles",
 				"/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships",
 				"/review/classification", "/review/instrumental", "/review/initial":
@@ -753,7 +753,8 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	c, e := r.Cookie("login_csrf")
-	if e != nil || c.Value == "" || !equal(c.Value, r.FormValue("csrf")) {
+	csrf := r.PostForm["csrf"]
+	if e != nil || c.Value == "" || len(csrf) != 1 || !equal(c.Value, csrf[0]) {
 		http.Error(w, "Sign-in form expired. Reload the sign-in page.", 403)
 		return
 	}
@@ -769,8 +770,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, Page{Title: "Sign in", CSRF: c.Value, Error: "Too many sign-in attempts. Wait one minute."}, 429, "")
 		return
 	}
-	hash := sha256.Sum256([]byte(r.FormValue("password")))
-	if subtle.ConstantTimeCompare(hash[:], s.password[:]) != 1 {
+	hash := sha256.Sum256([]byte(r.PostForm.Get("password")))
+	if len(r.PostForm["password"]) != 1 || subtle.ConstantTimeCompare(hash[:], s.password[:]) != 1 {
 		s.render(w, Page{Title: "Sign in", CSRF: c.Value, Error: "The password is not correct."}, 401, "")
 		return
 	}
@@ -1826,12 +1827,28 @@ func (s *Server) saveAutomation(w http.ResponseWriter, r *http.Request, csrf str
 	http.Redirect(w, r, "/settings", 303)
 }
 
-// automation shows the latest automatic-intake dry-run result of each job.
-// It only reads; results approve nothing.
+// automation shows one page of the latest dry-run results.
 func (s *Server) automation(w http.ResponseWriter, r *http.Request, csrf string) {
+	q, e := url.ParseQuery(r.URL.RawQuery)
+	if e != nil {
+		http.Error(w, "Invalid dry-run query.", http.StatusBadRequest)
+		return
+	}
+	var after *int64
+	if values, ok := q["after"]; ok {
+		if len(values) != 1 {
+			http.Error(w, "Invalid dry-run page cursor.", http.StatusBadRequest)
+			return
+		}
+		id, err := strconv.ParseInt(values[0], 10, 64)
+		if err != nil {
+			http.Error(w, "Invalid dry-run page cursor.", http.StatusBadRequest)
+			return
+		}
+		after = &id
+	}
 	p := Page{Title: "Automatic-intake dry-run", CSRF: csrf}
-	var e error
-	if p.DryRun, e = s.store.AutomationDryRuns(); e != nil {
+	if p.DryRun, e = s.store.AutomationDryRuns(after); e != nil {
 		p.Error = "Cannot read the dry-run results: " + e.Error()
 		s.render(w, p, 500, "")
 		return

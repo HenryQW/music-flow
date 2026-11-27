@@ -49,6 +49,10 @@ func (s *StartupStatus) Activate(next http.Handler) {
 	s.next = next
 }
 
+func processHealth(w http.ResponseWriter, _ *http.Request) {
+	_, _ = w.Write([]byte("ok\n"))
+}
+
 func (s *StartupStatus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	next, failure := s.next, s.failure
@@ -73,6 +77,8 @@ func (s *StartupStatus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case r.URL.EscapedPath() == "/healthz" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		processHealth(w, r)
 	case r.URL.EscapedPath() == "/login" && r.Method == http.MethodGet:
 		s.server.loginPage(w, r)
 	case r.URL.EscapedPath() == "/login" && r.Method == http.MethodPost:

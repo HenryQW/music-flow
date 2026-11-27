@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -44,9 +45,10 @@ type ITunes struct {
 	window time.Duration
 	ttl    time.Duration
 
-	mu       sync.Mutex
-	calls    []time.Time
-	dispatch chan struct{}
+	mu          sync.Mutex
+	calls       []time.Time
+	pausedUntil time.Time
+	dispatch    chan struct{}
 }
 type itunesResult struct {
 	WrapperType       string `json:"wrapperType"`
@@ -291,8 +293,17 @@ func (c *ITunes) fetch(ctx context.Context, key string) ([]itunesResult, bool, e
 	}
 	defer response.Body.Close()
 	switch {
-	case response.StatusCode == 403 || response.StatusCode == 429:
-		return nil, false, &ProviderError{fmt.Sprintf("iTunes refused the request (HTTP %d). This usually means its limit of about 20 lookups per minute was reached; wait a minute.", response.StatusCode)}
+	case response.StatusCode == 429:
+		pause := retryAfter(response.Header)
+		if pause <= 0 {
+			pause = time.Minute
+		}
+		c.mu.Lock()
+		c.pausedUntil = time.Now().Add(pause)
+		c.mu.Unlock()
+		return nil, false, &ProviderError{fmt.Sprintf("iTunes refused the request (HTTP 429). Wait %.0f seconds, then retry.", math.Ceil(pause.Seconds()))}
+	case response.StatusCode == 403:
+		return nil, false, &ProviderError{"iTunes refused the request (HTTP 403). This usually means its limit of about 20 lookups per minute was reached; wait a minute."}
 	case response.StatusCode >= 500:
 		return nil, true, &ProviderError{fmt.Sprintf("iTunes is unavailable (HTTP %d).", response.StatusCode)}
 	case response.StatusCode != 200:
@@ -357,11 +368,18 @@ func (c *ITunes) wait(ctx context.Context) error {
 	if n := len(c.calls); n >= c.limit && c.calls[n-c.limit].Add(c.window).After(now) {
 		at = c.calls[n-c.limit].Add(c.window)
 	}
-	if d, ok := ctx.Deadline(); ok && at.After(d) {
-		c.mu.Unlock()
-		return &ProviderError{fmt.Sprintf("The lookup limit of about %d per minute is reached. Wait %d seconds, then retry.", c.limit, int(at.Sub(now).Seconds())+1)}
+	paused := c.pausedUntil.After(at)
+	if paused {
+		at = c.pausedUntil
 	}
 	c.mu.Unlock()
+	if d, ok := ctx.Deadline(); ok && at.After(d) {
+		seconds := int64(at.Sub(now)/time.Second) + 1
+		if paused {
+			return &ProviderError{fmt.Sprintf("iTunes asked for a pause. Wait %d seconds, then retry.", seconds)}
+		}
+		return &ProviderError{fmt.Sprintf("The lookup limit of about %d per minute is reached. Wait %d seconds, then retry.", c.limit, seconds)}
+	}
 	timer := time.NewTimer(time.Until(at))
 	defer timer.Stop()
 	select {

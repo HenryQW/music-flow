@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -43,7 +42,7 @@ const (
 	automationQuiet         = 10 * time.Minute
 	automationMinScore      = 0.90
 	automationDurationLimit = 3000 // milliseconds
-	automationEditionLimit  = 200  // jobs read for one edition check
+	automationEditionLimit  = 200  // matching jobs retained for one edition check
 	automationReportLimit   = 1000 // rows shown on the page
 	automationReasonLimit   = 1024 // bytes kept of one reason
 	automationResultsLimit  = 64 << 10
@@ -96,10 +95,10 @@ type AutomationDryRunReport struct {
 	Pending int
 	// Unreadable counts jobs whose latest evaluation failed; TooLarge counts
 	// jobs larger than the read limit, which are never evaluated.
-	Unreadable int
-	TooLarge   int
-	Runs       []AutomationResult
-	Truncated  bool
+	Unreadable       int
+	TooLarge         int
+	Runs             []AutomationResult
+	After, NextAfter *int64
 }
 
 var errAutomationPolicyChanged = errors.New("the automatic-intake policy changed during the dry-run pass")
@@ -122,7 +121,7 @@ type sourceWitness struct {
 // when the policy is off it reads no job and sends no request. It records one
 // result row a job and changes no job, history, queue or file.
 func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
-	p, err := s.AutomationPolicy()
+	p, err := readAutomationPolicy(ctx, s.db)
 	if err != nil || !p.DryRun() {
 		return 0, err
 	}
@@ -156,15 +155,36 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	order := s.Settings().Priority
-	queue := map[string]AutomationRuleResult{}
+	var queue automationQueue
+	checkPolicy := func(ctx context.Context) error {
+		now, err := readAutomationPolicy(ctx, s.db)
+		if err != nil {
+			return err
+		}
+		if !now.DryRun() || now.Revision != p.Revision {
+			return errAutomationPolicyChanged
+		}
+		return ctx.Err()
+	}
+	// The lock spans the final policy read and dispatch, so Off cannot
+	// commit between them. It is released before reading the response body.
+	ctx = context.WithValue(ctx, automationDispatchKey{}, func(requestCtx context.Context) (func(), error) {
+		s.automationDispatch.RLock()
+		if err := checkPolicy(requestCtx); err != nil {
+			s.automationDispatch.RUnlock()
+			return nil, err
+		}
+		return s.automationDispatch.RUnlock, nil
+	})
 	n := 0
 	var errs []error
 	for _, id := range ids {
 		if err = ctx.Err(); err != nil {
 			return n, err
 		}
-		// A policy change stops the pass before the next request.
-		if now, err := s.AutomationPolicy(); err != nil || !now.DryRun() || now.Revision != p.Revision {
+		if err = checkPolicy(ctx); errors.Is(err, errAutomationPolicyChanged) {
+			return n, nil
+		} else if err != nil {
 			return n, err
 		}
 		done, err := s.metadataJob(ctx)
@@ -174,11 +194,14 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 		// A per-job deadline makes a long provider pause fail its rule at
 		// once instead of holding the provider and metadata slots.
 		jobCtx, cancel := context.WithTimeout(ctx, automationJobTimeout)
-		run, witness, err := s.evaluateAutomationJob(jobCtx, id, order, queue)
+		run, witness, err := s.evaluateAutomationJob(jobCtx, id, order, &queue)
 		cancel()
 		done()
 		if ctx.Err() != nil {
 			return n, ctx.Err()
+		}
+		if errors.Is(err, errAutomationPolicyChanged) {
+			return n, nil
 		}
 		if err != nil {
 			// Record the failure, so the job takes its turn at the back of the
@@ -201,21 +224,29 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 	return n, errors.Join(errs...)
 }
 
-// automationJob reads one job with a bounded body read.
-func (s *Store) automationJob(id int64) (Job, error) {
-	var raw sql.NullString
-	if err := s.db.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM jobs WHERE id=?", MaxInitialRecordBytes, id).Scan(&raw); err != nil {
+// automationJob bounds the job read and verifies the saved source path.
+func (s *Store) automationJob(ctx context.Context, id int64) (Job, error) {
+	var raw, source sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT CASE WHEN octet_length(body) <= ?1 THEN body END,
+		CASE WHEN octet_length(source) <= ?1 THEN source END FROM jobs WHERE id=?2`, MaxInitialRecordBytes, id).Scan(&raw, &source); err != nil {
 		return Job{}, err
 	}
 	if !raw.Valid {
 		return Job{}, errors.New("the saved review is larger than the read limit")
 	}
-	return decodeJob(id, raw.String)
+	j, err := decodeJob(id, raw.String)
+	if err != nil {
+		return Job{}, err
+	}
+	if !source.Valid || j.Source == "" || j.Source != source.String {
+		return Job{}, errJobMembership
+	}
+	return j, nil
 }
 
 // evaluateAutomationJob evaluates every rule. It saves nothing.
-func (s *Store) evaluateAutomationJob(ctx context.Context, id int64, order []string, queue map[string]AutomationRuleResult) (AutomationResult, *sourceWitness, error) {
-	j, err := s.automationJob(id)
+func (s *Store) evaluateAutomationJob(ctx context.Context, id int64, order []string, queue *automationQueue) (AutomationResult, *sourceWitness, error) {
+	j, err := s.automationJob(ctx, id)
 	if err != nil {
 		return AutomationResult{}, nil, err
 	}
@@ -235,20 +266,31 @@ func (s *Store) evaluateAutomationJob(ctx context.Context, id int64, order []str
 		var r mbRelease
 		if r, releaseErr = s.MusicBrainz.Release(ctx, ids.Release, false); releaseErr == nil {
 			release = &r
+		} else if errors.Is(releaseErr, errAutomationPolicyChanged) {
+			return AutomationResult{}, nil, releaseErr
 		}
 	} else {
 		releaseErr = errors.New("the embedded identifiers did not pass")
 	}
+	queueRule := s.lidarrRule(ctx, j, queue)
+	if errors.Is(queue.err, errAutomationPolicyChanged) {
+		return AutomationResult{}, nil, queue.err
+	}
+	var members []Job
+	var memberErr error
+	if release != nil || j.Release == nil {
+		members, memberErr = s.automationGroup(ctx, j)
+	}
 	run.Results = []AutomationRuleResult{
 		quiet,
-		s.lidarrRule(ctx, j, queue),
+		queueRule,
 		identifiers,
 		catalogueRule(tagged, ids, release, releaseErr),
 		durationRule(j, ids, release, releaseErr),
 		audioRule(j, ids),
-		s.editionRule(j, release, releaseErr),
+		editionRule(release, releaseErr, members, memberErr),
 		coreRule(j, order),
-		s.exclusionsRule(j),
+		s.exclusionsRule(j, members, memberErr),
 	}
 	run.Outcome = "approve"
 	for i := range run.Results {
@@ -335,44 +377,38 @@ func fileWitness(info fs.FileInfo, st *syscall.Stat_t) string {
 	return fmt.Sprintf("size=%d mtime=%d ctime=%d dev=%d ino=%d", info.Size(), info.ModTime().UnixNano(), st.Ctim.Nano(), st.Dev, st.Ino)
 }
 
-// lidarrQueueDown keys the first failed queue read of a pass.
-const lidarrQueueDown = "\x00failed"
+// automationQueue keeps one validated queue snapshot or its failure per pass.
+type automationQueue struct {
+	snapshot *lidarrQueueSnapshot
+	err      error
+}
 
-// lidarrRule checks the Lidarr queue once a release group in one pass.
-func (s *Store) lidarrRule(ctx context.Context, j Job, queue map[string]AutomationRuleResult) AutomationRuleResult {
+func (s *Store) lidarrRule(ctx context.Context, j Job, queue *automationQueue) AutomationRuleResult {
 	group, problem := s.releaseGroup(j)
 	if problem != "" {
 		return fail(RuleLidarrQueue, problem)
 	}
-	if r, ok := queue[group]; ok {
-		return r
-	}
-	// After one failed queue read, every later group in this pass fails with
-	// the same reason instead of waiting for another timeout.
-	if r, ok := queue[lidarrQueueDown]; ok {
-		return r
-	}
-	c, err := s.LidarrQueue.Check(ctx, group)
-	var r AutomationRuleResult
-	switch {
-	case err != nil:
-		r = fail(RuleLidarrQueue, err.Error())
-		if ctx.Err() == nil {
-			queue[lidarrQueueDown] = r
+	if queue.snapshot == nil && queue.err == nil {
+		if err := ctx.Err(); err != nil {
+			return fail(RuleLidarrQueue, err.Error())
 		}
-	case c.Busy:
-		r = fail(RuleLidarrQueue, fmt.Sprintf("Lidarr is still busy with release group %s: %d queue item(s): %s", group, c.Blocking, strings.Join(c.Titles, "; ")))
-	default:
-		r = pass(RuleLidarrQueue, "no Lidarr queue item for release group "+group)
+		snapshot, err := s.LidarrQueue.snapshot(ctx)
+		if err != nil && ctx.Err() != nil && !errors.Is(err, errAutomationPolicyChanged) {
+			return fail(RuleLidarrQueue, err.Error())
+		}
+		queue.snapshot, queue.err = snapshot, err
 	}
-	if ctx.Err() == nil {
-		queue[group] = r
+	if queue.err != nil {
+		return fail(RuleLidarrQueue, queue.err.Error())
 	}
-	return r
+	if c := queue.snapshot.check(group); c.Busy {
+		return fail(RuleLidarrQueue, fmt.Sprintf("Lidarr is still busy with release group %s: %d queue item(s): %s", group, c.Blocking, strings.Join(c.Titles, "; ")))
+	}
+	return pass(RuleLidarrQueue, "no Lidarr queue item for release group "+group)
 }
 
 // releaseGroup reads the tagged release group, else the one that a Lidarr
-// report gave for this file.
+// report gave for these source bytes.
 func (s *Store) releaseGroup(j Job) (string, string) {
 	for _, t := range j.IdentifierTags() {
 		if t.Family != "MusicBrainz release group" {
@@ -386,13 +422,19 @@ func (s *Store) releaseGroup(j Job) (string, string) {
 		}
 		return "", "the release group tag is not one MusicBrainz identifier"
 	}
-	row := s.db.QueryRow("SELECT id,"+lidarrPathRead+","+lidarrBodyRead+" FROM lidarr_hints WHERE octet_length(body) <= 65536 AND json_valid(body) AND json_extract(body,'$.Relative')=? ORDER BY id DESC LIMIT 1", j.Source)
+	// A redelivery updates its existing row. Sort by receipt time before
+	// checking the source evidence. Strip the UTC suffix to sort fractions.
+	row := s.db.QueryRow(`SELECT id,`+lidarrPathRead+`,`+lidarrBodyRead+` FROM lidarr_hints
+		WHERE octet_length(body) <= ? AND json_valid(body) AND json_extract(body,'$.Relative')=?
+		ORDER BY rtrim(json_extract(body,'$.Received'),'Z') DESC, id DESC LIMIT 1`, lidarrHintBodyLimit, j.Source)
 	h, err := readLidarrHint(row)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", "no release group: the file has no release group tag and no Lidarr report"
 	case err != nil:
 		return "", "cannot read the Lidarr report: " + err.Error()
+	case h.State != "observed" || h.Observed.IsZero() || h.SourceHash == "" || h.SourceHash != j.SourceHash:
+		return "", "no release group: the Lidarr report did not observe this source version"
 	case !mbid.MatchString(h.ReleaseGroup):
 		return "", "the Lidarr report gives no release group"
 	}
@@ -481,29 +523,27 @@ func audioRule(j Job, ids Identifiers) AutomationRuleResult {
 
 // editionRule needs every track of the tagged release exactly once in the
 // Review or approved jobs of this folder group, at its position and length.
-func (s *Store) editionRule(j Job, r *mbRelease, err error) AutomationRuleResult {
+func editionRule(r *mbRelease, releaseErr error, members []Job, memberErr error) AutomationRuleResult {
 	if r == nil {
-		return fail(RuleEdition, "no MusicBrainz release: "+err.Error())
+		return fail(RuleEdition, "no MusicBrainz release: "+releaseErr.Error())
 	}
-	var release int64
-	if j.Release != nil {
-		release = j.Release.ID
+	if !r.titleStructure() {
+		return fail(RuleEdition, "MusicBrainz lists an invalid release layout")
 	}
-	folder := filepath.Dir(j.Source)
-	members, err := s.editionMembers(j, release, folder)
-	if err != nil {
-		return fail(RuleEdition, err.Error())
+	if memberErr != nil {
+		return fail(RuleEdition, memberErr.Error())
 	}
+	members = slices.DeleteFunc(slices.Clone(members), func(m Job) bool {
+		return !editionInventoryMember(m)
+	})
 	byTrack := map[string][]Job{}
 	for _, m := range members {
-		byTrack[m.identifierMetadata().Identifiers().ReleaseTrack] = append(byTrack[m.identifierMetadata().Identifiers().ReleaseTrack], m)
+		track := m.identifierMetadata().Identifiers().ReleaseTrack
+		byTrack[track] = append(byTrack[track], m)
 	}
 	var problems []string
 	listed := map[string]bool{}
 	for _, medium := range r.Media {
-		if len(medium.Tracks) != medium.TrackCount {
-			problems = append(problems, fmt.Sprintf("MusicBrainz lists %d of %d tracks on disc %d", len(medium.Tracks), medium.TrackCount, medium.Position))
-		}
 		for _, t := range medium.Tracks {
 			listed[t.ID] = true
 			found := byTrack[t.ID]
@@ -541,73 +581,82 @@ func (s *Store) editionRule(j Job, r *mbRelease, err error) AutomationRuleResult
 	return pass(RuleEdition, fmt.Sprintf("all %d tracks are present once at their positions", len(listed)))
 }
 
-// editionMembers reads the Review and approved jobs of the job's group with
-// bounded reads.
-func (s *Store) editionMembers(j Job, release int64, folder string) ([]Job, error) {
-	query, arg := "SELECT id FROM jobs WHERE octet_length(body) <= "+strconv.Itoa(MaxInitialRecordBytes)+" AND json_valid(body) AND json_extract(body,'$.Release.ID')=? ORDER BY id LIMIT ?", any(release)
-	if release == 0 {
-		prefix := folder + "/"
-		if folder == "." {
-			prefix = ""
-		}
-		query, arg = "SELECT id FROM jobs WHERE substr(source,1,length(?1))=?1 AND octet_length(body) <= "+strconv.Itoa(MaxInitialRecordBytes)+" AND json_valid(body) AND json_extract(body,'$.Release') IS NULL ORDER BY id LIMIT ?2", prefix
+func editionInventoryMember(j Job) bool {
+	return j.State == "review" || j.Approved != nil && j.State != "replaced" && j.State != "skipped"
+}
+
+// automationGroup reads one snapshot and uses the ordinary Review membership
+// rules. Limits apply to each read and to the retained group.
+func (s *Store) automationGroup(ctx context.Context, j Job) ([]Job, error) {
+	var release int64
+	if j.Release != nil {
+		release = j.Release.ID
 	}
-	rows, err := s.db.Query(query, arg, automationEditionLimit+1)
+	folder := filepath.Dir(j.Source)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, CASE WHEN octet_length(source) <= ?1 THEN source END,
+		CASE WHEN octet_length(body) <= ?1 THEN body END FROM jobs ORDER BY id`, MaxInitialRecordBytes)
 	if err != nil {
 		return nil, err
 	}
-	var ids []int64
+	defer rows.Close()
+	var members []Job
+	total := 0
+	found := false
 	for rows.Next() {
 		var id int64
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
+		var source, body sql.NullString
+		if err := rows.Scan(&id, &source, &body); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
-	}
-	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, err
-	}
-	if len(ids) > automationEditionLimit {
-		return nil, fmt.Errorf("the group has more than %d jobs to check", automationEditionLimit)
-	}
-	var out []Job
-	for _, id := range ids {
-		m := j
-		if id != j.ID {
-			if m, err = s.automationJob(id); errors.Is(err, sql.ErrNoRows) {
-				continue
-			} else if err != nil {
-				return nil, fmt.Errorf("cannot read job %d of the group: %w", id, err)
-			}
+		if !source.Valid || !body.Valid {
+			return nil, fmt.Errorf("cannot determine membership of job %d: its source or record exceeds the read limit", id)
+		}
+		m, err := decodeJob(id, body.String)
+		if err == nil {
+			m, err = reviewJob(id, source.String, body.String, m, release, id == j.ID)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("cannot determine membership of job %d: %w", id, err)
 		}
 		if !reviewGroup(m, release, folder) {
 			continue
 		}
-		if m.State == "review" || m.Approved != nil && m.State != "replaced" && m.State != "skipped" {
-			out = append(out, m)
+		if id == j.ID {
+			found = m.Revision == j.Revision && m.Source == j.Source && m.SourceHash == j.SourceHash && m.State == j.State
 		}
+		folderPeer := release == 0 && id != j.ID && m.Approved != nil && m.State != "replaced"
+		if !editionInventoryMember(m) && !folderPeer {
+			continue
+		}
+		if len(members) >= automationEditionLimit || len(body.String)+len(source.String) > MaxInitialJobBytes-total {
+			return nil, errors.New("the group exceeds the safe edition check limit")
+		}
+		total += len(body.String) + len(source.String)
+		members = append(members, m)
 	}
-	return out, nil
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, errors.New("the job changed while checking its group")
+	}
+	return members, nil
 }
 
 // coreRule needs title, track artist, album, album artist and position to
 // resolve through the existing priority checks without a conflict.
 func coreRule(j Job, order []string) AutomationRuleResult {
 	var problems []string
-	for _, k := range []string{"TITLE", "ARTIST", "ALBUM", "ALBUMARTIST"} {
-		if strings.TrimSpace(j.Shown(k)) == "" {
-			problems = append(problems, k+" is empty")
-		}
+	m := Metadata{Tags: make(map[string][]string, len(Core))}
+	for _, k := range Core {
+		m.Tags[k] = strings.Split(j.Shown(k), "\n")
+	}
+	if err := m.Validate(); err != nil {
+		problems = append(problems, err.Error())
 	}
 	for _, k := range []string{"TITLE", "ALBUM"} {
 		if len(j.Proposed.Tags[k]) > 1 {
 			problems = append(problems, fmt.Sprintf("%s holds %d values", k, len(j.Proposed.Tags[k])))
-		}
-	}
-	for _, k := range []string{"DISCNUMBER", "TRACKNUMBER"} {
-		if _, _, ok := position(j.Shown(k)); !ok {
-			problems = append(problems, fmt.Sprintf("%s %q is not a position", k, j.Shown(k)))
 		}
 	}
 	// The same title and artist resolution checks that approval runs.
@@ -630,7 +679,7 @@ func coreRule(j Job, order []string) AutomationRuleResult {
 // uses the check that manual approval runs. A Chinese conversion choice means
 // any saved, previewed or requested choice: manual approval never requires
 // one, and without a choice the text is kept.
-func (s *Store) exclusionsRule(j Job) AutomationRuleResult {
+func (s *Store) exclusionsRule(j Job, members []Job, memberErr error) AutomationRuleResult {
 	var problems []string
 	if err := checkNoEditionHold(s.db, j.ID); err != nil {
 		problems = append(problems, err.Error())
@@ -669,8 +718,12 @@ func (s *Store) exclusionsRule(j Job) AutomationRuleResult {
 	if err := j.checkCollectionEvidence(); err != nil {
 		problems = append(problems, err.Error())
 	}
-	if err := s.folderAlbumAgrees(j); err != nil {
-		problems = append(problems, err.Error())
+	if j.Release == nil {
+		if memberErr != nil {
+			problems = append(problems, memberErr.Error())
+		} else if err := folderAlbumAgrees(j, members); err != nil {
+			problems = append(problems, err.Error())
+		}
 	}
 	if err := s.checkTrackArtistClassical(j); err != nil {
 		problems = append(problems, "classical mapping needed: "+err.Error())
@@ -684,23 +737,18 @@ func (s *Store) exclusionsRule(j Job) AutomationRuleResult {
 	return pass(RuleExclusions, "no classical mapping, Chinese conversion choice, edition hold, other-source approval, correction or skip")
 }
 
-// folderAlbumAgrees applies approval's folder guard: a track in no release
-// must keep the album and album artist of the approved tracks in its folder.
-// Reads are bounded; an unreadable folder fails closed.
-func (s *Store) folderAlbumAgrees(j Job) error {
-	if j.Release != nil {
-		return nil
-	}
-	members, err := s.editionMembers(j, 0, filepath.Dir(j.Source))
-	if err != nil {
-		return err
-	}
+// folderAlbumAgrees applies approval's folder guard to the saved group.
+func folderAlbumAgrees(j Job, members []Job) error {
 	for _, other := range members {
-		if other.ID == j.ID || other.Approved == nil || other.Release != nil || other.State == "replaced" || filepath.Dir(other.Source) != filepath.Dir(j.Source) {
+		if other.ID == j.ID || other.Approved == nil || other.State == "replaced" {
 			continue
 		}
 		for _, k := range []string{"ALBUM", "ALBUMARTIST"} {
-			if want := other.Approved.Tags[k]; len(want) != 1 || want[0] != j.Shown(k) {
+			values := strings.Split(j.Shown(k), "\n")
+			if !j.Fresh() && slices.Equal(j.Approved.Tags[k], values) {
+				continue
+			}
+			if !slices.Equal(other.Approved.Tags[k], values) {
 				return fmt.Errorf("%s must agree with approved track %s", k, other.Source)
 			}
 		}
@@ -733,7 +781,7 @@ func (s *Store) saveAutomationDryRun(run AutomationResult, w *sourceWitness) err
 	if _, err = tx.Exec("DELETE FROM automation_dry_runs WHERE 0"); err != nil {
 		return err
 	}
-	p, err := readAutomationPolicy(tx)
+	p, err := readAutomationPolicy(context.Background(), tx)
 	if err != nil {
 		return err
 	}
@@ -759,15 +807,22 @@ func (s *Store) saveAutomationDryRun(run AutomationResult, w *sourceWitness) err
 	return tx.Commit()
 }
 
-// AutomationDryRuns reads the latest results with bounded reads and marks a
-// result stale when its job changed after the evaluation.
-func (s *Store) AutomationDryRuns() (AutomationDryRunReport, error) {
-	var out AutomationDryRunReport
+// AutomationDryRuns reads one page of results after the given job ID. A nil
+// cursor starts at the first result. Result counts apply to this page.
+func (s *Store) AutomationDryRuns(after *int64) (AutomationDryRunReport, error) {
+	out := AutomationDryRunReport{After: after}
 	var err error
 	if out.Policy, err = s.AutomationPolicy(); err != nil {
 		return out, err
 	}
 	readable := fmt.Sprintf("octet_length(j.body) <= %d AND json_valid(j.body)", MaxInitialRecordBytes)
+	args := []any{automationResultsLimit}
+	where := ""
+	if after != nil {
+		where = " WHERE d.job>?"
+		args = append(args, *after)
+	}
+	args = append(args, automationReportLimit+1)
 	rows, err := s.db.Query(`SELECT d.job, d.job_revision, CASE WHEN octet_length(d.source_hash)<=256 THEN d.source_hash END,
 		d.policy_revision, d.rules_version, CASE WHEN octet_length(d.at)<=64 THEN d.at END, d.outcome,
 		CASE WHEN octet_length(d.results)<=? THEN d.results END,
@@ -775,24 +830,23 @@ func (s *Store) AutomationDryRuns() (AutomationDryRunReport, error) {
 		CASE WHEN `+readable+` THEN json_extract(j.body,'$.Revision') END,
 		CASE WHEN `+readable+` AND octet_length(json_extract(j.body,'$.SourceHash'))<=256 THEN json_extract(j.body,'$.SourceHash') END,
 		CASE WHEN `+readable+` AND octet_length(json_extract(j.body,'$.State'))<=64 THEN json_extract(j.body,'$.State') END
-		FROM automation_dry_runs d LEFT JOIN jobs j ON j.id=d.job ORDER BY d.job LIMIT ?`, automationResultsLimit, automationReportLimit+1)
+		FROM automation_dry_runs d LEFT JOIN jobs j ON j.id=d.job`+where+` ORDER BY d.job LIMIT ?`, args...)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	waiting := map[string]int{}
 	for rows.Next() {
+		if len(out.Runs) == automationReportLimit {
+			last := out.Runs[len(out.Runs)-1].Job
+			out.NextAfter = &last
+			break
+		}
 		var r AutomationResult
 		var hash, at, results, source, currentHash, state sql.NullString
 		var revision sql.NullInt64
 		if err = rows.Scan(&r.Job, &r.JobRevision, &hash, &r.PolicyRevision, &r.RulesVersion, &at, &r.Outcome, &results, &source, &revision, &currentHash, &state); err != nil {
 			return out, err
-		}
-		if len(out.Runs) == automationReportLimit {
-			// The store has one connection: close the rows before the next
-			// query, or that query waits forever.
-			out.Truncated = true
-			break
 		}
 		if !hash.Valid || !at.Valid || !results.Valid {
 			return out, fmt.Errorf("the dry-run result of job %d exceeds the read limit", r.Job)
@@ -816,6 +870,8 @@ func (s *Store) AutomationDryRuns() (AutomationDryRunReport, error) {
 			r.Stale = "the review changed"
 		case r.RulesVersion != AutomationRuleVersion:
 			r.Stale = "the rules changed"
+		case r.PolicyRevision != out.Policy.Revision:
+			r.Stale = "the automation policy changed"
 		}
 		switch {
 		case r.JobRevision == automationUnreadable:
@@ -839,6 +895,7 @@ func (s *Store) AutomationDryRuns() (AutomationDryRunReport, error) {
 	for _, rule := range AutomationRules {
 		out.Waiting = append(out.Waiting, AutomationRuleCount{rule, waiting[rule]})
 	}
+	// Release the single connection before reading the global counts.
 	if err = rows.Close(); err != nil {
 		return out, err
 	}

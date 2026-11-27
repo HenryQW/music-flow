@@ -64,7 +64,11 @@ func (s *Store) PreviewTitleRefresh(ctx context.Context, id int64, rev int) erro
 	r.At = time.Now().UTC()
 	how := fmt.Sprintf("Metadata refresh %d from MusicBrainz release %s, release track %s, recording %s, cache bypassed", r.Number, j.Title.Evidence.Release, j.Title.Evidence.ReleaseTrack, j.Title.Evidence.Recording)
 	var provider *ProviderError
+	var mismatch *releaseIdentityMismatch
 	switch {
+	case errors.As(err, &mismatch):
+		r.Conflict = how + ": " + mismatch.Message + " No title is offered."
+		err = nil
 	case errors.As(err, &provider):
 		r.Failure = how + " failed: " + provider.Message
 	case err != nil:

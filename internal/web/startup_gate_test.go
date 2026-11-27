@@ -8,6 +8,34 @@ import (
 	"testing"
 )
 
+func TestStartupStatusHealthDuringHold(t *testing.T) {
+	h, err := NewStartupStatus("synthetic-password-for-tests", "http://localhost:8080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		state   string
+		failure error
+	}{
+		{"opening storage", nil},
+		{"startup failed", errors.New("synthetic startup failure")},
+	} {
+		h.Fail(tc.failure)
+		t.Run(tc.state, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+			if w.Code != http.StatusOK || w.Body.String() != "ok\n" || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("unexpected process health during hold: %d %q", w.Code, w.Body.String())
+			}
+			w = httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/scan", nil))
+			if w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("startup hold admitted scan: %d", w.Code)
+			}
+		})
+	}
+}
+
 func TestStartupGateProtectsServiceRoutes(t *testing.T) {
 	for _, reason := range []string{"still running", "synthetic validation failed"} {
 		t.Run(reason, func(t *testing.T) {

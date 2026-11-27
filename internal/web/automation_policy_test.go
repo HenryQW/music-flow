@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -126,4 +127,28 @@ func TestAutomationPolicyForm(t *testing.T) {
 	if strings.Contains(body, "<script>synthetic") {
 		t.Fatal("file name not escaped")
 	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "data", "music-flow.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i < 1001)
+		INSERT INTO automation_dry_runs(job,job_revision,source_hash,policy_revision,rules_version,at,outcome,results)
+		SELECT i, job_revision, source_hash, policy_revision, rules_version, at, outcome, results FROM n, automation_dry_runs WHERE job=1`); err != nil {
+		t.Fatal(err)
+	}
+	first := request("GET", "/automation", nil, cookies)
+	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `href="/automation?after=1000#dry-run-results-title"`) || strings.Contains(first.Body.String(), `href="/jobs#job-1001"`) {
+		t.Fatal("first dry-run page does not link to the next one at the result limit")
+	}
+	last := request("GET", "/automation?after=1000", nil, cookies)
+	if last.Code != http.StatusOK || !strings.Contains(last.Body.String(), `href="/jobs#job-1001"`) || !strings.Contains(last.Body.String(), `href="/automation#dry-run-results-title"`) || strings.Contains(last.Body.String(), `href="/jobs#job-1000"`) || strings.Contains(last.Body.String(), "Next results") {
+		t.Fatal("last dry-run page lost a result or shows a repeated result or wrong navigation")
+	}
+	for _, query := range []string{"after=", "after=1&after=2", "after=9223372036854775808"} {
+		if got := request("GET", "/automation?"+query, nil, cookies).Code; got != http.StatusBadRequest {
+			t.Errorf("cursor %q returned %d, want bad request", query, got)
+		}
+	}
+
 }

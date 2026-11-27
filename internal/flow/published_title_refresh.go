@@ -265,8 +265,11 @@ func (s *Store) PreviewPriorityTitleRefresh(ctx context.Context, id int64, rev i
 			return e
 		}
 		var provider *ProviderError
+		var mismatch *releaseIdentityMismatch
 		var invalid *releaseLayoutResponseError
-		if errors.As(err, &provider) {
+		if errors.As(err, &mismatch) {
+			o.Eligibility, o.Reason = "ineligible", mismatch.Message
+		} else if errors.As(err, &provider) {
 			o.Attempt, o.Eligibility, o.Failure = "failed", "ineligible", provider.Message
 		} else if errors.As(err, &invalid) {
 			o.Attempt, o.Eligibility, o.Failure = "failed", "ineligible", invalid.Error()

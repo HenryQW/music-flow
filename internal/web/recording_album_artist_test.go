@@ -77,12 +77,18 @@ func TestRecordingAlbumArtistAuthenticatedForm(t *testing.T) {
 	if w := f.request("POST", "/review/recordings/album-artist", bad.Encode(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), "Original &lt;credit&gt; evidence") {
 		t.Fatal("repeated evidence or lost pending evidence", w.Code)
 	}
-	if w := f.request("POST", "/review/recordings/album-artist", v.Encode(), ""); w.Code != 200 {
+	artists := largeReviewArtistCredits()
+	v.Set("ARTIST", artists)
+	body := v.Encode()
+	if len(body) <= 128<<10 {
+		t.Fatal("fixture fits the smaller form limit", len(body))
+	}
+	if w := f.request("POST", "/review/recordings/album-artist", body, ""); w.Code != 200 {
 		t.Fatal("save", w.Code, w.Body.String())
 	}
 	got, _ := f.store.Get(1)
-	if got.RecordingAlbumArtistChoice() == nil || got.Approved != nil || f.provider.calls != 0 {
-		t.Fatal("choice missing or granted approval")
+	if got.RecordingAlbumArtistChoice() == nil || got.Approved != nil || f.provider.calls != 0 || got.Draft["ARTIST"] != strings.ReplaceAll(artists, "\r\n", "\n") {
+		t.Fatal("save lost the choice or artist edits, or changed approval or provider state")
 	}
 	page = f.request("GET", "/review?id=1", "", "").Body.String()
 	if !regexp.MustCompile(`(?s)id="origin-ALBUMARTIST"[^>]*>\s*<span[^>]*>MusicBrainz — unapproved</span>`).MatchString(page) {

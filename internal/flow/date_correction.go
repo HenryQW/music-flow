@@ -47,14 +47,6 @@ func dateCorrectionBoundary(j Job) error {
 }
 
 // Validate all saved members before their typed representation supplies preview evidence.
-func (s *Store) dateCorrectionRaw(tracks []Job) error {
-	return s.dateCorrectionRawContext(context.Background(), tracks)
-}
-
-func (s *Store) dateCorrectionRawContext(ctx context.Context, tracks []Job) error {
-	return s.dateCorrectionRawContextUsing(s.db, ctx, tracks)
-}
-
 func (s *Store) dateCorrectionRawContextUsing(q albumReadQuery, ctx context.Context, tracks []Job) error {
 	return s.dateCorrectionRawContextSnapshot(q, ctx, tracks, nil)
 }

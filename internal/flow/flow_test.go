@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -2746,6 +2747,38 @@ func TestMusicBrainzCachesOnlyValidReleases(t *testing.T) {
 	}
 	if e := release(2); e != nil {
 		t.Fatal("corrected release was not cached:", e)
+	}
+}
+
+func TestMusicBrainzReleaseMatchesRequestedIdentity(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	c := s.MusicBrainz
+	c.interval = 0
+	var key string
+	calls, id := 0, mbOther
+	c.client = &http.Client{Transport: dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		key = r.URL.RequestURI()
+		body := fmt.Sprintf(`{"id":%q,"title":"Synthetic release"}`, id)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	if _, err := c.Release(t.Context(), mbReleaseID, true); err == nil {
+		t.Error("accepted a different release from MusicBrainz")
+	}
+	var saved int
+	if err := s.db.QueryRow("SELECT count(*) FROM musicbrainz_cache").Scan(&saved); err != nil || saved != 0 {
+		t.Errorf("cached the wrong release: %d entries, error %v", saved, err)
+	}
+	if err := keep(s.db, "musicbrainz_cache", key, time.Now(), c.ttl, mbRelease{ID: mbOther, Title: "Older wrong release"}); err != nil {
+		t.Fatal(err)
+	}
+	id = mbReleaseID
+	for range 2 {
+		release, err := c.Release(t.Context(), mbReleaseID, false)
+		if err != nil || release.ID != mbReleaseID || calls != 2 {
+			t.Fatalf("lookup did not replace the mismatched cache entry: %s, %d requests, %v", release.ID, calls, err)
+		}
 	}
 }
 

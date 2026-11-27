@@ -334,14 +334,25 @@ func (r mbRelease) valid() bool {
 	return true
 }
 
+type releaseIdentityMismatch struct {
+	*ProviderError
+}
+
+func (e *releaseIdentityMismatch) Unwrap() error { return e.ProviderError }
+
 // Release looks up a release with its media, recordings and artist credits.
 // id must already be a valid identifier.
 func (c *MusicBrainz) Release(ctx context.Context, id string, fresh bool) (mbRelease, error) {
 	var r mbRelease
 	key := "/ws/2/release/" + id + "?" + url.Values{"inc": {"recordings artist-credits"}, "fmt": {"json"}}.Encode()
 	if !fresh {
-		if hit, _, e := cached(c.db, "musicbrainz_cache", key, c.ttl, &r); hit || e != nil {
-			return r, e
+		var saved mbRelease
+		hit, _, err := cached(c.db, "musicbrainz_cache", key, c.ttl, &saved)
+		if err != nil {
+			return r, err
+		}
+		if hit && saved.ID == id {
+			return saved, nil
 		}
 	}
 	body, e := c.get(ctx, key)
@@ -349,7 +360,10 @@ func (c *MusicBrainz) Release(ctx context.Context, id string, fresh bool) (mbRel
 		return r, e
 	}
 	if json.Unmarshal(body, &r) != nil || !r.valid() {
-		return r, &ProviderError{"MusicBrainz returned data that could not be read."}
+		return mbRelease{}, &ProviderError{"MusicBrainz returned data that could not be read."}
+	}
+	if r.ID != id {
+		return mbRelease{}, &releaseIdentityMismatch{&ProviderError{"MusicBrainz returned a different release than requested."}}
 	}
 	return r, keep(c.db, "musicbrainz_cache", key, time.Now(), c.ttl, r)
 }
@@ -376,8 +390,12 @@ func (c *MusicBrainz) get(ctx context.Context, key string) ([]byte, error) {
 		if e = checkProviderRequest(ctx); e != nil {
 			return nil, e
 		}
+		release, err := lockAutomationDispatch(ctx)
+		if err != nil {
+			return nil, err
+		}
 		var retry bool
-		body, retry, e = c.fetch(ctx, key)
+		body, retry, e = c.fetch(ctx, key, release)
 		// Account at completion while dispatch is held. Slow checks or
 		// transport cannot let the next request overtake this request.
 		c.mu.Lock()
@@ -391,15 +409,17 @@ func (c *MusicBrainz) get(ctx context.Context, key string) ([]byte, error) {
 	}
 	return body, e
 }
-func (c *MusicBrainz) fetch(ctx context.Context, key string) ([]byte, bool, error) {
+func (c *MusicBrainz) fetch(ctx context.Context, key string, release func()) ([]byte, bool, error) {
 	var r []byte
 	request, e := http.NewRequestWithContext(ctx, "GET", c.Base+key, nil)
 	if e != nil {
+		release()
 		return r, false, &ProviderError{"The MusicBrainz request could not be prepared."}
 	}
 	request.Header.Set("User-Agent", userAgent)
 	request.Header.Set("Accept", "application/json")
 	response, e := c.client.Do(request)
+	release()
 	if e != nil {
 		if err := ctx.Err(); err != nil {
 			return r, false, err

@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -102,79 +101,122 @@ type LidarrQueueCheck struct {
 // never that the queue is clear. A failure that Lidarr causes is a
 // *ProviderError; a cancelled ctx returns its error.
 func (q *LidarrQueue) Check(ctx context.Context, releaseGroup string) (LidarrQueueCheck, error) {
-	if q == nil {
-		return LidarrQueueCheck{}, errors.New("the Lidarr queue check is not set up: MUSIC_FLOW_LIDARR_URL and MUSIC_FLOW_LIDARR_API_KEY_FILE are unset, so nothing was sent")
-	}
 	releaseGroup = strings.ToLower(strings.TrimSpace(releaseGroup))
 	if !mbid.MatchString(releaseGroup) {
 		return LidarrQueueCheck{}, errors.New("the release group is not a MusicBrainz identifier, so the Lidarr queue was not read")
 	}
-	key, e := q.key()
-	if e != nil {
-		return LidarrQueueCheck{}, e
+	snapshot, err := q.snapshot(ctx)
+	if err != nil {
+		return LidarrQueueCheck{}, err
 	}
-	check, ids, e := q.read(ctx, key, releaseGroup)
-	if e != nil || len(ids) <= lidarrQueuePageSize {
-		return check, e
-	}
-	// Lidarr sorts each page request by time left, which changes while
-	// downloads run, so an item can move between pages and be missed. A second
-	// complete read must see the same items in the same order.
-	_, again, e := q.read(ctx, key, releaseGroup)
-	if e != nil {
-		return LidarrQueueCheck{}, e
-	}
-	if !slices.Equal(ids, again) {
-		return LidarrQueueCheck{}, &ProviderError{"Lidarr's queue changed while it was read. Check again later."}
-	}
-	return check, nil
+	return snapshot.check(releaseGroup), nil
 }
 
-// read makes one pass over every queue page. It returns the check and the
-// item identifiers in the order Lidarr returned them.
-func (q *LidarrQueue) read(ctx context.Context, key, releaseGroup string) (LidarrQueueCheck, []int64, error) {
+type lidarrQueueItem struct {
+	id           int64
+	group, title string
+}
+
+type lidarrQueueSnapshot struct {
+	first, second []lidarrQueueItem
+}
+
+func (s *lidarrQueueSnapshot) check(group string) LidarrQueueCheck {
+	blocks := func(item lidarrQueueItem) bool { return item.group == "" || item.group == group }
 	var check LidarrQueueCheck
-	var ids []int64
+	for i, item := range s.first {
+		if !blocks(item) {
+			if s.second == nil || !blocks(s.second[i]) {
+				continue
+			}
+			item = s.second[i]
+		}
+		check.Blocking++
+		if len(check.Titles) < lidarrQueueTitles {
+			check.Titles = append(check.Titles, item.title)
+		}
+	}
+	check.Busy = check.Blocking > 0
+	return check
+}
+
+func (q *LidarrQueue) snapshot(ctx context.Context) (*lidarrQueueSnapshot, error) {
+	if q == nil {
+		return nil, errors.New("the Lidarr queue check is not set up: MUSIC_FLOW_LIDARR_URL and MUSIC_FLOW_LIDARR_API_KEY_FILE are unset, so nothing was sent")
+	}
+	key, err := q.key()
+	if err != nil {
+		return nil, err
+	}
+	first, err := q.read(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	s := &lidarrQueueSnapshot{first: first}
+	if len(first) <= lidarrQueuePageSize {
+		return s, nil
+	}
+	// The order can change between pages. Require the same IDs in order on
+	// both reads, and keep the blocking evidence from both observations.
+	s.second, err = q.read(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if len(first) != len(s.second) {
+		return nil, lidarrQueueChanged()
+	}
+	for i, item := range first {
+		if item.id != s.second[i].id {
+			return nil, lidarrQueueChanged()
+		}
+	}
+	return s, nil
+}
+
+func lidarrQueueChanged() error {
+	return &ProviderError{"Lidarr's queue changed while it was read. Check again later."}
+}
+
+func (q *LidarrQueue) read(ctx context.Context, key string) ([]lidarrQueueItem, error) {
+	var items []lidarrQueueItem
+	seen := map[int64]bool{}
 	total := 0
 	for page := 1; page == 1 || (page-1)*lidarrQueuePageSize < total; page++ {
 		p, e := q.page(ctx, key, page)
 		if e != nil {
-			return LidarrQueueCheck{}, nil, e
+			return nil, e
 		}
 		switch {
 		case page == 1 && *p.TotalRecords > lidarrQueuePages*lidarrQueuePageSize:
-			return LidarrQueueCheck{}, nil, &ProviderError{fmt.Sprintf("Lidarr's queue holds %d items, more than the %d this check reads.", *p.TotalRecords, lidarrQueuePages*lidarrQueuePageSize)}
+			return nil, &ProviderError{fmt.Sprintf("Lidarr's queue holds %d items, more than the %d this check reads.", *p.TotalRecords, lidarrQueuePages*lidarrQueuePageSize)}
 		case page == 1:
 			total = *p.TotalRecords
 		case *p.TotalRecords != total:
-			return LidarrQueueCheck{}, nil, &ProviderError{"Lidarr's queue changed while it was read. Check again later."}
+			return nil, lidarrQueueChanged()
 		}
-		// Lidarr returns exactly the requested slice of its queue. Any other
-		// count means the pages do not cover the queue once.
 		if len(*p.Records) != min(lidarrQueuePageSize, total-(page-1)*lidarrQueuePageSize) {
-			return LidarrQueueCheck{}, nil, &ProviderError{"Lidarr's queue pages do not add up to its total. Check again later."}
+			return nil, &ProviderError{"Lidarr's queue pages do not add up to its total. Check again later."}
 		}
 		for _, r := range *p.Records {
 			if r.ID == nil {
-				return LidarrQueueCheck{}, nil, &ProviderError{"Lidarr returned a queue item without an identifier."}
+				return nil, &ProviderError{"Lidarr returned a queue item without an identifier."}
 			}
-			ids = append(ids, *r.ID)
-			group := ""
+			if seen[*r.ID] {
+				return nil, lidarrQueueChanged()
+			}
+			seen[*r.ID] = true
+			item := lidarrQueueItem{id: *r.ID, title: queueTitle(r.Title)}
 			if r.Album != nil {
-				group = strings.ToLower(strings.TrimSpace(r.Album.ForeignAlbumID))
+				group := strings.ToLower(strings.TrimSpace(r.Album.ForeignAlbumID))
+				if mbid.MatchString(group) {
+					item.group = group
+				}
 			}
 			// An item without a valid release group can be the same import.
-			if mbid.MatchString(group) && group != releaseGroup {
-				continue
-			}
-			check.Blocking++
-			if len(check.Titles) < lidarrQueueTitles {
-				check.Titles = append(check.Titles, queueTitle(r.Title))
-			}
+			items = append(items, item)
 		}
 	}
-	check.Busy = check.Blocking > 0
-	return check, ids, nil
+	return items, nil
 }
 
 type lidarrQueuePage struct {
@@ -213,7 +255,15 @@ func (q *LidarrQueue) page(parent context.Context, key string, page int) (lidarr
 		}
 		return &ProviderError{message}
 	}
+	release, e := lockAutomationDispatch(ctx)
+	if e != nil {
+		if errors.Is(e, context.DeadlineExceeded) {
+			return p, failed(e, "Lidarr did not answer in time.")
+		}
+		return p, e
+	}
 	response, e := q.client.Do(request)
+	release()
 	if e != nil {
 		return p, failed(e, "Lidarr could not be reached.")
 	}
