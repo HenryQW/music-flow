@@ -1,0 +1,99 @@
+package flow_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/HenryQW/music-flow/internal/flow"
+	"github.com/HenryQW/music-flow/internal/web"
+)
+
+func TestITunesReleaseArtistAuthenticatedForms(t *testing.T) {
+	s, j := flow.PublishedArtistWebFixture(t)
+	const secret = "synthetic-sign-in-for-artist-test"
+	h, err := web.New(s, secret, "http://localhost:8080", web.LidarrConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/release/itunes-album-artist-refresh"
+	id := fmt.Sprint(j.Release.ID)
+	page := path + "?release=" + id
+	var cookies []*http.Cookie
+	request := func(method, route string, form url.Values, status int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, route, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s %s: %d, want %d: %s", method, route, w.Code, status, w.Body.String())
+		}
+		if fresh := w.Result().Cookies(); len(fresh) > 0 {
+			cookies = fresh
+		}
+		return w.Body.String()
+	}
+	field := func(body, name string) string {
+		t.Helper()
+		match := regexp.MustCompile(`name="` + name + `" value="([^"]+)"`).FindStringSubmatch(body)
+		if len(match) != 2 {
+			t.Fatalf("missing form field %s", name)
+		}
+		return match[1]
+	}
+	request("POST", path+"/apply", nil, 401)
+	login := request("GET", "/login", nil, 200)
+	request("POST", "/login", url.Values{"csrf": {field(login, "csrf")}, "password": {secret}}, 303)
+	if !strings.Contains(request("GET", "/releases", nil, 200), `href="`+page+`"`) {
+		t.Fatal("missing release action")
+	}
+	body := request("GET", page, nil, 200)
+	csrf := field(body, "csrf")
+	observe := url.Values{"release": {id}, "csrf": {csrf}, "snapshot": {field(body, "snapshot")}}
+	request("POST", path+"/observe", observe, 400)
+	observe.Set("request_consent", "yes")
+	request("POST", path+"/observe", observe, 303)
+	body = request("GET", page, nil, 200)
+	if !strings.Contains(body, "Duet &lt;A&gt; &amp; B") {
+		t.Fatal("missing escaped collection credit")
+	}
+	preview := url.Values{"release": {id}, "csrf": {csrf}, "attempt": {field(body, "attempt")}, "credit": {"Booklet credits both artists"}, "language": {"Release uses one language"}, "applicability": {"This label issues pop recordings"}, "credit_consent": {"yes"}, "language_consent": {"yes"}}
+	refused := request("POST", path+"/preview", preview, 400)
+	for _, typed := range []string{"Booklet credits both artists</textarea>", "Release uses one language</textarea>", "This label issues pop recordings</textarea>"} {
+		if !strings.Contains(refused, typed) {
+			t.Fatal("refused preview lost typed evidence", typed)
+		}
+	}
+	if strings.Contains(refused, "checked") {
+		t.Fatal("refused preview retained consent")
+	}
+	preview.Set("applicability_consent", "yes")
+	restore := flow.BreakITunesArtistReviewWrites(t, s)
+	failed := request("POST", path+"/preview", preview, 500)
+	if !strings.Contains(failed, "storage error") || !strings.Contains(failed, "Booklet credits both artists</textarea>") {
+		t.Fatal("storage failure was not distinct or lost typed evidence")
+	}
+	restore()
+	request("POST", path+"/preview", preview, 303)
+	body = request("GET", page, nil, 200)
+	if !strings.Contains(body, j.Source) {
+		t.Fatal("no source in preview")
+	}
+	apply := url.Values{"release": {id}, "csrf": {csrf}, "preview": {field(body, "preview")}, "token": {field(body, "token")}}
+	request("POST", path+"/apply", apply, 400)
+	apply.Set("apply_consent", "yes")
+	request("POST", path+"/apply", apply, 303)
+	next, err := s.Get(j.ID)
+	if err != nil || next.State != "queued" || next.Approved.Value("ALBUMARTIST") != "Duet <A> & B" {
+		t.Fatal("form application did not queue the reviewed credit", err)
+	}
+	request("POST", path+"/apply", apply, 400)
+}

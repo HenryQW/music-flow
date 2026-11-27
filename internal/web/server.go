@@ -382,6 +382,7 @@ type Page struct {
 	ProviderDate            flow.ProviderDatePage
 	ProviderDateApplication flow.ProviderDateApplicationPage
 	ProviderAlbum           flow.ProviderAlbumPage
+	ITunesReleaseArtist     flow.ITunesReleaseArtistPage
 	ITunesAlbumRefresh      flow.ITunesAlbumRefreshPage
 	ProviderAlbumArtist     flow.ProviderAlbumArtistPage
 	Proposed                map[string]string
@@ -488,6 +489,10 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /release/album-refresh/observe", s.auth(s.observeProviderAlbum))
 	mux.HandleFunc("POST /release/album-refresh/preview", s.auth(s.previewProviderAlbum))
 	mux.HandleFunc("POST /release/album-refresh/apply", s.auth(s.applyProviderAlbum))
+	mux.HandleFunc("GET /release/itunes-album-artist-refresh", s.auth(s.itunesReleaseArtist))
+	mux.HandleFunc("POST /release/itunes-album-artist-refresh/observe", s.auth(s.itunesReleaseArtist))
+	mux.HandleFunc("POST /release/itunes-album-artist-refresh/preview", s.auth(s.itunesReleaseArtist))
+	mux.HandleFunc("POST /release/itunes-album-artist-refresh/apply", s.auth(s.itunesReleaseArtist))
 	mux.HandleFunc("GET /release/itunes-album-refresh", s.auth(s.itunesAlbumRefresh))
 	mux.HandleFunc("POST /release/itunes-album-refresh/observe", s.auth(s.observeITunesAlbumRefresh))
 	mux.HandleFunc("POST /release/itunes-album-refresh/preview", s.auth(s.previewITunesAlbumRefresh))

@@ -132,6 +132,10 @@ func checkITunesAlbumLayout(body []byte, jobs []Job) (string, string, int64, err
 // Compare every native field, including fields unknown to the typed parser.
 // UseNumber retains integer precision and rejects different numeric spellings.
 func sameITunesAlbumNativeExceptTitle(old, fresh []byte) bool {
+	return sameITunesAlbumNative(old, fresh, false)
+}
+
+func sameITunesAlbumNative(old, fresh []byte, artist bool) bool {
 	normalize := func(body []byte) (any, error) {
 		if rejectWireDuplicates(body, 0) != nil {
 			return nil, errors.New("duplicate native field")
@@ -151,7 +155,11 @@ func sameITunesAlbumNativeExceptTitle(old, fresh []byte) bool {
 			if !ok {
 				return nil, errors.New("invalid native result")
 			}
-			delete(fields, "collectionName")
+			if !artist {
+				delete(fields, "collectionName")
+			} else if fields["wrapperType"] == "collection" {
+				delete(fields, "artistName")
+			}
 		}
 		return value, nil
 	}
@@ -248,4 +256,36 @@ func itunesAlbumRefreshTarget(jobs []Job) (string, string, int64, error) {
 		}
 	}
 	return "", "", 0, errors.New("no current-source accepted iTunes edition")
+}
+
+// The artist action permits only the collection wrapper's artistName to differ.
+// The title action independently checks each accepted edition and its full layout.
+func checkITunesAlbumArtistLayout(body []byte, jobs []Job) (string, string, int64, error) {
+	_, store, collection, err := itunesAlbumRefreshTarget(jobs)
+	if err != nil {
+		return "", "", 0, err
+	}
+	title, err := itunesAlbumWireTitle(body, collection)
+	if err != nil {
+		return "", "", 0, err
+	}
+	for _, j := range jobs {
+		if j.Approved == nil {
+			continue
+		}
+		old := j.AcceptedITunesEdition.Collection.Retained.Wire
+		if !sameITunesAlbumNative(old, body, true) {
+			return "", "", 0, errors.New("the collection changed outside the wrapper artist credit")
+		}
+	}
+	_, err = itunesAlbumArtistValue(body, collection)
+	return title, store, collection, err
+}
+
+func itunesAlbumArtistValue(body []byte, collection int64) (string, error) {
+	rows, err := collectionResponse(body, collection)
+	if err != nil || len(rows) < 2 || rows[0].WrapperType != "collection" || !text(rows[0].ArtistName) || rows[0].ArtistName != strings.TrimSpace(rows[0].ArtistName) {
+		return "", errors.New("invalid iTunes collection wrapper artist")
+	}
+	return rows[0].ArtistName, nil
 }
