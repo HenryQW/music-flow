@@ -54,6 +54,11 @@ func TestPublishedRelationshipIdentityDisplayAndConsent(t *testing.T) {
 	identity := flow.Evidence{Identifiers: a.IDs, SourceHash: j.SourceHash, At: at, ReleaseID: b.Release, RecordingID: b.Recording, Disc: b.Disc, Media: b.Media, Track: b.Track, Tracks: b.Tracks, Millis: b.TrackMillis, Listed: true, TitleStructure: true, TrackTitle: "Observed <track>"}
 	j.Refresh = &flow.Refresh{Number: 1, Revision: j.Revision, Provider: "MusicBrainz relationships", SourceHash: j.SourceHash, At: at,
 		Relationships: &flow.RelationshipEvidence{Authority: a.Token, Identity: identity, Roles: []flow.RoleEvidence{{Key: "COMPOSER", Status: "available", Names: []string{"Composer <credit>"}}, {Key: "CONDUCTOR", Status: "missing", Reason: "Not supplied"}}, Work: flow.WorkEvidence{Status: "available", Title: "Work <title>", ID: "44444444-4444-4444-8444-444444444444"}}}
+	// Retain the native performance relationship that supports the displayed work.
+	const performance = `[{"type":"performance","type-id":"a3005666-a872-32c3-ad06-98af558e99b0","direction":"forward","target-type":"work","work":{"id":"44444444-4444-4444-8444-444444444444","title":"Work <title>"}}]`
+	if err := json.Unmarshal([]byte(performance), &j.Refresh.Relationships.Works); err != nil {
+		t.Fatal(err)
+	}
 	body, _ = json.Marshal(j)
 	if _, err = f.db.Exec("UPDATE jobs SET body=? WHERE id=1", string(body)); err != nil {
 		t.Fatal(err)

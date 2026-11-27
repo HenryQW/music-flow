@@ -208,12 +208,24 @@ func TestSearchReviewNumericFailureKeepsOrdinaryCapacity(t *testing.T) {
 	if err := discover(t, s, j, false); err != nil {
 		t.Fatal(err)
 	}
-	j = collectionTextSizePad(t, s, mustJob(t, s), MaxInitialRecordBytes-900)
-	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, Query{Store: JapaneseStores, By: "artist", Fresh: true}); err != nil {
+	j = mustJob(t, s)
+	query := Query{Store: JapaneseStores, By: "artist", Fresh: true}
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, query); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if j.SearchAttempt == nil || j.Lookup.Failure == "" {
+		t.Fatal("expected a saved separate failure before filling the record")
+	}
+	// Pad the ordinary failure itself so changes in provider wording do not
+	// move the fixture across the optional observation's capacity boundary.
+	j.SearchAttempt = nil
+	j = collectionTextSizePad(t, s, j, MaxInitialRecordBytes-64)
+	if err := s.Lookup(t.Context(), j.ID, j.Revision, nil, query); err != nil {
 		t.Fatal(err)
 	}
 	got := mustJob(t, s)
-	if got.Lookup.Failure == "" || got.SearchAttempt != nil || got.Lookup.Number != j.Lookup.Number || got.checkCollectionEvidence() != nil {
+	if got.Lookup.Failure == "" || !got.Lookup.FailedAt.After(j.Lookup.FailedAt) || got.SearchAttempt != nil || got.Lookup.Number != j.Lookup.Number || got.checkCollectionEvidence() != nil {
 		t.Fatal("capacity fallback failed to retain numeric attribution and failure")
 	}
 }
