@@ -651,22 +651,12 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, source TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS job_changes(id INTEGER PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS edition_capacity_holds(job INTEGER PRIMARY KEY, body_hash TEXT NOT NULL, cause TEXT NOT NULL DEFAULT '');
- CREATE TRIGGER IF NOT EXISTS jobs_insert AFTER INSERT ON jobs BEGIN
-  INSERT OR IGNORE INTO job_changes(id) VALUES(NEW.id);
- END;
- CREATE TRIGGER IF NOT EXISTS jobs_update AFTER UPDATE ON jobs BEGIN
-  INSERT OR IGNORE INTO job_changes(id) VALUES(OLD.id);
-  INSERT OR IGNORE INTO job_changes(id) VALUES(NEW.id);
- END;
- CREATE TRIGGER IF NOT EXISTS jobs_delete AFTER DELETE ON jobs BEGIN
-  INSERT OR IGNORE INTO job_changes(id) VALUES(OLD.id);
- END;
+` + jobChangeTriggers + `
  CREATE TABLE IF NOT EXISTS discovery(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS lidarr_hints(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS lidarr_receipt(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, at TEXT NOT NULL, attempt INTEGER NOT NULL,
-  state TEXT NOT NULL, message TEXT NOT NULL, profile INTEGER NOT NULL, source TEXT NOT NULL, outputs TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS history` + historyColumns + `;
  CREATE INDEX IF NOT EXISTS history_job ON history(job, id);
  CREATE TABLE IF NOT EXISTS journal_archives(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, revision INTEGER NOT NULL,
   directory TEXT NOT NULL UNIQUE, at TEXT NOT NULL, prohibited TEXT NOT NULL, body TEXT NOT NULL);
@@ -698,6 +688,10 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
  CREATE INDEX IF NOT EXISTS release_album_observations_release ON release_album_observations(release);
  CREATE TABLE IF NOT EXISTS release_itunes_album_observations(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS release_itunes_album_observations_release ON release_itunes_album_observations(release);
+ CREATE TABLE IF NOT EXISTS release_itunes_artist_observations(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_itunes_artist_observations_release ON release_itunes_artist_observations(release);
+ CREATE TABLE IF NOT EXISTS release_itunes_artist_reviews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL, applied TEXT);
+ CREATE INDEX IF NOT EXISTS release_itunes_artist_reviews_release ON release_itunes_artist_reviews(release);
  CREATE TABLE IF NOT EXISTS release_itunes_album_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS release_itunes_album_previews_release ON release_itunes_album_previews(release);
  CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
@@ -1676,6 +1670,23 @@ func resolveChineseAlbumHistory(q editionQuery, j *Job) error {
 	}
 	return nil
 }
+
+const historyColumns = `(id INTEGER PRIMARY KEY, job INTEGER NOT NULL, at TEXT NOT NULL, attempt INTEGER NOT NULL,
+  state TEXT NOT NULL, message TEXT NOT NULL, profile INTEGER NOT NULL, source TEXT NOT NULL, outputs TEXT NOT NULL)`
+
+const jobChangeTriggers = `
+ CREATE TRIGGER IF NOT EXISTS jobs_insert AFTER INSERT ON jobs BEGIN
+  INSERT OR IGNORE INTO job_changes(id) VALUES(NEW.id);
+ END;
+ CREATE TRIGGER IF NOT EXISTS jobs_update AFTER UPDATE ON jobs BEGIN
+  INSERT OR IGNORE INTO job_changes(id) VALUES(OLD.id);
+  INSERT OR IGNORE INTO job_changes(id) VALUES(NEW.id);
+ END;
+ CREATE TRIGGER IF NOT EXISTS jobs_delete AFTER DELETE ON jobs BEGIN
+  INSERT OR IGNORE INTO job_changes(id) VALUES(OLD.id);
+ END;
+`
+
 func (s *Store) Settings() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
