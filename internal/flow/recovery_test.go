@@ -14,6 +14,24 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestCleanupStagePreservesFileAtJournalDirectory(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := Journal{Directory: ".staging/previous-job"}
+	if err := s.output.MkdirAll(".staging", 0700); err != nil {
+		t.Fatal(err)
+	}
+	const contents = "unrelated file at the former stage name"
+	if err := s.output.WriteFile(j.Directory, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.cleanupStage(j, "track.m4a", "")
+	got, err := s.output.ReadFile(j.Directory)
+	if err != nil || string(got) != contents {
+		t.Fatalf("cleanup changed an unrelated file: contents %q, error %v", got, err)
+	}
+}
+
 func recoveryFixture(t *testing.T, replacement bool) (*Store, func() *Store, Job) {
 	t.Helper()
 	s, reopen := testStore(t)
