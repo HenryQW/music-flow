@@ -189,8 +189,43 @@ func rootHash(root *os.Root, p string) (string, error) {
 
 type hashObservationKey struct{}
 
+// earlyHashesKey carries digests computed before Store.mu was taken.
+type earlyHashesKey struct{}
+
+type earlyHash struct {
+	hash string
+	info fs.FileInfo
+}
+
+type earlyHashes struct {
+	root  *os.Root
+	files map[string]earlyHash
+}
+
+// hashWithEarlyRead reopens a selected source under the normal read rules. If its
+// witness changed, hash the newly opened file instead of trusting the early read.
+func hashWithEarlyRead(ctx context.Context, root *os.Root, p string) (string, fs.FileInfo, error) {
+	hashes, _ := ctx.Value(earlyHashesKey{}).(earlyHashes)
+	saved, ok := hashes.files[p]
+	if !ok || hashes.root != root {
+		return scanHash(ctx, root, p)
+	}
+	f, err := openRegular(root, p)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !sameSource(saved.info, info) {
+		return scanHashOpened(ctx, f)
+	}
+	if err := f.Close(); err != nil {
+		return "", nil, scanHashCloseError{fmt.Errorf("close hashed file: %w", err)}
+	}
+	return saved.hash, info, nil
+}
+
 func rootHashContext(ctx context.Context, root *os.Root, p string) (string, error) {
-	hash, info, err := scanHash(ctx, root, p)
+	hash, info, err := hashWithEarlyRead(ctx, root, p)
 	if err == nil {
 		if observe, ok := ctx.Value(hashObservationKey{}).(func(*os.Root, string, fs.FileInfo)); ok {
 			observe(root, p, info)
