@@ -422,11 +422,26 @@ func TestLRCLIBSearchCache(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE lrclib_cooldown SET until=? WHERE id=1", cooldown); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("UPDATE lrclib_cache SET body='['"); err != nil {
+	var cachedResult string
+	if err := s.db.QueryRow("SELECT body FROM lrclib_cache").Scan(&cachedResult); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := search(); err != nil || calls != 2 || p.Status != "failed" {
-		t.Fatalf("unreadable cache was hidden or replaced by a request: calls=%d err=%v", calls, err)
+	item := strings.TrimSuffix(strings.TrimPrefix(cachedResult, "["), "]")
+	for name, body := range map[string]string{
+		"invalid syntax": "[",
+		"empty":          "[]",
+		"null":           "null",
+		"duplicate":      "[" + item + "," + item + "]",
+		"out of range":   strings.Replace(cachedResult, `"Duration":12.5`, `"Duration":86401`, 1),
+		"blank artist":   strings.Replace(cachedResult, `"Artist":"Test artist"`, `"Artist":" "`, 1),
+	} {
+		if _, err := s.db.Exec("UPDATE lrclib_cache SET body=?", body); err != nil {
+			t.Fatal(err)
+		}
+		p, err := search()
+		if err != nil || calls != 2 || p.Status != "failed" || !p.ResultAt.Equal(first.ResultAt) || !reflect.DeepEqual(p.Results, first.Results) {
+			t.Fatalf("%s: invalid cache changed the review or sent a request: calls=%d err=%v", name, calls, err)
+		}
 	}
 	if _, err := s.db.Exec("UPDATE lrclib_cache SET at=at-?", (2 * time.Hour).Nanoseconds()); err != nil {
 		t.Fatal(err)

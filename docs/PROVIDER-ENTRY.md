@@ -24,7 +24,7 @@ A failed or empty retry keeps earlier results with their original query.
 A request holds the store lock until response headers arrive, for at most the ten-second client timeout.
 An interrupted request or a transport failure after dispatch can leave a durable cooldown marker that blocks further LRCLIB searches.
 The Jobs recovery form replaces that marker with a 1-hour pause and sends no request. Preserve the database and its companions before any manual inspection.
-A valid response, including an empty one, stays in the `lrclib_cache` table for one hour, keyed by the exact query. A repeat search in that hour sends no request and saves the original observation time. A pending or invalid cooldown still refuses it.
+Music Flow caches nonempty, validated results for one hour under the exact query. Reuse preserves the original observation time and requires a valid cooldown state. After an empty response, the next search asks LRCLIB again. An invalid cache entry records a failed attempt and preserves the earlier results.
 
 Focused offline flow and web tests passed on the combined checkout: `/tmp/music-flow-lrclib-integrated.log`.
 One public summary search through the candidate client returned 20 results: `/tmp/music-flow-lrclib-public-probe/probe.log`.

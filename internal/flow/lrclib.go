@@ -141,7 +141,8 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 	key := "/api/v2/search?" + url.Values{"track_name": {title}, "artist_name": {artist}}.Encode()
 	if c.db != nil {
 		// A recent validated search needs no request, pause or cooldown.
-		hit, at, e := cached(c.db, "lrclib_cache", key, c.ttl, &results)
+		var saved lrclibCachedResults
+		hit, at, e := cached(c.db, "lrclib_cache", key, c.ttl, &saved)
 		if e != nil {
 			return nil, time.Time{}, &ProviderError{"LRCLIB cache could not be read."}
 		}
@@ -149,7 +150,7 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 			if err = checkProviderRequest(ctx); err != nil {
 				return nil, time.Time{}, err
 			}
-			return results, at, nil
+			return saved, at, nil
 		}
 	}
 	if err = c.wait(ctx, "LRCLIB", "a pause between requests"); err != nil {
@@ -257,14 +258,48 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 	return results, time.Now().UTC(), nil
 }
 
+const maxLRCLIBResults = 20
+
+type lrclibCachedResults []LRCLIBResult
+
+func (saved *lrclibCachedResults) UnmarshalJSON(raw []byte) error {
+	if !validJSONUnicode(raw) {
+		return &lrclibEvidenceError{}
+	}
+	var results []LRCLIBResult
+	_, err := layoutArray(raw, maxLRCLIBResults, "cached LRCLIB summaries", func(item json.RawMessage) error {
+		var r LRCLIBResult
+		if err := json.Unmarshal(item, &r); err != nil {
+			return err
+		}
+		results = append(results, r)
+		return nil
+	})
+	if err != nil || len(results) == 0 || !validLRCLIBResults(results) {
+		return &lrclibEvidenceError{}
+	}
+	*saved = results
+	return nil
+}
+
+func validLRCLIBResults(results []LRCLIBResult) bool {
+	seen := make(map[int64]bool, len(results))
+	for _, r := range results {
+		if r.ID <= 0 || seen[r.ID] || !text(r.Title) || strings.TrimSpace(r.Title) == "" || !text(r.Artist) || strings.TrimSpace(r.Artist) == "" || (r.Album != "" && !text(r.Album)) || r.Duration < 0 || r.Duration > 86400 {
+			return false
+		}
+		seen[r.ID] = true
+	}
+	return true
+}
+
 func readLRCLIB(body []byte) ([]LRCLIBResult, error) {
 	bad := errors.New("invalid LRCLIB summary")
 	if !json.Valid(body) || !utf8.Valid(body) || !validJSONUnicode(body) || bytes.Equal(bytes.TrimSpace(body), []byte("null")) {
 		return nil, bad
 	}
 	var results []LRCLIBResult
-	seen := map[int64]bool{}
-	_, err := layoutArray(body, 20, "LRCLIB summaries", func(raw json.RawMessage) error {
+	_, err := layoutArray(body, maxLRCLIBResults, "LRCLIB summaries", func(raw json.RawMessage) error {
 		fields := []string{"id", "trackName", "artistName", "albumName", "duration", "instrumental", "hasWordSync", "hasPlainLyrics", "hasSyncedLyrics", "hasLyricsfile"}
 		if rejectRepeatedLayoutFields(raw, fields...) != nil {
 			return bad
@@ -283,17 +318,13 @@ func readLRCLIB(body []byte) ([]LRCLIBResult, error) {
 		}
 		d := json.NewDecoder(bytes.NewReader(raw))
 		d.DisallowUnknownFields()
-		if d.Decode(&v) != nil || v.ID == nil || *v.ID <= 0 || seen[*v.ID] || v.Title == nil || v.Artist == nil || v.Album == nil || v.Duration == nil || v.Instrumental == nil || v.Word == nil || v.Plain == nil || v.Synced == nil || v.File == nil {
+		if d.Decode(&v) != nil || v.ID == nil || v.Title == nil || v.Artist == nil || v.Album == nil || v.Duration == nil || v.Instrumental == nil || v.Word == nil || v.Plain == nil || v.Synced == nil || v.File == nil {
 			return bad
 		}
-		if !text(*v.Title) || !text(*v.Artist) || strings.TrimSpace(*v.Title) == "" || strings.TrimSpace(*v.Artist) == "" || (*v.Album != "" && !text(*v.Album)) || *v.Duration < 0 || *v.Duration > 86400 {
-			return bad
-		}
-		seen[*v.ID] = true
 		results = append(results, LRCLIBResult{*v.ID, *v.Title, *v.Artist, *v.Album, *v.Duration, *v.Instrumental, *v.Word, *v.Plain, *v.Synced, *v.File})
 		return nil
 	})
-	if err != nil {
+	if err != nil || !validLRCLIBResults(results) {
 		return nil, bad
 	}
 	return results, nil
