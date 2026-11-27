@@ -220,6 +220,43 @@ func TestCapacityHoldResolutionKeepsExactJournalAndFiles(t *testing.T) {
 	}
 }
 
+func TestCapacityHoldResolutionRefusesUnknownJournalField(t *testing.T) {
+	s, _, j := retryFixture(t, true)
+	defer s.Close()
+	j.State = "active"
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body, '$.Pending.FutureField', 1) WHERE id=?`, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	raw := recoveryBody(t, s, j.ID)
+	if err := s.holdCurrentEditionCapacity(j, raw, errors.New("Synthetic rejected update exceeded capacity")); err != nil {
+		t.Fatal(err)
+	}
+	review, err := s.CapacityHoldReview(j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.History(j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := recoveryFiles(t, s)
+	restart, err := s.ReleaseCapacityHold(j.ID, review.Token, "Reviewed the saved journal.", true)
+	assertHeldEvidence(t, s, j.ID, raw, review.Digest, review.Cause)
+	if after, err := s.History(j.ID); err != nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("refusal changed History: %v, %v", after, err)
+	}
+	if !reflect.DeepEqual(recoveryFiles(t, s), files) {
+		t.Fatal("refusal changed media files")
+	}
+	var refusal CapacityHoldRefusal
+	if restart || !errors.Is(err, errUnsupportedPendingJournal) || !errors.As(err, &refusal) || refusal.Reason != "the saved journal still needs review" {
+		t.Fatalf("expected a journal-specific release refusal: restart=%v err=%v", restart, err)
+	}
+}
+
 func TestCapacityHoldResolutionRefusesConcurrentChange(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()

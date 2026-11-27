@@ -20,7 +20,7 @@ The service rejects job numbers outside the supported range. If it refuses relea
 
 - The diagnostic can describe a proposed update which the service never saved. The service cannot replay that update. Consent records the administrator's judgment after the checks that can run today.
 - An invalid or changed digest, an oversized saved record, or protected evidence that fails existing save guards keeps the hold in place. A journal must still match the supported unused arrangement, the approved source and the owned file set. Exchanged and uncertain arrangements require offline inspection.
-- Stop external filesystem writers before release. The database writer lock cannot stop them.
+- Pause external file writers before release. Keep them paused until any publication or recovery for this job finishes, including after a restart. The database writer lock cannot stop external writes. If an external writer replaces the source after the recovery hash check, recovery can publish the older staged output.
 - Before recovery changes publication files, the worker checks the live source against the approved hash under the publication writer lock. A changed or missing source keeps the job held and preserves its journal and files. This also applies to interrupted jobs without a capacity hold.
 - If startup blocks access to Jobs, follow the offline inspection guidance. Preserve the database, its journal files, private staging and output. See [publication recovery](OPERATIONS.md#publication-holds-and-recovery).
 

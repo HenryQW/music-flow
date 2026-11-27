@@ -101,6 +101,9 @@ func (s *Store) ReleaseCapacityHold(id int64, token, note string, consent bool) 
 		if err := rejectRepeatedLayoutFields([]byte(raw), "ID", "Source", "SourceHash", "ApprovedSourceHash"); err != nil {
 			return CapacityHoldRefusal{Reason: "the saved job has ambiguous identity or source evidence", cause: err}
 		}
+		if _, err := checkRawPendingJournal(tx, id, raw); err != nil {
+			return CapacityHoldRefusal{Reason: "the saved journal still needs review", cause: err}
+		}
 		j, err := decodeJob(id, raw)
 		if err != nil {
 			return CapacityHoldRefusal{Reason: "the saved job still cannot be read safely", cause: err}
