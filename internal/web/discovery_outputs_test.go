@@ -219,10 +219,14 @@ func TestDiscoveryOutputLongPermissionDiagnosticsOnManualScan(t *testing.T) {
 			}
 			page := request("GET", "/jobs", nil).Body.String()
 			csrf = token.FindStringSubmatch(page)[1]
+			wantStatus := http.StatusBadRequest
+			if historyFailure {
+				wantStatus = http.StatusInternalServerError
+			}
 			for range 2 {
 				w := request("POST", "/scan", url.Values{"csrf": {csrf}})
-				if w.Code != 400 {
-					t.Fatal("actual source failure missing from protected scan response", w.Code)
+				if w.Code != wantStatus {
+					t.Fatalf("scan status %d, want %d", w.Code, wantStatus)
 				}
 				var persisted string
 				if err := db.QueryRow("SELECT json_extract(body,'$.Outputs.Problem') FROM discovery WHERE id=1").Scan(&persisted); err != nil {

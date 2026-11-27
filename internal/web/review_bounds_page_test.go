@@ -110,11 +110,17 @@ func TestReviewOversizedJobDoesNotMaskOlderDecodeError(t *testing.T) {
 	if _, err := f.db.Exec("INSERT INTO jobs(source,body) VALUES('invalid','{'),('large',?)", `{"State":"skipped","Message":"`+strings.Repeat("x", flow.MaxInitialRecordBytes+1)+`"}`); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/review", "/review?id=1", "/review?id=invalid"} {
-		w := f.request("GET", path, "", "")
-		if w.Code != http.StatusInternalServerError || w.Body.String() != "Cannot read review jobs.\n" {
-			t.Fatalf("%s masked an older decode error: status=%d body=%s", path, w.Code, w.Body.String())
-		}
+	list := f.request("GET", "/review", "", "")
+	if list.Code != http.StatusInternalServerError || list.Body.String() != "Cannot read review jobs.\n" {
+		t.Fatalf("review list masked an older decode error: status=%d", list.Code)
+	}
+	detail := f.request("GET", "/review?id=1", "", "")
+	if detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), "Synthetic.flac") {
+		t.Fatalf("unrelated corrupt job prevented review: status=%d", detail.Code)
+	}
+	invalid := f.request("GET", "/review?id=invalid", "", "")
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid job number returned status=%d", invalid.Code)
 	}
 }
 

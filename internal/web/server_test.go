@@ -64,6 +64,14 @@ func TestUnauthorizedMutationsAndSession(t *testing.T) {
 			t.Fatalf("unauthenticated %s: %d", path, w.Code)
 		}
 	}
+	poll := httptest.NewRequest(http.MethodGet, "/jobs", nil)
+	poll.Header.Set("HX-Request", "true")
+	poll.Header.Set("HX-Request-Type", "partial")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, poll)
+	if response.Code != http.StatusUnauthorized || response.Header().Get("HX-Redirect") != "/login" || response.Body.Len() != 0 {
+		t.Fatal("expired Jobs poll did not request top-level sign-in", response.Code)
+	}
 	w := request("GET", "/login", nil, nil, "")
 	csrfPattern := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`)
 	match := csrfPattern.FindStringSubmatch(w.Body.String())

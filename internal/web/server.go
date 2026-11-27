@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/HenryQW/music-flow/internal/flow"
+	"modernc.org/sqlite"
 )
 
 type session struct {
@@ -801,8 +802,12 @@ func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) htt
 		}
 		if e != nil || ss.Token == "" || time.Now().After(ss.Expires) || !equal(c.Value, ss.Token) {
 			if r.Method == "GET" {
-				w.Header().Set("HX-Redirect", "/login")
-				http.Redirect(w, r, "/login", 303)
+				if r.Header.Get("HX-Request") == "true" {
+					w.Header().Set("HX-Redirect", "/login")
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
 			} else {
 				http.Error(w, "Sign in before changing jobs or settings."+warning, 401)
 			}
@@ -950,9 +955,19 @@ func (s *Server) jobPageError(w http.ResponseWriter, r *http.Request, p Page, me
 func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := s.store.Scan(r.Context())
 	if e != nil {
-		p, _ := s.jobPage(csrf, 0)
-		p.Error = fmt.Sprintf("Scan stopped after %d new or changed files: %v", n, e)
-		s.render(w, p, 400, "")
+		p, pageErr := s.jobPage(csrf, 0)
+		message := fmt.Sprintf("Scan stopped after %d new or changed files: %v", n, e)
+		if pageErr != nil {
+			s.jobPageError(w, r, p, message+" Cannot read jobs.")
+			return
+		}
+		p.Error = message
+		status := http.StatusBadRequest
+		var dbErr *sqlite.Error
+		if errors.As(e, &dbErr) {
+			status = http.StatusInternalServerError
+		}
+		s.render(w, p, status, "")
 		return
 	}
 	http.Redirect(w, r, "/review?notice="+url.QueryEscape(fmt.Sprintf("Directory discovery found %d new or changed files. Lidarr path observations are shown in Jobs. Nothing has been approved by this scan.", n)), 303)
