@@ -356,11 +356,8 @@ func (s *Store) interruptAlbumPreviewBatch(last *int64, limit int) (int, error) 
 		return 0, err
 	}
 	defer rows.Close()
-	type update struct {
-		id   int64
-		body string
-	}
-	var pending []update
+	// Keep only keys while the cursor is open; a batch can hold many large bodies.
+	var pending []int64
 	count := 0
 	for rows.Next() {
 		var body string
@@ -369,8 +366,19 @@ func (s *Store) interruptAlbumPreviewBatch(last *int64, limit int) (int, error) 
 		}
 		count++
 		var p CorrectionPreview
-		if json.Unmarshal([]byte(body), &p) != nil || !p.Pending {
-			continue
+		if json.Unmarshal([]byte(body), &p) == nil && p.Pending {
+			pending = append(pending, *last)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return 0, err
+	}
+	// Finish the read before changing rows in the same table. The writer lock
+	// keeps each body unchanged, and one commit keeps the batch atomic.
+	for _, id := range pending {
+		var body string
+		if err = tx.QueryRow("SELECT body FROM release_previews WHERE id=?", id).Scan(&body); err != nil {
+			return 0, err
 		}
 		// Retain all unknown fields in the stored record.
 		var fields map[string]json.RawMessage
@@ -383,14 +391,7 @@ func (s *Store) interruptAlbumPreviewBatch(last *int64, limit int) (int, error) 
 		if err != nil {
 			return 0, err
 		}
-		pending = append(pending, update{*last, string(updated)})
-	}
-	if err = rows.Err(); err != nil {
-		return 0, err
-	}
-	// Finish the read before changing rows in the same table.
-	for _, p := range pending {
-		if _, err = tx.Exec("UPDATE release_previews SET body=? WHERE id=?", p.body, p.id); err != nil {
+		if _, err = tx.Exec("UPDATE release_previews SET body=? WHERE id=?", string(updated), id); err != nil {
 			return 0, err
 		}
 	}
