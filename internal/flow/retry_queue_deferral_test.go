@@ -2,9 +2,12 @@ package flow
 
 import (
 	"database/sql"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 func TestRetryJournalQueueDeferral(t *testing.T) {
@@ -75,7 +78,7 @@ func TestRetryJournalQueueDeferral(t *testing.T) {
 }
 
 func TestRetryJournalAmbiguityHasNoQueueAuthority(t *testing.T) {
-	for _, scenario := range []string{"held", "unapproved", "distant deadline", "duplicate retry", "unicode journal alias", "unsupported journal", "second journal", "bad layout"} {
+	for _, scenario := range []string{"held", "unapproved", "distant deadline", "duplicate retry", "unicode journal alias", "unsupported journal", "second journal", "bad layout", "oversized owner"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, _, owner := retryFixture(t, false)
 			defer s.Close()
@@ -94,6 +97,23 @@ func TestRetryJournalAmbiguityHasNoQueueAuthority(t *testing.T) {
 			}
 			if err := s.save(&owner); err != nil {
 				t.Fatal(err)
+			}
+			var transferred bool
+			if scenario == "oversized owner" {
+				raw := recoveryBody(t, s, owner.ID)
+				// JSON permits trailing whitespace. Keep the otherwise eligible journal intact.
+				raw += strings.Repeat(" ", MaxInitialRecordBytes+1-len(raw))
+				if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", raw, owner.ID); err != nil {
+					t.Fatal(err)
+				}
+				base, err := sqlite.NewConnector(filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				original := s.db
+				wrapped := sql.OpenDB(qqBoundsConnector{Connector: base, allQueries: true, large: &transferred})
+				s.db = wrapped
+				defer func() { s.db = original; wrapped.Close() }()
 			}
 			if scenario == "second journal" {
 				other := owner
@@ -127,6 +147,9 @@ func TestRetryJournalAmbiguityHasNoQueueAuthority(t *testing.T) {
 				return nil
 			}); err != nil {
 				t.Fatal(err)
+			}
+			if transferred {
+				t.Fatal("retry priority transferred an oversized saved job")
 			}
 		})
 	}

@@ -580,11 +580,12 @@ func (s *Store) retryJournalOwner(tx *sql.Tx) (int64, time.Time, bool, error) {
 		return 0, time.Time{}, false, err
 	}
 	var raw, source string
-	var hold sql.NullString
-	if err = tx.QueryRow(`SELECT j.body, j.source, h.body_hash FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id WHERE j.id=?`, block.id).Scan(&raw, &source, &hold); err != nil {
+	if err = tx.QueryRow(publicationWaitRecord, block.id, MaxInitialRecordBytes).Scan(&raw, &source); errors.Is(err, sql.ErrNoRows) {
+		return 0, time.Time{}, false, nil
+	} else if err != nil {
 		return 0, time.Time{}, false, err
 	}
-	if hold.Valid || len(raw) > MaxInitialRecordBytes || !validJSONUnicode([]byte(raw)) ||
+	if !validJSONUnicode([]byte(raw)) ||
 		checkEditionRawEvidence([]byte(raw), reflect.TypeOf(Job{}), 0) != nil ||
 		checkProfileDiagnosticKeys([]byte(raw)) != nil {
 		return 0, time.Time{}, false, nil
