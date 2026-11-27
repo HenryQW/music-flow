@@ -71,7 +71,7 @@ func (s *Server) chineseArtistPage(w http.ResponseWriter, r *http.Request, csrf 
 		if e == nil {
 			target := "/convert-artist?id=" + strconv.FormatInt(n, 10)
 			if action == "apply" {
-				target = "/jobs#job-" + strconv.FormatInt(n, 10)
+				target = jobURL(n)
 			}
 			http.Redirect(w, r, target, http.StatusSeeOther)
 			return

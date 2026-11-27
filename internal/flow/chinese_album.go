@@ -331,18 +331,43 @@ func (s *Store) applyChineseReleaseConversion(release, number int64, field, orig
 // interruptAlbumPreviews marks only abandoned reservations after the store lock
 // excludes another process. Completed previews and unrelated records stay intact.
 func (s *Store) interruptAlbumPreviews() error {
+	const batchSize = 32
 	var last int64
 	for {
-		var id int64
-		var body string
-		err := s.db.QueryRow("SELECT id, body FROM release_previews WHERE id > ? ORDER BY id LIMIT 1", last).Scan(&id, &body)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
+		count, err := s.interruptAlbumPreviewBatch(&last, batchSize)
+		if err != nil || count < batchSize {
 			return err
 		}
-		last = id
+	}
+}
+
+func (s *Store) interruptAlbumPreviewBatch(last *int64, limit int) (int, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	// Scan recovery can write through a separate connection during startup.
+	if _, err = tx.Exec("UPDATE release_previews SET body=body WHERE 0"); err != nil {
+		return 0, err
+	}
+	rows, err := tx.Query("SELECT id, body FROM release_previews WHERE id > ? ORDER BY id LIMIT ?", *last, limit)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	type update struct {
+		id   int64
+		body string
+	}
+	var pending []update
+	count := 0
+	for rows.Next() {
+		var body string
+		if err = rows.Scan(last, &body); err != nil {
+			return 0, err
+		}
+		count++
 		var p CorrectionPreview
 		if json.Unmarshal([]byte(body), &p) != nil || !p.Pending {
 			continue
@@ -350,16 +375,24 @@ func (s *Store) interruptAlbumPreviews() error {
 		// Retain all unknown fields in the stored record.
 		var fields map[string]json.RawMessage
 		if err = json.Unmarshal([]byte(body), &fields); err != nil {
-			return err
+			return 0, err
 		}
 		fields["Pending"] = json.RawMessage(`false`)
 		fields["Interrupted"] = json.RawMessage(`true`)
 		updated, err := json.Marshal(fields)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		if _, err = s.db.Exec("UPDATE release_previews SET body=? WHERE id=?", string(updated), id); err != nil {
-			return err
+		pending = append(pending, update{*last, string(updated)})
+	}
+	if err = rows.Err(); err != nil {
+		return 0, err
+	}
+	// Finish the read before changing rows in the same table.
+	for _, p := range pending {
+		if _, err = tx.Exec("UPDATE release_previews SET body=? WHERE id=?", p.body, p.id); err != nil {
+			return 0, err
 		}
 	}
+	return count, tx.Commit()
 }

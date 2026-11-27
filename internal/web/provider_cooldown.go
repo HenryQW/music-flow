@@ -24,7 +24,7 @@ func (s *Server) recoverProviderCooldown(w http.ResponseWriter, r *http.Request,
 		notice, err = s.store.RecoverProviderCooldown(r.PostForm.Get("provider"), r.PostForm.Get("observed"), true)
 	}
 	if err != nil {
-		p, _ := s.jobPage(csrf)
+		p, _ := s.jobPage(csrf, 0)
 		p.Error = err.Error()
 		s.render(w, p, http.StatusBadRequest, "")
 		return

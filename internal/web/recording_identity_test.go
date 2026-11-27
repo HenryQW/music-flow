@@ -458,11 +458,11 @@ func TestRecordingIdentityApprovalRetainsPending(t *testing.T) {
 					t.Fatal("pending controls invented identity or changed unrelated state")
 				}
 				if trial == "no text" || trial == "empty text" || trial == "consents only" {
-					if w.Code != 303 || w.Header().Get("Location") != "/jobs" {
+					if w.Code != 303 || w.Header().Get("Location") != fmt.Sprintf("/jobs?at=%d#job-%d", before.ID, before.ID) {
 						t.Fatal("ordinary successful redirect without pending text changed", w.Code)
 					}
 				} else {
-					if w.Code != 200 || !strings.Contains(body, "Processing approval succeeded") || !strings.Contains(body, "queued") || !strings.Contains(body, "not saved") || !strings.Contains(body, `href="/jobs"`) || strings.Contains(body, "Action not completed") {
+					if w.Code != 200 || !strings.Contains(body, "Processing approval succeeded") || !strings.Contains(body, "queued") || !strings.Contains(body, "not saved") || !strings.Contains(body, fmt.Sprintf(`href="/jobs?at=%d#job-%d"`, before.ID, before.ID)) || strings.Contains(body, "Action not completed") {
 						t.Error("successful approval lost pending inputs or gave a false failure response", w.Code)
 					}
 					assertInputs(t, body, v)

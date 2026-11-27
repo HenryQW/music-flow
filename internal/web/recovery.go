@@ -2,7 +2,6 @@ package web
 
 import (
 	"net/http"
-	"net/url"
 	"strconv"
 )
 
@@ -46,5 +45,5 @@ func (s *Server) archiveJournal(w http.ResponseWriter, r *http.Request, csrf str
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, "/jobs?notice="+url.QueryEscape("Journal archived. All files are kept; the track stays held. Nothing was queued. Check and retry is a separate action."), 303)
+	http.Redirect(w, r, jobURLWithNotice(n, "Journal archived. All files are kept; the track stays held. Nothing was queued. Check and retry is a separate action."), 303)
 }

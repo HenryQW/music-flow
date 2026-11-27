@@ -138,11 +138,11 @@ func TestAutomationPolicyForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := request("GET", "/automation", nil, cookies)
-	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `href="/automation?after=1000#dry-run-results-title"`) || strings.Contains(first.Body.String(), `href="/jobs#job-1001"`) {
+	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), `href="/automation?after=1000#dry-run-results-title"`) || strings.Contains(first.Body.String(), `href="/jobs?at=1001#job-1001"`) {
 		t.Fatal("first dry-run page does not link to the next one at the result limit")
 	}
 	last := request("GET", "/automation?after=1000", nil, cookies)
-	if last.Code != http.StatusOK || !strings.Contains(last.Body.String(), `href="/jobs#job-1001"`) || !strings.Contains(last.Body.String(), `href="/automation#dry-run-results-title"`) || strings.Contains(last.Body.String(), `href="/jobs#job-1000"`) || strings.Contains(last.Body.String(), "Next results") {
+	if last.Code != http.StatusOK || !strings.Contains(last.Body.String(), `href="/jobs?at=1001#job-1001"`) || !strings.Contains(last.Body.String(), `href="/automation#dry-run-results-title"`) || strings.Contains(last.Body.String(), `href="/jobs#job-1000"`) || strings.Contains(last.Body.String(), "Next results") {
 		t.Fatal("last dry-run page lost a result or shows a repeated result or wrong navigation")
 	}
 	for _, query := range []string{"after=", "after=1&after=2", "after=9223372036854775808"} {

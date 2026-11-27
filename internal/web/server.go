@@ -318,7 +318,7 @@ type Page struct {
 	LidarrHints                                                                               []flow.LidarrHint
 	LidarrError                                                                               string
 	HintPage, HintPrevious, HintNext                                                          int
-	Queued                                                                                    int
+	JobCursor, JobNext                                                                        int64
 	Settings                                                                                  flow.Settings
 	SettingsUnavailable                                                                       bool
 	Input, Output                                                                             string
@@ -413,7 +413,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": func(s string) string {
+	}, "humanize": humanize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": func(s string) string {
 		if l, ok := stateLabels[s]; ok {
 			return l
 		}
@@ -823,56 +823,96 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, csrf string) {
 	s.cookie(w, "session", "", -1)
 	http.Redirect(w, r, "/login", 303)
 }
-func (s *Server) jobPage(csrf string) (Page, error) {
+func jobURL(id int64) string {
+	return jobURLWithNotice(id, "")
+}
+
+func jobURLWithNotice(id int64, notice string) string {
+	query := "at=" + strconv.FormatInt(id, 10)
+	if notice != "" {
+		query += "&notice=" + url.QueryEscape(notice)
+	}
+	return (&url.URL{Path: "/jobs", RawQuery: query, Fragment: fmt.Sprintf("job-%d", id)}).String()
+}
+
+func jobsCursor(values url.Values) (int64, error) {
+	raw, ok := values["at"]
+	if !ok {
+		return 0, nil
+	}
+	if len(raw) == 1 {
+		if at, err := strconv.ParseInt(raw[0], 10, 64); err == nil && at > 0 {
+			return at, nil
+		}
+	}
+	return 0, errors.New("Invalid Jobs page cursor.")
+}
+
+func (s *Server) jobPage(csrf string, at int64) (Page, error) {
 	// A completion during the list read must remain visible to the next poll.
 	progress := s.store.JobsProgress()
 	var rows []jobRow
-	e := s.store.VisitJobs(func(j flow.Job, stage string) {
+	next, e := s.store.VisitJobsPage(at, func(j flow.Job, stage string) {
 		row := compactJob(j)
 		if row.State == "active" && stage != "" {
 			row.Message = stage
 		}
 		rows = append(rows, row)
 	})
-	p := Page{Title: "Jobs", CSRF: csrf, Settings: s.store.Settings(), JobsProgress: progress, JobsGeneration: progress.Generation, ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
+	p := Page{Title: "Jobs", CSRF: csrf, JobCursor: at, Settings: s.store.Settings(), JobsProgress: progress, JobsGeneration: progress.Generation, ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
 	if e != nil {
 		return p, e
 	}
-	p.JobRows = rows
+	p.JobRows, p.JobNext = rows, next
 	p.HintPage = 1
 	p.Lidarr, e = s.store.LidarrStatus()
 	p.LidarrHints = p.Lidarr.Hints[:min(50, len(p.Lidarr.Hints))]
 	if len(p.Lidarr.Hints) > 50 {
 		p.HintNext = 2
 	}
-	for _, j := range rows {
-		if j.State == "queued" {
-			p.Queued++
-		}
-	}
 	return p, e
 }
 
 func (s *Server) jobsStatus(w http.ResponseWriter, r *http.Request, csrf string) {
-	generation, err := strconv.ParseUint(r.URL.Query().Get("generation"), 10, 64)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "Invalid Jobs query.", http.StatusBadRequest)
+		return
+	}
+	generation, err := strconv.ParseUint(query.Get("generation"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid Jobs list version.", http.StatusBadRequest)
 		return
 	}
-	page, _ := strconv.Atoi(r.URL.Query().Get("reports"))
+	at, err := jobsCursor(query)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	page, _ := strconv.Atoi(query.Get("reports"))
 	progress := s.store.JobsProgress()
-	s.render(w, Page{CSRF: csrf, HintPage: max(1, page), JobsProgress: progress, JobsGeneration: generation,
+	s.render(w, Page{CSRF: csrf, HintPage: max(1, page), JobCursor: at, JobsProgress: progress, JobsGeneration: generation,
 		RefreshJobs: progress.Generation != generation}, http.StatusOK, "jobs-status")
 }
 
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
-	p, e := s.jobPage(csrf)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "Invalid Jobs query.", http.StatusBadRequest)
+		return
+	}
+	at, err := jobsCursor(query)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	p, e := s.jobPage(csrf, at)
 	if e != nil {
 		s.jobPageError(w, r, p, "Cannot read jobs.")
 		return
 	}
-	p.Notice = r.URL.Query().Get("notice")
-	page, _ := strconv.Atoi(r.URL.Query().Get("reports"))
+	p.Notice = query.Get("notice")
+	page, _ := strconv.Atoi(query.Get("reports"))
 	if page > 1 && page <= (len(p.Lidarr.Hints)+49)/50 {
 		p.HintPage = page
 		start := (page - 1) * 50
@@ -910,7 +950,7 @@ func (s *Server) jobPageError(w http.ResponseWriter, r *http.Request, p Page, me
 func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := s.store.Scan(r.Context())
 	if e != nil {
-		p, _ := s.jobPage(csrf)
+		p, _ := s.jobPage(csrf, 0)
 		p.Error = fmt.Sprintf("Scan stopped after %d new or changed files: %v", n, e)
 		s.render(w, p, 400, "")
 		return
@@ -1272,10 +1312,10 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 		// Approval already committed. Retain text without reloading a review,
 		// restoring consent or suggesting that processing approval failed.
-		s.render(w, Page{RelationshipInputs: inputs}, 200, "recording-identity-approved")
+		s.render(w, Page{Job: j, RelationshipInputs: inputs}, 200, "recording-identity-approved")
 		return
 	}
-	http.Redirect(w, r, "/jobs", 303)
+	http.Redirect(w, r, jobURL(n), http.StatusSeeOther)
 }
 
 // decisions reads one explicit choice, verify or omit, for each identifier
@@ -1397,7 +1437,7 @@ func (s *Server) verifyIdentifiers(w http.ResponseWriter, r *http.Request, csrf 
 		jobReadError(w, r, e)
 		return
 	}
-	http.Redirect(w, r, "/jobs?notice="+url.QueryEscape(j.Message), 303)
+	http.Redirect(w, r, jobURLWithNotice(n, j.Message), 303)
 }
 
 // identity records the identity decision for a changed source. A different
@@ -1759,6 +1799,10 @@ func releases(c []flow.Candidate) int {
 
 func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := id(r)
+	at, cursorErr := jobsCursor(r.PostForm)
+	if e == nil {
+		e = cursorErr
+	}
 	if e == nil {
 		rev, err := strconv.Atoi(r.PostForm.Get("revision"))
 		if err != nil || rev < 1 {
@@ -1768,12 +1812,12 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 	}
 	if e != nil {
-		p, _ := s.jobPage(csrf)
+		p, _ := s.jobPage(csrf, at)
 		p.Error = e.Error()
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, "/jobs", 303)
+	http.Redirect(w, r, jobURL(n), http.StatusSeeOther)
 }
 func (s *Server) settingsPage(csrf string) Page {
 	settings, err := s.store.ValidatedSettings()
@@ -1966,7 +2010,7 @@ func (s *Server) retain(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, "/jobs?notice="+url.QueryEscape("External output changes retained. Check the track status before taking further action."), 303)
+	http.Redirect(w, r, jobURLWithNotice(n, "External output changes retained. Check the track status before taking further action."), 303)
 }
 
 // linkView compares a reviewed track with a published track and observes the
@@ -2163,7 +2207,7 @@ func (s *Server) applyLyrics(w http.ResponseWriter, r *http.Request, csrf string
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, "/jobs?notice="+url.QueryEscape("Lyric refresh approved and queued. The published copy stays until the replacement is validated."), 303)
+	http.Redirect(w, r, jobURLWithNotice(n, "Lyric refresh approved and queued. The published copy stays until the replacement is validated."), 303)
 }
 
 // refreshView shows a published track's refresh preview, or why it cannot
@@ -2247,7 +2291,7 @@ func (s *Server) applyRefresh(w http.ResponseWriter, r *http.Request, csrf strin
 	default:
 		e = errors.New("choose a named iTunes or MusicBrainz refresh action")
 	}
-	s.refreshDone(w, r, csrf, n, e, "/jobs?notice="+url.QueryEscape("Metadata refresh approved and queued. The published copy stays until the replacement is validated."))
+	s.refreshDone(w, r, csrf, n, e, jobURLWithNotice(n, "Metadata refresh approved and queued. The published copy stays until the replacement is validated."))
 }
 func (s *Server) applyArtistRefresh(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := id(r)
@@ -2265,7 +2309,7 @@ func (s *Server) applyArtistRefresh(w http.ResponseWriter, r *http.Request, csrf
 	default:
 		e = s.store.ApplyArtistRefresh(n, rev, number, r.PostForm.Get("itunes_artist_note"), true)
 	}
-	s.refreshDone(w, r, csrf, n, e, "/jobs?notice="+url.QueryEscape("iTunes artist refresh approved and queued. Other metadata is unchanged."))
+	s.refreshDone(w, r, csrf, n, e, jobURLWithNotice(n, "iTunes artist refresh approved and queued. Other metadata is unchanged."))
 }
 
 func (s *Server) refreshDone(w http.ResponseWriter, r *http.Request, csrf string, n int64, e error, next string) {

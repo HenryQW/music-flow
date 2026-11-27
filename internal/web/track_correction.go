@@ -71,7 +71,7 @@ func (s *Server) trackCorrectionPage(w http.ResponseWriter, r *http.Request, csr
 			e = s.store.CorrectTrack(n, rev, tags, r.PostForm.Get("note"), true, true)
 		}
 		if e == nil {
-			http.Redirect(w, r, "/jobs#job-"+strconv.FormatInt(n, 10), http.StatusSeeOther)
+			http.Redirect(w, r, jobURL(n), http.StatusSeeOther)
 			return
 		}
 		p.Error, status = e.Error(), 400
