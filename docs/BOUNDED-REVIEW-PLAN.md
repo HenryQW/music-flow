@@ -21,7 +21,21 @@
 
 ## Current compatibility limit
 
-The existing Review contract permits ordinary saved jobs larger than the initial-library limits. The Review list decodes every row in its original order to detect corrupt records, including those outside the displayed page. Each page retains display fields for up to 100 tracks awaiting review. The older-reviews link starts with the next matching database row key. A single saved record or display field can still be large. Selected-job reads retain legacy unbounded reads. Detail pages stream link targets in descending decode order and retain compact projections, but each job body is still transferred and decoded without a size limit. Large rows and large target projections can consume memory proportional to their saved data. The SQLite driver copies each complete text value into Go, and existing validation decodes complete JSON records. Pagination alone cannot bound an individual field. A fully compatible bound needs a tested streaming storage, validation and rendering design; a fixed cap or read-only hold would restrict currently valid jobs. The earlier 512 KiB limit is specific to initial-library admission and does not justify such a restriction here. Optional release comparisons remain bounded and report incomplete results when they cannot inspect every relevant row.
+The Review list keeps a derived SQLite index of membership and display fields. Opening the store atomically installs the index and marks all current jobs for validation. Inserts and body updates from any SQLite connection invalidate the affected entries in the same transaction. The next list request decodes those jobs newest first, including jobs outside the requested page. It reads bodies without the SQLite writer lock, in batches of at most 64 jobs. A batch ends after the job that brings its bodies to 4 MiB, so one large job can make a batch larger than 4 MiB together with earlier jobs. A short write transaction installs each batch. It installs a projection only while the job still has the decoded body, so a concurrent change stays pending. When another SQLite connection holds the lock (`SQLITE_BUSY`), the refresh stops and the remaining jobs stay pending; other install errors fail the list. One read-only page snapshot decodes any pending jobs itself, so a decode failure still fails the list with the `List` error. Review membership follows the saved job state, including jobs with a separate capacity hold.
+
+The total, 100 displayed tracks and first omitted row key come from one snapshot. A page with current entries reads at most 100 cached summaries of 65,536 bytes each. When a summary exceeds that size, the page reads that displayed job in full. The cache limit never restricts access to a legacy job. Counting still visits matching keys. The first list request after open and later batches of changed jobs can require unbounded validation work.
+
+Selected-job reads and detail-page link targets still transfer complete bodies. Optional release comparisons report an incomplete result when a relevant row cannot be checked safely.
+
+### Review list verification
+
+The focused Linux run passed seven flow tests and six web tests. A separate writer with no busy timeout commits while a cold list refresh is between its body reads and its install; the page shows the committed title. In a second test, the writer commits a change and then holds the lock while the refresh, with no busy timeout, tries to install; the page shows the committed rows and the cache stays empty. The instrumented SQLite driver observed a transfer above 524,288 bytes for a newly changed job. After an insert from another connection, the next list returned both jobs without another transfer above that size.
+
+| Package | Test selection |
+| --- | --- |
+| `internal/flow` | `^TestReview(JobsPreservesListBehavior\|ReadConcurrentOversizedJob\|ListLegacyHoldAndReplacement\|ListRefreshAllowsSeparateWriter\|ListInstallYieldsToHeldWriterLock)$` |
+| `internal/flow` | `^Test(QueueStartupBeforeTriggerInstallation\|EditionCapacityHoldRestartAndEditedRow)$` |
+| `internal/web` | `^TestReview(PagesKeepOlderTracksReachable\|Oversized.*)$` |
 
 ## Review Focus
 
@@ -38,7 +52,8 @@ The existing Review contract permits ordinary saved jobs larger than the initial
 **Interfaces:** Keep existing public review contracts unless a bounded, read-only variant is necessary. Use the existing QQ Music bounded reader only where its admission contract applies.
 
 - [x] Trace each caller and reproduce excessive transfers with a separate SQLite writer and an instrumented driver.
-- [ ] Bound the Review list, selected job and link targets while preserving valid legacy access. Optional release comparisons now report incomplete results without inferring missing targets.
+- [x] Read unchanged Review list pages from validated display summaries. Preserve large displays and exact pagination.
+- [ ] Bound selected-job and link-target reads while preserving valid legacy access.
 - [x] Bind the displayed comparison to the displayed job observation, including same-revision changes from another SQLite writer.
 - [x] Check QQ Music save and album-history byte admissions without materializing oversized values.
 - [x] Run synthetic regressions and existing review, release-value, relationship and QQ Music tests.

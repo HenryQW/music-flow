@@ -156,7 +156,7 @@ func checkArtistWriteSchema(tx *sql.Tx) error {
 	if temp != 0 {
 		return errors.New("temporary database objects could intercept the album artist write")
 	}
-	rows, err := tx.Query(`SELECT sql FROM main.sqlite_schema WHERE type='trigger' AND tbl_name COLLATE NOCASE IN ('jobs','job_changes','job_lifetimes','edition_capacity_holds','automation_membership_revision','history','release_correction_notes','release_itunes_artist_reviews','release_itunes_artist_observations')`)
+	rows, err := tx.Query(`SELECT sql FROM main.sqlite_schema WHERE type='trigger' AND tbl_name COLLATE NOCASE IN ('jobs','job_changes','review_list','job_lifetimes','edition_capacity_holds','automation_membership_revision','history','release_correction_notes','release_itunes_artist_reviews','release_itunes_artist_observations')`)
 	if err != nil {
 		return err
 	}
@@ -168,7 +168,7 @@ func checkArtistWriteSchema(tx *sql.Tx) error {
 		}
 		// SQLite omits IF NOT EXISTS in the stored trigger definition.
 		known := strings.Replace(ddl, "CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS ", 1) + ";"
-		if !strings.Contains(jobChangeTriggers, known) && !strings.Contains(automationDryRunSchema, known) && !strings.Contains(correctionLedgerSchema, known) {
+		if !strings.Contains(jobChangeTriggers, known) && !strings.Contains(automationDryRunSchema, known) && !strings.Contains(correctionLedgerSchema, known) && !strings.Contains(reviewListSchema, known) {
 			return errors.New("unsupported trigger on album artist evidence or History")
 		}
 	}

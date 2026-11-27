@@ -1215,10 +1215,13 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			http.Error(w, "Invalid Review page cursor.", http.StatusBadRequest)
 			return
 		}
-		p.JobNext, p.ReviewTotal, err = s.store.VisitReviewPage(p.JobCursor, func(j flow.Job) {
-			row := jobRow{ID: j.ID, State: j.State, Source: j.Source, Track: track(j), ShowMessage: j.Approved != nil || j.Lookup != nil}
-			if row.ShowMessage {
-				row.Message = j.Message
+		p.JobNext, p.ReviewTotal, err = s.store.VisitReviewPage(p.JobCursor, func(item flow.ReviewListItem) {
+			row := jobRow{
+				ID: item.ID, State: "review", Source: item.Source, ShowMessage: item.Message != nil,
+				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album},
+			}
+			if item.Message != nil {
+				row.Message = *item.Message
 			}
 			p.JobRows = append(p.JobRows, row)
 		})

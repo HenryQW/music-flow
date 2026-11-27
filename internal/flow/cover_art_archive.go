@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"log"
 	"mime"
@@ -26,8 +29,8 @@ var archiveMetadataHost = regexp.MustCompile(`^(ia|dn)[0-9]{6,8}\.[a-z]{2}\.arch
 
 func coverArtRedirect(location, release string, hop int) (string, error) {
 	bad := errors.New("Cover Art Archive returned an unsupported listing redirect")
-	u, err := url.Parse(location)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Host != u.Hostname() || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
+	u, ok := archiveURL(location)
+	if !ok {
 		return "", bad
 	}
 	if hop == 0 {
@@ -48,7 +51,126 @@ func coverArtRedirect(location, release string, hop int) (string, error) {
 	return u.String(), nil
 }
 
-// coverArtArchive requests metadata only and never follows image URLs.
+// archiveURL parses a redirect target without credentials, port, query,
+// fragment or alternative path encoding.
+func archiveURL(location string) (*url.URL, bool) {
+	u, err := url.Parse(location)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host != u.Hostname() || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
+		return nil, false
+	}
+	return u, true
+}
+
+// coverArtImageFormats maps an archive file suffix to its media type and Go
+// decoder name. Other stored suffixes, such as GIF and PDF, are refused.
+var coverArtImageFormats = map[string][2]string{"jpg": {"image/jpeg", "jpeg"}, "png": {"image/png", "png"}}
+
+// Decoding allocates memory for every pixel, so the decoded size is bounded
+// as well as the encoded size (maxArtworkBytes, the embedding limit).
+const (
+	maxCoverArtSide   = 6000
+	maxCoverArtPixels = 16 << 20
+)
+
+// coverArtImageRedirect accepts only the original archive file of this exact
+// release and image: never a thumbnail, another image or another release.
+// It returns the validated target and the stored file suffix.
+func coverArtImageRedirect(location, release, id string, hop int) (string, string, error) {
+	bad := errors.New("Cover Art Archive returned an unsupported image redirect")
+	u, ok := archiveURL(location)
+	if !ok {
+		return "", "", bad
+	}
+	parts := strings.Split(u.Path, "/")
+	var name string
+	switch {
+	case hop == 0 && u.Host == "archive.org" && len(parts) == 4 && parts[0] == "" && parts[1] == "download" && parts[2] == "mbid-"+release:
+		name = parts[3]
+	case hop == 1 && archiveMetadataHost.MatchString(u.Host) && len(parts) == 5 && parts[0] == "" && parts[2] == "items" && parts[3] == "mbid-"+release:
+		if n, e := strconv.Atoi(parts[1]); e != nil || n < 0 || len(parts[1]) > 3 || strconv.Itoa(n) != parts[1] {
+			return "", "", bad
+		}
+		name = parts[4]
+	default:
+		return "", "", bad
+	}
+	suffix, ok := strings.CutPrefix(name, "mbid-"+release+"-"+id+".")
+	if _, known := coverArtImageFormats[suffix]; !ok || !known {
+		return "", "", bad
+	}
+	return u.String(), suffix, nil
+}
+
+// coverArtImage is one retrieved original image, bound to the requested
+// release and image identifiers. Nothing saves or embeds it: any runtime use
+// needs established reuse rights and a separate identity approval.
+type coverArtImage struct {
+	Release, ID, Format string
+	Width, Height       int
+	SHA256              string
+	Data                []byte
+}
+
+// image retrieves one exact original image through the documented
+// /release/{mbid}/{id} endpoint, with the same pacing and cooldown as the
+// listing. It never uses front, back, thumbnail, release-group or
+// provider-supplied URLs. No service path calls it: it is disabled until
+// rights and identity approval exist, and only offline tests exercise it.
+func (c *coverArtArchive) image(ctx context.Context, release, id string) (coverArtImage, error) {
+	if n, err := strconv.ParseUint(id, 10, 64); !mbid.MatchString(release) || err != nil || n == 0 || strconv.FormatUint(n, 10) != id {
+		return coverArtImage{}, errors.New("artwork needs a canonical MusicBrainz release and Cover Art Archive image identifier")
+	}
+	done, err := c.begin(ctx)
+	if err != nil {
+		return coverArtImage{}, err
+	}
+	defer done()
+	var suffix string
+	redirects := 0
+	result := coverArtImage{Release: release, ID: id}
+	err = c.exchange(ctx, "https://coverartarchive.org/release/"+release+"/"+id, "image/jpeg, image/png", func(location string, hop int) (string, error) {
+		target, s, e := coverArtImageRedirect(location, release, id, hop)
+		if e != nil || (hop == 1 && s != suffix) {
+			return "", errors.New("Cover Art Archive returned an unsupported image redirect")
+		}
+		suffix = s
+		redirects++
+		return target, nil
+	}, func(resp *http.Response) error {
+		// The image must come from the archive server named by both redirects.
+		if redirects != 2 {
+			return &ProviderError{"Cover Art Archive returned an image without the documented redirects."}
+		}
+		format := coverArtImageFormats[suffix]
+		mediaType, _, mimeErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if mimeErr != nil || mediaType != format[0] {
+			return &ProviderError{"Cover Art Archive returned an unexpected image type."}
+		}
+		if resp.ContentLength > maxArtworkBytes {
+			return &ProviderError{"Cover Art Archive image exceeds the 2 MiB artwork limit."}
+		}
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxArtworkBytes+1))
+		if readErr != nil || len(data) == 0 || len(data) > maxArtworkBytes {
+			return &ProviderError{"Cover Art Archive returned an unreadable, empty or oversized image."}
+		}
+		cfg, name, e := image.DecodeConfig(bytes.NewReader(data))
+		if e != nil || name != format[1] || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxCoverArtSide || cfg.Height > maxCoverArtSide || cfg.Width*cfg.Height > maxCoverArtPixels {
+			return &ProviderError{"Cover Art Archive image has an unsupported format or size."}
+		}
+		if _, _, e = image.Decode(bytes.NewReader(data)); e != nil {
+			return &ProviderError{"Cover Art Archive image could not be decoded."}
+		}
+		result.Format, result.Width, result.Height, result.SHA256, result.Data = suffix, cfg.Width, cfg.Height, artworkHash(data), data
+		return nil
+	})
+	if err != nil {
+		return coverArtImage{}, err
+	}
+	return result, nil
+}
+
+// coverArtArchive requests release listings and, offline only, exact images.
+// It never follows image URLs from a listing.
 type coverArtArchive struct {
 	db       *sql.DB
 	disabled bool
@@ -72,34 +194,12 @@ func (c *coverArtArchive) listing(ctx context.Context, release string) (result c
 	if !mbid.MatchString(release) {
 		return coverArtListing{}, errors.New("release identifier must be a canonical MusicBrainz identifier")
 	}
-	done, err := lockProviderRequest(ctx, c.dispatch)
+	done, err := c.begin(ctx)
 	if err != nil {
 		return coverArtListing{}, err
 	}
 	defer done()
-	if c.disabled {
-		return coverArtListing{}, &ProviderError{"Cover Art Archive cooldown is unavailable; manual recovery is required."}
-	}
 	if c.db != nil {
-		var saved string
-		err = c.db.QueryRowContext(ctx, "SELECT until FROM cover_art_cooldown WHERE id=1").Scan(&saved)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return coverArtListing{}, &ProviderError{"Cover Art Archive cooldown could not be checked."}
-		}
-		if err == nil {
-			if saved == "pending" {
-				return coverArtListing{}, &ProviderError{"Cover Art Archive request was interrupted before its cooldown was saved; manual recovery is required."}
-			}
-			at, e := time.Parse(time.RFC3339Nano, saved)
-			if e != nil {
-				return coverArtListing{}, &ProviderError{"Cover Art Archive cooldown is invalid."}
-			}
-			c.mu.Lock()
-			if at.After(c.next) {
-				c.next = at
-			}
-			c.mu.Unlock()
-		}
 		// A recent validated listing needs no request, pause or cooldown.
 		hit, at, e := cached(c.db, "cover_art_cache", release, c.ttl, &result)
 		if e != nil {
@@ -116,15 +216,88 @@ func (c *coverArtArchive) listing(ctx context.Context, release string) (result c
 			return result, nil
 		}
 	}
-	if err = c.reserve(ctx, "Cover Art Archive", "a pause between requests"); err != nil {
+	err = c.exchange(ctx, "https://coverartarchive.org/release/"+release+"/", "application/json", func(location string, hop int) (string, error) {
+		return coverArtRedirect(location, release, hop)
+	}, func(resp *http.Response) error {
+		mediaType, _, mimeErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if mimeErr != nil || mediaType != "application/json" {
+			return &ProviderError{"Cover Art Archive returned an unexpected response type."}
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+		if readErr != nil || len(body) > 1<<20 {
+			return &ProviderError{"Cover Art Archive returned an unreadable or oversized listing."}
+		}
+		var e error
+		if result, e = readCoverArtListing(body, release); e != nil {
+			return &ProviderError{"Cover Art Archive returned an unsupported release listing."}
+		}
+		result.At = time.Now().UTC()
+		return nil
+	})
+	if err != nil {
 		return coverArtListing{}, err
 	}
-	if err = checkProviderRequest(ctx); err != nil {
-		return coverArtListing{}, err
+	// Only a complete validated listing is reused. A failed cache write keeps
+	// the valid listing; the next request asks again.
+	if c.db != nil {
+		if err := keep(c.db, "cover_art_cache", release, result.At, c.ttl, result); err != nil {
+			log.Printf("Cover Art Archive listing was not cached: %v", err)
+		}
+	}
+	return result, nil
+}
+
+// begin admits one request at a time and loads the saved cooldown. The caller
+// must call the returned function when it finishes.
+func (c *coverArtArchive) begin(ctx context.Context) (func(), error) {
+	done, err := lockProviderRequest(ctx, c.dispatch)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(e error) (func(), error) { done(); return nil, e }
+	if c.disabled {
+		return fail(&ProviderError{"Cover Art Archive cooldown is unavailable; manual recovery is required."})
+	}
+	if c.db == nil {
+		return done, nil
+	}
+	var saved string
+	err = c.db.QueryRowContext(ctx, "SELECT until FROM cover_art_cooldown WHERE id=1").Scan(&saved)
+	if errors.Is(err, sql.ErrNoRows) {
+		return done, nil
+	}
+	if err != nil {
+		return fail(&ProviderError{"Cover Art Archive cooldown could not be checked."})
+	}
+	if saved == "pending" {
+		return fail(&ProviderError{"Cover Art Archive request was interrupted before its cooldown was saved; manual recovery is required."})
+	}
+	at, err := time.Parse(time.RFC3339Nano, saved)
+	if err != nil {
+		return fail(&ProviderError{"Cover Art Archive cooldown is invalid."})
+	}
+	c.mu.Lock()
+	if at.After(c.next) {
+		c.next = at
+	}
+	c.mu.Unlock()
+	return done, nil
+}
+
+// exchange sends one paced request chain after begin. It follows only the
+// redirects that next validates: a 307 first and a 302 second. read receives
+// the final 200 response before the cooldown is saved. A transport failure
+// after dispatch leaves the cooldown pending for manual recovery.
+func (c *coverArtArchive) exchange(ctx context.Context, target, accept string, next func(location string, hop int) (string, error), read func(*http.Response) error) (resultErr error) {
+	if err := c.reserve(ctx, "Cover Art Archive", "a pause between requests"); err != nil {
+		return err
+	}
+	if err := checkProviderRequest(ctx); err != nil {
+		return err
 	}
 	if c.db != nil {
 		if _, err := c.db.ExecContext(ctx, "INSERT INTO cover_art_cooldown(id,until) VALUES(1,'pending') ON CONFLICT(id) DO UPDATE SET until='pending'"); err != nil {
-			return coverArtListing{}, &ProviderError{"Cover Art Archive request could not be reserved."}
+			return &ProviderError{"Cover Art Archive request could not be reserved."}
 		}
 	}
 	unknownCooldown := false
@@ -143,39 +316,30 @@ func (c *coverArtArchive) listing(ctx context.Context, release string) (result c
 		if c.db != nil {
 			if _, err := c.db.Exec("INSERT INTO cover_art_cooldown(id,until) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET until=excluded.until", at.UTC().Format(time.RFC3339Nano)); err != nil {
 				c.disabled = true
-				result = coverArtListing{}
 				resultErr = &ProviderError{"Cover Art Archive cooldown could not be saved; manual recovery is required."}
 			}
 		}
-		// Only a complete validated listing is reused.
-		if c.db != nil && resultErr == nil {
-			// A failed cache write keeps the valid listing; the next request asks again.
-			if err := keep(c.db, "cover_art_cache", release, result.At, c.ttl, result); err != nil {
-				log.Printf("Cover Art Archive listing was not cached: %v", err)
-			}
-		}
 	}()
-	target := "https://coverartarchive.org/release/" + release + "/"
 	for hop := 0; hop < 3; hop++ {
 		if hop > 0 {
-			if err = c.reserve(ctx, "Cover Art Archive", "a pause between requests"); err != nil {
-				return coverArtListing{}, err
+			if err := c.reserve(ctx, "Cover Art Archive", "a pause between requests"); err != nil {
+				return err
 			}
-			if err = checkProviderRequest(ctx); err != nil {
-				return coverArtListing{}, err
+			if err := checkProviderRequest(ctx); err != nil {
+				return err
 			}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
-			return coverArtListing{}, &ProviderError{"Cover Art Archive request could not be prepared."}
+			return &ProviderError{"Cover Art Archive request could not be prepared."}
 		}
 		req.Header.Set("User-Agent", userAgent)
-		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept", accept)
 		releaseGuard := func() {}
 		if guard, ok := ctx.Value(coverArtDispatchGuardKey{}).(func() (func(), error)); ok {
 			releaseGuard, err = guard()
 			if err != nil {
-				return coverArtListing{}, err
+				return err
 			}
 		}
 		resp, err := func() (*http.Response, error) {
@@ -184,7 +348,7 @@ func (c *coverArtArchive) listing(ctx context.Context, release string) (result c
 		}()
 		if err != nil {
 			unknownCooldown = true
-			return coverArtListing{}, &ProviderError{"Cover Art Archive could not be reached; its cooldown is unknown and manual recovery is required."}
+			return &ProviderError{"Cover Art Archive could not be reached; its cooldown is unknown and manual recovery is required."}
 		}
 		if wait := retryAfter(resp.Header); wait > 0 {
 			c.mu.Lock()
@@ -197,35 +361,22 @@ func (c *coverArtArchive) listing(ctx context.Context, release string) (result c
 			c.pause(resp.Header)
 		}
 		if (hop == 0 && resp.StatusCode == http.StatusTemporaryRedirect) || (hop == 1 && resp.StatusCode == http.StatusFound) {
-			target, err = coverArtRedirect(resp.Header.Get("Location"), release, hop)
+			target, err = next(resp.Header.Get("Location"), hop)
 			resp.Body.Close()
 			if err != nil {
-				return coverArtListing{}, err
+				return err
 			}
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			return coverArtListing{}, &ProviderError{fmt.Sprintf("Cover Art Archive returned HTTP %d.", resp.StatusCode)}
+			return &ProviderError{fmt.Sprintf("Cover Art Archive returned HTTP %d.", resp.StatusCode)}
 		}
-		mediaType, _, mimeErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-		if mimeErr != nil || mediaType != "application/json" {
-			resp.Body.Close()
-			return coverArtListing{}, &ProviderError{"Cover Art Archive returned an unexpected response type."}
-		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+		err = read(resp)
 		resp.Body.Close()
-		if readErr != nil || len(body) > 1<<20 {
-			return coverArtListing{}, &ProviderError{"Cover Art Archive returned an unreadable or oversized listing."}
-		}
-		result, err = readCoverArtListing(body, release)
-		if err != nil {
-			return coverArtListing{}, &ProviderError{"Cover Art Archive returned an unsupported release listing."}
-		}
-		result.At = time.Now().UTC()
-		return result, nil
+		return err
 	}
-	return coverArtListing{}, &ProviderError{"Cover Art Archive returned too many listing redirects."}
+	return &ProviderError{"Cover Art Archive returned too many redirects."}
 }
 
 // CoverArtObservation records a request about an inspected release, without
