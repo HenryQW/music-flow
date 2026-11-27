@@ -1285,12 +1285,16 @@ func (s *Store) get(id int64) (Job, error) {
 }
 
 func (s *Store) getWithBody(id int64) (Job, string, error) {
-	if err := checkNoEditionHold(s.db, id); err != nil {
+	return readJobWithBody(s.db, id)
+}
+
+func readJobWithBody(q holdQuery, id int64) (Job, string, error) {
+	if err := checkNoEditionHold(q, id); err != nil {
 		return Job{}, "", err
 	}
 	var j Job
 	var b string
-	e := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&b)
+	e := q.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&b)
 	if e != nil {
 		return j, "", e
 	}
@@ -1606,7 +1610,7 @@ func (s *Store) Get(id int64) (Job, error) {
 	if err != nil {
 		return j, err
 	}
-	if err = s.resolveChineseAlbumHistory(&j); err != nil {
+	if err = resolveChineseAlbumHistory(s.db, &j); err != nil {
 		return Job{}, err
 	}
 	return j, nil
@@ -1616,10 +1620,10 @@ func (s *Store) Get(id int64) (Job, error) {
 func (s *Store) ResolveChineseAlbumHistory(j *Job) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.resolveChineseAlbumHistory(j)
+	return resolveChineseAlbumHistory(s.db, j)
 }
 
-func (s *Store) resolveChineseAlbumHistory(j *Job) error {
+func resolveChineseAlbumHistory(q editionQuery, j *Job) error {
 	j.ChineseAlbumHistory = slices.Clone(j.ChineseAlbumHistory)
 	for i := range j.ChineseAlbumHistory {
 		d := &j.ChineseAlbumHistory[i]
@@ -1629,7 +1633,7 @@ func (s *Store) resolveChineseAlbumHistory(j *Job) error {
 		p := d.Preview
 		if p == nil {
 			var body sql.NullString
-			if err := s.db.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM chinese_album_snapshots WHERE id=?", MaxInitialRecordBytes, d.Snapshot).Scan(&body); err != nil {
+			if err := q.QueryRow("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM chinese_album_snapshots WHERE id=?", MaxInitialRecordBytes, d.Snapshot).Scan(&body); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return fmt.Errorf("album conversion history snapshot %d is missing", d.Snapshot)
 				}
@@ -2827,7 +2831,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	}
 	// Resolve copies so display-only snapshots do not enter the saved link.
 	for _, job := range []Job{j, old} {
-		if e = s.resolveChineseAlbumHistory(&job); e != nil {
+		if e = resolveChineseAlbumHistory(s.db, &job); e != nil {
 			return fmt.Errorf("cannot link track %d: %w", job.ID, e)
 		}
 	}

@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -425,6 +426,34 @@ func (j Job) CanLeave() error {
 		return errors.New("this track has queued, processing or pending publication work; let it finish first")
 	}
 	return nil
+}
+
+// PreviewLeave reads the displayed track and its release members from one
+// snapshot. A track that cannot leave needs only its own history and state.
+func (s *Store) PreviewLeave(ctx context.Context, id int64) (Job, []Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return Job{}, nil, err
+	}
+	defer tx.Rollback()
+	j, _, err := readJobWithBody(tx, id)
+	if err != nil {
+		return Job{}, nil, err
+	}
+	if err := resolveChineseAlbumHistory(tx, &j); err != nil {
+		return Job{}, nil, err
+	}
+	var group []Job
+	if j.CanLeave() == nil {
+		group, err = readReleaseMembers(tx, j)
+		if err != nil {
+			return Job{}, nil, err
+		}
+		slices.SortFunc(group, compareJobSource)
+	}
+	return j, group, tx.Commit()
 }
 
 // Leave removes a track from its release after the administrator confirmed

@@ -270,7 +270,7 @@ func (s *Store) QQMusicReviewJob(id int64) (Job, error) {
 	if err != nil {
 		return j, err
 	}
-	if err = s.resolveChineseAlbumHistory(&j); err != nil {
+	if err = resolveChineseAlbumHistory(s.db, &j); err != nil {
 		return Job{}, err
 	}
 	return j, nil

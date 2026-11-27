@@ -215,11 +215,11 @@ func (s *Store) reviewReleaseValuesLocked(id int64, expected *reviewObservation)
 	return s.releaseValuesFromMembers(target, jobs)
 }
 
-// releaseValueMembers decodes every job in List order before authority checks.
+// readReleaseMembers decodes every job in List order before authority checks.
 // Call under the store lock. Retain complete jobs only for the target release;
 // a very large single release remains unbounded, as does each decoded job.
-func (s *Store) releaseValueMembers(target Job) ([]Job, error) {
-	rows, err := s.db.Query("SELECT body FROM jobs ORDER BY id DESC")
+func readReleaseMembers(q holdQuery, target Job) ([]Job, error) {
+	rows, err := q.Query("SELECT body FROM jobs ORDER BY id DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +244,7 @@ func (s *Store) releaseValueMembers(target Job) ([]Job, error) {
 // releaseValues reads current authority under the caller's store lock.
 func (s *Store) releaseValues(j Job) (ReleaseReusePage, error) {
 	p := ReleaseReusePage{}
-	jobs, err := s.releaseValueMembers(j)
+	jobs, err := readReleaseMembers(s.db, j)
 	if err != nil {
 		return p, err
 	}
@@ -297,7 +297,7 @@ func (s *Store) SelectReleaseValues(id int64, rev int, sourceHash, token string,
 	if j.DraftRelease != nil {
 		return errors.New("discard the saved release choices before selecting again")
 	}
-	jobs, err := s.releaseValueMembers(j)
+	jobs, err := readReleaseMembers(s.db, j)
 	if err != nil {
 		return err
 	}
