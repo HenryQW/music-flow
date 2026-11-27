@@ -64,7 +64,7 @@ func TestDifferentRelationshipDraftPublication(t *testing.T) {
 				t.Fatal("restart lost different-identity preview")
 			}
 			j = selectDraftRelationships(t, s, j, keys...)
-			draft := j.DraftRelationships
+			draft := *j.DraftRelationships
 			if !reflect.DeepEqual(j.Approved, prior.Approved) || !reflect.DeepEqual(j.Roles, prior.Roles) || !reflect.DeepEqual(j.Work, prior.Work) || !reflect.DeepEqual(j.TitleResolution, prior.TitleResolution) || !reflect.DeepEqual(j.Proposed, prior.Proposed) || j.State != "review" || j.Pending != nil {
 				t.Fatal("draft changed earlier approval or current source metadata")
 			}
@@ -75,7 +75,7 @@ func TestDifferentRelationshipDraftPublication(t *testing.T) {
 			s.Close()
 			s = reopen()
 			j = mustJob(t, s)
-			if !reflect.DeepEqual(j.DraftRelationships, draft) {
+			if !reflect.DeepEqual(*j.DraftRelationships, draft) {
 				t.Fatal("restart lost different-identity selections")
 			}
 			if err := s.CheckRelationshipReview(j.ID, j.Revision, j.SourceHash); err == nil {
@@ -83,6 +83,23 @@ func TestDifferentRelationshipDraftPublication(t *testing.T) {
 			}
 			m := shownMetadata(j)
 			m.Tags["COMPOSER"], m.Tags["WORK"] = []string{"Injected composer"}, []string{"Injected work"}
+			if slices.Equal(keys, []string{"WORK"}) {
+				// A saved summary alone cannot approve a work for the new source.
+				saved := j.DraftRelationships.Evidence.Works
+				j.DraftRelationships.Evidence.Works = nil
+				if err := s.save(&j); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Approve(j.ID, j.Revision, m, "New recording and exact edition", false, false, false, true, j.Profile); err == nil {
+					t.Fatal("accepted a summary without the direct relationship")
+				}
+				j = mustJob(t, s)
+				assertFiles()
+				j.DraftRelationships.Evidence.Works = saved
+				if err := s.save(&j); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := s.Approve(j.ID, j.Revision, m, "New recording and exact edition", false, false, false, true, j.Profile); err != nil {
 				t.Fatal(err)
 			}
@@ -119,6 +136,31 @@ func TestDifferentRelationshipDraftPublication(t *testing.T) {
 			t.Setenv("PATH", path)
 			if err := s.Action(j.ID, j.Revision, "retry"); err != nil {
 				t.Fatal(err)
+			}
+			if slices.Equal(keys, []string{"WORK"}) {
+				inspect := inspectStaged
+				t.Cleanup(func() { inspectStaged = inspect })
+				inspectStaged = func(path string) (Metadata, error) {
+					got, err := inspect(path)
+					if err == nil {
+						got.Tags["WORK"] = []string{prior.Work.Evidence.Work.Title}
+					}
+					return got, err
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					j = runJob(t, s)
+					if j.State != "held" || j.Pending == nil || !strings.Contains(j.Message, "staged WORK") {
+						t.Fatal("different work reached publication", j.State, j.Message)
+					}
+					assertFiles()
+					s.Close()
+					s = reopen()
+					j = mustJob(t, s)
+					if err := s.Action(j.ID, j.Revision, "retry"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				inspectStaged = inspect
 			}
 			j = runJob(t, s)
 			if j.State != "published" {

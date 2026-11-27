@@ -146,7 +146,7 @@ func TestProviderAlbumPreservesJournalAtTransactionBoundary(t *testing.T) {
 	if err := preflight(s.output, journal); err != nil {
 		t.Fatalf("synthetic journal preflight: %v", err)
 	}
-	if held, err := s.stagedMetadata(journal, *first.Approved, first.Classical); err != nil || held != nil {
+	if held, err := s.stagedMetadata(journal, *first.Approved, &first); err != nil || held != nil {
 		t.Fatalf("synthetic staged metadata: held=%v error=%v", held, err)
 	}
 

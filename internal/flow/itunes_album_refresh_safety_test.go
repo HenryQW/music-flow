@@ -145,7 +145,7 @@ func TestITunesAlbumRefreshRechecksJournalInTransaction(t *testing.T) {
 	if err := preflight(s.output, journal); err != nil {
 		t.Fatal(err)
 	}
-	if held, err := s.stagedMetadata(journal, *j.Approved, j.Classical); err != nil || held != nil {
+	if held, err := s.stagedMetadata(journal, *j.Approved, &j); err != nil || held != nil {
 		t.Fatalf("invalid synthetic journal: %v %v", held, err)
 	}
 	raw := savedRaw(t, s, "SELECT body FROM jobs WHERE id=?", j.ID)

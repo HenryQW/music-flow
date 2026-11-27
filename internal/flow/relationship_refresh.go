@@ -25,6 +25,16 @@ type WorkChoice struct {
 	At       time.Time
 }
 
+// checkedWork derives the offered value from the retained raw relationship.
+// Legacy summaries remain visible even when they cannot authorize a new choice.
+func (e RelationshipEvidence) checkedWork() WorkEvidence {
+	w := workEvidence(e.Works)
+	if w != e.Work {
+		return WorkEvidence{Status: "conflict", Reason: "Saved work evidence differs from its direct relationship."}
+	}
+	return w
+}
+
 // RelationshipIdentity resolves only approved, separately reviewed evidence.
 // A broken winning title cannot fall back to a different saved outcome.
 func (j Job) RelationshipIdentity() (*TitleChoice, error) {
@@ -155,7 +165,7 @@ func (j Job) relationshipFields() []RefreshField {
 	for _, role := range j.Refresh.Relationships.Roles {
 		field(role.Key, strings.Join(role.Names, "\n"), role.Status, role.Reason)
 	}
-	w := j.Refresh.Relationships.Work
+	w := j.Refresh.Relationships.checkedWork()
 	field("WORK", w.Title, w.Status, w.Reason)
 	return fields
 }

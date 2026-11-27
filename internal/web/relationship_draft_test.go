@@ -38,6 +38,31 @@ func TestRelationshipDraftProtectedOrdinaryForm(t *testing.T) {
 	}
 }
 
+func TestChangedSourceShowsUnsupportedHistoricalWork(t *testing.T) {
+	f := recordingIdentityWebFixtureWithTransport(t, false)
+	// The earlier conductor choice retained the qualified work as context.
+	// That work was never an approved field for either source.
+	_, err := f.db.Exec(`UPDATE jobs SET body=json_set(body,
+		'$.Approved', json_extract(body,'$.Proposed'), '$.ApprovedSourceHash','previous-version',
+		'$.NewIdentity',json_extract(body,'$.SourceHash'), '$.Roles',json(?)) WHERE id=?`,
+		`{"CONDUCTOR":{"Note":"Earlier conductor credit","Evidence":{"Work":{"Status":"unsupported","Reason":"Qualified historical performance"},"Works":[{"Type":"performance","Attributes":["partial"],"Work":{"Title":"Earlier <work>"}}]}}}`, f.job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := f.request("GET", "/review?id=1", "", "")
+	if page.Code != http.StatusOK {
+		t.Fatal(page.Code)
+	}
+	for _, want := range []string{"belong to the earlier approval", "Qualified historical performance", "Earlier &lt;work&gt;", "Qualifiers: partial"} {
+		if !strings.Contains(page.Body.String(), want) {
+			t.Fatal("missing historical relationship evidence", want)
+		}
+	}
+	if strings.Contains(page.Body.String(), `aria-label="Saved work decision"`) {
+		t.Fatal("earlier conductor context was displayed as an approved work")
+	}
+}
+
 func relationshipDraftForm(t *testing.T, different bool) {
 	dir := t.TempDir()
 	input := filepath.Join(dir, "input")
