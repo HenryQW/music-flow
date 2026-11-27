@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -106,6 +107,11 @@ func (s *Server) lidarrNotification(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) lidarrAction(w http.ResponseWriter, r *http.Request, csrf string) {
+	at, err := jobsCursor(r.PostForm)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	n, e := id(r)
 	revision, revErr := strconv.Atoi(r.PostForm.Get("revision"))
 	if e == nil && revErr != nil {
@@ -115,7 +121,7 @@ func (s *Server) lidarrAction(w http.ResponseWriter, r *http.Request, csrf strin
 		e = s.store.LidarrAction(n, revision, r.PostForm.Get("action"))
 	}
 	if e != nil {
-		p, readErr := s.jobPage(csrf)
+		p, readErr := s.jobPage(csrf, at)
 		if readErr != nil {
 			s.jobPageError(w, r, p, "Cannot read path reports.")
 			return
@@ -124,5 +130,9 @@ func (s *Server) lidarrAction(w http.ResponseWriter, r *http.Request, csrf strin
 		s.render(w, p, http.StatusConflict, "")
 		return
 	}
-	http.Redirect(w, r, "/jobs#lidarr-reports", http.StatusSeeOther)
+	target := url.URL{Path: "/jobs", Fragment: "lidarr-reports"}
+	if at != 0 {
+		target.RawQuery = "at=" + strconv.FormatInt(at, 10)
+	}
+	http.Redirect(w, r, target.String(), http.StatusSeeOther)
 }

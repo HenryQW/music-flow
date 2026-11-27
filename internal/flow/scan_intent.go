@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/url"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -345,13 +344,9 @@ type ScanRecovery struct {
 // Use a separate connection so a stalled application operation does not
 // occupy recovery's connection. Each connection has bounded SQLite lock waits.
 func (s *Store) openScanRecoveryDB(filename string) error {
-	u := url.URL{Scheme: "file", Path: filename}
-	q := u.Query()
-	q.Add("_pragma", "busy_timeout(1000)")
-	q.Add("_pragma", "synchronous(FULL)")
-	u.RawQuery = q.Encode()
+	// The main connection has already set the file's persistent journal mode.
 	var err error
-	s.scanRecoveryDB, err = sql.Open("sqlite", u.String())
+	s.scanRecoveryDB, err = sql.Open("sqlite", sqliteDSN(filename, 1000, false))
 	if err != nil {
 		return err
 	}

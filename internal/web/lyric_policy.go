@@ -41,7 +41,7 @@ func (s *Server) lyricPolicyPage(w http.ResponseWriter, r *http.Request, csrf st
 				http.Redirect(w, r, fmt.Sprintf("/lyrics/policy?id=%d&notice=Conflicting+instrumental+decision+withdrawn.+Old+evidence+retained.+Lyric+refresh+cleared.+Policy+and+source+approval+remain+separate.+No+files+changed+or+work+queued.", n), 303)
 				return
 			}
-			http.Redirect(w, r, "/jobs?notice=Earlier+saved+lyric+policy+confirmed.+Current-source+approval+and+identity+stay+unchanged.+No+files+changed+or+work+queued.+Source+approval+and+retry+remain+separate.", 303)
+			http.Redirect(w, r, jobURLWithNotice(n, "Earlier saved lyric policy confirmed. Current-source approval and identity stay unchanged. No files changed or work queued. Source approval and retry remain separate."), 303)
 			return
 		}
 		status = 400

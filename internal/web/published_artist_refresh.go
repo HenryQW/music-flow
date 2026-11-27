@@ -53,7 +53,7 @@ func (s *Server) publishedArtistRefresh(w http.ResponseWriter, r *http.Request, 
 	if err == nil {
 		next := fmt.Sprintf("/refresh?id=%d#artist-preview", n)
 		if apply {
-			next = "/jobs?notice=" + url.QueryEscape("Artist refresh approved and queued. Previous files stay until validated replacement.")
+			next = jobURLWithNotice(n, "Artist refresh approved and queued. Previous files stay until validated replacement.")
 		}
 		http.Redirect(w, r, next, http.StatusSeeOther)
 		return

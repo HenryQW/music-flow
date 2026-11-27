@@ -15,12 +15,13 @@
       <td>{{.State}}{{with .Problem}}<p>{{.}}</p>{{end}}{{with .PriorUnsupportedProblem}}<p>Earlier unsupported report: {{.}}</p>{{end}}{{if .SourceHash}}<p>Observed source <code>{{short .SourceHash}}</code>. Identity and completion are not established.</p>{{end}}</td>
       <td><form method="post" action="/notifications/lidarr/action">
         <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}">
+        {{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}
         {{if .CanRetry}}<button class="btn btn-sm btn-secondary" id="hint-retry-{{.ID}}" name="action" value="retry">Retry observation<span class="visually-hidden"> for {{.ReportedPath}}</span></button>{{end}}
         {{if not .Invalid}}<button class="btn btn-sm btn-secondary" id="hint-dismiss-{{.ID}}" name="action" value="dismiss">Dismiss<span class="visually-hidden"> {{.ReportedPath}}</span></button>{{end}}
       </form></td>
     </tr>{{end}}</tbody>
   </table></div>
-  <nav aria-label="Lidarr report pages">{{if .HintPrevious}}<a id="hint-previous" href="/jobs?reports={{.HintPrevious}}#lidarr-reports">Previous reports</a>{{end}} {{if .HintNext}}<a id="hint-next" href="/jobs?reports={{.HintNext}}#lidarr-reports">Next reports</a>{{end}}</nav>
+  <nav aria-label="Lidarr report pages">{{if .HintPrevious}}<a id="hint-previous" href="/jobs?reports={{.HintPrevious}}{{with .JobCursor}}&amp;at={{.}}{{end}}#lidarr-reports">Previous reports</a>{{end}} {{if .HintNext}}<a id="hint-next" href="/jobs?reports={{.HintNext}}{{with .JobCursor}}&amp;at={{.}}{{end}}#lidarr-reports">Next reports</a>{{end}}</nav>
   {{end}}
 </section>
 {{end}}

@@ -383,18 +383,31 @@ func TestLidarrReceiverAuthorizationReportsAndActions(t *testing.T) {
 		}
 	}
 	h := status().Hints[0]
-	action := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(h.ID, 10)}, "revision": {strconv.Itoa(h.Revision)}, "action": {"retry"}}
-	w = request("POST", "/notifications/lidarr/action", action.Encode(), "application/x-www-form-urlencoded", "", "", "", cookies)
-	if w.Code != 303 || status().Hints[0].State != "pending" {
-		t.Fatal("protected retry failed", w.Code)
+	olderID, newestID := strconv.FormatInt(jobs[1].ID, 10), strconv.FormatInt(jobs[0].ID, 10)
+	olderPage := request("GET", "/jobs?at="+olderID, "", "", "", "", "", cookies).Body.String()
+	formHTML := regexp.MustCompile(`(?s)<form[^>]* action="/notifications/lidarr/action">.*?</form>`).FindString(olderPage)
+	if !strings.Contains(formHTML, `name="at" value="`+olderID+`"`) {
+		t.Fatal("Lidarr form lost its Jobs page cursor")
 	}
-	if w = request("POST", "/notifications/lidarr/action", action.Encode(), "application/x-www-form-urlencoded", "", "", "", cookies); w.Code != 409 {
-		t.Fatal("stale retry accepted")
+	action := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(h.ID, 10)}, "revision": {strconv.Itoa(h.Revision)}, "action": {"retry"}, "at": {olderID, newestID}}
+	w = request("POST", "/notifications/lidarr/action", action.Encode(), "application/x-www-form-urlencoded", "", "", "", cookies)
+	if w.Code != http.StatusBadRequest || !reflect.DeepEqual(status().Hints[0], h) {
+		t.Fatal("ambiguous cursor did not block retry", w.Code)
+	}
+	action.Set("at", olderID)
+	wantLocation := "/jobs?at=" + olderID + "#lidarr-reports"
+	w = request("POST", "/notifications/lidarr/action", action.Encode(), "application/x-www-form-urlencoded", "", "", "", cookies)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != wantLocation || status().Hints[0].State != "pending" {
+		t.Fatal("protected retry failed or lost its Jobs page", w.Code, w.Header().Get("Location"))
+	}
+	w = request("POST", "/notifications/lidarr/action", action.Encode(), "application/x-www-form-urlencoded", "", "", "", cookies)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `id="job-`+olderID+`"`) || strings.Contains(w.Body.String(), `id="job-`+newestID+`"`) {
+		t.Fatal("stale retry did not reopen its Jobs page", w.Code)
 	}
 	action.Set("revision", strconv.Itoa(status().Hints[0].Revision))
 	action.Set("action", "dismiss")
-	if w = request("POST", "/notifications/lidarr/action", action.Encode(), "application/x-www-form-urlencoded", "", "", "", cookies); w.Code != 303 || len(status().Hints) != 2 {
-		t.Fatal("dismiss failed")
+	if w = request("POST", "/notifications/lidarr/action", action.Encode(), "application/x-www-form-urlencoded", "", "", "", cookies); w.Code != http.StatusSeeOther || w.Header().Get("Location") != wantLocation || len(status().Hints) != 2 {
+		t.Fatal("dismiss failed or lost its Jobs page", w.Code, w.Header().Get("Location"))
 	}
 	jobs, e = s.List()
 	if e != nil || len(jobs) != 2 {

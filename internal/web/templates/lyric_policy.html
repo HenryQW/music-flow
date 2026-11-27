@@ -2,7 +2,7 @@
 <section class="track-head" aria-labelledby="track-title">
   <h1 id="track-title">Lyric content policy of {{(track .Job).Title}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/jobs">Back to Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="{{jobURL .Job.ID}}">Back to Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 <div class="callout callout-warn">Stop other source and output writers before preview and confirmation. Checks show current bytes, not exclusive access or past changes. Content previously omitted may appear in a later fresh build.</div>
@@ -57,7 +57,7 @@
 <form method="post" action="/lyrics/policy" class="panel approve-panel">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="preview" value="{{.LyricPolicy.Token}}">
 <p class="hint">Stop other writers before confirming the saved policy.</p>
-<div class="form-actions"><button class="btn btn-primary" id="lyric-policy-confirm">Confirm lyric content policy</button><a class="btn btn-secondary" href="/jobs">Keep saved policy</a></div>
+<div class="form-actions"><button class="btn btn-primary" id="lyric-policy-confirm">Confirm lyric content policy</button><a class="btn btn-secondary" href="{{jobURL .Job.ID}}">Keep saved policy</a></div>
 </form>
 {{end}}
 </div>
