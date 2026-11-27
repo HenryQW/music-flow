@@ -1589,7 +1589,7 @@ releases. */}}
 {{if .ReleasesUnavailable}}
 <p>Current releases could not be read safely. Saved provider requests remain available read-only.</p>
 {{else if $l.Unreadable}}
-<div class="callout callout-warn" role="alert">{{template "icon" "warning"}}<div><p>Current releases are not shown: {{$l.UnreadableTotal}} saved job(s) cannot be read, and any of them can be a release member. Job numbers{{if lt (len $l.Unreadable) $l.UnreadableTotal}}, the first {{len $l.Unreadable}}{{end}}: {{range $i, $n := $l.Unreadable}}{{if $i}}, {{end}}{{$n}}{{end}}.</p><p class="callout-sub">Nothing was changed. Saved provider requests remain available read-only.</p></div></div>
+<div class="callout callout-warn" role="alert">{{template "icon" "warning"}}<div><p>Current releases could not be read safely. {{$l.UnreadableTotal}} saved job(s) cannot be read, and any of them can be a release member. Job numbers{{if lt (len $l.Unreadable) $l.UnreadableTotal}}, the first {{len $l.Unreadable}}{{end}}: {{range $i, $n := $l.Unreadable}}{{if $i}}, {{end}}{{$n}}{{end}}.</p><p class="callout-sub">Nothing was changed. Saved provider requests remain available read-only.</p></div></div>
 {{else}}
 <form method="get" action="/release" class="approve" aria-describedby="releases-choice-help">
 <p id="releases-choice-help" class="hint">{{$l.Tracks}} track(s) on {{$l.Pages}} page(s); this is page {{$l.Page}}. Ticked tracks stay chosen when you move between pages with the page buttons.</p>
@@ -1686,11 +1686,11 @@ releases. */}}
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">Remove {{$t.Title}} from {{with .Job.Release}}release {{.ID}}{{else}}its release{{end}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/releases">Back to releases</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="/releases{{with .Job.Release}}?release={{.ID}}#release-{{.ID}}{{end}}">Back to releases</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{- if .Blocked}}
-<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} <a href="/releases">Back to releases</a></p></div>
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} <a href="/releases{{with .Job.Release}}?release={{.ID}}#release-{{.ID}}{{end}}">Back to releases</a></p></div>
 {{- else}}
 <section class="panel" aria-labelledby="leave-members-title">
   <div class="panel-head"><h2 id="leave-members-title">Members of release {{.Association.Release}}</h2><p>{{completeness .Association.Tracks}}</p></div>
@@ -1704,14 +1704,14 @@ releases. */}}
   </table></div>
 </section>
 <form method="post" action="/release/leave" class="panel approve-panel" aria-labelledby="leave-form-title">
-  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="returnRelease" value="{{.Association.Release}}">
   <h2 id="leave-form-title">Remove from the release</h2>
   <ul class="hint">
     <li>Discard any unapproved manual release date separately before removal. Removal changes the membership only. The approval, metadata, state, skip and published files stay, and nothing is queued. Its history records the removal.</li>
     <li>Its later approvals are no longer checked against this release. While it is in no release, they must agree with approved tracks in its folder that are in no release.</li>
     <li>The other members stay in the release. The release number is never used again; associate the track again to return it.</li>
   </ul>
-  <div class="form-actions"><button class="btn btn-primary" id="leave-button">Remove from release</button><a class="btn btn-secondary" href="/releases">Cancel</a></div>
+  <div class="form-actions"><button class="btn btn-primary" id="leave-button">Remove from release</button><a class="btn btn-secondary" href="/releases{{with .Job.Release}}?release={{.ID}}#release-{{.ID}}{{end}}">Cancel</a></div>
 </form>
 {{- end}}
 </div>
@@ -1835,7 +1835,7 @@ changes nothing; approval applies exactly the previewed values. */}}
     <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="correction-note-help" required>{{$.Note}}</textarea>
     <p id="correction-note-help" class="hint">Record the documented original credits you checked, such as the release material. It is saved with each corrected member, and every earlier note stays on the member's History page.</p>
   </div>
-  <div class="form-actions"><button class="btn btn-primary" id="correction-button">Approve correction and queue</button><a class="btn btn-secondary" href="/releases">Cancel</a></div>
+  <div class="form-actions"><button class="btn btn-primary" id="correction-button">Approve correction and queue</button><a class="btn btn-secondary" href="/releases?release={{$c.Release}}#release-{{$c.Release}}">Cancel</a></div>
 </form>
 {{- end}}
 {{- end}}

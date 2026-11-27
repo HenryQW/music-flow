@@ -1562,7 +1562,7 @@ The main store sets write-ahead logging (WAL), `synchronous=FULL` and a 5,000 ms
 
 Jobs decodes at most 100 tracks per page. It uses one extra row key to find the next page. State counts cover that page. Track links open at the saved track key. Worker startup still validates the full library. Release lookup indexes cover filters on the release key, including latest and history reads in row order.
 
-Releases decodes every saved job in one read transaction. It sorts row keys, membership numbers and source paths, then rereads members of each displayed release for completeness. It retains approved metadata and accepted identity evidence for one displayed release at a time. The 100-row limit applies to the track table. Other-page selections and saved provider request links can add entries. Compare and Associate still read the full library. Individual saved jobs have no new size cap.
+Releases decodes every saved job in one read transaction. It sorts row keys, membership numbers and source paths, then rereads members of each displayed release for completeness. It retains approved metadata and accepted identity evidence for one displayed release at a time. The 100-row limit applies to the track table. Other-page selections and saved provider request links can add entries. Selections travel in the request address. The server configures a 16 KiB header limit. A browser or proxy can impose a smaller limit. Compare and Associate still read the full library. Individual saved jobs have no new size cap.
 
 An unreadable job or a mismatch between its saved number and row key hides the chooser. The warning gives the total and up to 100 affected row keys. Saved provider requests remain accessible when their own reads succeed.
 

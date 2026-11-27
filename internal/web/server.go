@@ -2659,7 +2659,11 @@ func (s *Server) leave(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, "/releases?notice="+url.QueryEscape("Track removed from its release. No approved metadata, state, queue or file changed."), 303)
+	target := "/releases?notice=" + url.QueryEscape("Track removed from its release. No approved metadata, state, queue or file changed.")
+	if release, err := strconv.ParseInt(r.PostFormValue("returnRelease"), 10, 64); err == nil && release > 0 {
+		target += fmt.Sprintf("&release=%d#release-%d", release, release)
+	}
+	http.Redirect(w, r, target, 303)
 }
 
 // correctionView shows a release with its latest correction preview. The form
@@ -2762,5 +2766,5 @@ func (s *Server) applyCorrection(w http.ResponseWriter, r *http.Request, csrf st
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, "/releases?notice="+url.QueryEscape("Release-wide correction approved. Published members are queued; each published copy stays until its replacement is validated."), 303)
+	http.Redirect(w, r, "/releases?notice="+url.QueryEscape("Release-wide correction approved. Published members are queued; each published copy stays until its replacement is validated.")+fmt.Sprintf("&release=%d#release-%d", n, n), 303)
 }
