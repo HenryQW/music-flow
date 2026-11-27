@@ -151,8 +151,22 @@ func TestScanRecoveryPreviewAuthorizationAndAudit(t *testing.T) {
 	if _, err = db.Exec("UPDATE scan_intents SET body=? WHERE id=2", []byte("synthetic")); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.Exec("ALTER TABLE scan_intents RENAME TO synthetic_unavailable_intents"); err != nil {
+		t.Fatal(err)
+	}
+	w = request("POST", "/scan", url.Values{"csrf": {csrf}})
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "cannot check private scan intents") {
+		t.Fatalf("scan admission error: %d", w.Code)
+	}
+	if _, err = db.Exec("ALTER TABLE synthetic_unavailable_intents RENAME TO scan_intents"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec("ALTER TABLE lidarr_hints RENAME TO synthetic_unavailable_reports"); err != nil {
 		t.Fatal(err)
+	}
+	w = request("POST", "/scan", url.Values{"csrf": {csrf}})
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read jobs.") || !strings.Contains(w.Body.String(), "Private staging check") {
+		t.Fatalf("scan error with unavailable Jobs page: %d", w.Code)
 	}
 	w = request("GET", "/scan-recovery?id=2", nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Held reports could not be read") || !strings.Contains(w.Body.String(), "Evidence for intent 2") {
