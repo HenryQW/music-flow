@@ -1077,6 +1077,10 @@ func checkPreviewRetirement(j Job) error {
 
 // guardJobSaves runs the save guards in their precedence order.
 func guardJobSaves(tx *sql.Tx, jobs ...*Job) error {
+	return checkJobSaveGuards(tx, correctionNoteCapture(tx), jobs...)
+}
+
+func checkJobSaveGuards(tx holdQuery, captureCorrection func(Job) error, jobs ...*Job) error {
 	for _, j := range jobs {
 		if err := checkPreviewRetirement(*j); err != nil {
 			return err
@@ -1088,10 +1092,26 @@ func guardJobSaves(tx *sql.Tx, jobs ...*Job) error {
 	if err := guardImportedAlbumArtistSaves(tx, jobs...); err != nil {
 		return err
 	}
-	if err := guardEditionSaves(tx, jobs...); err != nil {
+	if err := checkEditionSaveGuards(tx, captureCorrection, jobs...); err != nil {
 		return err
 	}
 	return guardClassicalSave(tx, jobs...)
+}
+
+func prepareJobSave(j Job) (Job, []byte, error) {
+	j = jobForSave(j)
+	if d := j.FirstChineseAlbumTitlePreview; d != nil && d.Imported != nil && d.Preview.Revision != j.Revision {
+		return j, nil, errImportedAlbumHistoryFull
+	}
+	b, err := json.Marshal(&j)
+	return j, b, err
+}
+
+func checkJobSaveSize(j Job, body []byte) error {
+	if len(body) > MaxInitialRecordBytes && (hasSearchVariantEvidence(j) || hasRecordingEvidence(j) || len(j.RetiredImportedArtists) != 0) {
+		return errSearchVariantCapacity
+	}
+	return nil
 }
 
 // saveJobs is the transaction-local save path, including review invalidation
@@ -1122,12 +1142,8 @@ func saveJobs(tx *sql.Tx, jobs ...*Job) error {
 				}
 			}
 		}
-		next := jobForSave(*j)
-		if d := next.FirstChineseAlbumTitlePreview; d != nil && d.Imported != nil && d.Preview.Revision != next.Revision {
-			return errImportedAlbumHistoryFull
-		}
+		next, b, e := prepareJobSave(*j)
 		*j = next
-		b, e := json.Marshal(j)
 		if e != nil {
 			return e
 		}
@@ -1162,8 +1178,8 @@ func saveJobs(tx *sql.Tx, jobs ...*Job) error {
 		}
 		// Check actual search fields, including saved link reviews, without
 		// treating unrelated metadata keys as search evidence.
-		if len(b) > MaxInitialRecordBytes && (hasSearchVariantEvidence(*j) || hasRecordingEvidence(*j) || len(j.RetiredImportedArtists) != 0) {
-			return errSearchVariantCapacity
+		if e = checkJobSaveSize(*j, b); e != nil {
+			return e
 		}
 		if _, e = tx.Exec("UPDATE jobs SET body=? WHERE id=?", string(b), j.ID); e != nil {
 			return e
@@ -1839,7 +1855,7 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 	group := &approvalGroupSnapshot{jobs: groupJobs, bodies: bodies}
 	// Each composer read must match the first read of its release.
 	observations := composerObservations{}
-	if e = s.constructApprovalObserved(&j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, nil, false, group, observations); e != nil {
+	if e = s.constructApprovalObserved(context.Background(), &j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, nil, false, group, observations, nil); e != nil {
 		return e
 	}
 	return s.update(func(tx *sql.Tx) error {
@@ -1890,15 +1906,16 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 type approvalGroupSnapshot struct {
 	jobs   []Job
 	bodies map[int64]reviewJobBody
+	raw    map[int64]string
 }
 
 // constructApproval changes only a private job copy. Both approval paths use
 // these checks and provenance rules before their own single transaction.
 func (s *Store) constructApproval(j *Job, rev int, m Metadata, note string, sameIdentity, keepEvidence, keepFingerprint, importComplete bool, profile int, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool, group *approvalGroupSnapshot) error {
-	return s.constructApprovalObserved(j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, composers, deferDateGroupCheck, group, nil)
+	return s.constructApprovalObserved(context.Background(), j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, composers, deferDateGroupCheck, group, nil, nil)
 }
 
-func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note string, sameIdentity, keepEvidence, keepFingerprint, importComplete bool, profile int, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool, group *approvalGroupSnapshot, observations composerObservations) error {
+func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, m Metadata, note string, sameIdentity, keepEvidence, keepFingerprint, importComplete bool, profile int, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool, group *approvalGroupSnapshot, observations composerObservations, observedCatalogue *Evidence) error {
 	var e error
 	if !importComplete {
 		return errors.New("confirm that this source has completed importing and no downloader is still writing it")
@@ -1950,7 +1967,7 @@ func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note stri
 		if !slices.Equal(d.Imported.Order, s.settings.Priority) || d.Imported.PriorityEpoch != s.settings.PriorityEpoch {
 			return errors.New("album artist priority changed; discard and review again")
 		}
-		if e = s.checkTrackArtistClassicalObserved(*j, observations); e != nil {
+		if e = checkTrackArtistClassicalUsing(automationQueries{ctx, s.db}, *j, observations); e != nil {
 			return e
 		}
 	}
@@ -1958,7 +1975,7 @@ func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note stri
 		if e = checkTrackCreditSize(*j); e != nil {
 			return e
 		}
-		if e = s.checkTrackArtistClassicalObserved(*j, observations); e != nil {
+		if e = checkTrackArtistClassicalUsing(automationQueries{ctx, s.db}, *j, observations); e != nil {
 			return e
 		}
 	}
@@ -1990,7 +2007,7 @@ func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note stri
 	}
 	artistMetadataForResolution := m
 	if d := j.FirstChineseArtist; d != nil {
-		if e = s.checkTrackArtistClassicalObserved(*j, observations); e != nil {
+		if e = checkTrackArtistClassicalUsing(automationQueries{ctx, s.db}, *j, observations); e != nil {
 			return e
 		}
 		artistMetadataForResolution.Tags = maps.Clone(m.Tags)
@@ -2014,6 +2031,11 @@ func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note stri
 		return errors.New("confirm the unchanged recording and edition to carry corrections forward")
 	}
 	evidence := j.MusicBrainz
+	// Keep the saved review evidence in place for priority and draft checks.
+	// The dry-run attaches the catalogue observation from this evaluation.
+	if observedCatalogue != nil {
+		evidence = observedCatalogue
+	}
 	if keepEvidence && (evidence == nil || evidence.At.IsZero() || evidence.SourceHash != j.SourceHash) {
 		return errors.New("check MusicBrainz for this source version before saving its evidence")
 	}
@@ -2064,7 +2086,7 @@ func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note stri
 	if e = j.applyRelationshipDraft(&base); e != nil {
 		return e
 	}
-	if e = s.applyClassical(j, &base, composers, observations); e != nil {
+	if e = s.applyClassical(automationQueries{ctx, s.db}, j, &base, composers, observations); e != nil {
 		return e
 	}
 	if e = j.applyFirstDate(&base); e != nil {
@@ -2084,7 +2106,7 @@ func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note stri
 			return errors.New("outgoing lyrics conflict with the instrumental draft; discard the draft before approval")
 		}
 	}
-	if e = s.checkReleaseReuse(*j, jobs, base); e != nil {
+	if e = s.checkReleaseReuse(ctx, *j, jobs, base); e != nil {
 		return e
 	}
 	edition, e := s.prospectiveEditionReuse(*j, base)
@@ -2132,7 +2154,7 @@ func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note stri
 		return e
 	}
 	if j.ITunesAlbumArtistReview() != nil {
-		if e = s.checkTrackArtistClassicalObserved(*j, observations); e != nil {
+		if e = checkTrackArtistClassicalUsing(automationQueries{ctx, s.db}, *j, observations); e != nil {
 			return e
 		}
 	}
@@ -2160,21 +2182,32 @@ func (s *Store) constructApprovalObserved(j *Job, rev int, m Metadata, note stri
 		}
 	}
 	if !deferDateGroupCheck {
-		var bodies map[int64]reviewJobBody
-		if group != nil {
-			bodies = group.bodies
+		var readBody func(int64) (string, error)
+		if group != nil && group.raw != nil {
+			readBody = func(id int64) (string, error) {
+				if raw, ok := group.raw[id]; ok {
+					return raw, nil
+				}
+				return "", errors.New("a track is missing from the approval snapshot")
+			}
+		} else {
+			var bodies map[int64]reviewJobBody
+			if group != nil {
+				bodies = group.bodies
+			}
+			readBody = s.reviewedDateBody(bodies, 0)
 		}
-		if e = s.checkReviewedDateGroupSnapshot(dateJobs, dateJob, base, bodies); e != nil {
+		if e = checkReviewedDateGroupUsing(dateJobs, dateJob, base, readBody); e != nil {
 			return e
 		}
 	}
 	if e = checkApprovalGroup(jobs, prospective, base); e != nil {
 		return e
 	}
-	if e = checkOwned(s.output, j.Owned); e != nil {
+	if e = checkOwnedContext(ctx, s.output, j.Owned); e != nil {
 		return e
 	}
-	h, e := rootHash(s.input, j.Source)
+	h, e := rootHashContext(ctx, s.input, j.Source)
 	if e != nil {
 		return e
 	}

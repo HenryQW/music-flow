@@ -21,13 +21,15 @@ import (
 // AcoustID looks up audio fingerprints with the AcoustID web service. Nothing
 // is sent until an application key is set. Each lookup is a POST form, so the
 // key and fingerprint never appear in an address; requests share one schedule
-// of at most three per second, follow no redirects and are never cached.
+// of at most three per second and follow no redirects. Manual checks always
+// request a fresh result.
 type AcoustID struct {
 	// Base is the service address; tests point it at a local server.
-	Base     string
-	key      string
-	client   *http.Client
-	dispatch chan struct{}
+	Base        string
+	key         string
+	client      *http.Client
+	dispatch    chan struct{}
+	dryRunCache map[string]Fingerprint // successful dry-run lookups by source hash, under pace.mu
 	pace
 }
 
@@ -194,23 +196,7 @@ func (s *Store) CheckFingerprint(ctx context.Context, id int64, rev int, draft m
 		return e
 	}
 	defer done()
-	var seconds float64
-	var print string
-	e = s.snapshot(ctx, j, "fingerprint-", func(dir, p string) error {
-		info, e := inspect(ctx, p)
-		if e != nil {
-			return e
-		}
-		seconds = info.Duration
-		fingerprint := filepath.Join(dir, "fingerprint")
-		print, e = chromaprint(ctx, p, fingerprint)
-		if e == nil {
-			if err := os.Remove(fingerprint); err != nil {
-				logPrivateStagingRemoval("fingerprint", dir, err)
-			}
-		}
-		return e
-	})
+	seconds, print, e := s.fingerprintSource(ctx, j, filepath.Join(s.OutputPath, ".staging"))
 	if e != nil {
 		return e
 	}
@@ -251,6 +237,86 @@ func (s *Store) CheckFingerprint(ctx context.Context, id int64, rev int, draft m
 	return s.save(&j)
 }
 
+// fingerprintSource computes a fingerprint from a private copy bound to the scanned bytes.
+func (s *Store) fingerprintSource(ctx context.Context, j Job, parent string) (float64, string, error) {
+	var seconds float64
+	var print string
+	e := s.snapshotIn(ctx, j, parent, "fingerprint-", func(dir, p string) error {
+		info, e := inspect(ctx, p)
+		if e != nil {
+			return e
+		}
+		seconds = info.Duration
+		fingerprint := filepath.Join(dir, "fingerprint")
+		defer func() {
+			if err := os.Remove(fingerprint); err != nil && !errors.Is(err, os.ErrNotExist) {
+				logPrivateStagingRemoval("fingerprint", dir, err)
+			}
+		}()
+		print, e = chromaprint(ctx, p, fingerprint)
+		return e
+	})
+	return seconds, print, e
+}
+
+// automationFingerprint reuses only successful, source-bound lookups. The
+// process cache avoids a repeat request on each scan and writes no job evidence.
+func (s *Store) automationFingerprint(ctx context.Context, j Job, witness string) (*Fingerprint, error) {
+	client := s.AcoustID
+	client.mu.Lock()
+	cached, hit := client.dryRunCache[j.SourceHash]
+	client.mu.Unlock()
+	if hit && time.Since(cached.At) < time.Hour {
+		return &cached, nil
+	}
+	parent, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range []string{s.InputPath, s.OutputPath} {
+		root, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, err
+		}
+		if rel, err := filepath.Rel(root, parent); err != nil || filepath.IsLocal(rel) {
+			return nil, errors.New("the fingerprint temporary directory must be outside the media roots")
+		}
+	}
+	seconds, print, err := s.fingerprintSource(ctx, j, parent)
+	if err != nil {
+		return nil, err
+	}
+	ctx = context.WithValue(ctx, providerRequestCheckKey{}, func() error {
+		seen, err := s.automationFileWitness(j.Source)
+		if err != nil || seen != witness {
+			return errors.New("the source changed before the fingerprint request")
+		}
+		return nil
+	})
+	duration := int(math.Round(seconds))
+	found, err := client.Lookup(ctx, duration, print)
+	if err != nil {
+		return nil, err
+	}
+	f := Fingerprint{Number: 1, SourceHash: j.SourceHash, At: time.Now().UTC(), Seconds: duration, Results: found}
+	client.mu.Lock()
+	if client.dryRunCache == nil {
+		client.dryRunCache = make(map[string]Fingerprint)
+	}
+	if len(client.dryRunCache) >= AutomationDryRunLimit {
+		var oldest string
+		for hash, entry := range client.dryRunCache {
+			if oldest == "" || entry.At.Before(client.dryRunCache[oldest].At) {
+				oldest = hash
+			}
+		}
+		delete(client.dryRunCache, oldest)
+	}
+	client.dryRunCache[j.SourceHash] = f
+	client.mu.Unlock()
+	return &f, nil
+}
+
 // Lookup asks AcoustID for the MusicBrainz recordings linked to a fingerprint
 // of audio lasting seconds. An unreachable, failing or busy service is asked
 // once more, after any pause it asks for.
@@ -267,16 +333,8 @@ func (c *AcoustID) Lookup(ctx context.Context, seconds int, print string) ([]Mat
 		if e = c.wait(ctx, "AcoustID", "at most three requests per second"); e != nil {
 			return nil, e
 		}
-		if e = checkProviderRequest(ctx); e != nil {
-			return nil, e
-		}
 		var retry bool
 		found, retry, e = c.fetch(ctx, form)
-		c.mu.Lock()
-		if next := time.Now().Add(c.interval); next.After(c.next) {
-			c.next = next
-		}
-		c.mu.Unlock()
 		if e == nil || !retry {
 			break
 		}
@@ -291,7 +349,23 @@ func (c *AcoustID) fetch(ctx context.Context, form string) ([]Match, bool, error
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("User-Agent", userAgent)
 	request.Header.Set("Accept", "application/json")
+	release, e := lockAutomationDispatch(ctx)
+	if e != nil {
+		return nil, false, e
+	}
+	if e = checkProviderRequest(ctx); e != nil {
+		release()
+		return nil, false, e
+	}
 	response, e := c.client.Do(request)
+	release()
+	defer func() {
+		c.mu.Lock()
+		if next := time.Now().Add(c.interval); next.After(c.next) {
+			c.next = next
+		}
+		c.mu.Unlock()
+	}()
 	if e != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err

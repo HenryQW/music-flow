@@ -722,7 +722,11 @@ func (s *Store) duration(ctx context.Context, j Job) (float64, error) {
 // reviewed source version in it, removed afterwards. Media tools never read
 // the source itself.
 func (s *Store) snapshot(ctx context.Context, j Job, prefix string, use func(dir, snapshot string) error) error {
-	dir, e := os.MkdirTemp(filepath.Join(s.OutputPath, ".staging"), prefix)
+	return s.snapshotIn(ctx, j, filepath.Join(s.OutputPath, ".staging"), prefix, use)
+}
+
+func (s *Store) snapshotIn(ctx context.Context, j Job, parent, prefix string, use func(dir, snapshot string) error) error {
+	dir, e := os.MkdirTemp(parent, prefix)
 	if e != nil {
 		return e
 	}

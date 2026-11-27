@@ -1,6 +1,6 @@
 # Automatic intake and matching plan
 
-Status: IN PROGRESS. Built so far: the read-only Lidarr queue check and the saved automation policy (off or dry-run; active is refused). The dry-run evaluator is in development. Decisions are recorded at the end of this document.
+Status: IN PROGRESS. Dry-run now checks approval construction and can request AcoustID matches for eligible sources. The policy still refuses active mode.
 
 ## Goal
 
@@ -13,9 +13,9 @@ Delivery stage 4 in [DELIVERY-PLAN.md](DELIVERY-PLAN.md) asks for the same outco
 | Part | Today |
 | --- | --- |
 | Discovery and Lidarr receiver | Find supported files and create Review jobs. No approval, queue or provider request. |
-| Completion | Each approval needs the unchecked administrator confirmation **This source has completed importing**. Nothing infers completion. |
+| Completion | Each approval needs the unchecked administrator confirmation **This source has completed importing**. Dry-run records a completion observation. |
 | Identity | Manual review, or a recording identity draft with written administrator evidence for recording and edition inventory. |
-| Evidence tools | Embedded identifier reads, MusicBrainz release inspection, AcoustID fingerprint check, duration measurement, provider priority. Each runs only on an explicit request. |
+| Evidence tools | Embedded identifier reads, MusicBrainz release inspection, AcoustID fingerprint check, duration measurement, provider priority. Manual evidence tools require an explicit request. Dry-run uses its own saved consent. |
 | Approval | `Store.Approve` (`internal/flow/store.go:1792`) and reviewed initial-library selection. Both revalidate source bytes, revision, holds and journals under the writer lock. |
 
 ## The conflict this design must settle
@@ -71,7 +71,7 @@ A track is eligible only when all rules pass. Any failure sends it to Review wit
 | --- | --- |
 | Embedded identifiers | Release, release-track and recording identifiers present, each a single value, no conflicting aliases. |
 | Catalogue consistency | MusicBrainz release inspection finds the release-track at the tagged disc and track position, linked to the tagged recording. |
-| Independent audio evidence | AcoustID fingerprint lookup returns the tagged recording with a score at or above the threshold. Missing key, no result, a different recording or a provider failure fails the rule. |
+| Independent audio evidence | AcoustID returns the tagged recording at or above the score threshold. A competing recording at that score, missing evidence or a provider failure fails the rule. |
 | Duration | Measured duration within 3 seconds of the MusicBrainz track length. |
 | Core metadata | Title, track artist, album, album artist and position pass ordinary approval's field validation. Provider priority resolves these values without a conflict between eligible sources. |
 | Edition | Every track of the Lidarr-tagged release is present, with positions and durations that match the MusicBrainz inventory. |
@@ -92,23 +92,27 @@ The rule never invents an identifier and never overrides a saved manual decision
 2. The administrator reads the dry-run report and its counts.
 3. One consent switches the policy to active. The same evaluation then approves eligible existing jobs in bounded batches, oldest first.
 
-Slice 1 status (`internal/flow/automation_dry_run.go`). When the saved policy is `dry-run`, discovery starts a pass if one is not already running. Scan timing does not wait for the pass. Each pass evaluates up to 20 Review jobs, never-evaluated jobs first, under the metadata slot limit. It keeps the latest result, saved input revisions, and quiet-period witness for each job. It saves no job, history, queue, output, or source change. The authenticated page `GET /automation` shows historical outcomes and each rule result. It flags evaluations that lack saved input revisions or whose saved inputs changed. That includes priority changes and any saved job, edition hold, or composer evidence change. A change to saved library evidence during a pass can stop that pass. Discovery can start another pass after the next scan.
+Slice 1 status (`internal/flow/automation_dry_run.go`). When the saved policy is `dry-run`, discovery starts a pass if one is not already running. Scan timing does not wait for the pass. Each pass evaluates up to 20 Review jobs, never-evaluated jobs first, under the metadata slot limit. It keeps the latest result, saved input revisions, and quiet-period witness for each job. It saves no job, history, queue, output, or source change. The authenticated page `GET /automation` shows historical outcomes and each rule result. It flags evaluations that lack saved input revisions or whose saved inputs changed. That includes priority changes and any change to a saved job, edition hold, composer record, or Lidarr report. A change to saved library evidence during a pass can stop that pass. Discovery can start another pass after the next scan.
 
-Audio evidence uses saved AcoustID results bound to the current source. A live fingerprint lookup is slice 2. The quiet period starts only after the file hash matches the last scan. Each job has a two-minute deadline and each pass has a five-minute deadline. A job that cannot be read records a failure and rotates to the back. Exclusions checks the classical requirement that manual approval runs, a classification draft, any saved, previewed or requested Chinese conversion choice, a pending journal, a started lyrics, instrumental, date, genre or edition-reuse draft, collection evidence and approval's folder album guard. Output collisions are still checked only at publication. A dry-run `approve` is advisory. It omits some approval checks, including release and edition reuse, iTunes date and genre reviews, and the reviewed-date group check. Before active mode, run approval construction on a private copy with the exact metadata the evaluator submits. Record any refusal as an Exclusions failure. Revalidate observations and run the ordinary save guards under the writer lock when applying approval.
+The quiet period starts only after the file hash matches the last scan. Each job has a two-minute deadline. Each pass has a five-minute deadline. An unreadable job records a failure and rotates to the back. The Exclusions rule checks drafts, collection evidence, folder consistency, and conditions that require an administrator decision. A relationship preview or draft keeps the job in Review. Output collisions remain a publication check.
+
+Slice 2 uses saved AcoustID results for the observed source version when available. If the other rules pass and no current result exists, the evaluator can send a fingerprint and duration to the configured AcoustID service. It uses the ordinary fingerprint tool on a private temporary copy outside the media roots. The evaluator checks the source again after policy admission and before dispatch, including retries. The client uses its shared pacing and cooldown. A process cache holds up to 20 successful results for one hour. The service discards the fingerprint after the request. A failed lookup or conflicting match keeps the job in Review.
 
 The evaluator shares one Lidarr queue snapshot per discovery pass. A job that exhausts its own deadline leaves later jobs free to try. For a multi-page queue, both reads must return the same item IDs in the same order. A release waits if either read has a blocker. When the file has no release group tag, the latest Lidarr receipt must record an observation with the current source hash.
 
 The evaluator rechecks the policy before sending each request. Turning dry-run off can wait for an admitted request to reach response headers or time out. The current rules require renewed dry-run consent. Results remain available in pages of up to 1,000 jobs. The report labels counts that cover only the current page.
 
-Rules version 3 requires renewed dry-run consent. It applies ordinary approval's limits to the six core fields. The consent describes MusicBrainz and Lidarr requests and the use of saved AcoustID results.
+Rules version 4 requires renewed dry-run consent. The consent describes MusicBrainz and Lidarr requests and the possible transfer of an AcoustID fingerprint and duration.
 
 The folder check compares ordered album-artist values and includes skipped peers with a saved approval. A same-identity review can keep unchanged approved album values. The edition check rejects incomplete layouts and duplicate disc positions, track positions or release-track identifiers.
 
-The pass reads edition and folder membership in pages and releases the database connection between pages. The checks share the validated membership and use ordinary Review rules, including legacy key casing. Each group can retain up to 200 relevant jobs and 8 MiB (mebibytes) of records. Skipped jobs without an approval use neither limit. A record above 512 KiB (kibibytes) can block unrelated groups because the evaluator cannot determine its membership.
+The pass reads group membership in pages. Each group can retain up to 200 relevant jobs and 8 MiB (mebibytes) of records. Skipped jobs without approval count only when a draft needs all linked peers. A record above 512 KiB (kibibytes) gets a separate bounded read for membership. If the evaluator cannot resolve a record within 16 MiB, it refuses to pass any group in that evaluation.
 
 The evaluator also checks that the saved source path matches the job row before it uses the file or contacts a provider. Restarting dry-run under a new policy revision leaves earlier results visible as stale until a new evaluation.
 
 ### Approval construction before active mode
+
+Dry-run builds the proposed approval on a private job copy after the other rules pass. It uses the reviewed core values, saved output profile, and observed catalogue and audio evidence. Any refusal becomes an Exclusions failure with its reason. A recorded `approve` is an observation of the inputs checked during that pass.
 
 | Requirement | Implementation boundary |
 | --- | --- |
@@ -116,9 +120,9 @@ The evaluator also checks that the saved source path matches the job row before 
 | Consistent evidence | Use one snapshot for edition inventory, matching peers and raw date evidence. Read legacy membership with the ordinary decoder. |
 | Save guards | Share the read-only guards that can refuse an approval. Record corrections and approval only in the ordinary writer transaction. |
 | Responsiveness | Use cancellable snapshot reads. Release the shared store lock and database connection before hashing files. |
-| Report validity | Identify the report as an observation. Recheck the job, peer and settings observations before recording a pass. |
+| Report validity | Recheck source and ownership observations after the guards. Recheck the job, peer and source-priority revisions before saving a pass. |
 
-Reject the candidate that imports the initial-library limits. Its 1,000-job cap counts unrelated tracks. It also holds the shared store lock during hashing and omits some save guards. It remains outside the implementation.
+The initial-library path counts unrelated tracks in its 1,000-job cap and holds the shared store lock during hashing. Dry-run uses the ordinary approval constructor and shared read-only guards. Active approval still requires a separate implementation and owner consent.
 
 ### 6. Upgrades
 
@@ -144,6 +148,8 @@ A changed source on an approved track keeps the existing rule: it needs a new re
 | Decision | Choice |
 | --- | --- |
 | Identity evidence | Embedded identifiers, MusicBrainz and AcoustID must agree. |
+| Approval construction | Use ordinary construction and read-only guards on one captured group. Record any refusal under Exclusions. |
+| Dry-run fingerprint | Use source-bound saved evidence first. Request a match only after the other rules pass under current consent. Keep lookup results in memory. |
 | AcoustID key | Stored in 1Password by the administrator. Deployment mounts it through `MUSIC_FLOW_ACOUSTID_KEY_FILE`; tests use no real key. |
 | Edition | Accept the Lidarr-tagged release when every track is present and matches the inventory. |
 | Completion | Quiet period, complete release folder and an empty Lidarr queue for the release. Lidarr API key is a mounted file; the app sends GET requests only. Tests use a synthetic Lidarr server. |

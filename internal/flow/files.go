@@ -187,8 +187,15 @@ func rootHash(root *os.Root, p string) (string, error) {
 	return rootHashContext(context.Background(), root, p)
 }
 
+type hashObservationKey struct{}
+
 func rootHashContext(ctx context.Context, root *os.Root, p string) (string, error) {
-	hash, _, err := scanHash(ctx, root, p)
+	hash, info, err := scanHash(ctx, root, p)
+	if err == nil {
+		if observe, ok := ctx.Value(hashObservationKey{}).(func(*os.Root, string, fs.FileInfo)); ok {
+			observe(root, p, info)
+		}
+	}
 	return hash, err
 }
 

@@ -195,12 +195,20 @@ func TestAcoustIDBusyRetryChecksSource(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var sent []time.Time
 		checks := 0
+		admitted := false
 		c := newAcoustID()
 		c.client = &http.Client{Transport: dispatchTransport(func(*http.Request) (*http.Response, error) {
 			sent = append(sent, time.Now())
 			return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"2"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
 		})}
-		ctx := context.WithValue(t.Context(), providerRequestCheckKey{}, func() error {
+		ctx := context.WithValue(t.Context(), automationDispatchKey{}, func(context.Context) (func(), error) {
+			admitted = true
+			return func() { admitted = false }, nil
+		})
+		ctx = context.WithValue(ctx, providerRequestCheckKey{}, func() error {
+			if !admitted {
+				t.Error("checked the source before policy admission")
+			}
 			checks++
 			return nil
 		})

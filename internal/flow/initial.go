@@ -457,7 +457,7 @@ func (s *Store) constructInitial(j *Job, input ApprovalInput, jobs []Job, compos
 	if !j.CanPrepareInitial() {
 		return errors.New("this track is not eligible for first-approval processing")
 	}
-	if err := s.constructApprovalObserved(j, j.Revision, input.Metadata, input.Note, input.SameIdentity, input.KeepEvidence, input.KeepFingerprint, input.ImportComplete, input.Profile, jobs, composers, deferDateGroupCheck, nil, observations); err != nil {
+	if err := s.constructApprovalObserved(context.Background(), j, j.Revision, input.Metadata, input.Note, input.SameIdentity, input.KeepEvidence, input.KeepFingerprint, input.ImportComplete, input.Profile, jobs, composers, deferDateGroupCheck, nil, observations, nil); err != nil {
 		return err
 	}
 	// This is only a proposal. Normalize only the new processing acceptance;

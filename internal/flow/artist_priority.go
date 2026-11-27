@@ -266,8 +266,12 @@ func (s *Store) checkTrackArtistClassical(j Job) error {
 }
 
 func (s *Store) checkTrackArtistClassicalObserved(j Job, observations composerObservations) error {
+	return checkTrackArtistClassicalUsing(s.db, j, observations)
+}
+
+func checkTrackArtistClassicalUsing(q holdQuery, j Job, observations composerObservations) error {
 	if j.Release != nil {
-		p, err := composerRecordObserved(s.db, j.Release.ID, observations)
+		p, err := composerRecordObserved(q, j.Release.ID, observations)
 		if err != nil {
 			return errors.Join(errComposerRecordRead, err)
 		}

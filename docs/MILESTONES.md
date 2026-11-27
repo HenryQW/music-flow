@@ -212,7 +212,7 @@ Automatic matching, future-import approval and the full first release remain ope
 | Area | Delivered | Remaining |
 | --- | --- | --- |
 | Review | Fewer confirmation controls, shorter guidance with keyboard-accessible Details, and corrected shared-form handling. | Acceptance with the private review library. |
-| Automatic intake | Opt-in dry-run, one Lidarr queue snapshot per pass, paged results, and stricter source, catalogue and metadata checks. | Live matching, a bounded approval preflight and separate consent for active operation. |
+| Automatic intake | Opt-in dry-run, paged results, read-only approval checks and consented AcoustID matching. | Live-provider acceptance and separate consent for active operation. |
 | Providers | iTunes rate-limit pause and MusicBrainz release identity validation. | Provider use rights and live acceptance where the proposal requires them. |
 | Publication | Stable bounded hashes, directory sync, and parent-bound replacement and retirement. | Safe progress past a delayed journal and validation on the deployment filesystem. |
 
@@ -246,6 +246,14 @@ The evaluator checks current consent before dispatch. Results are available in p
 Rules version 3 applies ordinary approval's limits to the six core fields. It checks ordered album-artist values against saved folder approvals, including those of skipped peers.
 Dry-run refuses a mismatched source path before provider dispatch. Reports from an earlier policy revision show as stale.
 The combined audit passed the offline Go suite. After the later intake corrections, the offline automation tests and repository-wide Go static analysis passed. Live-provider and real-media acceptance remain open.
+
+## Automatic-intake dry-run evaluator (slice 2)
+
+Rules version 4 requires renewed consent. A passing dry-run constructs the proposed approval on a private copy and runs the ordinary read-only save guards. A refusal appears under Exclusions. The evaluator shares one group observation for edition inventory, approval peers and raw date evidence.
+
+An eligible source without current fingerprint evidence can use the configured AcoustID service. The evaluator reuses the client pacing and cooldown. It caches successful results in memory. A conflict keeps the job in Review. Dry-run saves only the report and its observations. Active mode remains unavailable.
+
+Synthetic checks cover an approval refusal, a passing approval observation, a source change during evaluation and fake AcoustID match and conflict responses. Live-provider and real-media acceptance remain open. See [the automatic-intake plan](AUTOMATIC-INTAKE-PLAN.md#approval-construction-before-active-mode).
 
 ## Published artist-priority refresh
 

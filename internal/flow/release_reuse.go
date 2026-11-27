@@ -63,6 +63,10 @@ func (j Job) canReuseRelease() error {
 // releaseAuthority checks current saved approvals and actual source bytes.
 // Call under the store lock. Neither imports nor correction history supply tags.
 func (s *Store) releaseAuthority(j Job, jobs []Job) (ReleaseAuthority, error) {
+	return s.releaseAuthorityContext(context.Background(), j, jobs)
+}
+
+func (s *Store) releaseAuthorityContext(ctx context.Context, j Job, jobs []Job) (ReleaseAuthority, error) {
 	a := ReleaseAuthority{Members: map[int64]Membership{}}
 	if err := j.canReuseRelease(); err != nil {
 		return a, err
@@ -75,7 +79,7 @@ func (s *Store) releaseAuthority(j Job, jobs []Job) (ReleaseAuthority, error) {
 		if member.State == "replaced" || member.ApprovedSourceHash != member.SourceHash {
 			return a, errors.New("a release member's current source lacks approval; review it before reusing release values")
 		}
-		if err := s.checkTitleSource(member); err != nil {
+		if err := s.checkTitleSourceContext(ctx, member); err != nil {
 			return a, fmt.Errorf("release member %d: %w", member.ID, err)
 		}
 		p := ReleaseSupplier{ID: member.ID, Revision: member.Revision, Source: member.Source, SourceHash: member.SourceHash,
@@ -94,7 +98,7 @@ func (s *Store) releaseAuthority(j Job, jobs []Job) (ReleaseAuthority, error) {
 	if len(a.Suppliers) == 0 {
 		return a, errors.New("this release has no approved member to supply accepted values")
 	}
-	return a, s.checkTitleSource(j)
+	return a, s.checkTitleSourceContext(ctx, j)
 }
 
 // releaseToken protects the exact comparison, including the target review.
@@ -346,7 +350,7 @@ func (s *Store) DiscardReleaseValues(id int64, rev int, sourceHash string, draft
 
 // checkReleaseReuse refuses stale authority and competing edits. It never
 // substitutes new values. The normal approval path retains all its other gates.
-func (s *Store) checkReleaseReuse(j Job, jobs []Job, m Metadata) error {
+func (s *Store) checkReleaseReuse(ctx context.Context, j Job, jobs []Job, m Metadata) error {
 	d := j.DraftRelease
 	if d == nil {
 		return nil
@@ -354,7 +358,7 @@ func (s *Store) checkReleaseReuse(j Job, jobs []Job, m Metadata) error {
 	if d.Source != j.Source || d.SourceHash != j.SourceHash || d.At.IsZero() {
 		return errors.New("release choices belong to an earlier source; discard and review again")
 	}
-	a, err := s.releaseAuthority(j, jobs)
+	a, err := s.releaseAuthorityContext(ctx, j, jobs)
 	if err != nil {
 		return err
 	}
