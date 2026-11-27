@@ -1530,22 +1530,20 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string)) (int64, 
 	query += " ORDER BY j.id DESC"
 	if limit != 0 {
 		query += " LIMIT ?"
-		args = append(args, limit+1)
+		args = append(args, limit)
 	}
 	rows, e := s.db.Query(query, args...)
 	if e != nil {
 		return 0, e
 	}
 	defer rows.Close()
-	for count := 0; rows.Next(); count++ {
-		var id int64
+	var id int64
+	count := 0
+	for ; rows.Next(); count++ {
 		var b string
 		var hold, cause sql.NullString
 		if e = rows.Scan(&id, &b, &hold, &cause); e != nil {
 			return 0, e
-		}
-		if limit != 0 && count == limit {
-			return id, rows.Err()
 		}
 		matchingHold := false
 		if hold.Valid {
@@ -1576,7 +1574,12 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string)) (int64, 
 		}
 		visit(j, stage)
 	}
-	return 0, rows.Err()
+	if e = rows.Err(); e != nil || limit == 0 || count < limit {
+		return 0, e
+	}
+	var next int64
+	e = s.db.QueryRow("SELECT COALESCE(MAX(id), 0) FROM jobs WHERE id<?", id).Scan(&next)
+	return next, e
 }
 
 func (s *Store) List() ([]Job, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.list() }

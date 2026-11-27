@@ -346,12 +346,21 @@ INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Re
 		}
 	}
 
-	if _, err = db.Exec(`UPDATE jobs SET body='{' WHERE id=4`); err != nil {
+	if _, err = db.Exec(`UPDATE jobs SET body='{' WHERE id=6`); err != nil {
 		t.Fatal(err)
 	}
 	check("/jobs", 100, 206)
-	bad := request("GET", "/jobs?reports=2&at=4", nil, true)
-	if bad.Code != http.StatusInternalServerError || !strings.Contains(bad.Body.String(), `hx-get="/jobs?reports=2&amp;at=4"`) {
+	bad := request("GET", "/jobs?reports=2&at=6", nil, true)
+	if bad.Code != http.StatusInternalServerError || !strings.Contains(bad.Body.String(), `hx-get="/jobs?reports=2&amp;at=6"`) {
 		t.Fatal("failed refresh lost a page cursor", bad.Code)
+	}
+
+	// A malformed body catches decoding. A NULL projection catches reading it into a string.
+	if _, err = db.Exec(`ALTER TABLE jobs RENAME TO saved_jobs;
+CREATE VIEW jobs AS SELECT id, source, CASE WHEN id=6 THEN NULL ELSE body END AS body FROM saved_jobs`); err != nil {
+		t.Fatal(err)
+	}
+	if first = check("/jobs", 100, 206); !strings.Contains(first, `href="/jobs?reports=1&amp;at=6#jobs-title"`) {
+		t.Fatal("first page lost the lookahead key")
 	}
 }

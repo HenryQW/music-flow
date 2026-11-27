@@ -110,6 +110,13 @@ A candidate design uses a bounded private filesystem recovery record, written be
 
 A separate synthetic Linux probe opened an unnamed file on container overlay storage and used its descriptor for `ffprobe` and TagLib title reads on FLAC, MP3 and M4A. The descriptor must be inherited by `ffprobe`. A Docker Desktop bind mount supported rename-exchange but refused `O_TMPFILE` with `EOPNOTSUPP`; requiring unnamed files in staging would break that supported configuration. A later synthetic probe created a named file, unlinked it before writing, and required its link count to reach zero. Direct reads still worked on that bind mount, but reopening its descriptor through `/proc/self/fd` failed for all three formats. The current TagLib and `ffprobe` path interfaces therefore cannot use that alternative on this mount. One M4A `pipe:` probe passed; seek-dependent media and a TagLib descriptor interface remain unverified. `/tmp` is only 256 MiB in the documented container and cannot safely hold every source up to 512 MiB. Production filesystem and `/proc` support remain unverified. Existing orphaned directories would still need separate review.
 
+## Pending checks
+
+| Check | Scope |
+| --- | --- |
+| Run the full test suite. | Test the combined scan recovery, Review, oversized source output audit and WAV intake changes. Focused race tests and static checks passed. |
+| Review the final MP3 identifier correction independently. | Check that recovery preserves identifier conflicts. See the [MP3 identifier review](MP3-IDENTIFIER-REVIEW.md#limits). |
+
 ## Current evidence
 
 The existing working tree contains extensive uncommitted work. Preserve it.
