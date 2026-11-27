@@ -2,7 +2,7 @@
 <section class="track-head">
   <h1>Convert one approved Chinese artist</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p><a href="/correct-track?id={{.Job.ID}}">Return to title and artist corrections</a> · <a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a></p>
+  <p><a href="/correct-track?id={{.Job.ID}}">Return to title and artist corrections</a> · <a href="{{jobURL .Job.ID}}">Open in Jobs</a></p>
 </section>
 <div class="approve">
 {{if .Blocked}}<div class="callout callout-warn"><p>{{.Blocked}}</p></div>{{else}}

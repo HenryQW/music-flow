@@ -35,7 +35,7 @@ func (s *Server) publishedChineseGenrePage(w http.ResponseWriter, r *http.Reques
 		if e == nil {
 			target := "/convert-genre?id=" + strconv.FormatInt(n, 10)
 			if action == "apply" {
-				target = "/jobs#job-" + strconv.FormatInt(n, 10)
+				target = jobURL(n)
 			}
 			http.Redirect(w, r, target, http.StatusSeeOther)
 			return

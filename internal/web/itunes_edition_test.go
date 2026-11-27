@@ -12,7 +12,7 @@ import (
 // A historical edition decision must expose its own identity and original
 // provider evidence, even after the current source or identity has changed.
 func TestITunesEditionEvidenceDisplaysOriginalIdentity(t *testing.T) {
-	templates, err := template.New("test").ParseFS(assets, "templates/recording_identity.html", "templates/itunes_edition.html", "templates/itunes_album_artist.html", "templates/itunes_date.html")
+	templates, err := template.New("test").Funcs(template.FuncMap{"jobURL": jobURL}).ParseFS(assets, "templates/recording_identity.html", "templates/itunes_edition.html", "templates/itunes_album_artist.html", "templates/itunes_date.html")
 	if err != nil {
 		t.Fatal(err)
 	}

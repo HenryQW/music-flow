@@ -144,7 +144,7 @@
 <section class="track-head" aria-labelledby="track-title">
   <h1 id="track-title">Correct title and artists of {{(track .Job).Title}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/convert-title?id={{.Job.ID}}">Convert an approved Chinese title</a><a href="/convert-artist?id={{.Job.ID}}">Convert an approved Chinese artist</a><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/review?id={{.Job.ID}}">Review</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="/convert-title?id={{.Job.ID}}">Convert an approved Chinese title</a><a href="/convert-artist?id={{.Job.ID}}">Convert an approved Chinese artist</a><a href="{{jobURL .Job.ID}}">Open in Jobs</a><a href="/review?id={{.Job.ID}}">Review</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{template "track-correction-evidence" .Job}}

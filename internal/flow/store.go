@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -537,6 +538,18 @@ type Store struct {
 	albumRequests map[int64]int64
 }
 
+func sqliteDSN(filename string, busyMillis int, setWAL bool) string {
+	u := url.URL{Scheme: "file", Path: filename}
+	q := u.Query()
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyMillis))
+	q.Add("_pragma", "synchronous(FULL)")
+	if setWAL {
+		q.Add("_pragma", "journal_mode(WAL)")
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 func Open(data, input, output string) (*Store, error) {
 	return openStore(data, input, output, false, nil)
 }
@@ -622,10 +635,11 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	// Report before opening the database so a database failure cannot hide it.
 	staging := scanStartupStaging(s)
 	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
-	s.db, e = sql.Open("sqlite", filepath.Join(paths[0], "music-flow.sqlite"))
+	s.db, e = sql.Open("sqlite", sqliteDSN(filepath.Join(paths[0], "music-flow.sqlite"), 5000, true))
 	if e != nil {
 		return fail(e)
 	}
+	// Provider cache and cooldown writes also use this connection, outside mu.
 	s.db.SetMaxOpenConns(1)
 	s.Catalogue = newITunes(s.db)
 	s.MusicBrainz = newMusicBrainz(s.db)
@@ -633,7 +647,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	s.QQMusic = newQQMusic(s.db)
 	s.coverArt = newCoverArtArchive(s.db)
 	s.AcoustID, s.slots = newAcoustID(), make(chan struct{}, 2)
-	_, e = s.db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+	_, e = s.db.Exec(`
  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, source TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS job_changes(id INTEGER PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS edition_capacity_holds(job INTEGER PRIMARY KEY, body_hash TEXT NOT NULL, cause TEXT NOT NULL DEFAULT '');
@@ -674,18 +688,28 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
  CREATE TABLE IF NOT EXISTS release_composers(release INTEGER PRIMARY KEY REFERENCES releases(id), body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS initial_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS chinese_album_snapshots(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS release_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS release_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_previews_release ON release_previews(release);
  CREATE TABLE IF NOT EXISTS release_date_observations(release INTEGER PRIMARY KEY, body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS release_date_application_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL UNIQUE, body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS release_date_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_date_applications_release ON release_date_applications(release);
  CREATE TABLE IF NOT EXISTS release_album_observations(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS release_itunes_album_observations(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS release_itunes_album_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_album_observations_release ON release_album_observations(release);
+ CREATE TABLE IF NOT EXISTS release_itunes_album_observations(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_itunes_album_observations_release ON release_itunes_album_observations(release);
+ CREATE TABLE IF NOT EXISTS release_itunes_album_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_itunes_album_previews_release ON release_itunes_album_previews(release);
+ CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_itunes_album_applications_release ON release_itunes_album_applications(release);
  CREATE TABLE IF NOT EXISTS release_album_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_album_previews_release ON release_album_previews(release);
  CREATE TABLE IF NOT EXISTS release_album_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_album_applications_release ON release_album_applications(release);
  CREATE TABLE IF NOT EXISTS release_album_artist_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS release_album_artist_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);`)
+ CREATE INDEX IF NOT EXISTS release_album_artist_previews_release ON release_album_artist_previews(release);
+ CREATE TABLE IF NOT EXISTS release_album_artist_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_album_artist_applications_release ON release_album_artist_applications(release);`)
 	if e != nil {
 		return fail(e)
 	}
@@ -1499,37 +1523,61 @@ func (s *Store) LinkTargets() ([]LinkTarget, error) {
 // The locked visitor must not call Store methods or retain jobs. A later decode
 // error can follow earlier visits; callers must discard their results on failure.
 func (s *Store) VisitJobs(visit func(Job, string)) error {
+	_, err := s.visitJobs(0, 0, visit)
+	return err
+}
+
+// VisitJobsPage visits up to 100 jobs, starting at or below the given row key.
+// A zero key starts at the newest row. A nonzero result starts the next page.
+// The same visitor and error rules as VisitJobs apply.
+func (s *Store) VisitJobsPage(at int64, visit func(Job, string)) (int64, error) {
+	return s.visitJobs(at, 100, visit)
+}
+
+func (s *Store) visitJobs(at int64, limit int, visit func(Job, string)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, e := s.db.Query("SELECT j.id, j.body, h.body_hash, h.cause FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id ORDER BY j.id DESC")
+	query := "SELECT j.id, j.body, h.body_hash, h.cause FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id"
+	var args []any
+	if at != 0 {
+		query += " WHERE j.id<=?"
+		args = append(args, at)
+	}
+	query += " ORDER BY j.id DESC"
+	if limit != 0 {
+		query += " LIMIT ?"
+		args = append(args, limit)
+	}
+	rows, e := s.db.Query(query, args...)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	defer rows.Close()
-	for rows.Next() {
-		var id int64
+	var id int64
+	count := 0
+	for ; rows.Next(); count++ {
 		var b string
 		var hold, cause sql.NullString
 		if e = rows.Scan(&id, &b, &hold, &cause); e != nil {
-			return e
+			return 0, e
 		}
 		matchingHold := false
 		if hold.Valid {
 			if e = checkHoldHash(hold.String); e != nil {
-				return e
+				return 0, e
 			}
 			if !cause.Valid {
-				return errors.New("invalid edition capacity hold cause; processing refused")
+				return 0, errors.New("invalid edition capacity hold cause; processing refused")
 			}
 			if e = checkHoldCause(cause.String); e != nil {
-				return e
+				return 0, e
 			}
 			matchingHold = hold.String == editionBodyDigest(b)
 		}
 		var j Job
 		if e = unmarshalJob([]byte(b), &j); e != nil {
 			if !matchingHold {
-				return e
+				return 0, e
 			}
 			j = Job{ID: id}
 		}
@@ -1542,7 +1590,12 @@ func (s *Store) VisitJobs(visit func(Job, string)) error {
 		}
 		visit(j, stage)
 	}
-	return rows.Err()
+	if e = rows.Err(); e != nil || limit == 0 || count < limit {
+		return 0, e
+	}
+	var next int64
+	e = s.db.QueryRow("SELECT COALESCE(MAX(id), 0) FROM jobs WHERE id<?", id).Scan(&next)
+	return next, e
 }
 
 func (s *Store) List() ([]Job, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.list() }

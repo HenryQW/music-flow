@@ -308,12 +308,18 @@ func TestChineseAlbumInterruptedReservationOnRestart(t *testing.T) {
 	if err := s.save(&j); err != nil {
 		t.Fatal(err)
 	}
-	p := CorrectionPreview{Pending: true, Tags: map[string][]string{"ALBUM": {"original"}}, Seen: map[int64]int{}}
-	body, err := json.Marshal(p)
-	if err != nil {
+	const pending = `{"Pending":true,"Tags":{"ALBUM":["original"]},"extra":{"retain":[1]}}`
+	const completed = `{"Tags":{"ALBUM":["completed"]},"extra":"keep"}`
+	const malformed = `{"Pending":true,"Tags":"malformed"}`
+	// Place the second pending row beyond the first startup batch.
+	if _, err := s.db.Exec("INSERT INTO release_previews(id, release, body) VALUES(1, 1, ?), (2, 3, ?)", pending, malformed); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec("INSERT INTO release_previews(release, body) VALUES(1, ?), (2, ?)", string(body), `{"Tags":{"ALBUM":["completed"]},"extra":"keep"}`); err != nil {
+	if _, err := s.db.Exec(`WITH RECURSIVE ids(id) AS (VALUES(3) UNION ALL SELECT id+1 FROM ids WHERE id<32)
+INSERT INTO release_previews(id, release, body) SELECT id, 2, ? FROM ids`, completed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("INSERT INTO release_previews(id, release, body) VALUES(35, 4, ?)", pending); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
@@ -327,9 +333,14 @@ func TestChineseAlbumInterruptedReservationOnRestart(t *testing.T) {
 	if err != nil || page.Blocked == nil || !strings.Contains(page.Blocked.Error(), "interrupted") {
 		t.Fatalf("interrupted preview remained actionable: %+v %v", page, err)
 	}
-	var other string
-	if err = s.db.QueryRow("SELECT body FROM release_previews WHERE release=2").Scan(&other); err != nil || other != `{"Tags":{"ALBUM":["completed"]},"extra":"keep"}` {
-		t.Fatalf("completed preview changed: %s %v", other, err)
+	for id, want := range map[int64]string{
+		2: malformed, 3: completed, 32: completed,
+		35: `{"Interrupted":true,"Pending":false,"Tags":{"ALBUM":["original"]},"extra":{"retain":[1]}}`,
+	} {
+		var body string
+		if err = s.db.QueryRow("SELECT body FROM release_previews WHERE id=?", id).Scan(&body); err != nil || body != want {
+			t.Fatalf("preview %d: got %s, want %s: %v", id, body, want, err)
+		}
 	}
 }
 
