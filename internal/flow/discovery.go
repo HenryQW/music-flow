@@ -474,14 +474,15 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	if e != nil || scanBusy(j) {
 		return false, e
 	}
-	h, _, e := scanHashAtInputOpen(ctx, s.input, rel, hint != nil)
+	sourceHash, witness, e := scanHashAtInputOpen(ctx, s.input, rel, hint != nil)
 	if e != nil {
 		return false, e
 	}
-	changed := h != j.SourceHash
+	changed := sourceHash != j.SourceHash
 	var m Metadata
 	var duration float64
-	if changed && j.State != "replaced" {
+	copiedForInspection := changed && j.State != "replaced"
+	if copiedForInspection {
 		var report int64
 		if hint != nil {
 			report = hint.ID
@@ -545,7 +546,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		if e != nil {
 			return false, e
 		}
-		if copied != h {
+		if copied != sourceHash {
 			return false, errSourceChangedBeforeInspection
 		}
 		info, e := inspect(ctx, snapshot)
@@ -571,12 +572,17 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 			break
 		}
 	}
-	actual, witness, e := scanHash(ctx, s.input, rel)
-	if e != nil {
-		return false, e
-	}
-	if actual != h {
-		return false, errSourceChangedDuringInspection
+	// Recheck the bytes after inspecting a copy or reading owned outputs.
+	// With neither operation, the first hash already supplies the stat witness.
+	if copiedForInspection || len(j.Owned) != 0 {
+		var actual string
+		actual, witness, e = scanHash(ctx, s.input, rel)
+		if e != nil {
+			return false, e
+		}
+		if actual != sourceHash {
+			return false, errSourceChangedDuringInspection
+		}
 	}
 	// A repair can happen during the source recheck. Read the suspect and
 	// unseen outputs before taking the store lock.
@@ -653,7 +659,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		}
 		h := *hint
 		h.Revision++
-		h.State, h.Problem, h.SourceHash = "observed", "", actual
+		h.State, h.Problem, h.SourceHash = "observed", "", sourceHash
 		h.SourceChangeFailures = 0
 		h.SourceChangeProblem = ""
 		h.MissingRetries, h.MissingRetryDue, h.MissingExhausted = 0, time.Time{}, false
@@ -685,7 +691,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	if e = j.retireImportedArtists(); e != nil {
 		return false, e
 	}
-	j.Source, j.SourceHash, j.SkippedSourceHash = rel, h, ""
+	j.Source, j.SourceHash, j.SkippedSourceHash = rel, sourceHash, ""
 	retiredITunesGenre := j.ITunesGenreReview() != nil
 	j.discardITunesGenre = retiredITunesGenre
 	j.Retry = nil

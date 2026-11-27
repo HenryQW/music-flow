@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -353,6 +354,33 @@ func TestDiscoveryDiscardsConcurrentSourceAndDecisions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDiscoveryUnchangedSourceWithoutOutputsReadsOnce(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	const contents = "synthetic unchanged source"
+	j := Job{Source: "unchanged.flac", SourceHash: digestText(contents), State: "review"}
+	if err := s.input.WriteFile(j.Source, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	original := digest
+	defer func() { digest = original }()
+	reads := 0
+	digest = func(r io.Reader) (string, error) {
+		if cr, ok := r.(contextReader); ok {
+			if f := hashReaderFile(cr.r); f != nil && f.Name() == j.Source {
+				reads++
+			}
+		}
+		return original(r)
+	}
+	if saved, err := s.scanFile(t.Context(), j.Source, ".flac"); err != nil || saved || reads != 1 {
+		t.Fatalf("unchanged scan: saved=%t, source reads=%d, error=%v", saved, reads, err)
 	}
 }
 

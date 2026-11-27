@@ -347,6 +347,10 @@ func (s *Store) interruptAlbumPreviewBatch(last *int64, limit int) (int, error) 
 		return 0, err
 	}
 	defer tx.Rollback()
+	// Scan recovery can write through a separate connection during startup.
+	if _, err = tx.Exec("UPDATE release_previews SET body=body WHERE 0"); err != nil {
+		return 0, err
+	}
 	rows, err := tx.Query("SELECT id, body FROM release_previews WHERE id > ? ORDER BY id LIMIT ?", *last, limit)
 	if err != nil {
 		return 0, err
