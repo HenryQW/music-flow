@@ -656,6 +656,14 @@ func retryJournalLayout(j Journal) bool {
 	return true
 }
 
+func (j *Job) prepareReservation() {
+	if j.requireSourceApproval() == nil {
+		j.Attempt++
+		j.State = "active"
+		j.Message = "Preparing and validating a private listening copy."
+	}
+}
+
 // reserveJob runs under Store.mu. Jobs remain authoritative; the projection
 // contains only queued keys and deadlines. All marked rows must validate
 // before selection, acknowledgement or reservation. No tentative projection
@@ -728,11 +736,7 @@ func (s *Store) reserveJob() (*Job, error) {
 				if j.State != "queued" || now.Before(queueDeadline(j)) {
 					return errors.New("stored job is no longer eligible for its queued reservation")
 				}
-				if j.requireSourceApproval() == nil {
-					j.Attempt++
-					j.State = "active"
-					j.Message = "Preparing and validating a private listening copy."
-				}
+				j.prepareReservation()
 			}
 			job = &j
 			job.reservedFrom = raw

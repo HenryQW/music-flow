@@ -84,6 +84,10 @@ func TestMP3ReleaseTrackJournalRecovery(t *testing.T) {
 			s, reopen := testStore(t)
 			defer func() { s.Close() }()
 			src := source(t, s, "mp3")
+			sourcePath, err := filepath.Rel(s.InputPath, src)
+			if err != nil {
+				t.Fatal(err)
+			}
 			key := "MUSICBRAINZ RELEASE TRACK ID"
 			values := []string{idTrack}
 			if tc.canonical {
@@ -99,6 +103,10 @@ func TestMP3ReleaseTrackJournalRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sourceHash, err := rootHash(s.input, sourcePath)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -142,7 +150,7 @@ func TestMP3ReleaseTrackJournalRecovery(t *testing.T) {
 			}
 			old := []OwnedFile{{Path: "library/track.mp3", Hash: oldHash}}
 			journal := Journal{Old: old, New: []NewFile{{"library/track.mp3", newHash, ".staging/job/audio.mp3"}}, Directory: ".staging/job"}
-			j := Job{Source: "track.flac", SourceHash: "v1", ApprovedSourceHash: "v1", State: "active", Approved: &m, Owned: old, Pending: &journal}
+			j := Job{Source: sourcePath, SourceHash: sourceHash, ApprovedSourceHash: sourceHash, State: "active", Approved: &m, Owned: old, Pending: &journal}
 			if err := s.save(&j); err != nil {
 				t.Fatal(err)
 			}

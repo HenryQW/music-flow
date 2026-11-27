@@ -11,14 +11,17 @@ The worker or startup can create a hold when a save exceeds 524,288 bytes or can
 1. Open **Review capacity hold** on Jobs. The signed-in administrator sees the saved diagnostic and job digest.
 2. Enter a rationale and consent. The form binds the decision to the saved hold, source and latest History event. The session token protects the request against cross-site request forgery.
 3. The service takes the database writer lock. It rechecks the form and refuses a changed hold or live attempt.
-4. The service checks the saved job, its publication inputs where applicable, and whether its next save would fit. It discards the trial save, including its History and revision changes.
+4. The service checks the saved job and its publication inputs, where applicable. For an interrupted active job, it tries the startup requeue save and then the worker reservation save. The reservation can increase the record size when the attempt count gains a digit. The service discards all trial changes, including History and revisions.
 5. The service removes the hold and records the original reason, digest and rationale in History in one transaction. The queue can see released queued work. Restart the service to recover an interrupted active job.
+
+The service rejects job numbers outside the supported range. If it refuses release, it shows a reason without private paths and logs the full error. The review still shows the saved hold diagnostic.
 
 ## Safety limits
 
 - The diagnostic can describe a proposed update which the service never saved. The service cannot replay that update. Consent records the administrator's judgment after the checks that can run today.
 - An invalid or changed digest, an oversized saved record, or protected evidence that fails existing save guards keeps the hold in place. A journal must still match the supported unused arrangement, the approved source and the owned file set. Exchanged and uncertain arrangements require offline inspection.
-- A writer lock protects database changes. Stop external filesystem writers before release. Normal recovery and publication still check the current files and approval.
+- Stop external filesystem writers before release. The database writer lock cannot stop them.
+- Before recovery changes publication files, the worker checks the live source against the approved hash under the publication writer lock. A changed or missing source keeps the job held and preserves its journal and files. This also applies to interrupted jobs without a capacity hold.
 - If startup blocks access to Jobs, follow the offline inspection guidance. Preserve the database, its journal files, private staging and output. See [publication recovery](OPERATIONS.md#publication-holds-and-recovery).
 
 ## Checks
@@ -35,5 +38,24 @@ The table records the checks on this branch. All tests used the offline Linux ru
 | `go test -v -count=1 -timeout=35s ./internal/web` | 1 | `capacity-hold-web-verbose.log` |
 
 The full web check remains incomplete. The runner lacks `/usr/bin/opencc`. The eight failing conversion tests in the verbose run also failed on the base commit `474a1a7`. `TestInitialCapacityOrdinaryForm` also exceeded the shorter test limit on that commit. See `capacity-hold-web-baseline.log`. An additional web test, `TestPublishedChineseGenrePageReview`, needed the same tool and failed on the base commit. See `capacity-hold-web-genre-baseline.log`. The browser check was skipped as requested.
+
+### Review fixes
+
+| Check | Exit | Log |
+| --- | --- | --- |
+| Changed source after restart on `origin/main` at `fb67ad3`, before the fix | 1 | `capacity-review-baseline.log` |
+| Stale source, reservation size, path disclosure and job number regressions, before the fixes | 1 | `capacity-review-red.log` |
+| Exchanged journal and competing write with their guards removed in a disposable copy | 1 | `capacity-review-guard-red.log` |
+| Focused flow and web tests after the fixes | 0 | `capacity-review-focused.log` |
+| Expanded recovery tests after the fixes, including trial rollback and writer exclusion | 0 | `capacity-review-recovery.log` |
+| `GOOS=linux go vet ./...` | 0 | `capacity-review-vet.log` |
+| Changed Go file formatting and `git diff --check` | 0 | `capacity-review-format.log` |
+| `go test -count=1 -timeout=480s ./...` | 1 | `capacity-review-suite.log` |
+| OpenCC (Chinese text conversion tool) and older decode error baseline probes | 1 | `capacity-review-known-base.log` |
+| `TestDiscoveryOutputDeniedAncestorInterleavings` alone | 0 | `capacity-review-discovery.log` |
+
+The baseline worker published the saved stage after the input changed. It did so without a capacity hold. The fix retains the journal and keeps the publication writer lock across file changes.
+
+The full run reported missing OpenCC and `TestReviewOversizedJobDoesNotMaskOlderDecodeError`. Both failures reproduce on `origin/main`. The flow package also reached its eight-minute limit during the discovery test. That test passed alone. The full suite remains incomplete.
 
 The logs are in `/tmp/claude-1001/-tmp-magpie-claude-work-1001/ae0ae1da-b725-4512-8384-cb0df4a682d8/scratchpad/`.

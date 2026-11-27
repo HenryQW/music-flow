@@ -3437,6 +3437,9 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 			if err = syncDirAncestors(s.output, filepath.Dir(j.Pending.Directory)); err != nil {
 				return err
 			}
+			if err = checkHashContext(ctx, s.input, j.Source, j.ApprovedSourceHash, "approved source changed or is missing"); err != nil {
+				return err
+			}
 		}
 		if err = publish(s.output, *j.Pending); err != nil {
 			return err
