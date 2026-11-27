@@ -14,7 +14,7 @@ func firstChineseAlbumFields(r *http.Request) (int, string, bool, error) {
 		values[key] = value
 	}
 	imported := values.Get("original_source") == "imported"
-	for _, key := range []string{"original_source", "original_note", "nonmixed_note", "original_consent", "nonmixed_consent"} {
+	for _, key := range []string{"original_source", "original_note", "nonmixed_note"} {
 		if len(values[key]) > 1 || (!imported && len(values[key]) != 0) {
 			return 0, "", false, errors.New("invalid imported album review fields")
 		}
@@ -48,14 +48,14 @@ func (s *Server) firstChineseAlbumTitlePage(w http.ResponseWriter, r *http.Reque
 			switch action {
 			case "preview":
 				if imported {
-					e = s.store.PreviewImportedChineseAlbumTitle(r.Context(), n, rev, r.PostForm.Get("original_note"), r.PostForm.Get("nonmixed_note"), r.PostForm.Get("original_consent") == "yes", r.PostForm.Get("nonmixed_consent") == "yes", r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes")
+					e = s.store.PreviewImportedChineseAlbumTitle(r.Context(), n, rev, r.PostForm.Get("original_note"), r.PostForm.Get("nonmixed_note"), true, true, r.PostForm.Get("evidence"), true)
 				} else {
-					e = s.store.PreviewFirstChineseAlbumTitle(r.Context(), n, rev, r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes")
+					e = s.store.PreviewFirstChineseAlbumTitle(r.Context(), n, rev, r.PostForm.Get("evidence"), true)
 				}
 			case "save":
-				e = s.store.SaveFirstChineseAlbumTitle(n, rev, r.PostForm.Get("accept") == "yes")
+				e = s.store.SaveFirstChineseAlbumTitle(n, rev, true)
 			case "discard":
-				e = s.store.DiscardFirstChineseAlbumTitle(n, rev, r.PostForm.Get("accept") == "yes")
+				e = s.store.DiscardFirstChineseAlbumTitle(n, rev, true)
 			}
 		}
 		if e == nil {

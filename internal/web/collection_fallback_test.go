@@ -27,17 +27,14 @@ func TestCollectionFallbackConsentAndOutcomes(t *testing.T) {
 	defer provider.Close()
 	f.store.Catalogue.Base = provider.URL
 	page := f.request("GET", "/review/collection?id=1", "", "").Body.String()
-	for _, text := range []string{"CN, HK, TW", "TW, HK, CN", "JP, US, GB", `name="fallback_consent"`} {
+	for _, text := range []string{"CN, HK, TW", "TW, HK, CN", "JP, US, GB"} {
 		if !strings.Contains(page, text) {
 			t.Fatalf("plan controls missing %s", text)
 		}
 	}
 	form := collectionWebForm(t, f)
 	form.Set("plan", "simplified-chinese")
-	if w := f.request("POST", "/review/collection", form.Encode(), ""); w.Code != 400 || len(stores) != 0 {
-		t.Fatalf("missing consent dispatched: %d %v", w.Code, stores)
-	}
-	form.Set("fallback_consent", "yes")
+
 	if w := f.request("POST", "/review/collection", form.Encode(), ""); w.Code != 303 {
 		t.Fatalf("fallback rejected: %d %s", w.Code, w.Body.String())
 	}
@@ -67,17 +64,14 @@ func TestCollectionFallbackLinkedStoreConsent(t *testing.T) {
 	defer provider.Close()
 	f.store.Catalogue.Base = provider.URL
 	page := f.request("GET", "/review/collection?id=1", "", "").Body.String()
-	if !strings.Contains(page, "then the linked storefront if it is outside the order") {
+	if !strings.Contains(page, "If that storefront is outside the selected order, it is added last.") {
 		t.Fatal("fallback consent does not disclose the linked storefront")
 	}
 	form := collectionWebForm(t, f)
 	form.Set("plan", "simplified-chinese")
 	form.Set("store", "GB")
 	form.Set("collection", "https://music.apple.com/gb/album/20")
-	if w := f.request("POST", "/review/collection", form.Encode(), ""); w.Code != 400 || len(stores) != 0 {
-		t.Fatal("missing fallback consent dispatched")
-	}
-	form.Set("fallback_consent", "yes")
+
 	form.Set("store", "US")
 	if w := f.request("POST", "/review/collection", form.Encode(), ""); w.Code != 400 || len(stores) != 0 {
 		t.Fatal("mismatched link dispatched")

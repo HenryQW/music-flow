@@ -27,8 +27,6 @@
 <p id="mapping-format">One line per principal, in output order: performer or ensemble | stable identity | exact credited name | written original-credit evidence. Use an explicit identity, not a name as identity. Maximum 64 lines and 32768 bytes. A pipe separates fields and cannot be part of a name. No role or order is inferred.</p>
 <textarea class="form-control" id="mapping-principals" name="principals" rows="6" maxlength="32768" required aria-describedby="mapping-format mapping-error" {{if $.Error}}aria-invalid="true"{{end}}></textarea>
 <p id="mapping-error" class="field-error">{{$.Error}}</p>
-<div class="form-check consent"><input class="form-check-input" id="mapping-performer-consent" type="checkbox" name="performer_consent" value="yes" required aria-describedby="mapping-error"><label class="form-check-label" for="mapping-performer-consent">I independently confirm each principal's type, identity, exact original-credit name, written evidence and order for this source.</label></div>
-<div class="form-check consent"><input class="form-check-input" id="mapping-tag-consent" type="checkbox" name="mapping_consent" value="yes" required aria-describedby="mapping-error"><label class="form-check-label" for="mapping-tag-consent">I separately confirm the exact three-field mapping from this immutable edition record and this source's reviewed position. This is not completed-import or processing approval.</label></div>
 <button class="btn btn-primary">Save mapping unapproved</button>
 </form>
 {{end}}{{end}}{{end}}

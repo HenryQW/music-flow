@@ -21,9 +21,9 @@ func (s *Server) collectionDiscovery(w http.ResponseWriter, r *http.Request, csr
 	allowed := []string{"id"}
 	if r.Method == "POST" {
 		values = r.PostForm
-		allowed = []string{"csrf", "id", "revision", "binding", "store", "collection", "action", "consent"}
+		allowed = []string{"csrf", "id", "revision", "binding", "store", "collection", "action"}
 		if _, fallback := values["plan"]; fallback {
-			allowed = append(allowed, "plan", "fallback_consent")
+			allowed = append(allowed, "plan")
 		}
 		if r.URL.RawQuery != "" {
 			err = errors.New("collection submissions require body fields only")
@@ -53,10 +53,6 @@ func (s *Server) collectionDiscovery(w http.ResponseWriter, r *http.Request, csr
 			err = errors.New("choose one canonical review revision")
 		case values.Get("action") != "find" && values.Get("action") != "retry":
 			err = errors.New("choose one collection discovery action")
-		case values.Get("consent") != "yes":
-			err = errors.New("separate collection lookup consent is required")
-		case values.Has("plan") && values.Get("fallback_consent") != "yes":
-			err = errors.New("confirm the separate storefront fallback plan")
 		default:
 			var collection string
 			collection, err = collectionInput(values.Get("collection"), values.Get("store"))

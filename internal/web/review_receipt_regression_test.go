@@ -80,7 +80,6 @@ func TestQQMusicHistoryReadRefusalRetainsInputs(t *testing.T) {
 				}
 				form := classicalApprovalForm(t, page.Body.String())
 				form.Set("qqmusic_search", f.job.SourceHash)
-				form.Set("qqmusic_consent", "yes")
 				form.Set("note", "Evidence <kept> & safe")
 				var beforeBody string
 				var beforeHistory int

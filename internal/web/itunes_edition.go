@@ -21,7 +21,7 @@ func (s *Server) itunesEdition(w http.ResponseWriter, r *http.Request, csrf stri
 	}
 	allowed := map[string]bool{"id": true}
 	if r.Method == http.MethodPost {
-		allowed = map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "consent": true, "binding": true, "reference": true, "note": true}
+		allowed = map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "binding": true, "reference": true, "note": true}
 	}
 	for k, v := range values {
 		if !allowed[k] || len(v) != 1 || !utf8.ValidString(v[0]) {
@@ -34,13 +34,13 @@ func (s *Server) itunesEdition(w http.ResponseWriter, r *http.Request, csrf stri
 	}
 	p := Page{Title: "iTunes edition eligibility", CSRF: csrf}
 	if err == nil && r.Method == http.MethodPost {
-		for _, k := range []string{"csrf", "id", "revision", "action", "consent"} {
+		for _, k := range []string{"csrf", "id", "revision", "action"} {
 			if len(values[k]) != 1 {
 				err = errors.New("eligibility submission is incomplete")
 			}
 		}
 		rev, parseErr := strconv.Atoi(values.Get("revision"))
-		if parseErr != nil || rev < 1 || strconv.Itoa(rev) != values.Get("revision") || values.Get("consent") != "yes" {
+		if parseErr != nil || rev < 1 || strconv.Itoa(rev) != values.Get("revision") {
 			err = errors.New("choose a current review and give separate consent")
 		}
 		if err == nil {

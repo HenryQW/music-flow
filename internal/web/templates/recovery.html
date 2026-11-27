@@ -35,7 +35,7 @@
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   <h2 id="archive-form-title">Archive the journal and keep Held</h2>
   <p>All checks run again before saving. Keep the archived directory as permanent evidence, including after a later retry.</p>
-  <div class="form-check consent"><input class="form-check-input" id="archive-accept" name="accept" value="yes" type="checkbox" aria-describedby="archive-consequences" required><label class="form-check-label" for="archive-accept">No other process writes these files. Archive this journal and clear its active reference, keep all files and the track Held, and queue nothing. I understand that the checks show the current arrangement, not its history.</label></div>
+  <p class="hint">Stop other writers before archiving the journal.</p>
   <div class="form-actions"><button class="btn btn-primary" id="archive-button">Archive journal and keep Held</button><a class="btn btn-secondary" href="/jobs">Keep active journal</a></div>
 </form>
 {{end}}

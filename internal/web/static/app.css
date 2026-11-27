@@ -503,6 +503,31 @@ textarea.form-control { min-height: 36px; resize: vertical; field-sizing: conten
   .item-meta > span:not(:last-child)::after { content: "·"; margin-left: 8px; color: var(--ink-tertiary); }
 }
 
+/* Review queue: compact cards, two columns on wide screens. */
+.items-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.items-cards .item {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.items-cards .item:last-child { border-bottom: 1px solid var(--hairline); }
+.items-cards .item-actions { grid-column: 3; margin-top: 0; }
+.items-cards .item-meta { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.items-cards .item-meta .path { overflow-wrap: anywhere; }
+.items-cards .item-message {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 12px;
+}
+.items-cards .warn { margin: 4px 0 0; font-size: 12px; }
+@container workspace (min-width: 720px) {
+  .items-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* Review */
 .track-head { margin-bottom: 16px; }
 .track-state { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-subtle); font-size: 12px; font-weight: 500; }
@@ -627,7 +652,8 @@ textarea.form-control { min-height: 36px; resize: vertical; field-sizing: conten
 .tag-warn { gap: 4px; border-color: rgb(242 153 74 / .45); color: var(--held); }
 .tag-warn .icon { width: 12px; height: 12px; }
 .candidate-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 6px; font-size: 12px; }
-.candidate-action { display: flex; align-items: flex-start; }
+.candidate-action { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.candidate-action .hint { margin: 0; }
 .lookup .more { margin-top: 0; }
 .lookup .more .candidates { margin-top: 8px; }
 .selection { display: grid; gap: 4px; padding: 12px 16px; border-bottom: 1px solid var(--hairline); background: rgb(94 106 210 / .06); font-size: 13px; }
@@ -643,6 +669,8 @@ textarea.form-control { min-height: 36px; resize: vertical; field-sizing: conten
 
 @container workspace (min-width: 640px) {
   .candidate { grid-template-columns: minmax(0, 1fr) auto; }
+  .candidate-action { align-items: flex-end; max-width: 240px; }
+  .candidate-action .hint { text-align: right; }
 }
 
 /* Settings */

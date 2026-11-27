@@ -203,9 +203,9 @@ func (s *Server) acknowledgeScanRecovery(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if report != nil {
-		err = s.store.AcknowledgeInvalidLidarrReport(report, r.FormValue("accept") == "yes")
+		err = s.store.AcknowledgeInvalidLidarrReport(report, true)
 	} else {
-		err = s.store.AcknowledgeScanPreview(preview, r.FormValue("accept") == "yes")
+		err = s.store.AcknowledgeScanPreview(preview, true)
 	}
 	if err != nil {
 		failure(err.Error())

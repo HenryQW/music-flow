@@ -26,9 +26,6 @@ func (s *Server) classificationDraft(w http.ResponseWriter, r *http.Request, csr
 		if action != "save" && action != "discard" {
 			return rev, errors.New("choose save or discard for the classification draft")
 		}
-		if len(r.PostForm["classification_accept"]) != 1 || r.PostForm.Get("classification_accept") != "yes" {
-			return rev, errors.New("classification consent is required once for this separate draft action")
-		}
 		for key, values := range r.PostForm {
 			if key != "relationship_field" && key != "release_field" && len(values) != 1 {
 				return rev, fmt.Errorf("classification review field %s is repeated; submit each field once", key)

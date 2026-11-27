@@ -20,7 +20,7 @@ func (s *Server) releaseLayout(w http.ResponseWriter, r *http.Request, csrf stri
 	}
 	allowed := map[string]bool{"release": true, "track": true}
 	if r.Method == "POST" {
-		for _, k := range []string{"csrf", "binding", "consent"} {
+		for _, k := range []string{"csrf", "binding"} {
 			allowed[k] = true
 		}
 		if position {
@@ -56,9 +56,9 @@ func (s *Server) releaseLayout(w http.ResponseWriter, r *http.Request, csrf stri
 		}
 		if err == nil {
 			if position {
-				err = s.store.ObservePositionRelationships(r.Context(), release, anchor, number, values.Get("binding"), values.Get("consent") == "yes")
+				err = s.store.ObservePositionRelationships(r.Context(), release, anchor, number, values.Get("binding"), true)
 			} else {
-				err = s.store.CaptureReleaseLayout(r.Context(), release, anchor, number, values.Get("binding"), values.Get("consent") == "yes")
+				err = s.store.CaptureReleaseLayout(r.Context(), release, anchor, number, values.Get("binding"), true)
 			}
 		}
 		if err == nil {
@@ -76,11 +76,6 @@ func (s *Server) releaseLayout(w http.ResponseWriter, r *http.Request, csrf stri
 	status := http.StatusOK
 	if err != nil {
 		p.Error, status = err.Error(), http.StatusBadRequest
-		if !position && p.ReleaseLayout.Problem == "" {
-			p.ReleaseLayoutConsent = "layout-consent"
-		} else if index, e := strconv.Atoi(values.Get("position")); position && e == nil && index >= 0 && index < len(p.ReleaseLayout.Positions) && p.ReleaseLayout.Positions[index].Token != "" {
-			p.ReleaseLayoutConsent = fmt.Sprintf("position-consent-%d", index)
-		}
 	}
 	s.render(w, p, status, "")
 }

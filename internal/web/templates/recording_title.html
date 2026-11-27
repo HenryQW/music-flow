@@ -13,7 +13,6 @@
  <label class="form-label" for="recording-title-note">Independent written original-title evidence</label>
  <textarea class="form-control" name="recording_title_note" id="recording-title-note" maxlength="2000" rows="3"></textarea>
  <p>Use 1 to 2,000 bytes without surrounding whitespace. Cover the imported-edition title for instrumentals. Rejected text stays read-only.</p>
- <div class="consent"><input class="form-check-input" type="checkbox" id="recording-title-accept" name="recording_title_accept" value="yes"><label class="form-check-label" for="recording-title-accept">My independent evidence establishes this exact original release-track title. Save only a conditional, unapproved title choice, not identity or processing approval.</label></div>
  <button class="btn btn-secondary" name="recording_title_save" value="{{.Job.RecordingTitleToken}}" formaction="/review/recordings/title" formnovalidate>Save conditional original title unapproved</button>
  {{else}}<p class="warn">The saved identity cannot currently offer an exact conditional title. Review or explicitly discard it.</p>{{end}}
 </section>

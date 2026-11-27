@@ -36,10 +36,10 @@ func TestFirstChineseArtistFormRejectsAmbiguousControls(t *testing.T) {
 		name, path string
 		form       url.Values
 	}{
-		{"duplicate revision", "/review/convert-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2", "3"}, "action": {"save"}, "accept": {"yes"}}},
-		{"query override", "/review/convert-artist?id=2", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "accept": {"yes"}}},
+		{"duplicate revision", "/review/convert-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2", "3"}, "action": {"save"}}},
+		{"query override", "/review/convert-artist?id=2", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}}},
 		{"duplicate imported credit consent", "/review/convert-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"preview"}, "index": {"0"}, "evidence": {"language"}, "credit_evidence": {"credit"}, "credit_consent": {"yes", "yes"}}},
-		{"unknown control", "/review/convert-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "accept": {"yes"}, "other": {"yes"}}},
+		{"unknown control", "/review/convert-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "other": {"yes"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.form.Encode()))
@@ -114,7 +114,7 @@ func TestFirstChineseArtistPageEscapesEvidenceAndRequiresConsent(t *testing.T) {
 	}
 	w = request("POST", "/review/convert-artist", url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {"1"}, "action": {"save"}})
 	if w.Code != 400 {
-		t.Fatal("conversion saved without consent", w.Code)
+		t.Fatal("conversion saved without a preview", w.Code)
 	}
 	j.DraftArtistResolution.Provider = "imported"
 	j.FirstChineseArtistPreview = nil
@@ -126,7 +126,7 @@ func TestFirstChineseArtistPageEscapesEvidenceAndRequiresConsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	w = request("GET", "/review/convert-artist?id=1", nil)
-	for _, text := range []string{"name=\"credit_evidence\"", "name=\"credit_consent\"", "name=\"evidence\"", "name=\"chinese\"", "&lt;Chinese artist&gt;"} {
+	for _, text := range []string{"name=\"credit_evidence\"", "name=\"evidence\"", "&lt;Chinese artist&gt;"} {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), text) {
 			t.Fatal("missing imported credit or language control", text, w.Code)
 		}

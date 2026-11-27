@@ -9,7 +9,7 @@ import (
 	"github.com/HenryQW/music-flow/internal/flow"
 )
 
-var searchVariantOrdinaryFields = []string{"variant_direction", "variant_title", "variant_title_chinese", "variant_title_evidence", "variant_artist", "variant_artist_chinese", "variant_artist_evidence", "variant_album", "variant_album_chinese", "variant_album_evidence"}
+var searchVariantOrdinaryFields = []string{"variant_direction", "variant_title", "variant_title_evidence", "variant_artist", "variant_artist_evidence", "variant_album", "variant_album_evidence"}
 
 // The preview starts in the ordinary review form, which also contains other
 // review controls. Only its own controls and the submitted draft are read.
@@ -43,20 +43,20 @@ func (s *Server) previewSearchVariant(w http.ResponseWriter, r *http.Request, cs
 		by := r.PostForm.Get("by")
 		fields := make(map[string]flow.SearchVariantField)
 		for _, name := range []string{"title", "artist", "album"} {
-			selected, chinese, evidence := r.PostForm.Get("variant_"+name), r.PostForm.Get("variant_"+name+"_chinese"), r.PostForm.Get("variant_"+name+"_evidence")
-			if selected != "" && selected != "yes" || chinese != "" && chinese != "yes" {
-				return errors.New("invalid search field confirmation")
+			selected, evidence := r.PostForm.Get("variant_"+name), r.PostForm.Get("variant_"+name+"_evidence")
+			if selected != "" && selected != "yes" {
+				return errors.New("invalid search field selection")
 			}
 			if selected == "" {
-				if chinese != "" || strings.TrimSpace(evidence) != "" {
-					return errors.New("select each field with language evidence and confirmation")
+				if strings.TrimSpace(evidence) != "" {
+					return errors.New("select each field that has language evidence")
 				}
 				continue
 			}
 			if name != "title" && name != by {
 				return errors.New("select only the fields used by this search")
 			}
-			fields[strings.ToUpper(name)] = flow.SearchVariantField{Chinese: chinese == "yes", Evidence: evidence}
+			fields[strings.ToUpper(name)] = flow.SearchVariantField{Chinese: true, Evidence: evidence}
 		}
 		return s.store.PreviewSearchVariant(r.Context(), n, rev, draft, flow.SearchVariantRequest{Store: r.PostForm.Get("store"), By: by, Direction: r.PostForm.Get("variant_direction"), Fields: fields})
 	})
@@ -68,7 +68,7 @@ func (s *Server) searchVariant(w http.ResponseWriter, r *http.Request, csrf stri
 		http.Error(w, "search consent must not include query fields", http.StatusBadRequest)
 		return
 	}
-	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "store": true, "by": true, "consent": true, flow.NoteField: true}
+	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "store": true, "by": true, flow.NoteField: true}
 	for _, key := range flow.Core {
 		allowed[key] = true
 	}
@@ -78,15 +78,11 @@ func (s *Server) searchVariant(w http.ResponseWriter, r *http.Request, csrf stri
 			return
 		}
 	}
-	for _, key := range append([]string{"csrf", "id", "revision", "store", "by", "consent", flow.NoteField}, flow.Core...) {
+	for _, key := range append([]string{"csrf", "id", "revision", "store", "by", flow.NoteField}, flow.Core...) {
 		if len(r.PostForm[key]) != 1 {
 			http.Error(w, "search consent fields are incomplete", http.StatusBadRequest)
 			return
 		}
-	}
-	if r.PostForm.Get("consent") != "yes" {
-		http.Error(w, "confirm the displayed terms before searching", http.StatusBadRequest)
-		return
 	}
 	n, err := id(r)
 	if err != nil {

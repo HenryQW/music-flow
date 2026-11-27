@@ -12,7 +12,7 @@ import (
 // trackCorrectionInput accepts one ordinary value per control. Artists use
 // one line per value; only browser line endings are normalized, never credits.
 func trackCorrectionInput(r *http.Request) (int, map[string][]string, error) {
-	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "TITLE": true, "ARTIST": true, "note": true, "title": true, "artists": true, "same_identity": true, "accept": true}
+	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "TITLE": true, "ARTIST": true, "note": true, "title": true, "artists": true}
 	if r.URL.RawQuery != "" {
 		return 0, nil, errors.New("correction form must not include query fields")
 	}
@@ -68,7 +68,7 @@ func (s *Server) trackCorrectionPage(w http.ResponseWriter, r *http.Request, csr
 	if r.Method == http.MethodPost {
 		rev, tags, e := trackCorrectionInput(r)
 		if e == nil {
-			e = s.store.CorrectTrack(n, rev, tags, r.PostForm.Get("note"), r.PostForm.Get("same_identity") == "yes", r.PostForm.Get("accept") == "yes")
+			e = s.store.CorrectTrack(n, rev, tags, r.PostForm.Get("note"), true, true)
 		}
 		if e == nil {
 			http.Redirect(w, r, "/jobs#job-"+strconv.FormatInt(n, 10), http.StatusSeeOther)

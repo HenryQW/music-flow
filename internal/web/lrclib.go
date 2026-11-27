@@ -1,7 +1,6 @@
 package web
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 
@@ -13,7 +12,7 @@ func (s *Server) lrclibSearch(w http.ResponseWriter, r *http.Request, csrf strin
 		if err := recordingObservationFields(r, "lrclib_search"); err != nil {
 			return rev, err
 		}
-		for _, key := range append([]string{"csrf", "id", "revision", "note", "lrclib_search", "lrclib_consent"}, flow.Core...) {
+		for _, key := range append([]string{"csrf", "id", "revision", "note", "lrclib_search"}, flow.Core...) {
 			if len(r.PostForm[key]) != 1 {
 				return rev, fmt.Errorf("LRCLIB field %s is missing or repeated", key)
 			}
@@ -22,9 +21,6 @@ func (s *Server) lrclibSearch(w http.ResponseWriter, r *http.Request, csrf strin
 			if key != "relationship_field" && key != "release_field" && key != "conditional_relationship_field" && len(values) != 1 {
 				return rev, fmt.Errorf("LRCLIB field %s is repeated", key)
 			}
-		}
-		if r.PostForm.Get("lrclib_consent") != "yes" {
-			return rev, errors.New("confirm the LRCLIB search before sending title and artist")
 		}
 		j, err := s.store.Get(id)
 		if err != nil {

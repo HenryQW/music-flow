@@ -25,11 +25,11 @@ func TestEditionReusePaddedStoredForms(t *testing.T) {
 				if action == "approve" {
 					v = classicalApprovalForm(t, f.request("GET", "/review?id=2", "", "").Body.String())
 					v.Set("complete", "yes")
-					v.Set("accept", "yes")
+
 					v.Set("note", "Independent recording/performance")
 					path = "/approve"
 				} else {
-					v = url.Values{"csrf": v["csrf"], "id": {fmt.Sprint(j.ID)}, "revision": {fmt.Sprint(j.Revision)}, "source": {j.SourceHash}, "token": {j.EditionReuseDiscardToken()}, "action": {"discard"}, "consent": {"yes"}}
+					v = url.Values{"csrf": v["csrf"], "id": {fmt.Sprint(j.ID)}, "revision": {fmt.Sprint(j.Revision)}, "source": {j.SourceHash}, "token": {j.EditionReuseDiscardToken()}, "action": {"discard"}}
 				}
 			}
 			if action == "preview" {

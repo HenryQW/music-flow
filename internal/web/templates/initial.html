@@ -22,7 +22,6 @@
 {{with .Job.InitialReview}}<p><strong>Complete review saved UNAPPROVED</strong> at revision {{.Revision}}, source version <span class="path">{{.SourceHash}}</span>. Profile: {{profileSummary .Input.Profile}}. Completed import was explicitly confirmed. <a href="/initial">Select saved reviews</a> for separate processing consent.</p>{{end}}
 {{with .Job.DraftClassical}}{{template "initial-mapping" .}}{{end}}
 <input type="hidden" name="initial_source" value="{{.Job.SourceHash}}">
-<div class="form-check consent"><input class="form-check-input" type="checkbox" name="initial_accept" id="initial-accept" value="yes"><label class="form-check-label" for="initial-accept">Save this complete identity, metadata, evidence, completed-import confirmation and profile review UNAPPROVED. Do not process yet.</label></div>
 <button class="btn btn-secondary" formaction="/review/initial" formnovalidate>Save complete review unapproved</button>
 <p>The individual approval below is separate. It is not required to save an unapproved review.</p>
 </section>
@@ -48,7 +47,8 @@
 {{if not $.Initial.Problem}}
 <p>Approval retires any unapproved recording genre observations in these reviews. It does not select a genre.</p>
 <form method="post" action="/initial/apply"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="preview" value="{{.Number}}">
-<div class="form-check consent"><input class="form-check-input" type="checkbox" id="initial-consent" name="consent" value="yes" required><label class="form-check-label" for="initial-consent">Approve and process all {{len .Members}} exact saved reviews in selection {{.Number}}, with the metadata, evidence and profiles in every linked member detail. This consent covers the whole selection, not only details I opened. Unresolved, skipped and future tracks are not approved.</label></div><button class="btn btn-primary">Approve exact selection and queue</button></form>{{end}}
+<p>Approve all {{len .Members}} exact saved reviews in selection {{.Number}}, including any details you did not open. Skipped tracks and future arrivals are outside this selection.</p>
+<button class="btn btn-primary">Approve exact selection and queue</button></form>{{end}}
 </section>{{end}}
 {{end}}
 

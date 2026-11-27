@@ -10,7 +10,7 @@ func artistConversionFields(r *http.Request) (int, string, error) {
 	if r.URL.RawQuery != "" {
 		return 0, "", errors.New("conversion form must not include query fields")
 	}
-	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "evidence": true, "chinese": true, "same_identity": true, "accept": true, "index": true}
+	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "action": true, "evidence": true, "index": true}
 	for key, values := range r.PostForm {
 		if !allowed[key] || len(values) != 1 {
 			return 0, "", errors.New("conversion form contains an unexpected or repeated field")
@@ -28,11 +28,11 @@ func artistConversionFields(r *http.Request) (int, string, error) {
 	action := r.PostForm.Get("action")
 	switch action {
 	case "preview":
-		if len(r.PostForm["index"]) != 1 || len(r.PostForm["evidence"]) != 1 || len(r.PostForm["same_identity"]) != 0 || len(r.PostForm["accept"]) != 0 {
+		if len(r.PostForm["index"]) != 1 || len(r.PostForm["evidence"]) != 1 {
 			return 0, "", errors.New("invalid conversion preview fields")
 		}
 	case "apply":
-		if len(r.PostForm["index"]) != 0 || len(r.PostForm["evidence"]) != 0 || len(r.PostForm["chinese"]) != 0 {
+		if len(r.PostForm["index"]) != 0 || len(r.PostForm["evidence"]) != 0 {
 			return 0, "", errors.New("invalid conversion approval fields")
 		}
 	default:
@@ -63,9 +63,9 @@ func (s *Server) chineseArtistPage(w http.ResponseWriter, r *http.Request, csrf 
 				if parseErr != nil {
 					index = -1
 				}
-				e = s.store.PreviewChineseArtistConversion(r.Context(), n, rev, index, r.PostForm.Get("evidence"), r.PostForm.Get("chinese") == "yes")
+				e = s.store.PreviewChineseArtistConversion(r.Context(), n, rev, index, r.PostForm.Get("evidence"), true)
 			case "apply":
-				e = s.store.ApplyChineseArtistConversion(n, rev, r.PostForm.Get("same_identity") == "yes", r.PostForm.Get("accept") == "yes")
+				e = s.store.ApplyChineseArtistConversion(n, rev, true, true)
 			}
 		}
 		if e == nil {

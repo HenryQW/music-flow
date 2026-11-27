@@ -111,7 +111,7 @@ func TestApprovalProfileOrdinaryForm(t *testing.T) {
 	// A later Settings change must not replace the choice submitted from Review.
 	settings("3")
 	unchanged()
-	form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "profile": {"7"}, "note": {"Synthetic <identity>"}, "complete": {"yes"}, "accept": {"yes"}}
+	form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "profile": {"7"}, "note": {"Synthetic <identity>"}, "complete": {"yes"}}
 	for _, key := range flow.Core {
 		form.Set(key, j.Proposed.Value(key))
 	}
@@ -123,7 +123,7 @@ func TestApprovalProfileOrdinaryForm(t *testing.T) {
 		{"profile", nil, true}, {"profile", []string{""}, true}, {"profile", []string{"-1"}, true},
 		{"profile", []string{strconv.Itoa(len(flow.Profiles))}, true}, {"profile", []string{"<forged>"}, true},
 		{"profile", []string{"999999999999999999999"}, true}, {"profile", []string{"1", "2"}, true},
-		{"revision", []string{strconv.Itoa(j.Revision - 1)}, false}, {"complete", nil, false}, {"accept", nil, false},
+		{"revision", []string{strconv.Itoa(j.Revision - 1)}, false}, {"complete", nil, false},
 	} {
 		trial, _ := url.ParseQuery(form.Encode())
 		trial[test.key] = test.values

@@ -14,20 +14,20 @@
 <h2>Saved independent date decision: UNAPPROVED</h2>{{template "itunes-date-evidence" .}}
 <form method="post" action="/review/itunes-date">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="discard">
-<label><input type="checkbox" name="consent" value="yes" required> Discard only this unapproved iTunes date decision and its resolution.</label><button class="btn btn-secondary" type="submit">Discard iTunes date</button>
+<button class="btn btn-secondary" type="submit">Discard iTunes date</button>
 </form>
 {{if not $.Error}}<h2>Resolve reviewed date sources</h2>
 <p>Current Settings order: {{range $.Settings.Priority}}{{.}} {{end}}. Manual DATE wins. All reviewed source evidence remains separate.</p>
 <form method="post" action="/review/itunes-date">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="order" value="{{$.ITunesDateOrder}}"><input type="hidden" name="action" value="resolve">
-<label><input type="checkbox" name="consent" value="yes" required> I reviewed the displayed independent date decisions and this exact source order. Resolve only the proposed DATE.</label><button class="btn btn-secondary" type="submit">Resolve dates with this order</button>
+<button class="btn btn-secondary" type="submit">Resolve dates with this order</button>
 </form>{{end}}
 {{else}}{{if not .Error}}
 <p>Exact collection wrapper timestamp: <span class="value">{{.ITunesDateTimestamp}}</span>. Proposed UTC calendar day: <span class="value">{{.ITunesDateDay}}</span>.</p>
 <form method="post" action="/review/itunes-date">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="binding" value="{{.ITunesEditionToken}}"><input type="hidden" name="action" value="save">
 <label for="itunes-date-note">Independent written evidence that this exact UTC calendar day is this exact edition's release date. Include the displayed day.</label><textarea class="form-control" id="itunes-date-note" name="note" maxlength="2000" required>{{.ITunesDateNote}}</textarea>
-<label><input type="checkbox" name="consent" value="yes" required> I independently confirmed that this exact day is the release date of this exact edition. I consent to this date decision only.</label><button class="btn btn-primary" type="submit">Save unapproved iTunes date</button>
+<button class="btn btn-primary" type="submit">Save unapproved iTunes date</button>
 </form>{{end}}{{end}}
 <p><a href="/review?id={{.Job.ID}}">Return to Review</a>. Save other Review edits before opening this page.</p>
 {{end}}

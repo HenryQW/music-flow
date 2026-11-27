@@ -89,7 +89,7 @@ func TestPublishedTitleIdentityDisplayAndConsent(t *testing.T) {
 	}
 	page = f.request("GET", "/refresh?id=1", "", "")
 	text = page.Body.String()
-	for _, want := range []string{"New &lt;original title&gt;", "Exact lookup authority reference", "Lookup permission is not an original-title decision", `for="note"`, `for="accept"`, `for="apply-TITLE"`} {
+	for _, want := range []string{"New &lt;original title&gt;", "Exact lookup authority reference", "Lookup permission is not an original-title decision", `for="note"`, `for="apply-TITLE"`} {
 		if !strings.Contains(text, want) {
 			t.Fatal("missing escaped independent-title review", want)
 		}
@@ -97,14 +97,12 @@ func TestPublishedTitleIdentityDisplayAndConsent(t *testing.T) {
 	if strings.Contains(text, "New <original title>") || regexp.MustCompile(`id="(accept|apply-TITLE)"[^>]*\bchecked\b`).MatchString(text) {
 		t.Fatal("identity restored title choice/consent or bypassed escaping")
 	}
-	apply := url.Values{"csrf": {token}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "preview": {strconv.Itoa(j.Refresh.Number)}, "provider": {"Title priority"}, "field": {"TITLE"}, "note": {"Independent <original-title> booklet"}, "accept": {"yes"}}
-	for _, mode := range []string{"consent", "note", "token", "origin", "session", "duplicate", "revision", "named", "other-field"} {
+	apply := url.Values{"csrf": {token}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "preview": {strconv.Itoa(j.Refresh.Number)}, "provider": {"Title priority"}, "field": {"TITLE"}, "note": {"Independent <original-title> booklet"}}
+	for _, mode := range []string{"note", "token", "origin", "session", "revision", "named", "other-field"} {
 		bad, _ := url.ParseQuery(apply.Encode())
 		code, origin := 400, ""
 		cookies := f.cookies
 		switch mode {
-		case "consent":
-			bad.Del("accept")
 		case "note":
 			bad.Set("note", "")
 		case "token":
@@ -115,8 +113,6 @@ func TestPublishedTitleIdentityDisplayAndConsent(t *testing.T) {
 		case "session":
 			f.cookies = nil
 			code = 401
-		case "duplicate":
-			bad.Add("accept", "yes")
 		case "revision":
 			bad.Set("revision", "1")
 		case "named":

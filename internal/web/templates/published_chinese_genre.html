@@ -15,8 +15,7 @@
     <select class="form-select" id="genre-index" name="index" required><option value="">Select one genre</option>{{range $index, $value := index .Job.Approved.Tags "GENRE"}}<option value="{{$index}}">{{$value}}</option>{{end}}</select>
     <label class="form-label" for="genre-language-evidence">Written language evidence for this exact value</label>
     <textarea class="form-control" id="genre-language-evidence" name="evidence" rows="3" required>{{.Note}}</textarea>
-    <div class="form-check consent"><input class="form-check-input" id="genre-chinese" type="checkbox" name="chinese" value="yes" required><label class="form-check-label" for="genre-chinese">I checked that this exact value is Traditional Chinese and eligible for conversion.</label></div>
-    <button class="btn btn-secondary">Preview conversion</button>
+    <button class="btn btn-secondary">Preview Traditional Chinese genre conversion</button>
   </form>
 </section>
 {{if not .Error}}{{with .Job.PublishedChineseGenrePreview}}
@@ -29,8 +28,6 @@
   <p>Approval keeps the other genre values in order, retains earlier decisions and queues a replacement. The published copy stays until validation succeeds.</p>
   <form method="post" action="/convert-genre">
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="apply">
-    <div class="form-check consent"><input class="form-check-input" id="genre-conversion-identity" type="checkbox" name="same_identity" value="yes" required><label class="form-check-label" for="genre-conversion-identity">The recording and exact edition remain unchanged.</label></div>
-    <div class="form-check consent"><input class="form-check-input" id="genre-conversion-accept" type="checkbox" name="accept" value="yes" required><label class="form-check-label" for="genre-conversion-accept">Save this converted genre as a manual correction and queue a validated replacement.</label></div>
     <button class="btn btn-primary">Save conversion and queue</button>
   </form>
 </section>

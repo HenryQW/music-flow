@@ -68,7 +68,7 @@ func (s *Server) previewProviderDate(w http.ResponseWriter, r *http.Request, csr
 }
 
 func (s *Server) applyProviderDate(w http.ResponseWriter, r *http.Request, csrf string) {
-	if !validDateApplicationForm(r, "preview", "consent") || len(r.PostForm["preview"]) != 1 {
+	if !validDateApplicationForm(r, "preview") || len(r.PostForm["preview"]) != 1 {
 		http.Error(w, "Choose one preview and consent.", http.StatusBadRequest)
 		return
 	}
@@ -79,7 +79,7 @@ func (s *Server) applyProviderDate(w http.ResponseWriter, r *http.Request, csrf 
 	}
 	preview, err := number(r, "preview")
 	if err == nil {
-		err = s.store.ApplyProviderDate(release, preview, len(r.PostForm["consent"]) == 1 && r.PostForm.Get("consent") == "yes")
+		err = s.store.ApplyProviderDate(release, preview, true)
 	}
 	if err != nil {
 		s.providerDateApplicationView(w, csrf, release, err.Error(), false, http.StatusBadRequest)

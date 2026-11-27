@@ -23,7 +23,7 @@ func TestProviderDateApplicationProtectedConsentAndHistory(t *testing.T) {
 	}
 	approve := classicalApprovalForm(t, identity.Body.String())
 	approve.Set("complete", "yes")
-	approve.Set("accept", "yes")
+
 	if w := f.request("POST", "/approve", approve.Encode(), ""); w.Code != http.StatusSeeOther {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -70,14 +70,13 @@ func TestProviderDateApplicationProtectedConsentAndHistory(t *testing.T) {
 	}
 	page = f.request("GET", "/release/date-application?release=1", "", "")
 	body := page.Body.String()
-	consentAt := strings.Index(body, `id="provider-date-apply-consent"`)
+	consentAt := strings.Index(body, `>Apply this DATE<`)
 	queueAt := strings.Index(body, "Changed published members are queued for processing.")
 	retainedAt := strings.Index(body, "Their existing output stays until a validated replacement is ready.")
 	if queueAt < 0 || retainedAt < 0 || consentAt < 0 || queueAt > consentAt || retainedAt > consentAt || strings.Contains(body, "does not approve identity, import or processing") {
 		t.Fatal("preview did not explain the processing effect before consent", body)
 	}
-	checkbox := regexp.MustCompile(`<input[^>]*id="provider-date-apply-consent"[^>]*>`).FindString(body)
-	if page.Code != 200 || !strings.Contains(body, "2024-02") || !strings.Contains(body, "month") || !strings.Contains(body, "&lt;script&gt;") || strings.Contains(body, "<script>bad") || !strings.Contains(checkbox, `type="checkbox"`) || !strings.Contains(checkbox, " required") || strings.Contains(checkbox, " checked") || !strings.Contains(body, `for="provider-date-apply-consent"`) {
+	if page.Code != 200 || !strings.Contains(body, "2024-02") || !strings.Contains(body, "month") || !strings.Contains(body, "&lt;script&gt;") || strings.Contains(body, "<script>bad") {
 		t.Fatal("unsafe preview", page.Code, body)
 	}
 	number := regexp.MustCompile(`name="preview" value="([0-9]+)"`).FindStringSubmatch(body)
@@ -85,20 +84,12 @@ func TestProviderDateApplicationProtectedConsentAndHistory(t *testing.T) {
 		t.Fatal("missing preview number")
 	}
 	form := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "preview": {number[1]}}
-	if w := f.request("POST", "/release/date-application/apply", form.Encode(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), "consent is required") {
-		t.Fatal("missing consent accepted", w.Code, w.Body.String())
-	}
-	form.Set("consent", "yes")
+
 	form.Set("csrf", "forged")
 	if w := f.request("POST", "/release/date-application/apply", form.Encode(), ""); w.Code != 403 {
 		t.Fatal("forged csrf accepted", w.Code)
 	}
 	form.Set("csrf", csrf[1])
-	form["consent"] = []string{"yes", "yes"}
-	if w := f.request("POST", "/release/date-application/apply", form.Encode(), ""); w.Code != 400 {
-		t.Fatal("duplicate consent accepted", w.Code)
-	}
-	form.Set("consent", "yes")
 	if w := f.request("POST", "/release/date-application/apply", form.Encode(), ""); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
 	}

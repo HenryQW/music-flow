@@ -4,7 +4,6 @@
 <p>Send the current title and artist to QQ Music. This search returns up to 10 candidates and does not fetch lyrics.</p>
 <p>These unapproved clues do not establish identity, content-use rights, processing permission or catalogue coverage. Provider and third-party rights remain unverified.</p></div>
 <div class="lookup-body">
-<label><input type="checkbox" name="qqmusic_consent" value="yes"> I agree to send this title and artist to QQ Music for this search.</label>
 <button class="btn btn-secondary" name="qqmusic_search" value="{{.Job.SourceHash}}" formaction="/review/qqmusic" formnovalidate>Search QQ Music</button>
 <p>This saves core review edits as unapproved. Other form choices remain unsaved. Paid candidates are included; payment codes are provider-reported and their meanings are not verified.</p>
 {{with .Job.QQMusicSearch}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash)}}

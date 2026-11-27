@@ -6,7 +6,7 @@ import (
 	"github.com/HenryQW/music-flow/internal/flow"
 )
 
-var recordingTitleOrdinaryFields = []string{"recording_date_note", "recording_date_accept", "recording_title_note", "recording_title_accept", "recording_album_title_note", "recording_album_language_note", "recording_album_title_accept", "recording_album_nonmixed_accept", "recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note", "recording_album_artist_accept", "recording_album_artist_nonmixed_accept", "recording_album_artist_applicability_accept"}
+var recordingTitleOrdinaryFields = []string{"recording_date_note", "recording_title_note", "recording_album_title_note", "recording_album_language_note", "recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note"}
 
 func recordingPendingTextFields() []string {
 	return append(append([]string{}, recordingIdentityOrdinaryFields[:4]...), "recording_date_note", "recording_title_note", "recording_album_title_note", "recording_album_language_note", "recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note", "relationship_note", "conditional_relationship_note", "conditional_relationship_field", "track_artist_note", "track_artist_applicability_note")

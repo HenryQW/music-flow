@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Server) providerDate(w http.ResponseWriter, r *http.Request, csrf string) {
-	if r.Method == "GET" && len(r.URL.Query()["release"]) != 1 || r.Method == "POST" && (len(r.PostForm["release"]) != 1 || len(r.PostForm["snapshot"]) != 1 || len(r.PostForm["csrf"]) != 1 || len(r.PostForm["consent"]) > 1 || r.URL.RawQuery != "") {
+	if r.Method == "GET" && len(r.URL.Query()["release"]) != 1 || r.Method == "POST" && (len(r.PostForm["release"]) != 1 || len(r.PostForm["snapshot"]) != 1 || len(r.PostForm["csrf"]) != 1 || r.URL.RawQuery != "") {
 		http.Error(w, "Choose one release and request.", http.StatusBadRequest)
 		return
 	}
@@ -21,7 +21,7 @@ func (s *Server) providerDate(w http.ResponseWriter, r *http.Request, csrf strin
 	}
 	var requestErr error
 	if r.Method == "POST" {
-		requestErr = s.store.ObserveProviderDate(r.Context(), n, r.PostForm.Get("snapshot"), len(r.PostForm["consent"]) == 1 && r.PostForm.Get("consent") == "yes")
+		requestErr = s.store.ObserveProviderDate(r.Context(), n, r.PostForm.Get("snapshot"), true)
 		if requestErr == nil {
 			http.Redirect(w, r, fmt.Sprintf("/release/date-observation?release=%d", n), http.StatusSeeOther)
 			return

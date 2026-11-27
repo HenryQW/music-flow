@@ -37,8 +37,6 @@
     <textarea class="form-control" id="relationship-note" name="relationship_note" rows="3" maxlength="2000" aria-describedby="relationship-note-error" {{if fieldError .Error "relationship evidence"}}aria-invalid="true"{{end}}>{{.RelationshipNote}}</textarea>
     <p class="field-error" id="relationship-note-error">{{fieldError .Error "relationship evidence"}}</p>
     {{if or $fields .Job.DraftRelationships}}
-    <div class="form-check consent"><input class="form-check-input" type="checkbox" id="relationship-accept" name="relationship_accept" value="yes" aria-describedby="relationship-consent-error" {{if fieldError .Error "relationship consent"}}aria-invalid="true"{{end}}><label class="form-check-label" for="relationship-accept">I confirm the documented original credits for each selected field, or the explicit discard of these unapproved choices.</label></div>
-    <p class="field-error" id="relationship-consent-error">{{fieldError .Error "relationship consent"}}</p>
     {{if $fields}}<button class="btn btn-secondary" name="relationship_action" value="select" formaction="/review/relationships" formnovalidate>Save selected relationships unapproved</button>{{end}}
     {{if .Job.DraftRelationships}}<button class="btn btn-secondary" name="relationship_action" value="discard" formaction="/review/relationships" formnovalidate>Discard relationship choices</button>{{end}}
     {{end}}

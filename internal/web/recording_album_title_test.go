@@ -18,10 +18,9 @@ func TestRecordingAlbumTitleForm(t *testing.T) {
 	v.Set("recording_album_title_save", f.job.RecordingAlbumTitleToken())
 	v.Set("recording_album_title_note", "Booklet <title> evidence")
 	v.Set("recording_album_language_note", "Full <language> inventory")
-	v.Set("recording_album_title_accept", "yes")
-	v.Set("recording_album_nonmixed_accept", "yes")
+
 	before := f.job
-	for _, key := range []string{"recording_album_title_accept", "recording_album_nonmixed_accept", "recording_album_title_note", "recording_album_language_note"} {
+	for _, key := range []string{"recording_album_title_note", "recording_album_language_note"} {
 		bad, _ := url.ParseQuery(v.Encode())
 		bad.Del(key)
 		w := f.request("POST", "/review/recordings/album-title", bad.Encode(), "")
@@ -62,7 +61,7 @@ func TestRecordingAlbumTitleForm(t *testing.T) {
 		t.Fatal("conversion link does not warn that unsaved review inputs will be lost")
 	}
 	v = classicalApprovalForm(t, page)
-	v.Set("accept", "yes")
+
 	v.Set("complete", "yes")
 	v.Set("note", "Separate processing identity")
 	if w := f.request("POST", "/approve", v.Encode(), ""); w.Code != 200 && w.Code != 303 {

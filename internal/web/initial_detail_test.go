@@ -108,7 +108,7 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 	w = request("GET", fmt.Sprintf("/initial?preview=%d", number), nil)
 	page := w.Body.String()
 	csrf := token.FindStringSubmatch(page)[1]
-	if w.Code != 200 || strings.Count(page, "/initial/member?preview=") != 3 || strings.Contains(page, "Exact &lt;") || strings.Contains(page, "Identity &lt;") || !strings.Contains(page, "all 3 exact saved reviews in selection "+strconv.FormatInt(number, 10)) || !strings.Contains(page, "whole selection, not only details I opened") || regexp.MustCompile(`id="initial-consent"[^>]*\bchecked\b`).MatchString(page) {
+	if w.Code != 200 || strings.Count(page, "/initial/member?preview=") != 3 || strings.Contains(page, "Exact &lt;") || strings.Contains(page, "Identity &lt;") || !strings.Contains(page, "all 3 exact saved reviews in selection "+strconv.FormatInt(number, 10)) || !strings.Contains(page, "Approve exact selection and queue") || regexp.MustCompile(`id="initial-consent"[^>]*\bchecked\b`).MatchString(page) {
 		t.Fatal("summary omitted members, rendered evidence, or lost whole-selection consent")
 	}
 	frozen, err := s.Initial()
@@ -141,7 +141,7 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 					t.Errorf("saved preview did not report %q and block processing: %d %s", tc.want, w.Code, w.Body.String())
 				}
 			}
-			w := request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}, "consent": {"yes"}})
+			w := request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}})
 			if w.Code != 400 || !strings.Contains(w.Body.String(), tc.want) {
 				t.Errorf("apply did not report %q: %d %s", tc.want, w.Code, w.Body.String())
 			}
@@ -294,7 +294,7 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Processing is blocked") || !strings.Contains(w.Body.String(), html.EscapeString(frozen.Preview.Members[0].Evidence())) {
 		t.Fatal("out-of-view selected conflict was hidden")
 	}
-	apply := url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}, "consent": {"yes"}}
+	apply := url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}}
 	if w = request("POST", "/initial/apply", apply); w.Code != 400 || w.Body.Len() > 4096 {
 		t.Fatal("out-of-view conflict was applied or re-rendered", w.Code)
 	}
@@ -322,7 +322,7 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 	exec("UPDATE jobs SET body=? WHERE id=4", peer)
 	// Errors keep every parsed value, including repeats and unknown fields,
 	// but no request token, consent control or full stored preview.
-	bad := url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}, "consent": {"yes"}, "<unknown>": {"<script>first</script>", "second & last", ""}}
+	bad := url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}, "<unknown>": {"<script>first</script>", "second & last", ""}}
 	for _, path := range []string{"/initial/preview", "/initial/apply"} {
 		w = request("POST", path, bad)
 		body := w.Body.String()

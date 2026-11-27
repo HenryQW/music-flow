@@ -32,7 +32,7 @@ func collectionWebForm(t *testing.T, f *recordingIdentityWeb) url.Values {
 	fields.Set("store", "HK")
 	fields.Set("collection", "20")
 	fields.Set("action", "find")
-	fields.Set("consent", "yes")
+
 	return fields
 }
 func TestCollectionDiscoveryProtectedSeparateForm(t *testing.T) {
@@ -64,7 +64,7 @@ func TestCollectionDiscoveryProtectedSeparateForm(t *testing.T) {
 	}
 	f.cookies = cookies
 	valid := collectionWebForm(t, f)
-	for _, key := range []string{"csrf", "id", "revision", "binding", "store", "collection", "action", "consent"} {
+	for _, key := range []string{"csrf", "id", "revision", "binding", "store", "collection", "action"} {
 		v := url.Values{}
 		for k, e := range valid {
 			v[k] = append([]string{}, e...)
@@ -83,7 +83,7 @@ func TestCollectionDiscoveryProtectedSeparateForm(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ key, value string }{
-		{"collection", "020"}, {"collection", "9223372036854775808"}, {"collection", "<script>not a URL</script>"}, {"store", "simplified-chinese"}, {"action", "approve"}, {"TITLE", "Must not edit"}, {"candidate", "30"}, {"accept", "yes"}, {"confirm_itunes_title", "yes"}, {"note", "Not saved"},
+		{"collection", "020"}, {"collection", "9223372036854775808"}, {"collection", "<script>not a URL</script>"}, {"store", "simplified-chinese"}, {"action", "approve"}, {"TITLE", "Must not edit"}, {"candidate", "30"}, {"accept", "yes"}, {"note", "Not saved"},
 	} {
 		v := url.Values{}
 		for k, e := range valid {

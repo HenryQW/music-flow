@@ -29,7 +29,7 @@ func editionWebFixture(t *testing.T, withNative ...bool) (*recordingIdentityWeb,
 	}
 	v := classicalApprovalForm(t, w.Body.String())
 	v.Set("complete", "yes")
-	v.Set("accept", "yes")
+
 	if w = f.request("POST", "/approve", v.Encode(), ""); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -72,7 +72,7 @@ func editionWebForm(t *testing.T, f *recordingIdentityWeb, j flow.Job) url.Value
 	if err != nil || p.Problem != "" {
 		t.Fatal(err, p.Problem)
 	}
-	return url.Values{"csrf": {match[1]}, "id": {fmt.Sprint(j.ID)}, "revision": {fmt.Sprint(j.Revision)}, "source": {j.SourceHash}, "token": {p.Token}, "action": {"save"}, "occurrence": {p.Positions[1].ReleaseTrack}, "applicability": {"Independent actual-edition <recipient> source applicability"}, "consent": {"yes"}}
+	return url.Values{"csrf": {match[1]}, "id": {fmt.Sprint(j.ID)}, "revision": {fmt.Sprint(j.Revision)}, "source": {j.SourceHash}, "token": {p.Token}, "action": {"save"}, "occurrence": {p.Positions[1].ReleaseTrack}, "applicability": {"Independent actual-edition <recipient> source applicability"}}
 }
 
 func editionWebState(t *testing.T, f *recordingIdentityWeb) []string {
@@ -99,7 +99,7 @@ func TestEditionReuseProtectedForms(t *testing.T) {
 		t.Fatal("preselected occurrence or consent")
 	}
 	before := editionWebState(t, f)
-	for _, trial := range []string{"session", "token", "origin", "query", "malformed-query", "duplicate", "repeat-consent", "mixed", "provider-values", "stale", "source", "occurrence", "consent", "empty-note", "large-note", "invalid-utf8"} {
+	for _, trial := range []string{"session", "token", "origin", "query", "malformed-query", "duplicate", "mixed", "provider-values", "stale", "source", "occurrence", "empty-note", "large-note", "invalid-utf8"} {
 		t.Run(trial, func(t *testing.T) {
 			bad, _ := url.ParseQuery(v.Encode())
 			path := "/review/edition"
@@ -122,8 +122,6 @@ func TestEditionReuseProtectedForms(t *testing.T) {
 				path += "?id=%zz"
 			case "duplicate":
 				bad.Add("occurrence", bad.Get("occurrence"))
-			case "repeat-consent":
-				bad.Add("consent", "yes")
 			case "mixed":
 				bad.Add("action", "discard")
 			case "provider-values":
@@ -134,8 +132,6 @@ func TestEditionReuseProtectedForms(t *testing.T) {
 				bad.Set("source", "old")
 			case "occurrence":
 				bad.Set("occurrence", "Unknown <occurrence>")
-			case "consent":
-				bad.Del("consent")
 			case "empty-note":
 				bad.Set("applicability", "")
 			case "large-note":
@@ -175,10 +171,10 @@ func TestEditionReuseProtectedForms(t *testing.T) {
 		t.Fatal("failed replacement destroyed earlier decision")
 	}
 	page := f.request("GET", "/review/edition?id=2", "", "").Body.String()
-	if !strings.Contains(page, "Saved edition-only reuse: UNAPPROVED") || !strings.Contains(page, "edition-discard") || regexp.MustCompile(`id="edition-discard"[^>]*\bchecked\b`).MatchString(page) {
+	if !strings.Contains(page, "Saved edition-only reuse: UNAPPROVED") || !strings.Contains(page, "Discard edition-only reuse") || regexp.MustCompile(`id="Discard edition-only reuse"[^>]*\bchecked\b`).MatchString(page) {
 		t.Fatal("missing separate unchecked discard")
 	}
-	discard := url.Values{"csrf": v["csrf"], "id": {"2"}, "revision": {fmt.Sprint(got.Revision)}, "source": {got.SourceHash}, "token": {got.EditionReuseDiscardToken()}, "action": {"discard"}, "consent": {"yes"}}
+	discard := url.Values{"csrf": v["csrf"], "id": {"2"}, "revision": {fmt.Sprint(got.Revision)}, "source": {got.SourceHash}, "token": {got.EditionReuseDiscardToken()}, "action": {"discard"}}
 	if w := f.request("POST", "/review/edition", discard.Encode(), ""); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -227,14 +223,14 @@ func TestEditionReuseRealApprovalForms(t *testing.T) {
 			page := f.request("GET", "/review?id=2", "", "").Body.String()
 			form := classicalApprovalForm(t, page)
 			form.Set("complete", "yes")
-			form.Set("accept", "yes")
+
 			form.Set("note", "Independent recording/performance <approval>")
 			path := "/approve"
 			if initial {
 				path = "/review/initial"
-				form.Set("initial_accept", "yes")
+
 			}
-			for _, gate := range []string{"note", "complete", "accept", "profile", "duplicate", "query", "unknown"} {
+			for _, gate := range []string{"note", "complete", "profile", "duplicate", "query", "unknown"} {
 				bad, _ := url.ParseQuery(form.Encode())
 				requestPath := path
 				switch gate {
@@ -244,9 +240,7 @@ func TestEditionReuseRealApprovalForms(t *testing.T) {
 					bad.Del("complete")
 				case "accept":
 					if initial {
-						bad.Del("initial_accept")
 					} else {
-						bad.Del("accept")
 					}
 				case "profile":
 					bad.Set("profile", "999")
@@ -284,7 +278,7 @@ func TestEditionReuseRealApprovalForms(t *testing.T) {
 				if err = f.store.ApplyInitial(n, false); err == nil {
 					t.Fatal("edition consent became final processing consent")
 				}
-				if w = f.request("POST", "/initial/apply", url.Values{"csrf": form["csrf"], "preview": {fmt.Sprint(n)}, "consent": {"yes"}}.Encode(), ""); w.Code != 303 {
+				if w = f.request("POST", "/initial/apply", url.Values{"csrf": form["csrf"], "preview": {fmt.Sprint(n)}}.Encode(), ""); w.Code != 303 {
 					t.Fatal(w.Code, w.Body.String())
 				}
 			}

@@ -13,7 +13,7 @@ func genreCorrectionInput(r *http.Request) (int, error) {
 	if r.URL.RawQuery != "" {
 		return 0, errors.New("genre correction form must not include query fields")
 	}
-	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "GENRE": true, "genre": true, "note": true, "same_identity": true, "accept": true}
+	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "GENRE": true, "genre": true, "note": true}
 	for key, values := range r.PostForm {
 		if !allowed[key] || len(values) != 1 {
 			return 0, fmt.Errorf("genre correction field %s is unexpected or repeated", key)
@@ -74,7 +74,7 @@ func (s *Server) genreCorrectionPage(w http.ResponseWriter, r *http.Request, csr
 	if r.Method == http.MethodPost {
 		rev, e := genreCorrectionInput(r)
 		if e == nil {
-			e = s.store.CorrectTrack(n, rev, map[string][]string{"GENRE": {r.PostForm.Get("GENRE")}}, r.PostForm.Get("note"), r.PostForm.Get("same_identity") == "yes", r.PostForm.Get("accept") == "yes")
+			e = s.store.CorrectTrack(n, rev, map[string][]string{"GENRE": {r.PostForm.Get("GENRE")}}, r.PostForm.Get("note"), true, true)
 		}
 		if e == nil {
 			http.Redirect(w, r, "/jobs#job-"+strconv.FormatInt(n, 10), http.StatusSeeOther)

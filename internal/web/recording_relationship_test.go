@@ -185,14 +185,14 @@ func TestRecordingRelationshipOtherButtonsAndInitialCompatibility(t *testing.T) 
 			page := f.request("GET", "/review?id=1", "", "").Body.String()
 			v = classicalApprovalForm(t, page)
 			v.Set("relationship_note", "Unsaved <relationship> original-credit note")
-			v.Set("relationship_accept", "yes")
+
 			v.Set("recording_title_note", "Unsaved <title>")
-			v.Set("recording_title_accept", "yes")
+
 			v.Set("complete", "yes")
 			v.Set("note", "Independent processing identity")
-			v.Set("initial_accept", "yes")
+
 			if path == "/approve" {
-				v.Set("accept", "yes")
+
 			}
 			w := f.request("POST", path, v.Encode(), "")
 			if w.Code != 200 || !strings.Contains(w.Body.String(), "Unsaved &lt;relationship&gt;") || !strings.Contains(w.Body.String(), "Unsaved &lt;title&gt;") {

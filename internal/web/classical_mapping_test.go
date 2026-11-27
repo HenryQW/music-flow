@@ -36,7 +36,7 @@ func testClassicalMappingForms(t *testing.T, s *flow.Store, database string, j f
 		if regexp.MustCompile(`id="mapping-(performer|tag)-consent"[^>]*\bchecked\b`).MatchString(page) {
 			t.Fatal("mapping consent preselected")
 		}
-		v := url.Values{"principals": {"ensemble | group:test | Ensemble <credit> | Exact original booklet\r\nperformer | person:test | Soloist | Separate original soloist evidence"}, "performer_consent": {"yes"}, "mapping_consent": {"yes"}}
+		v := url.Values{"principals": {"ensemble | group:test | Ensemble <credit> | Exact original booklet\r\nperformer | person:test | Soloist | Separate original soloist evidence"}}
 		for _, key := range []string{"csrf", "id", "revision", "source", "authority"} {
 			v.Set(key, field(page, key))
 		}
@@ -49,7 +49,6 @@ func testClassicalMappingForms(t *testing.T, s *flow.Store, database string, j f
 		values []string
 		status int
 	}{
-		{"performer_consent", nil, 400}, {"mapping_consent", nil, 400}, {"performer_consent", []string{"no"}, 400}, {"mapping_consent", []string{"yes", "yes"}, 400},
 		{"csrf", []string{"bad"}, 403}, {"csrf", []string{v.Get("csrf"), v.Get("csrf")}, 400}, {"revision", []string{"-1"}, 400}, {"source", []string{"stale"}, 400}, {"authority", []string{"stale"}, 400},
 		{"principals", []string{"composer | person:one | Name | Evidence"}, 400}, {"principals", []string{"performer | person:one | Name | Evidence", "again"}, 400},
 		{"unknown", []string{"<script>rejected mapping</script>"}, 400}, {"principals", []string{strings.Repeat("x", 65537)}, 400},
@@ -192,7 +191,7 @@ func testClassicalMappingForms(t *testing.T, s *flow.Store, database string, j f
 	approval.Set("note", "Independent synthetic identity, source and output approval")
 	approval.Set("profile", "0")
 	approval.Set("complete", "yes")
-	approval.Set("accept", "yes")
+
 	for _, id := range after.IdentifierTags() {
 		approval.Set("identifier:"+id.Key, "omit")
 	}

@@ -82,13 +82,11 @@ func TestPublishedRelationshipIdentityDisplayAndConsent(t *testing.T) {
 	if len(token) != 2 {
 		t.Fatal("no request token")
 	}
-	form := url.Values{"csrf": {token[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "preview": {"1"}, "provider": {"MusicBrainz relationships"}, "field": {"WORK"}, "note": {"Independent <work> credits"}, "accept": {"yes"}}
-	for _, problem := range []string{"consent", "note", "token", "duplicate", "title"} {
+	form := url.Values{"csrf": {token[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "preview": {"1"}, "provider": {"MusicBrainz relationships"}, "field": {"WORK"}, "note": {"Independent <work> credits"}}
+	for _, problem := range []string{"note", "token", "duplicate", "title"} {
 		bad, _ := url.ParseQuery(form.Encode())
 		code := 400
 		switch problem {
-		case "consent":
-			bad.Del("accept")
 		case "note":
 			bad.Set("note", "")
 		case "token":

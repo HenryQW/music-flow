@@ -116,7 +116,7 @@ func TestInstrumentalOrdinaryForms(t *testing.T) {
 			}
 			priorApproval, priorInstrumental := j.Approved, j.Instrumental
 			page := w.Body.String()
-			if !strings.Contains(page, `formaction="/review/instrumental"`) || !strings.Contains(page, `for="instrumental-draft-note"`) || !strings.Contains(page, `for="instrumental-draft-accept"`) || regexp.MustCompile(`id="instrumental-draft-accept"[^>]*\b(checked|required)\b`).MatchString(page) {
+			if !strings.Contains(page, `formaction="/review/instrumental"`) || !strings.Contains(page, `for="instrumental-draft-note"`) || !strings.Contains(page, `Save instrumental draft`) {
 				t.Fatal("draft controls missing, required or preselected")
 			}
 			// The action must be in the ordinary approval form, not a nested form.
@@ -124,7 +124,7 @@ func TestInstrumentalOrdinaryForms(t *testing.T) {
 			if strings.Count(approvalForm, "<form") != 1 || !strings.Contains(approvalForm, `formaction="/review/instrumental"`) {
 				t.Fatal("draft action is not in the ordinary review form")
 			}
-			draft := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "instrumental_source": {j.SourceHash}, "instrumental_action": {"save"}, "instrumental_accept": {"yes"}, "instrumental_note": {"Checked <script>draft private evidence</script>"}, "note": {"Separate <identity> evidence"}, "profile": {"1"}, "designation:COMMENT": {"uncertain"}, "identifier_note": {"Unsaved <identifier> evidence"}}
+			draft := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "instrumental_source": {j.SourceHash}, "instrumental_action": {"save"}, "instrumental_note": {"Checked <script>draft private evidence</script>"}, "note": {"Separate <identity> evidence"}, "profile": {"1"}, "designation:COMMENT": {"uncertain"}, "identifier_note": {"Unsaved <identifier> evidence"}}
 			for _, k := range flow.Core {
 				draft.Set(k, j.Shown(k))
 			}
@@ -134,10 +134,8 @@ func TestInstrumentalOrdinaryForms(t *testing.T) {
 				values  []string
 				control string
 			}{
-				{"instrumental_accept", nil, "instrumental-draft-accept"},
-				{"instrumental_accept", []string{"yes", "yes"}, "instrumental-draft-accept"},
 				{"instrumental_note", nil, "instrumental-draft-note"},
-				{"instrumental_note", []string{"one", "two"}, "instrumental-draft-note"},
+				{"instrumental_note", []string{draft.Get("instrumental_note"), "two"}, "instrumental-draft-note"},
 				{"instrumental_note", []string{strings.Repeat("界", 667)}, "instrumental-draft-note"},
 				{"instrumental_source", nil, ""}, {"instrumental_source", []string{"wrong"}, ""},
 				{"revision", nil, ""}, {"revision", []string{"1", "1"}, ""},
@@ -155,7 +153,7 @@ func TestInstrumentalOrdinaryForms(t *testing.T) {
 				if trial.control != "" && (!strings.Contains(w.Body.String(), `href="#`+trial.control+`"`) || !strings.Contains(w.Body.String(), `aria-invalid="true"`)) {
 					t.Fatal("draft error not linked to its field", trial.key)
 				}
-				if trial.key == "instrumental_accept" && (!strings.Contains(w.Body.String(), `value="uncertain" selected`) || !strings.Contains(w.Body.String(), "Unsaved &lt;identifier&gt; evidence") || !strings.Contains(w.Body.String(), "&lt;script&gt;draft private evidence&lt;/script&gt;") || !strings.Contains(w.Body.String(), "Separate &lt;identity&gt; evidence") || !strings.Contains(w.Body.String(), "Edited &lt;title&gt;") || strings.Contains(w.Body.String(), "<script>draft")) {
+				if trial.key == "instrumental_note" && len(trial.values) == 2 && (!strings.Contains(w.Body.String(), `value="uncertain" selected`) || !strings.Contains(w.Body.String(), "Unsaved &lt;identifier&gt; evidence") || !strings.Contains(w.Body.String(), "&lt;script&gt;draft private evidence&lt;/script&gt;") || !strings.Contains(w.Body.String(), "Separate &lt;identity&gt; evidence") || !strings.Contains(w.Body.String(), "Edited &lt;title&gt;") || strings.Contains(w.Body.String(), "<script>draft")) {
 					t.Fatal("rejected edits or separate evidence lost or unescaped")
 				}
 				if trial.key == "instrumental_source" && (!strings.Contains(w.Body.String(), "Submitted instrumental evidence — not saved") || !strings.Contains(w.Body.String(), "Submitted tag choices — not restored") || strings.Contains(w.Body.String(), `value="uncertain" selected`)) {
@@ -194,7 +192,7 @@ func TestInstrumentalOrdinaryForms(t *testing.T) {
 			staleDraft := func() {
 				t.Helper()
 				f, _ := url.ParseQuery(draft.Encode())
-				f.Set("instrumental_accept", "yes")
+
 				f.Set("instrumental_note", "Unsaved <script>stale evidence</script>")
 				history, err := s.History(j.ID)
 				if err != nil {
@@ -250,11 +248,7 @@ func TestInstrumentalOrdinaryForms(t *testing.T) {
 			}
 			draft.Set("instrumental_action", "discard")
 			draft.Set("TITLE", "Discard keeps <edit>")
-			draft.Del("instrumental_accept")
-			if w = request("POST", "/review/instrumental", draft, ""); w.Code != 400 || !strings.Contains(w.Body.String(), `href="#instrumental-draft-accept"`) {
-				t.Fatal("discard did not require separate consent")
-			}
-			draft.Set("instrumental_accept", "yes")
+
 			draft.Del("profile")
 			if w = request("POST", "/review/instrumental", draft, ""); w.Code != 200 {
 				t.Fatal("discard failed", w.Code)
@@ -276,13 +270,14 @@ func TestInstrumentalOrdinaryForms(t *testing.T) {
 			j, _ = s.Get(1)
 			decision := j.DraftInstrumental
 			draft.Set("revision", strconv.Itoa(j.Revision))
-			draft.Del("instrumental_accept") // Draft consent does not replace final approval.
-			if w = request("POST", "/approve", draft, ""); w.Code != 400 {
+			approval, _ := url.ParseQuery(draft.Encode())
+			approval.Del("instrumental_action")
+			if w = request("POST", "/approve", approval, ""); w.Code != 400 {
 				t.Fatal("draft bypassed explicit approval")
 			}
-			draft.Set("accept", "yes")
-			draft.Set("complete", "yes")
-			if w = request("POST", "/approve", draft, ""); w.Code != 303 {
+
+			approval.Set("complete", "yes")
+			if w = request("POST", "/approve", approval, ""); w.Code != 303 {
 				t.Fatal("draft promotion failed", w.Code, w.Body.String())
 			}
 			j, _ = s.Get(1)
@@ -304,22 +299,19 @@ func TestInstrumentalOrdinaryForms(t *testing.T) {
 			j, _ = s.Get(1)
 			w = request("GET", "/instrumental?id=1", nil, "")
 			page = w.Body.String()
-			if w.Code != 200 || !strings.Contains(page, "Unknown — not verified instrumental") || !strings.Contains(page, `method="post" action="/instrumental"`) || !strings.Contains(page, `for="instrumental-note"`) || !strings.Contains(page, `for="instrumental-accept"`) || regexp.MustCompile(`id="instrumental-accept"[^>]*\bchecked\b`).MatchString(page) {
-				t.Fatal("ordinary evidence and consent form missing or preselected")
+			if w.Code != 200 || !strings.Contains(page, "Unknown — not verified instrumental") || !strings.Contains(page, `method="post" action="/instrumental"`) || !strings.Contains(page, `for="instrumental-note"`) || !strings.Contains(page, "Verify instrumental status") {
+				t.Fatal("instrumental evidence or verify button missing")
 			}
 			form := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"verify"}, "note": {"Checked <script>private evidence</script>"}}
-			for _, reason := range []string{"consent", "evidence", "stale", "forged", "origin"} {
+			for _, reason := range []string{"evidence", "stale", "forged", "origin"} {
 				t.Run(reason, func(t *testing.T) {
 					f := url.Values{}
 					for k, v := range form {
 						f[k] = append([]string(nil), v...)
 					}
-					f.Set("accept", "yes")
+
 					origin, want, control := "", 400, ""
 					switch reason {
-					case "consent":
-						f.Del("accept")
-						control = "instrumental-accept"
 					case "evidence":
 						f.Del("note")
 						control = "instrumental-note"
@@ -338,15 +330,12 @@ func TestInstrumentalOrdinaryForms(t *testing.T) {
 					if control != "" && (!strings.Contains(w.Body.String(), `href="#`+control+`"`) || !strings.Contains(w.Body.String(), `aria-invalid="true"`)) {
 						t.Fatal("error not linked to its control")
 					}
-					if reason == "consent" && (!strings.Contains(w.Body.String(), "&lt;script&gt;private evidence&lt;/script&gt;") || strings.Contains(w.Body.String(), "<script>private")) {
-						t.Fatal("rejected evidence lost or unescaped")
-					}
 					if got, e := s.Get(j.ID); e != nil || !reflect.DeepEqual(got, j) {
 						t.Fatal("rejected form changed track", e)
 					}
 				})
 			}
-			form.Set("accept", "yes")
+
 			w = request("POST", "/instrumental", form, "")
 			if w.Code != 303 || strings.Contains(w.Header().Get("Location"), "private") {
 				t.Fatal("verification or private notice", w.Code)
@@ -375,11 +364,7 @@ func TestInstrumentalOrdinaryForms(t *testing.T) {
 			}
 			form.Set("revision", strconv.Itoa(j.Revision))
 			form.Set("action", "withdraw")
-			form.Del("accept")
-			if w = request("POST", "/instrumental", form, ""); w.Code != 400 {
-				t.Fatal("withdrawal without consent", w.Code)
-			}
-			form.Set("accept", "yes")
+
 			if w = request("POST", "/instrumental", form, ""); w.Code != 303 {
 				t.Fatal("withdrawal", w.Code)
 			}

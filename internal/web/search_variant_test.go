@@ -59,10 +59,10 @@ func variantPreviewForm(t *testing.T, f *recordingIdentityWeb) url.Values {
 	v.Set("by", "artist")
 	v.Set("variant_direction", "t2s")
 	v.Set("variant_title", "yes")
-	v.Set("variant_title_chinese", "yes")
+
 	v.Set("variant_title_evidence", "Booklet identifies title as Chinese")
 	v.Set("variant_artist", "yes")
-	v.Set("variant_artist_chinese", "yes")
+
 	v.Set("variant_artist_evidence", "Booklet identifies artist as Chinese")
 	return v
 }
@@ -113,10 +113,7 @@ func TestSearchVariantWebConsentAndProvenance(t *testing.T) {
 		}
 	}
 	consent := variantConsent(t, page)
-	if w := f.request("POST", "/review/search-variant/search", consent.Encode(), ""); w.Code != 400 || provider.calls != 0 {
-		t.Fatal("search without consent", w.Code, provider.calls)
-	}
-	consent.Set("consent", "yes")
+
 	for _, key := range []string{"TITLE", "store", "revision", "csrf"} {
 		bad := cloneValues(consent)
 		bad.Add(key, bad.Get(key))
@@ -188,10 +185,7 @@ func TestSearchVariantWebReverseDirection(t *testing.T) {
 		}
 	}
 	consent := variantConsent(t, page)
-	if w := f.request("POST", "/review/search-variant/search", consent.Encode(), ""); w.Code != http.StatusBadRequest || provider.calls != 0 {
-		t.Fatal("reverse search accepted without consent", w.Code)
-	}
-	consent.Set("consent", "yes")
+
 	if w := f.request("POST", "/review/search-variant/search", consent.Encode(), ""); w.Code != http.StatusSeeOther || provider.term != "簡體中文 周杰倫" {
 		t.Fatal("reverse search", w.Code, provider.term)
 	}
@@ -218,7 +212,7 @@ func TestSearchVariantWebRefusesAmbiguousAndChangedSource(t *testing.T) {
 	http.DefaultTransport = provider
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })
 	form := variantPreviewForm(t, f)
-	for _, key := range []string{"variant_direction", "variant_title", "variant_title_chinese", "variant_title_evidence", "TITLE", "store", "profile"} {
+	for _, key := range []string{"variant_direction", "variant_title", "variant_title_evidence", "TITLE", "store", "profile"} {
 		bad := cloneValues(form)
 		bad.Add(key, bad.Get(key))
 		if w := f.request("POST", "/review/search-variant/preview", bad.Encode(), ""); w.Code != 400 {
@@ -231,9 +225,9 @@ func TestSearchVariantWebRefusesAmbiguousAndChangedSource(t *testing.T) {
 		t.Fatal("mixed action accepted", w.Code)
 	}
 	bad = cloneValues(form)
-	bad.Del("variant_artist_chinese")
+	bad.Del("variant_artist_evidence")
 	if w := f.request("POST", "/review/search-variant/preview", bad.Encode(), ""); w.Code != 400 || provider.calls != 0 {
-		t.Fatal("unconfirmed field accepted")
+		t.Fatal("field without language evidence accepted")
 	}
 	// A rejected conversion reserves a revision, so reload the form.
 	form = variantPreviewForm(t, f)
@@ -241,7 +235,7 @@ func TestSearchVariantWebRefusesAmbiguousAndChangedSource(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	consent := variantConsent(t, f.request("GET", "/review?id=1", "", "").Body.String())
-	consent.Set("consent", "yes")
+
 	if err := os.WriteFile(filepath.Join(f.store.InputPath, "Synthetic.flac"), []byte("changed source"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -264,14 +258,14 @@ func TestSearchVariantAlbumEmptyKeepsOrdinaryResult(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	form := variantPreviewForm(t, f)
-	for _, key := range []string{"variant_title", "variant_title_chinese", "variant_title_evidence", "variant_artist", "variant_artist_chinese", "variant_artist_evidence"} {
+	for _, key := range []string{"variant_title", "variant_title_evidence", "variant_artist", "variant_artist_evidence"} {
 		form.Del(key)
 	}
 	form.Set("ALBUM", "繁體專輯")
 	form.Set("store", "simplified-chinese")
 	form.Set("by", "album")
 	form.Set("variant_album", "yes")
-	form.Set("variant_album_chinese", "yes")
+
 	form.Set("variant_album_evidence", "Album booklet states Chinese")
 	if w := f.request("POST", "/review/search-variant/preview", form.Encode(), ""); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
@@ -283,7 +277,7 @@ func TestSearchVariantAlbumEmptyKeepsOrdinaryResult(t *testing.T) {
 		}
 	}
 	consent := variantConsent(t, page)
-	consent.Set("consent", "yes")
+
 	provider.mode = "empty"
 	if w := f.request("POST", "/review/search-variant/search", consent.Encode(), ""); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
@@ -326,7 +320,7 @@ func TestSearchVariantPreservesSourceAndPriorApproval(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	consent := variantConsent(t, f.request("GET", "/review?id=1", "", "").Body.String())
-	consent.Set("consent", "yes")
+
 	if w := f.request("POST", "/review/search-variant/search", consent.Encode(), ""); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -361,7 +355,7 @@ func TestSearchVariantPreviewShowsExactProviderTerms(t *testing.T) {
 		t.Fatal("preview does not show the normalized provider terms")
 	}
 	consent := variantConsent(t, section)
-	consent.Set("consent", "yes")
+
 	if w := f.request("POST", "/review/search-variant/search", consent.Encode(), ""); w.Code != 303 || provider.term != "繁体 中文 周 杰伦" {
 		t.Fatalf("provider terms: status %d, term %q", w.Code, provider.term)
 	}
@@ -479,7 +473,7 @@ func TestSearchVariantStaleConsentDoesNotHideSavedInitialChoices(t *testing.T) {
 		t.Fatalf("preview: %d %s", w.Code, w.Body.String())
 	}
 	consent := variantConsent(t, f.request("GET", "/review?id=1", "", "").Body.String())
-	consent.Set("consent", "yes")
+
 	j, err := f.store.Get(1)
 	if err != nil {
 		t.Fatal(err)

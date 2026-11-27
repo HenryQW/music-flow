@@ -31,7 +31,7 @@ func TestPublishedJobsShowSavedOptionalGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	complete := `{"Tags":{"TITLE":["Complete"],"GENRE":["Rock"],"DATE":["2020"],"LYRICS":["Words"]},"Artwork":"YQ=="}`
+	complete := `{"Tags":{"TITLE":["Complete"],"GENRE":["Rock"],"DATE":["2020"],"LYRICS":["Words"]},"ArtworkSHA256":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb","ArtworkBytes":1}`
 	missing := `{"Tags":{"TITLE":["Missing"],"MUSICBRAINZ_TRACKID":["unverified"]}}`
 	partial := `{"Tags":{"TITLE":["Partial"],"GENRE":["  "],"LYRICS":["Words"]}}`
 	bodies := []string{

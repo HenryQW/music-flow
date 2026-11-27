@@ -21,9 +21,9 @@ func TestFirstChineseAlbumArtistFormRejectsAmbiguousControls(t *testing.T) {
 		name, path string
 		form       url.Values
 	}{
-		{"duplicate revision", "/review/convert-album-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2", "3"}, "action": {"save"}, "accept": {"yes"}}},
+		{"duplicate revision", "/review/convert-album-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2", "3"}, "action": {"save"}}},
 		{"repeated credit evidence", "/review/convert-album-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"preview"}, "index": {"0"}, "credit_evidence": {"first", "second"}}},
-		{"unexpected credit on save", "/review/convert-album-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "accept": {"yes"}, "credit_consent": {"yes"}}},
+		{"unexpected credit on save", "/review/convert-album-artist", url.Values{"csrf": {"token"}, "id": {"1"}, "revision": {"2"}, "action": {"save"}, "credit_evidence": {"unexpected"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.form.Encode()))
@@ -96,12 +96,9 @@ func TestFirstChineseAlbumArtistPageEscapesEvidenceAndRequiresConsent(t *testing
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "&lt;Chinese artist&gt;") || !strings.Contains(w.Body.String(), "&lt;evidence&gt;") || !strings.Contains(w.Body.String(), "Original provider: MusicBrainz.") || !strings.Contains(w.Body.String(), "Save conversion decision") || !strings.Contains(w.Body.String(), "source&lt;preview&gt;.flac") || !strings.Contains(w.Body.String(), "preview-source-hash") || !strings.Contains(w.Body.String(), "preview-version") || !strings.Contains(w.Body.String(), "preview-executable-hash") {
 		t.Fatal("conversion preview was not rendered safely", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), `for="imported-non-mixed-consent">I confirm this release is not mixed-language.`) {
-		t.Fatal("imported credit consent does not confirm mixed-language eligibility")
-	}
 	w = request("POST", "/review/convert-album-artist", url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {"1"}, "action": {"save"}})
 	if w.Code != 400 {
-		t.Fatal("conversion saved without consent", w.Code)
+		t.Fatal("conversion saved without a preview", w.Code)
 	}
 	decision := &flow.FirstChineseAlbumArtist{Preview: flow.ChineseArtistPreview{ChineseTitlePreview: flow.ChineseTitlePreview{Source: "source<historical>.flac", SourceHash: "historical-source-hash", ReportedVersion: "historical-version", ExecutableSHA256: "historical-executable-hash", ConfigSHA256: "historical-config-hash", PhraseSHA256: "historical-phrase-hash", CharacterSHA256: "historical-character-hash", LibrarySHA256: "historical-library-hash", MarisaSHA256: "historical-marisa-hash", Original: "<original>", Converted: "<converted>", LanguageEvidence: "<written evidence>"}, Originals: []string{"<original>", "Second"}}, AcceptedAt: time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)}
 	j.FirstChineseAlbumArtistPreview = nil

@@ -92,23 +92,7 @@ func testReleaseComposerForms(t *testing.T, s *flow.Store, database string, j fl
 	post(v)
 	accept := form("accept")
 	accept.Set("classification", "Classical")
-	accept.Set("classification_consent", "yes")
-	accept.Set("consent", "yes")
-	for _, key := range []string{"classification_consent", "consent"} {
-		for _, value := range []string{"", "no", "yes,yes"} {
-			trial, _ := url.ParseQuery(accept.Encode())
-			if value == "" {
-				trial.Del(key)
-			} else if value == "yes,yes" {
-				trial[key] = []string{"yes", "yes"}
-			} else {
-				trial.Set(key, value)
-			}
-			if w := request("POST", "/release/composers", trial, ""); w.Code != 400 {
-				t.Fatal("missing, false or repeated independent consent accepted", key, value, w.Code)
-			}
-		}
-	}
+
 	db, err := sql.Open("sqlite", database)
 	if err != nil {
 		t.Fatal(err)

@@ -9,7 +9,6 @@
  {{with .Job.RecordingObservation.ReleaseDateObservation}}<p>Observed date, {{.Precision}} precision: {{range .Fields}}<span class="value">{{.Value}}</span>{{end}}</p>{{end}}
  <label for="recording-date-note">Independent written evidence for this release date</label>
  <textarea class="form-control" name="recording_date_note" id="recording-date-note" maxlength="2000" rows="3"></textarea>
- <div class="consent"><input type="checkbox" id="recording-date-accept" name="recording_date_accept" value="yes"><label for="recording-date-accept">My independent evidence establishes this exact edition date at the displayed precision.</label></div>
  <button class="btn btn-secondary" name="recording_date_save" value="{{.Job.RecordingDateToken}}" formaction="/review/recordings/date" formnovalidate>Save release date unapproved</button>
  {{else}}<p>The date is unavailable, invalid, ambiguous or stale.</p>{{end}}{{end}}
 </section>

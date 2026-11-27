@@ -35,7 +35,7 @@ func (s *Server) itunesAlbumRefresh(w http.ResponseWriter, r *http.Request, csrf
 }
 
 func (s *Server) observeITunesAlbumRefresh(w http.ResponseWriter, r *http.Request, csrf string) {
-	if !validDateApplicationForm(r, "snapshot", "consent") || len(r.PostForm["snapshot"]) != 1 {
+	if !validDateApplicationForm(r, "snapshot") || len(r.PostForm["snapshot"]) != 1 {
 		http.Error(w, "Choose one release and request.", http.StatusBadRequest)
 		return
 	}
@@ -44,7 +44,7 @@ func (s *Server) observeITunesAlbumRefresh(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Choose one release.", http.StatusBadRequest)
 		return
 	}
-	err = s.store.ObserveITunesAlbumRefresh(r.Context(), release, r.PostForm.Get("snapshot"), len(r.PostForm["consent"]) == 1 && r.PostForm.Get("consent") == "yes")
+	err = s.store.ObserveITunesAlbumRefresh(r.Context(), release, r.PostForm.Get("snapshot"), true)
 	if err == nil {
 		http.Redirect(w, r, fmt.Sprintf("/release/itunes-album-refresh?release=%d", release), http.StatusSeeOther)
 		return
@@ -61,7 +61,7 @@ func (s *Server) observeITunesAlbumRefresh(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) previewITunesAlbumRefresh(w http.ResponseWriter, r *http.Request, csrf string) {
-	if !validDateApplicationForm(r, "attempt", "title_note", "nonmixed_note", "title_consent", "nonmixed_consent") || len(r.PostForm["attempt"]) != 1 || len(r.PostForm["title_note"]) != 1 || len(r.PostForm["nonmixed_note"]) != 1 {
+	if !validDateApplicationForm(r, "attempt", "title_note", "nonmixed_note") || len(r.PostForm["attempt"]) != 1 || len(r.PostForm["title_note"]) != 1 || len(r.PostForm["nonmixed_note"]) != 1 {
 		http.Error(w, "Choose one observation and supply separate evidence.", http.StatusBadRequest)
 		return
 	}
@@ -72,7 +72,7 @@ func (s *Server) previewITunesAlbumRefresh(w http.ResponseWriter, r *http.Reques
 	}
 	attempt, err := number(r, "attempt")
 	if err == nil {
-		_, err = s.store.PreviewITunesAlbumRefresh(release, attempt, r.PostForm.Get("title_note"), r.PostForm.Get("nonmixed_note"), len(r.PostForm["title_consent"]) == 1 && r.PostForm.Get("title_consent") == "yes", len(r.PostForm["nonmixed_consent"]) == 1 && r.PostForm.Get("nonmixed_consent") == "yes")
+		_, err = s.store.PreviewITunesAlbumRefresh(release, attempt, r.PostForm.Get("title_note"), r.PostForm.Get("nonmixed_note"), true, true)
 	}
 	if err != nil {
 		s.itunesAlbumRefreshView(w, csrf, release, err.Error()+" An earlier preview may remain active. Reload before applying.", true, http.StatusBadRequest)
@@ -82,7 +82,7 @@ func (s *Server) previewITunesAlbumRefresh(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) applyITunesAlbumRefresh(w http.ResponseWriter, r *http.Request, csrf string) {
-	if !validDateApplicationForm(r, "preview", "consent") || len(r.PostForm["preview"]) != 1 {
+	if !validDateApplicationForm(r, "preview") || len(r.PostForm["preview"]) != 1 {
 		http.Error(w, "Choose one preview and consent.", http.StatusBadRequest)
 		return
 	}
@@ -93,7 +93,7 @@ func (s *Server) applyITunesAlbumRefresh(w http.ResponseWriter, r *http.Request,
 	}
 	preview, err := number(r, "preview")
 	if err == nil {
-		err = s.store.ApplyITunesAlbumRefresh(release, preview, len(r.PostForm["consent"]) == 1 && r.PostForm.Get("consent") == "yes")
+		err = s.store.ApplyITunesAlbumRefresh(release, preview, true)
 	}
 	if err != nil {
 		s.itunesAlbumRefreshView(w, csrf, release, err.Error(), false, http.StatusBadRequest)

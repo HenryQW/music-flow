@@ -87,7 +87,7 @@ func TestPublishedChineseGenrePageReview(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "First &lt;genre&gt;") || !strings.Contains(w.Body.String(), "繁體中文") {
 		t.Fatal("missing escaped artists", w.Code, w.Body.String())
 	}
-	form := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {"1"}, "action": {"preview"}, "index": {"1"}, "evidence": {"Booklet <Chinese>"}, "chinese": {"yes"}}
+	form := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {"1"}, "action": {"preview"}, "index": {"1"}, "evidence": {"Booklet <Chinese>"}}
 	if w = request("POST", "/convert-genre", form); w.Code != 303 {
 		t.Fatal("preview", w.Code, w.Body.String())
 	}
@@ -126,11 +126,8 @@ func TestPublishedChineseGenrePageReview(t *testing.T) {
 		}
 		w = request("GET", "/convert-genre?id=1", nil)
 	}
-	apply := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"apply"}, "same_identity": {"yes"}}
-	if w = request("POST", "/convert-genre", apply); w.Code != 400 {
-		t.Fatal("missing consent accepted", w.Code)
-	}
-	apply.Set("accept", "yes")
+	apply := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {"apply"}}
+
 	if w = request("POST", "/convert-genre", apply); w.Code != 303 {
 		t.Fatal("apply", w.Code, w.Body.String())
 	}

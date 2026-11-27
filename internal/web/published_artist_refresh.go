@@ -14,12 +14,10 @@ func (s *Server) publishedArtistRefresh(w http.ResponseWriter, r *http.Request, 
 	allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "artist_order": true}
 	required := []string{"csrf", "id", "revision", "artist_order"}
 	if apply {
-		for _, key := range []string{"preview", "artist_preview", "artist_note", "applicability_note", "artist_accept", "representation_accept", "applicability_accept"} {
+		for _, key := range []string{"preview", "artist_preview", "artist_note", "applicability_note"} {
 			allowed[key] = true
 		}
 		required = append(required, "preview", "artist_preview", "artist_note")
-	} else {
-		allowed["lookup_accept"] = true
 	}
 	var err error
 	if r.URL.RawQuery != "" {
@@ -46,10 +44,8 @@ func (s *Server) publishedArtistRefresh(w http.ResponseWriter, r *http.Request, 
 			if e != nil || number < 1 {
 				err = errors.New("invalid artist preview generation")
 			} else {
-				err = s.store.ApplyPriorityArtistRefresh(n, rev, number, r.PostForm.Get("artist_order"), r.PostForm.Get("artist_preview"), r.PostForm.Get("artist_note"), r.PostForm.Get("applicability_note"), r.PostForm.Get("artist_accept") == "yes", r.PostForm.Get("representation_accept") == "yes", r.PostForm.Get("applicability_accept") == "yes")
+				err = s.store.ApplyPriorityArtistRefresh(n, rev, number, r.PostForm.Get("artist_order"), r.PostForm.Get("artist_preview"), r.PostForm.Get("artist_note"), r.PostForm.Get("applicability_note"), true, true, true)
 			}
-		} else if r.PostForm.Get("lookup_accept") != "yes" {
-			err = errors.New("confirm the explicit fresh artist lookup separately")
 		} else {
 			err = s.store.PreviewPriorityArtistRefresh(r.Context(), n, rev, r.PostForm.Get("artist_order"))
 		}

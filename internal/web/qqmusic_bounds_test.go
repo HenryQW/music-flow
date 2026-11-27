@@ -102,7 +102,6 @@ func TestQQMusicWebConcurrentOversizedReview(t *testing.T) {
 				page := f.request("GET", "/review?id=1", "", "").Body.String()
 				form := classicalApprovalForm(t, page)
 				form.Set("qqmusic_search", f.job.SourceHash)
-				form.Set("qqmusic_consent", "yes")
 				form.Set("note", "Submitted evidence remains visible")
 				if phase == "after" {
 					// SearchQQMusic refuses this stale revision before provider dispatch.
@@ -191,7 +190,6 @@ func TestQQMusicWebCanceledDispatchShowsRecovery(t *testing.T) {
 	page := f.request("GET", "/review?id=1", "", "").Body.String()
 	form := classicalApprovalForm(t, page)
 	form.Set("qqmusic_search", f.job.SourceHash)
-	form.Set("qqmusic_consent", "yes")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	provider := &qqWebCancelTransport{cancel: cancel}
@@ -233,7 +231,6 @@ func TestQQMusicWebConcurrentEditKeepsRecovery(t *testing.T) {
 			page := f.request("GET", "/review?id=1", "", "").Body.String()
 			form := classicalApprovalForm(t, page)
 			form.Set("qqmusic_search", f.job.SourceHash)
-			form.Set("qqmusic_consent", "yes")
 			form.Set("note", "Evidence retained during recovery")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -308,7 +305,6 @@ func TestQQMusicWebSavedFailureSurvivesFinalRead(t *testing.T) {
 				page := f.request("GET", "/review?id=1", "", "").Body.String()
 				form := classicalApprovalForm(t, page)
 				form.Set("qqmusic_search", f.job.SourceHash)
-				form.Set("qqmusic_consent", "yes")
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				provider := &qqWebFailTransport{}

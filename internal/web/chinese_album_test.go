@@ -78,7 +78,7 @@ func TestChineseAlbumWebReview(t *testing.T) {
 	}
 	w = request("GET", "/release/correct?release=1", nil)
 	csrf := token(w)
-	preview := url.Values{"csrf": {csrf}, "release": {"1"}, "evidence": {"Chinese <booklet>"}, "chinese": {"yes"}}
+	preview := url.Values{"csrf": {csrf}, "release": {"1"}, "evidence": {"Chinese <booklet>"}}
 	if w = request("POST", "/release/convert-album", preview); w.Code != 303 {
 		t.Fatalf("preview: %d %s", w.Code, w.Body.String())
 	}
@@ -114,7 +114,7 @@ func TestChineseAlbumWebReview(t *testing.T) {
 	if _, err = db.Exec(`CREATE TRIGGER refuse_preview_retirement BEFORE DELETE ON release_previews BEGIN SELECT RAISE(FAIL,'synthetic failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	badRetirement := url.Values{"csrf": {csrf}, "release": {"1"}, "evidence": {"one", "two"}, "chinese": {"yes"}}
+	badRetirement := url.Values{"csrf": {csrf}, "release": {"1"}, "evidence": {"one", "two"}}
 	w = request("POST", "/release/convert-album", badRetirement)
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "may remain active") || strings.Contains(w.Body.String(), `action="/release/convert-album/apply"`) {
 		t.Error("failed conversion preview retirement must warn and hide approval")
@@ -130,7 +130,7 @@ func TestChineseAlbumWebReview(t *testing.T) {
 	if w = request("POST", "/release/correct", url.Values{"csrf": {csrf}, "release": {"invalid"}, "ALBUM": {"A"}, "ALBUMARTIST": {"Artist"}}); w.Code != 400 || !strings.Contains(w.Body.String(), "may remain active") {
 		t.Error("invalid ordinary release must warn about an active preview")
 	}
-	ambiguousConversion := url.Values{"csrf": {csrf}, "release": {"1", "2"}, "evidence": {"Chinese booklet"}, "chinese": {"yes"}}
+	ambiguousConversion := url.Values{"csrf": {csrf}, "release": {"1", "2"}, "evidence": {"Chinese booklet"}}
 	w = request("POST", "/release/convert-album", ambiguousConversion)
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "may remain active") || strings.Contains(w.Body.String(), `action="/release/convert-album/apply"`) {
 		t.Error("ambiguous conversion must warn and hide approval")
@@ -162,7 +162,7 @@ func TestChineseAlbumWebReview(t *testing.T) {
 		t.Fatal("ambiguous conversion retired an unrelated preview")
 	}
 	// A malformed replacement must not render the prior approval action.
-	bad := url.Values{"csrf": {csrf}, "release": {"1"}, "evidence": {"one", "two"}, "chinese": {"yes"}}
+	bad := url.Values{"csrf": {csrf}, "release": {"1"}, "evidence": {"one", "two"}}
 	if w = request("POST", "/release/convert-album", bad); w.Code != 400 || strings.Contains(w.Body.String(), `action="/release/convert-album/apply"`) {
 		t.Fatal("malformed replacement offered old preview")
 	}
@@ -220,16 +220,8 @@ func TestChineseAlbumWebReview(t *testing.T) {
 	if len(n) != 2 {
 		t.Fatal("missing conversion approval")
 	}
-	apply := url.Values{"csrf": {csrf}, "release": {"1"}, "preview": {n[1]}, "note": {"New <credit>"}, "accept": {"yes"}}
-	if w = request("POST", "/release/convert-album/apply", apply); w.Code != 400 {
-		t.Fatal("accepted without credit consent")
-	}
-	apply.Del("accept")
-	apply.Set("credit", "yes")
-	if w = request("POST", "/release/convert-album/apply", apply); w.Code != 400 {
-		t.Fatal("accepted without release consent")
-	}
-	apply.Set("accept", "yes")
+	apply := url.Values{"csrf": {csrf}, "release": {"1"}, "preview": {n[1]}, "note": {"New <credit>"}}
+
 	if w = request("POST", "/release/convert-album/apply", apply); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
 	}

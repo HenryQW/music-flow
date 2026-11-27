@@ -9,7 +9,6 @@
 <p>Save any unsaved Review edits before leaving that page. A request is a later decision and can prevent source-link cancellation.</p>
 <form method="post" action="/review/recordings/links">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="binding" value="{{.ReleaseLinksToken}}"><input type="hidden" name="action" value="observe">
-<label><input type="checkbox" name="consent" value="yes" required> I consent to request URL relationships for this inspected release from MusicBrainz.</label>
 <button class="btn btn-secondary" type="submit">Request release URL observation</button></form>
 {{with .ReleaseLinks}}{{$attempt := .}}<p role="status">Attempt {{.Number}}: {{.Status}}, release <span class="path">{{.Release}}</span>, started {{.AttemptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{with .Failure}}<p>{{.}}</p>{{end}}
 {{with .Preview}}<h2>Saved observation</h2>{{if ne $attempt.Status "observed"}}<p><strong>This observation predates the latest attempt.</strong></p>{{end}}<p>Release <span class="path">{{.Release}}</span>, from inspection {{.InspectionNumber}} at {{.InspectionAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time; received {{.At.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. If this release or inspection differs from the current inspection, it is an earlier observation.</p>

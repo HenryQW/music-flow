@@ -17,7 +17,6 @@
     <pre class="scan-evidence">{{.Evidence}}</pre>
     {{if not .Oversized}}<form method="post" action="/scan-recovery" class="panel approve-panel">
       <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="preview" value="{{$.ScanPreviewToken}}">{{if $.ScanRecovery.HasAfter}}<input type="hidden" name="after" value="{{$.ScanRecovery.After}}">{{end}}{{with $.InvalidLidarrAfter}}<input type="hidden" name="reports-after" value="{{.}}">{{end}}
-      <div class="form-check consent"><input class="form-check-input" id="report-accept" type="checkbox" name="accept" value="yes" required><label class="form-check-label" for="report-accept">I reviewed the report evidence. Save it in the recovery audit and remove the held report.</label></div>
       <button class="btn btn-primary">Acknowledge report</button>
     </form>{{end}}
   </section>{{end}}
@@ -32,7 +31,6 @@
   </section>
   <form method="post" action="/scan-recovery" class="panel approve-panel">
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="preview" value="{{$.ScanPreviewToken}}">{{if $.ScanRecovery.HasAfter}}<input type="hidden" name="after" value="{{$.ScanRecovery.After}}">{{end}}{{with $.InvalidLidarrAfter}}<input type="hidden" name="reports-after" value="{{.}}">{{end}}
-    <div class="form-check consent"><input class="form-check-input" id="scan-accept" type="checkbox" name="accept" value="yes" required><label class="form-check-label" for="scan-accept">I understand that acknowledgement leaves the scan copy and every other staging entry in place.</label></div>
     <button class="btn btn-primary" {{if .Active}}disabled{{end}}>Acknowledge evidence</button>
   </form>
   {{end}}

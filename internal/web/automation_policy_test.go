@@ -50,7 +50,7 @@ func TestAutomationPolicyForm(t *testing.T) {
 		}
 		return m[1]
 	}
-	if w := request("POST", "/settings/automation", url.Values{"mode": {"dry-run"}, "automation_revision": {"0"}, "consent": {"yes"}}, nil); w.Code == 303 {
+	if w := request("POST", "/settings/automation", url.Values{"mode": {"dry-run"}, "automation_revision": {"0"}}, nil); w.Code == 303 {
 		t.Fatal("unauthenticated change accepted")
 	}
 	login := request("GET", "/login", nil, nil)
@@ -75,22 +75,19 @@ func TestAutomationPolicyForm(t *testing.T) {
 		}
 		return request("POST", "/settings/automation", v, cookies)
 	}
-	if w := post(url.Values{"mode": {"dry-run"}, "automation_revision": {revision}}); w.Code != 400 || !strings.Contains(w.Body.String(), "confirm the dry-run") {
-		t.Fatal("dry-run without consent", w.Code)
-	}
-	if w := post(url.Values{"mode": {"active"}, "automation_revision": {revision}, "consent": {"yes"}}); w.Code != 400 {
+	if w := post(url.Values{"mode": {"active"}, "automation_revision": {revision}}); w.Code != 400 {
 		t.Fatal("active mode accepted", w.Code)
 	}
-	if w := post(url.Values{"mode": {"dry-run", "off"}, "automation_revision": {revision}, "consent": {"yes"}}); w.Code != 400 {
+	if w := post(url.Values{"mode": {"dry-run", "off"}, "automation_revision": {revision}}); w.Code != 400 {
 		t.Fatal("ambiguous mode accepted", w.Code)
 	}
-	if w := post(url.Values{"mode": {"dry-run"}, "automation_revision": {revision}, "consent": {"yes"}, "automation_rules": {"0"}}); w.Code != 400 || !strings.Contains(w.Body.String(), "rules changed") {
+	if w := post(url.Values{"mode": {"dry-run"}, "automation_revision": {revision}, "automation_rules": {"0"}}); w.Code != 400 || !strings.Contains(w.Body.String(), "rules changed") {
 		t.Fatal("form shown under other rules accepted", w.Code)
 	}
 	if p, _ := store.AutomationPolicy(); p.Revision != 0 {
 		t.Fatal("refused form saved a policy")
 	}
-	if w := post(url.Values{"mode": {"dry-run"}, "automation_revision": {revision}, "consent": {"yes"}}); w.Code != 303 {
+	if w := post(url.Values{"mode": {"dry-run"}, "automation_revision": {revision}}); w.Code != 303 {
 		t.Fatal("dry-run start", w.Code, w.Body.String())
 	}
 	if w := post(url.Values{"mode": {"off"}, "automation_revision": {revision}}); w.Code != 400 || !strings.Contains(w.Body.String(), "reload") {

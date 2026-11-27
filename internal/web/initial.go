@@ -54,7 +54,7 @@ func (s *Server) initialRefusal(w http.ResponseWriter, r *http.Request, err erro
 // another action's checkbox as consent to save that separate decision.
 func initialReviewFields(r *http.Request) error {
 	required := append([]string{"csrf", "id", "revision", "initial_source", "title_order", "note", "profile", "identifier_note"}, flow.Core...)
-	optional := []string{"recording_release", "initial_accept", "accept", "complete", "same_identity", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "confirm_title", "itunes_title_note", "confirm_itunes_title", "itunes_artist_note", "confirm_itunes_artist", "itunes_artist_source", "discard_itunes_artist", "instrumental_source", "instrumental_note", "instrumental_accept", "relationship_source", "relationship_preview", "relationship_note", "relationship_accept", "relationship_field", "release_source", "release_token", "release_field", "release_accept", "classification_source", "classification_result", "classification_reference", "classification_note", "classification_accept"}
+	optional := []string{"recording_release", "complete", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "itunes_artist_source", "instrumental_source", "instrumental_note", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "release_source", "release_token", "release_field", "classification_source", "classification_result", "classification_reference", "classification_note"}
 	optional = append(optional, searchVariantOrdinaryFields...)
 	optional = append(optional, recordingIdentityOrdinaryFields...)
 	optional = append(optional, recordingTitleOrdinaryFields...)
@@ -78,7 +78,7 @@ func initialReviewFields(r *http.Request) error {
 			}
 		}
 	}
-	for _, key := range []string{"initial_accept", "accept", "complete", "same_identity", "keep_musicbrainz", "keep_acoustid"} {
+	for _, key := range []string{"complete", "keep_musicbrainz", "keep_acoustid"} {
 		if value, present := r.PostForm[key]; present && value[0] != "yes" {
 			return fmt.Errorf("invalid review confirmation %s", key)
 		}
@@ -136,7 +136,7 @@ func (s *Server) prepareInitial(w http.ResponseWriter, r *http.Request, csrf str
 	rev, revErr := strconv.Atoi(r.PostForm.Get("revision"))
 	profile, profileErr := strconv.Atoi(r.PostForm.Get("profile"))
 	input := flow.ApprovalInput{Metadata: flow.Metadata{Tags: map[string][]string{}}, Note: r.PostForm.Get("note"), IdentifierNote: r.PostForm.Get("identifier_note"), Profile: profile,
-		ImportComplete: r.PostForm.Get("complete") == "yes", SameIdentity: r.PostForm.Get("same_identity") == "yes", KeepEvidence: r.PostForm.Get("keep_musicbrainz") == "yes", KeepFingerprint: r.PostForm.Get("keep_acoustid") == "yes"}
+		ImportComplete: r.PostForm.Get("complete") == "yes", KeepEvidence: r.PostForm.Get("keep_musicbrainz") == "yes", KeepFingerprint: r.PostForm.Get("keep_acoustid") == "yes"}
 	values := submitted(r)
 	for _, key := range flow.Core {
 		input.Metadata.Tags[key] = strings.Split(values[key], "\n")
@@ -157,7 +157,7 @@ func (s *Server) prepareInitial(w http.ResponseWriter, r *http.Request, csrf str
 		err = errors.New("artist source order is missing or changed; explicitly resolve artists before saving a complete review")
 	}
 	if err == nil {
-		err = s.store.PrepareInitial(n, rev, r.PostForm.Get("initial_source"), strings.Split(r.PostForm.Get("title_order"), "|"), input, r.PostForm.Get("initial_accept") == "yes")
+		err = s.store.PrepareInitial(n, rev, r.PostForm.Get("initial_source"), strings.Split(r.PostForm.Get("title_order"), "|"), input, true)
 	}
 	if errors.Is(err, flow.ErrInitialCapacity) {
 		s.initialRefusal(w, r, err)
@@ -181,7 +181,7 @@ func (s *Server) prepareInitial(w http.ResponseWriter, r *http.Request, csrf str
 	// Never transfer rejected edits to a concurrent review. Preserve every
 	// submitted value read-only, including repeated and separate draft fields.
 	p.InitialInputs = initialSubmitted(r)
-	p.SameIdentity, p.KeepEvidence, p.KeepFingerprint, p.ImportComplete = false, false, false, false
+	p.KeepEvidence, p.KeepFingerprint, p.ImportComplete = false, false, false
 	s.recordingIdentityInputs(r, before, &p, expected)
 	if current.Revision == expected && before.Revision == rev && before.SourceHash == r.PostForm.Get("initial_source") && view.Current {
 		p.Fields = fields(current, values)
@@ -312,7 +312,7 @@ func (s *Server) previewInitial(w http.ResponseWriter, r *http.Request, csrf str
 func (s *Server) applyInitial(w http.ResponseWriter, r *http.Request, csrf string) {
 	number, err := initialNumber(r.PostForm, "preview", 1)
 	for key, values := range r.PostForm {
-		if !slices.Contains([]string{"csrf", "preview", "consent"}, key) || len(values) != 1 {
+		if !slices.Contains([]string{"csrf", "preview"}, key) || len(values) != 1 {
 			err = errors.New("unknown or repeated processing consent field")
 		}
 	}
@@ -323,7 +323,7 @@ func (s *Server) applyInitial(w http.ResponseWriter, r *http.Request, csrf strin
 		err = errors.New("choose the exact saved preview")
 	}
 	if err == nil {
-		err = s.store.ApplyInitial(number, r.PostForm.Get("consent") == "yes")
+		err = s.store.ApplyInitial(number, true)
 	}
 	if err != nil {
 		if errors.Is(err, flow.ErrInitialCapacity) {

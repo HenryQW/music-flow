@@ -40,7 +40,7 @@ func TestTracklistReviewIndependentEscapedAndStale(t *testing.T) {
 		}
 		values.Set(key, html.UnescapeString(m[1]))
 	}
-	values.Set("consent", "yes")
+
 	if w := f.request("POST", "/review/collection-observation", values.Encode(), ""); w.Code != 303 {
 		t.Fatal("observation", w.Code, w.Body.String())
 	}

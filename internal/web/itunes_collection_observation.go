@@ -16,7 +16,7 @@ func (s *Server) itunesCollectionObservation(w http.ResponseWriter, r *http.Requ
 	allowed := []string{"id"}
 	if r.Method == "POST" {
 		values = r.PostForm
-		allowed = []string{"csrf", "id", "revision", "binding", "consent"}
+		allowed = []string{"csrf", "id", "revision", "binding"}
 		if r.URL.RawQuery != "" {
 			err = errors.New("observation submissions require body fields only")
 		}
@@ -43,8 +43,6 @@ func (s *Server) itunesCollectionObservation(w http.ResponseWriter, r *http.Requ
 		switch {
 		case revErr != nil || rev < 1 || strconv.Itoa(rev) != values.Get("revision"):
 			err = errors.New("choose one canonical review revision")
-		case values.Get("consent") != "yes":
-			err = errors.New("separate iTunes collection observation consent is required")
 		default:
 			err = s.store.ObserveITunesCollection(r.Context(), id, rev, values.Get("binding"), true)
 		}

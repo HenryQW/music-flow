@@ -15,8 +15,7 @@
     <select class="form-select" id="artist-index" name="index" required><option value="">Select one artist</option>{{range $index, $value := index .Job.Approved.Tags "ARTIST"}}<option value="{{$index}}">{{$value}}</option>{{end}}</select>
     <label class="form-label" for="artist-language-evidence">Written language evidence for this exact value</label>
     <textarea class="form-control" id="artist-language-evidence" name="evidence" rows="3" required>{{.Note}}</textarea>
-    <div class="form-check consent"><input class="form-check-input" id="artist-chinese" type="checkbox" name="chinese" value="yes" required><label class="form-check-label" for="artist-chinese">I checked that this exact value is Traditional Chinese and eligible for conversion.</label></div>
-    <button class="btn btn-secondary">Preview conversion</button>
+    <button class="btn btn-secondary">Preview Traditional Chinese artist conversion</button>
   </form>
 </section>
 {{if not .Error}}{{with .Job.ChineseArtistPreview}}
@@ -29,8 +28,6 @@
   <p>Approval keeps the other artist values in order, retains earlier decisions and queues a replacement. The published copy stays until validation succeeds.</p>
   <form method="post" action="/convert-artist">
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="apply">
-    <div class="form-check consent"><input class="form-check-input" id="artist-conversion-identity" type="checkbox" name="same_identity" value="yes" required><label class="form-check-label" for="artist-conversion-identity">The recording and exact edition remain unchanged.</label></div>
-    <div class="form-check consent"><input class="form-check-input" id="artist-conversion-accept" type="checkbox" name="accept" value="yes" required><label class="form-check-label" for="artist-conversion-accept">Save this converted artist as a manual correction and queue a validated replacement.</label></div>
     <button class="btn btn-primary">Save conversion and queue</button>
   </form>
 </section>

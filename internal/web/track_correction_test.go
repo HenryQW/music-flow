@@ -94,12 +94,12 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(page, "Saved &lt;title&gt;") || strings.Index(page, "Credit B") > strings.Index(page, "Credit A") || !strings.Contains(page, `method="post" action="/correct-track"`) {
 		t.Fatal("missing exact saved values or ordinary form", w.Code)
 	}
-	for _, control := range []string{"correction-select-title", "correction-select-artists", "correction-identity", "correction-accept"} {
+	for _, control := range []string{"correction-select-title", "correction-select-artists"} {
 		if !strings.Contains(page, `for="`+control+`"`) || regexp.MustCompile(`id="`+control+`"[^>]*\bchecked\b`).MatchString(page) {
 			t.Fatal("missing label or preselected choice/consent", control)
 		}
 	}
-	form := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "TITLE": {"Original <script>title</script>"}, "ARTIST": {"Original B\r\nOriginal A"}, "title": {"yes"}, "artists": {"yes"}, "note": {"Written <script>original credit</script>"}, "same_identity": {"yes"}, "accept": {"yes"}}
+	form := url.Values{"csrf": {token(w)}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "TITLE": {"Original <script>title</script>"}, "ARTIST": {"Original B\r\nOriginal A"}, "title": {"yes"}, "artists": {"yes"}, "note": {"Written <script>original credit</script>"}}
 	history, err := s.History(j.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 			t.Fatal("rejected form changed job or History", err, historyErr)
 		}
 	}
-	for _, key := range []string{"csrf", "id", "revision", "TITLE", "ARTIST", "note", "same_identity", "accept", "title", "artists"} {
+	for _, key := range []string{"csrf", "id", "revision", "TITLE", "ARTIST", "note", "title", "artists"} {
 		for _, repeated := range []bool{false, true} {
 			if !repeated && (key == "title" || key == "artists") {
 				continue
@@ -134,7 +134,7 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 			if key != "id" && key != "csrf" && !strings.Contains(w.Body.String(), "Submitted correction — not saved") {
 				t.Fatal("rejected inputs lost", key)
 			}
-			if (key == "note" || key == "same_identity" || key == "accept") && !strings.Contains(w.Body.String(), `aria-invalid="true"`) {
+			if key == "note" && !strings.Contains(w.Body.String(), `aria-invalid="true"`) {
 				t.Fatal("evidence or consent error is not attached to its control", key)
 			}
 			if repeated && key == "note" && strings.Count(w.Body.String(), "Written &lt;script&gt;original credit&lt;/script&gt;") < 2 {
@@ -143,7 +143,7 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 			unchanged()
 		}
 	}
-	for key, value := range map[string]string{"csrf": "forged", "revision": "1", "TITLE": "", "ARTIST": "First\n\nLast", "note": strings.Repeat("界", 667), "same_identity": "no", "accept": "no", "title": "no", "artists": "no", "ALBUM": "Injected album"} {
+	for key, value := range map[string]string{"csrf": "forged", "revision": "1", "TITLE": "", "ARTIST": "First\n\nLast", "note": strings.Repeat("界", 667), "title": "no", "artists": "no", "ALBUM": "Injected album"} {
 		bad, _ := url.ParseQuery(form.Encode())
 		bad.Set(key, value)
 		want := 400
@@ -184,10 +184,10 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 		t.Fatal("unchanged selected title accepted")
 	}
 	bad, _ = url.ParseQuery(form.Encode())
-	delete(bad, "accept")
+	bad.Set("note", "")
 	w = request("POST", "/correct-track", bad, "")
 	page = w.Body.String()
-	for _, text := range []string{"Original &lt;script&gt;title&lt;/script&gt;", "Written &lt;script&gt;original credit&lt;/script&gt;", `href="#correction-accept"`, `href="#correction-note"`} {
+	for _, text := range []string{"Original &lt;script&gt;title&lt;/script&gt;", `href="#correction-note"`} {
 		if !strings.Contains(page, text) {
 			t.Fatal("rejected edit/evidence or error link lost", text)
 		}
@@ -328,7 +328,7 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 			j, _ = s.Get(next.ID)
 		}
 		w = request("GET", "/review?id="+strconv.FormatInt(j.ID, 10), nil, "")
-		approval := url.Values{"csrf": {token(w)}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "profile": {strconv.Itoa(j.Profile)}, "note": {"Same recording and exact edition"}, "same_identity": {"yes"}, "complete": {"yes"}, "accept": {"yes"}}
+		approval := url.Values{"csrf": {token(w)}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "profile": {strconv.Itoa(j.Profile)}, "note": {"Same recording and exact edition"}, "complete": {"yes"}}
 		for _, key := range flow.Core {
 			field := regexp.MustCompile(`(?s)<textarea[^>]*name="` + key + `"[^>]*>(.*?)</textarea>`).FindStringSubmatch(w.Body.String())
 			if len(field) != 2 {

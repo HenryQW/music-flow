@@ -88,7 +88,7 @@ func TestDiscardITunesArtistProtectedForm(t *testing.T) {
 			if strings.Count(ordinary, "<form") != 1 || !strings.Contains(ordinary, `formaction="`+path+`"`) || !strings.Contains(page, "Unapproved &lt;script&gt;credit&lt;/script&gt;") || regexp.MustCompile(`id="discard-itunes-artist"[^>]*\b(checked|required)\b`).MatchString(page) {
 				t.Fatal("discard missing from ordinary form, evidence unsafe or consent preselected")
 			}
-			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {"1"}, "itunes_artist_source": {j.SourceHash}, "discard_itunes_artist": {"yes"}, "note": {"Edited <identity>"}, "profile": {"1"}, "designation:COMMENT": {"uncertain"}, "identifier_note": {"Pending <reference>"}, "itunes_title_note": {"Pending <title> evidence"}, "itunes_artist_note": {"Pending <artist> evidence"}, "confirm_itunes_artist": {"yes"}, "accept": {"yes"}}
+			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {"1"}, "itunes_artist_source": {j.SourceHash}, "note": {"Edited <identity>"}, "profile": {"1"}, "designation:COMMENT": {"uncertain"}, "identifier_note": {"Pending <reference>"}, "itunes_title_note": {"Pending <title> evidence"}, "itunes_artist_note": {"Pending <artist> evidence"}}
 			for _, key := range flow.Core {
 				form.Set(key, j.Shown(key))
 			}
@@ -98,7 +98,6 @@ func TestDiscardITunesArtistProtectedForm(t *testing.T) {
 				values []string
 				status int
 			}{
-				{"discard_itunes_artist", nil, 400}, {"discard_itunes_artist", []string{"yes", "yes"}, 400}, {"discard_itunes_artist", []string{"no"}, 400},
 				{"revision", []string{"0"}, 400}, {"revision", []string{"1", "1"}, 400}, {"itunes_artist_source", []string{"stale"}, 400}, {"itunes_artist_source", nil, 400},
 				{"ARTIST", nil, 400}, {"ARTIST", []string{"a", "b"}, 400}, {"TITLE", []string{"Bad\x00title"}, 400}, {"note", nil, 400}, {"id", []string{"1", "2"}, 400}, {"csrf", []string{"bad"}, 403},
 			} {

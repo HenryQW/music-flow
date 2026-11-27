@@ -27,7 +27,7 @@ func recordingTitleForm(t *testing.T, f *recordingIdentityWeb) url.Values {
 	v := classicalApprovalForm(t, page)
 	v.Set("recording_title_save", f.job.RecordingTitleToken())
 	v.Set("recording_title_note", "Independent original <title> evidence, not identity consent.")
-	v.Set("recording_title_accept", "yes")
+
 	return v
 }
 
@@ -44,7 +44,7 @@ func TestRecordingTitleProtectedForms(t *testing.T) {
 		values []string
 		status int
 	}{
-		{"csrf", []string{"forged"}, 403}, {"recording_title_accept", nil, 400}, {"recording_title_accept", []string{"yes", "yes"}, 400},
+		{"csrf", []string{"forged"}, 403},
 		{"recording_title_note", []string{""}, 400}, {"recording_title_note", []string{"  evidence  "}, 400},
 		{"recording_title_note", []string{"Repeated <one>", "Repeated <two>"}, 400},
 		{"revision", []string{"0"}, 400}, {"recording_title_save", []string{strings.Repeat("0", 64)}, 400},
@@ -96,11 +96,11 @@ func TestRecordingTitleProtectedForms(t *testing.T) {
 		t.Fatal("saved evidence/controls wrong")
 	}
 	approval := classicalApprovalForm(t, page)
-	approval.Set("accept", "yes")
+
 	approval.Set("complete", "yes")
 	approval.Set("note", "Separate processing identity note")
 	approval.Set("recording_title_note", "Unsaved <pending>")
-	approval.Set("recording_title_accept", "yes")
+
 	w = f.request("POST", "/approve", approval.Encode(), "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Processing approval succeeded") || !strings.Contains(w.Body.String(), "Unsaved &lt;pending&gt;") {
 		t.Fatal("approval lost pending text", w.Code, w.Body.String())
@@ -127,9 +127,9 @@ func TestRecordingTitleOtherActionsRetainPending(t *testing.T) {
 				v.Set("relationship_action", "preview")
 			case "/review/release-values":
 				v.Set("release_action", "select")
-				v.Set("release_accept", "yes")
+
 			case "/review/initial":
-				v.Set("initial_accept", "yes")
+
 				v.Set("complete", "yes")
 				v.Set("note", "Independent processing identity")
 			}
@@ -158,11 +158,11 @@ func TestRecordingTitleInitialSelection(t *testing.T) {
 	choice := j.RecordingTitleChoice()
 	page := f.request("GET", "/review?id=1", "", "").Body.String()
 	v = classicalApprovalForm(t, page)
-	v.Set("initial_accept", "yes")
+
 	v.Set("complete", "yes")
 	v.Set("note", "Separate initial processing identity")
 	v.Set("recording_title_note", "Unsaved initial <pending>")
-	v.Set("recording_title_accept", "yes")
+
 	w := f.request("POST", "/review/initial", v.Encode(), "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Unsaved initial &lt;pending&gt;") {
 		t.Fatal("complete review lost pending evidence", w.Code)
@@ -185,10 +185,7 @@ func TestRecordingTitleInitialSelection(t *testing.T) {
 		t.Fatal("frozen detail hid or approved evidence")
 	}
 	apply := url.Values{"csrf": {v.Get("csrf")}, "preview": {fmt.Sprint(n)}}
-	if w := f.request("POST", "/initial/apply", apply.Encode(), ""); w.Code != 400 {
-		t.Fatal("missing processing consent accepted")
-	}
-	apply.Set("consent", "yes")
+
 	if w := f.request("POST", "/initial/apply", apply.Encode(), ""); w.Code != 303 {
 		t.Fatal("initial application", w.Code, w.Body.String())
 	}

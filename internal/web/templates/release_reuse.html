@@ -29,8 +29,6 @@
     {{end}}
     <p>A different manual draft is never overwritten. In the normal metadata fields above, set the field to the accepted value or back to its imported value before selecting. After selection, discard the choice before using a different manual value. Final release consistency checks still apply.</p>
     {{if or .ReleaseValues.Token .Job.DraftRelease}}
-    <div class="form-check consent"><input class="form-check-input" type="checkbox" id="release-accept" name="release_accept" value="yes" aria-describedby="release-consent-error" {{if fieldError .Error "release consent"}}aria-invalid="true"{{end}}><label class="form-check-label" for="release-accept">I consent to reuse the selected current accepted release values, or to discard my saved unapproved release choices.</label></div>
-    <p class="field-error" id="release-consent-error">{{fieldError .Error "release consent"}}</p>
     {{if .Job.DraftRelease}}<button class="btn btn-secondary" name="release_action" value="discard" formaction="/review/release-values" formnovalidate>Discard release choices</button>{{else if .ReleaseValues.Token}}<button class="btn btn-secondary" name="release_action" value="select" formaction="/review/release-values" formnovalidate>Save selected release values unapproved</button>{{end}}
     {{end}}
   </div>

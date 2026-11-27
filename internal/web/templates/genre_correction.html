@@ -34,8 +34,6 @@
 {{if .Blocked}}<div class="callout callout-warn"><p>{{.Blocked}}</p></div>{{else}}
 {{$genreError := or (fieldError .Error "GENRE") (fieldError .Error "genre correction field GENRE") (fieldError .Error "select GENRE")}}
 {{$noteError := or (fieldError .Error "genre rationale") (fieldError .Error "genre correction field note")}}
-{{$identityError := or (fieldError .Error "confirm that the recording") (fieldError .Error "genre correction field same_identity")}}
-{{$consentError := or (fieldError .Error "correction consent") (fieldError .Error "genre correction field accept")}}
 <form method="post" action="/correct-genre" class="panel approve-panel" aria-labelledby="genre-action-title">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   <h2 id="genre-action-title">Replace the complete canonical genre set with one exact value</h2>
@@ -51,10 +49,6 @@
   <label class="form-label" for="genre-note">Independent written genre rationale</label><textarea class="form-control" id="genre-note" name="note" rows="4" required aria-describedby="genre-note-help{{if $noteError}} genre-note-error{{end}}" {{if $noteError}}aria-invalid="true"{{end}}></textarea>
   <p class="hint" id="genre-note-help">Use 1 to 2000 bytes after surrounding whitespace removal. Explain your descriptive judgement or independently usable evidence. This is separate from identity and original-credit evidence.</p>
   {{with $noteError}}<p class="field-error" id="genre-note-error">{{.}}</p>{{end}}
-  <div class="form-check consent"><input class="form-check-input" id="genre-identity" type="checkbox" name="same_identity" value="yes" required {{if $identityError}}aria-invalid="true" aria-describedby="genre-identity-error"{{end}}><label class="form-check-label" for="genre-identity">I confirm the recording and exact edition remain unchanged.</label></div>
-  {{with $identityError}}<p class="field-error" id="genre-identity-error">{{.}}</p>{{end}}
-  <div class="form-check consent"><input class="form-check-input" id="genre-accept" type="checkbox" name="accept" value="yes" required aria-describedby="genre-consequences{{if $consentError}} genre-accept-error{{end}}" {{if $consentError}}aria-invalid="true"{{end}}><label class="form-check-label" for="genre-accept">Save this exact complete genre replacement and its independent rationale as manual provenance. Queue a validated replacement with the saved profile.</label></div>
-  {{with $consentError}}<p class="field-error" id="genre-accept-error">{{.}}</p>{{end}}
   <p>Current source and owned output must still match. Stop other file writers before submitting. Native validation currently supports M4A and MP3 listening copies.</p>
   <button class="btn btn-primary" id="genre-save">Save genre correction and queue</button>
 </form>

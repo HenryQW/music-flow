@@ -26,7 +26,7 @@ func TestITunesDateFormStatesUncertaintyAndEscapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := out.String()
-	for _, want := range []string{"does not define", "not a proven local release date", "2020-02-07T08:00:00Z", "2020-02-07", "&lt;script&gt;note&lt;/script&gt;", `name="consent"`, `name="binding"`} {
+	for _, want := range []string{"does not define", "not a proven local release date", "2020-02-07T08:00:00Z", "2020-02-07", "&lt;script&gt;note&lt;/script&gt;", `name="binding"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q", want)
 		}
@@ -101,10 +101,7 @@ func TestITunesDateAuthenticatedReviewAndResolution(t *testing.T) {
 	}
 	values.Set("action", "save")
 	values.Set("note", "Independent synthetic label evidence confirms 2020-02-07.")
-	if w := f.request("POST", "/review/itunes-date", values.Encode(), ""); w.Code != 400 {
-		t.Fatal("missing date consent accepted", w.Code)
-	}
-	values.Set("consent", "yes")
+
 	if w := f.request("POST", "/review/itunes-date", values.Encode(), ""); w.Code != 303 {
 		t.Fatal("date save", w.Code, w.Body.String())
 	}
@@ -123,11 +120,7 @@ func TestITunesDateAuthenticatedReviewAndResolution(t *testing.T) {
 	values.Del("binding")
 	values.Del("note")
 	values.Set("action", "resolve")
-	values.Del("consent")
-	if w := f.request("POST", "/review/itunes-date", values.Encode(), ""); w.Code != 400 {
-		t.Fatal("missing priority consent accepted", w.Code)
-	}
-	values.Set("consent", "yes")
+
 	if w := f.request("POST", "/review/itunes-date", values.Encode(), ""); w.Code != 303 {
 		t.Fatal("date resolution", w.Code, w.Body.String())
 	}
@@ -139,7 +132,7 @@ func TestITunesDateAuthenticatedReviewAndResolution(t *testing.T) {
 
 func TestITunesDateRejectsRepeatedFields(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
-	v := url.Values{"csrf": {f.form(t).Get("csrf")}, "id": {"1"}, "revision": {fmt.Sprint(f.job.Revision)}, "action": {"save"}, "binding": {"example"}, "note": {"first", "second"}, "consent": {"yes"}}
+	v := url.Values{"csrf": {f.form(t).Get("csrf")}, "id": {"1"}, "revision": {fmt.Sprint(f.job.Revision)}, "action": {"save"}, "binding": {"example"}, "note": {"first", "second"}}
 	w := f.request("POST", "/review/itunes-date", v.Encode(), "")
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "unknown, repeated or invalid date review field") {
 		t.Fatalf("repeated evidence accepted: %d", w.Code)

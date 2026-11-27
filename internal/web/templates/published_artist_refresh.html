@@ -8,7 +8,6 @@
 {{if .Job.PriorityArtistRefreshable}}
 <form method="post" action="/refresh/artists/preview">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="artist_order" value="{{join .Settings.Priority "|"}}">
-<div class="form-check consent"><input class="form-check-input" id="artist-lookup-accept" name="lookup_accept" value="yes" type="checkbox" required><label class="form-check-label" for="artist-lookup-accept">Request fresh artist evidence in this displayed order from saved current-source artist authorities. Save no artist application.</label></div>
 <button class="btn btn-secondary" data-busy="Checking reviewed artist sources…">Preview artists with displayed priority</button>
 </form>
 {{else}}<p class="hint">Artist refresh is unavailable: {{.Job.CanPriorityArtistRefresh}}</p>{{end}}
@@ -40,10 +39,7 @@
 {{if eq $p.Provider "MusicBrainz"}}
 <label class="form-label" for="artist-applicability-note">Independent non-classical applicability evidence</label><textarea class="form-control" id="artist-applicability-note" name="applicability_note" rows="3" maxlength="2000" required aria-describedby="artist-applicability-help"></textarea>
 <p id="artist-applicability-help" class="hint">Establish the non-classical rule for this recording and exact edition. Every displayed name must be an applicable performing artist, not merely a composer. Classical or uncertain cases cannot use this action.</p>
-<div class="form-check consent"><input class="form-check-input" id="artist-representation-accept" name="representation_accept" value="yes" type="checkbox" required><label class="form-check-label" for="artist-representation-accept">Approve the complete exact names and order as separate values, with raw joins retained only as evidence. No final join phrase is lost.</label></div>
-<div class="form-check consent"><input class="form-check-input" id="artist-applicability-accept" name="applicability_accept" value="yes" type="checkbox" required><label class="form-check-label" for="artist-applicability-accept">Independent evidence establishes this non-classical rule and each name as an applicable performing artist. This grants no classification or role authority.</label></div>
 {{end}}
-<div class="form-check consent"><input class="form-check-input" id="artist-refresh-accept" name="artist_accept" value="yes" type="checkbox" required><label class="form-check-label" for="artist-refresh-accept">Independent original/performance credits agree with this entire changed artist list for the same recording. Approve only ARTIST and queue normal validated replacement.</label></div>
 <p>The previous files and unrelated metadata stay until replacement validation. This action changes no source file.</p>
 <button class="btn btn-primary">Apply reviewed artist array and queue</button>
 </form>

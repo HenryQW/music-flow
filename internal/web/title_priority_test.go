@@ -93,12 +93,12 @@ func TestTitlePriorityProtectedOrdinaryForms(t *testing.T) {
 		t.Fatal("sign in failed")
 	}
 	page = request("GET", "/review?id=1", nil, "").Body.String()
-	for _, want := range []string{"Store &lt;title&gt;", "Storefront JP, collection 20, track 30", `for="itunes-title-note"`, `for="confirm-itunes-title"`, "imported-edition title", `formaction="/review/resolve-titles"`} {
+	for _, want := range []string{"Store &lt;title&gt;", "Storefront JP, collection 20, track 30", `for="itunes-title-note"`, "imported-edition title", `formaction="/review/resolve-titles"`} {
 		if !strings.Contains(page, want) {
 			t.Fatal("missing review control", want)
 		}
 	}
-	form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, flow.TitleOrderField: {html.UnescapeString(regexp.MustCompile(`name="title_order" value="([^"]+)"`).FindStringSubmatch(page)[1])}, "itunes_title_note": {"Booklet <original> and same performance; instrumental title of imported edition"}, "confirm_itunes_title": {"yes"}, "note": {"Identity evidence"}, "accept": {"yes"}, "complete": {"yes"}, "profile": {"0"}}
+	form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, flow.TitleOrderField: {html.UnescapeString(regexp.MustCompile(`name="title_order" value="([^"]+)"`).FindStringSubmatch(page)[1])}, "itunes_title_note": {"Booklet <original> and same performance; instrumental title of imported edition"}, "note": {"Identity evidence"}, "complete": {"yes"}, "profile": {"0"}}
 	for _, k := range flow.Core {
 		form.Set(k, j.Shown(k))
 	}
@@ -108,8 +108,8 @@ func TestTitlePriorityProtectedOrdinaryForms(t *testing.T) {
 		status int
 		target string
 	}{
-		{"itunes_title_note", nil, 400, "itunes-title-note"}, {"confirm_itunes_title", nil, 400, "confirm-itunes-title"},
-		{"confirm_itunes_title", []string{"yes", "yes"}, 400, "confirm-itunes-title"}, {"revision", []string{"1"}, 400, ""},
+		{"itunes_title_note", nil, 400, "itunes-title-note"},
+		{"revision", []string{"1"}, 400, ""},
 		{flow.TitleOrderField, nil, 400, ""}, {flow.TitleOrderField, []string{form.Get(flow.TitleOrderField), form.Get(flow.TitleOrderField)}, 400, ""},
 		{"csrf", []string{"forged"}, 403, ""},
 	} {
@@ -129,9 +129,6 @@ func TestTitlePriorityProtectedOrdinaryForms(t *testing.T) {
 			}
 			if tc.target != "" && (!strings.Contains(body, `href="#`+tc.target+`"`) || !strings.Contains(body, `id="error-`+tc.target+`"`)) {
 				t.Fatal("error lacks accessible link", tc.key)
-			}
-			if strings.Contains(body, `name="confirm_itunes_title" value="yes" checked`) {
-				t.Fatal("consent retained after refusal")
 			}
 		}
 	}
@@ -163,14 +160,12 @@ func TestTitlePriorityProtectedOrdinaryForms(t *testing.T) {
 	}
 	form.Set(flow.ArtistOrderField, strings.Join(s.Settings().Priority, "|"))
 	form.Set("itunes_artist_note", "Booklet <artist> and same performance")
-	form.Set("confirm_itunes_artist", "yes")
 	for _, tc := range []struct {
 		key    string
 		values []string
 		target string
 	}{
 		{"itunes_artist_note", nil, "itunes-artist-note"}, {"itunes_artist_note", []string{"A", "B"}, "itunes-artist-note"},
-		{"confirm_itunes_artist", nil, "confirm-itunes-artist"}, {"confirm_itunes_artist", []string{"yes", "yes"}, "confirm-itunes-artist"},
 		{"revision", []string{"1"}, ""},
 	} {
 		bad, _ := url.ParseQuery(form.Encode())
@@ -185,9 +180,6 @@ func TestTitlePriorityProtectedOrdinaryForms(t *testing.T) {
 		body := w.Body.String()
 		if !strings.Contains(body, ">"+html.EscapeString(bad.Get("itunes_artist_note"))+"</textarea>") || (tc.target != "" && !strings.Contains(body, `href="#`+tc.target+`"`)) {
 			t.Fatal("artist evidence or error link lost")
-		}
-		if strings.Contains(body, `name="confirm_itunes_artist" value="yes" checked`) {
-			t.Fatal("artist consent preselected")
 		}
 	}
 	if w := request("POST", "/review/itunes-artist", form, ""); w.Code != 303 {
@@ -267,11 +259,11 @@ func TestTitlePriorityProtectedOrdinaryForms(t *testing.T) {
 	if strings.Contains(page, "Unsafe") || strings.Contains(page, `id="apply-TITLE"`) || j.Refresh.Fetched.Title != "" {
 		t.Fatal("invalid provider title was saved or displayed as an offered value")
 	}
-	refresh := url.Values{"csrf": {form.Get("csrf")}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "preview": {strconv.Itoa(j.Refresh.Number)}, "provider": {"iTunes"}, "field": {"ARTIST"}, "note": {"Title consent"}, "accept": {"yes"}, "itunes_artist_note": {"New <artist> credit and same performance"}, "confirm_itunes_artist": {"yes"}}
+	refresh := url.Values{"csrf": {form.Get("csrf")}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "preview": {strconv.Itoa(j.Refresh.Number)}, "provider": {"iTunes"}, "field": {"ARTIST"}, "note": {"Title consent"}, "itunes_artist_note": {"New <artist> credit and same performance"}}
 	if w := request("POST", "/refresh/apply", refresh, ""); w.Code != 400 {
 		t.Fatal("title form authorized artist")
 	}
-	for _, key := range []string{"itunes_artist_note", "confirm_itunes_artist"} {
+	for _, key := range []string{"itunes_artist_note"} {
 		bad, _ := url.ParseQuery(refresh.Encode())
 		bad.Del(key)
 		w := request("POST", "/refresh/artist", bad, "")

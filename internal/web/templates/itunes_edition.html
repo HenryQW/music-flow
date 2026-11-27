@@ -12,7 +12,6 @@
     <p>A later evidence, identity or membership change can make this decision stale. Discard it before reviewing again.</p>
     <form method="post" action="/review/itunes-edition">
       <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="action" value="discard">
-      <label><input type="checkbox" name="consent" value="yes" required> I consent to discard this unapproved eligibility decision.</label>
       <button class="btn btn-secondary" type="submit">Discard decision</button>
     </form>
   {{else}}
@@ -20,7 +19,6 @@
       <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="binding" value="{{.ITunesEditionToken}}"><input type="hidden" name="action" value="save">
       <label for="edition-reference">Independent source reference</label><textarea class="form-control" id="edition-reference" name="reference" maxlength="2000" required></textarea>
       <label for="edition-note">Written evidence of complete tracklist correspondence</label><textarea class="form-control" id="edition-note" name="note" maxlength="2000" required></textarea>
-      <label><input type="checkbox" name="consent" value="yes" required> I independently reviewed the exact recording and digital edition, the release-level Apple collection relationship, all track titles, versions, positions and supplied durations, and the independent evidence above. I found no contradictory evidence. I consent to this eligibility decision only.</label>
       <button class="btn btn-primary" type="submit">Save unapproved eligibility decision</button>
     </form>
   {{end}}

@@ -13,7 +13,7 @@
 <p>Invalid or stale saved evidence blocks both approval paths. Discard is separate and never approves anything.</p>
 {{if and (eq .Job.State "review") (not .Job.Approved) (not .Job.Pending)}}
 <form method="post" action="/review/edition"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="source" value="{{.Job.SourceHash}}"><input type="hidden" name="token" value="{{.Job.EditionReuseDiscardToken}}"><input type="hidden" name="action" value="discard">
-<div class="consent"><input type="checkbox" class="form-check-input" id="edition-discard" name="consent" value="yes" required><label for="edition-discard">Discard only this unapproved edition-only reuse decision.</label></div><button class="btn btn-secondary">Discard edition-only reuse</button></form>{{end}}</section>
+<button class="btn btn-secondary">Discard edition-only reuse</button></form>{{end}}</section>
 {{else if and .EditionReuse.Token (not .EditionReuse.Problem)}}
 <section aria-labelledby="edition-authority-title"><h2 id="edition-authority-title">Original supplier evidence</h2>
 <p>Every independently eligible supplier must agree. No supplier wins, and no proposed initial member supplies authority.</p>
@@ -23,7 +23,6 @@
 <form method="post" action="/review/edition"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="source" value="{{.Job.SourceHash}}"><input type="hidden" name="token" value="{{.EditionReuse.Token}}"><input type="hidden" name="action" value="save">
 <label class="form-label" for="edition-occurrence">One exact supported release-track occurrence</label><select class="form-select" name="occurrence" id="edition-occurrence" required><option value="">Choose an occurrence</option>{{range .EditionReuse.Positions}}<option value="{{.ReleaseTrack}}">Disc {{.Disc}}, track {{.Track}}/{{.Tracks}}: {{.Title}}; {{.ReleaseTrack}}</option>{{end}}</select>
 <label class="form-label" for="edition-applicability">Independent actual-edition applicability evidence for this exact recipient source</label><textarea class="form-control" id="edition-applicability" name="applicability" rows="4" maxlength="2000" required aria-describedby="edition-limits"></textarea>
-<div class="consent"><input class="form-check-input" type="checkbox" id="edition-consent" name="consent" value="yes" required><label for="edition-consent">My independent evidence establishes actual-edition applicability to this exact source and explicitly selected occurrence. Reuse edition inventory only.</label></div>
 <button class="btn btn-primary">Save edition-only reuse unapproved</button></form>{{end}}
 <p id="edition-limits">Written evidence permits 1 to 2,000 valid bytes. Complete authority and decision each permit 131,072 encoded bytes.</p><p>Whole jobs permit 524,288 encoded bytes here. Initial aggregate and frozen-preview limits remain unchanged. Evidence is never truncated.</p>
 <p>Source hashing cannot exclude a later writer. No source or output file changes, provider requests, membership changes or queued work occur.</p>
@@ -48,7 +47,6 @@
 <p>Discard removes only the unapproved edition-only draft and invalidates the complete initial review. Unrelated and unknown fields remain stored.</p>
 <p>This grants no recording identity, membership, completed-import consent or processing permission. Source and output files stay unchanged.</p>
 <form method="post" action="/review/edition"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="source" value="{{.Job.SourceHash}}"><input type="hidden" name="token" value="{{.EditionRecovery.Token}}"><input type="hidden" name="action" value="discard">
-<div class="consent"><input class="form-check-input" type="checkbox" id="edition-recovery-consent" name="consent" value="yes" required><label for="edition-recovery-consent">Discard this exact stored unapproved edition-only draft and invalidate its complete initial review. I understand that evidence content is not displayed.</label></div>
 <button class="btn btn-secondary">Discard exact edition-only draft</button></form>
 <p><a href="/review">Return to Review without discarding</a></p>
 </main></body></html>{{end}}

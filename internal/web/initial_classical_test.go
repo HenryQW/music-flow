@@ -24,7 +24,7 @@ func testInitialClassicalForms(t *testing.T, s *flow.Store, db *sql.DB, j flow.J
 	v.Set("note", "Separate synthetic source identity and completed import")
 	v.Set("profile", "0")
 	v.Set("complete", "yes")
-	v.Set("initial_accept", "yes")
+
 	for _, tag := range j.IdentifierTags() {
 		v.Set("identifier:"+tag.Key, "omit")
 	}
@@ -37,8 +37,8 @@ func testInitialClassicalForms(t *testing.T, s *flow.Store, db *sql.DB, j flow.J
 		t.Fatal("mapped preview refused", w.Code, w.Body.String())
 	}
 	page = request("GET", "/initial", nil, "").Body.String()
-	v = url.Values{"csrf": {v.Get("csrf")}, "preview": {field(page, "preview")}, "consent": {"yes"}}
-	if !strings.Contains(page, "whole selection, not only details I opened") || regexp.MustCompile(`id="initial-consent"[^>]*\bchecked\b`).MatchString(page) {
+	v = url.Values{"csrf": {v.Get("csrf")}, "preview": {field(page, "preview")}}
+	if !strings.Contains(page, "Approve exact selection and queue") || regexp.MustCompile(`id="initial-consent"[^>]*\bchecked\b`).MatchString(page) {
 		t.Fatal("missing whole-selection consent or preselected consent")
 	}
 	page = request("GET", "/initial/member?preview="+v.Get("preview")+"&member=0", nil, "").Body.String()
@@ -73,7 +73,7 @@ func testInitialClassicalForms(t *testing.T, s *flow.Store, db *sql.DB, j flow.J
 		values []string
 		code   int
 	}{
-		{"csrf", []string{"wrong"}, 403}, {"consent", nil, 400}, {"consent", []string{"yes", "yes"}, 400}, {"preview", []string{"-1"}, 400}, {"mapping_consent", []string{"yes"}, 400},
+		{"csrf", []string{"wrong"}, 403}, {"preview", []string{"-1"}, 400},
 	} {
 		bad, _ := url.ParseQuery(v.Encode())
 		if trial.values == nil {

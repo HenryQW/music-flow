@@ -295,8 +295,7 @@ type Page struct {
 	ReleaseValues                                                                             flow.ReleaseReusePage
 	EditionReuse                                                                              flow.EditionReusePage
 	EditionRecovery                                                                           flow.EditionDiscardRecovery
-	ConfirmTitle                                                                              bool
-	SameIdentity, KeepEvidence                                                                bool
+	KeepEvidence                                                                              bool
 	KeepFingerprint                                                                           bool
 	ImportComplete                                                                            bool
 	ApprovalProfile                                                                           string
@@ -368,7 +367,6 @@ type Page struct {
 	ITunesAlbumRefreshReleases []int64
 	ReleasesUnavailable        bool
 	Association                flow.Association
-	Confirmed                  bool
 	// Correction is a release with its latest correction preview; Proposed
 	// holds the values of a rejected preview request.
 	ClassicalMapping        flow.ClassicalMappingPage
@@ -376,7 +374,6 @@ type Page struct {
 	ReleaseComposers        flow.ReleaseComposerPage
 	ComposerSubmitted       url.Values
 	ReleaseLayout           flow.ReleaseLayoutPage
-	ReleaseLayoutConsent    string
 	Correction              flow.CorrectionPage
 	ProviderDate            flow.ProviderDatePage
 	ProviderDateApplication flow.ProviderDateApplicationPage
@@ -1205,13 +1202,13 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 	_, relationshipAction := r.PostForm["recording_relationship_observe"]
 	_, creditAction := r.PostForm["recording_track_credit_observe"]
 	if len(j.DraftEditionReuse) > 0 || j.RecordingIdentityDraft() != nil || j.RecordingRelationshipChoice() != nil || relationshipAction || creditAction || recordingRelationshipRequestPresent(r) || artistRequestPresent(r) || j.DraftArtistResolution != nil {
-		if err := recordingObservationFields(r, "accept"); err != nil {
+		if err := recordingObservationFields(r, ""); err != nil {
 			s.recordingObservationRefusal(w, r, err.Error(), http.StatusBadRequest)
 			return
 		}
 	}
 	values := submitted(r)
-	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.FormValue("note"), InstrumentalNote: r.PostForm.Get("instrumental_note"), RelationshipNote: r.PostForm.Get("relationship_note"), SameIdentity: r.FormValue("same_identity") == "yes", ImportComplete: r.FormValue("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
+	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.FormValue("note"), InstrumentalNote: r.PostForm.Get("instrumental_note"), RelationshipNote: r.PostForm.Get("relationship_note"), ImportComplete: r.FormValue("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
 	p.ApprovalProfile = r.PostForm.Get("profile")
 	p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note")
 	profile, profileErr := strconv.Atoi(p.ApprovalProfile)
@@ -1245,10 +1242,8 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		e = errors.New("artist source order changed or is missing; explicitly resolve artists before approval")
 	} else if idErr != nil {
 		e = idErr
-	} else if r.FormValue("accept") != "yes" {
-		e = fmt.Errorf("confirm the identity, original credits and output profile before processing")
 	} else {
-		e = s.store.Approve(n, rev, m, p.Note, p.SameIdentity, p.KeepEvidence, p.KeepFingerprint, p.ImportComplete, profile)
+		e = s.store.Approve(n, rev, m, p.Note, !j.Fresh(), p.KeepEvidence, p.KeepFingerprint, p.ImportComplete, profile)
 	}
 	if e != nil {
 		p.Error = e.Error()
@@ -1404,8 +1399,6 @@ func (s *Server) identity(w http.ResponseWriter, r *http.Request, csrf string) {
 	different := r.FormValue("decision") == "different"
 	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
 		e = errors.New("invalid review version")
-	} else if different && r.FormValue("different") != "yes" {
-		e = errors.New("confirm that this source is a different recording or edition before reviewing it as one")
 	} else {
 		e = s.store.DecideIdentity(n, rev, different, r.PostForm["carry"], r.FormValue("note"))
 	}
@@ -1486,7 +1479,7 @@ func (s *Server) reviewTitle(w http.ResponseWriter, r *http.Request, csrf string
 			return errors.New("source order is missing or repeated; reload the review")
 		}
 		draft[flow.TitleOrderField] = r.PostForm.Get(flow.TitleOrderField)
-		return s.store.ReviewTitle(n, rev, draft, r.PostForm.Get("title_note"), r.PostForm.Get("confirm_title") == "yes")
+		return s.store.ReviewTitle(n, rev, draft, r.PostForm.Get("title_note"), true)
 	})
 }
 
@@ -1495,7 +1488,7 @@ func (s *Server) reviewITunesTitle(w http.ResponseWriter, r *http.Request, csrf 
 		if len(r.PostForm[flow.TitleOrderField]) != 1 {
 			return errors.New("source order is missing or repeated; reload the review")
 		}
-		return s.store.ReviewITunesTitle(n, rev, draft, r.PostForm.Get(flow.TitleOrderField), r.PostForm.Get("itunes_title_note"), len(r.PostForm["confirm_itunes_title"]) == 1 && r.PostForm.Get("confirm_itunes_title") == "yes")
+		return s.store.ReviewITunesTitle(n, rev, draft, r.PostForm.Get(flow.TitleOrderField), r.PostForm.Get("itunes_title_note"), true)
 	})
 }
 
@@ -1512,7 +1505,7 @@ func (s *Server) reviewITunesArtist(w http.ResponseWriter, r *http.Request, csrf
 			return errors.New("artist source order is missing or repeated; reload the review")
 		}
 		draft[flow.ArtistOrderField] = r.PostForm.Get(flow.ArtistOrderField)
-		return s.store.ReviewITunesArtist(n, rev, draft, r.PostForm.Get("itunes_artist_note"), len(r.PostForm["confirm_itunes_artist"]) == 1 && r.PostForm.Get("confirm_itunes_artist") == "yes")
+		return s.store.ReviewITunesArtist(n, rev, draft, r.PostForm.Get("itunes_artist_note"), true)
 	})
 }
 
@@ -1703,10 +1696,6 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 		s.relationshipInputs(r, before, &p, resultRevision, e == nil)
 	}
 	recordingTitleInputs(r, &p)
-	if r.URL.Path == "/review/title" && strings.HasPrefix(p.Error, "title evidence ") &&
-		rev == j.Revision && j.CanLookup() && j.TitleProblem() == "" {
-		p.ConfirmTitle = r.PostForm.Get("confirm_title") == "yes"
-	}
 	if store := r.PostForm.Get("store"); store != "" {
 		p.Store, p.By = store, r.PostForm.Get("by")
 	}
@@ -1815,7 +1804,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, csrf strin
 func (s *Server) saveAutomation(w http.ResponseWriter, r *http.Request, csrf string) {
 	var e error
 	var revision int64
-	if len(r.PostForm["automation_revision"]) != 1 || len(r.PostForm["automation_rules"]) != 1 || len(r.PostForm["mode"]) != 1 || len(r.PostForm["consent"]) > 1 {
+	if len(r.PostForm["automation_revision"]) != 1 || len(r.PostForm["automation_rules"]) != 1 || len(r.PostForm["mode"]) != 1 {
 		e = errors.New("automation form is incomplete or ambiguous; reload before saving")
 	} else if r.PostForm.Get("automation_rules") != strconv.Itoa(flow.AutomationRuleVersion) {
 		e = errors.New("the automatic-intake rules changed since this page was shown; reload before saving")
@@ -1823,7 +1812,8 @@ func (s *Server) saveAutomation(w http.ResponseWriter, r *http.Request, csrf str
 		e = errors.New("automation form is incomplete or ambiguous; reload before saving")
 	}
 	if e == nil {
-		_, e = s.store.SetAutomationPolicy(r.PostForm.Get("mode"), revision, r.PostForm.Get("consent") == "yes")
+		mode := r.PostForm.Get("mode")
+		_, e = s.store.SetAutomationPolicy(mode, revision, mode == flow.AutomationDryRun)
 	}
 	if e != nil {
 		p := s.settingsPage(csrf)
@@ -1938,8 +1928,6 @@ func (s *Server) retain(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
 		e = errors.New("invalid output check version")
-	} else if r.FormValue("accept") != "yes" {
-		e = errors.New("confirm that the current files are kept as listed and that a later rebuild replaces them")
 	} else {
 		e = s.store.Retain(n, rev, r.PostForm["seen"])
 	}
@@ -2009,8 +1997,6 @@ func (s *Server) link(w http.ResponseWriter, r *http.Request, csrf string) {
 	switch {
 	case revErr != nil || targetErr != nil:
 		e = errors.New("invalid track version")
-	case r.FormValue("same_identity") != "yes":
-		e = errors.New("confirm that both sources are the same recording on the exact same edition before linking")
 	default:
 		e = s.store.Link(n, rev, target, targetRev, r.FormValue("note"))
 	}
@@ -2059,7 +2045,7 @@ func (s *Server) cancelLink(w http.ResponseWriter, r *http.Request, csrf string)
 		http.Error(w, "Invalid track or version. Reload the confirmation page.", 400)
 		return
 	}
-	if e = s.store.CancelLink(n, rev, target, targetRev, r.FormValue("accept") == "yes"); e != nil {
+	if e = s.store.CancelLink(n, rev, target, targetRev, true); e != nil {
 		p, err := s.cancelLinkView(csrf, n)
 		if err != nil {
 			jobReadError(w, r, err)
@@ -2110,7 +2096,7 @@ func (s *Server) chooseLyrics(w http.ResponseWriter, r *http.Request, csrf strin
 	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
 		e = errors.New("invalid review version")
 	} else {
-		e = s.store.ChooseLyrics(n, rev, r.FormValue("file"), r.PostForm["seen"], r.FormValue("matches") == "yes", r.FormValue("replace") == "yes")
+		e = s.store.ChooseLyrics(n, rev, r.FormValue("file"), r.PostForm["seen"], true, true)
 	}
 	if e != nil {
 		p, err := s.lyricsView(csrf, n)
@@ -2139,8 +2125,6 @@ func (s *Server) applyLyrics(w http.ResponseWriter, r *http.Request, csrf string
 	}
 	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
 		e = errors.New("invalid track version")
-	} else if r.FormValue("accept") != "yes" {
-		e = errors.New("confirm that the previewed lyrics replace the approved lyrics before approving them")
 	} else {
 		e = s.store.ApplyLyrics(n, rev)
 	}
@@ -2227,8 +2211,6 @@ func (s *Server) applyRefresh(w http.ResponseWriter, r *http.Request, csrf strin
 		e = errors.New("invalid or repeated track, preview version or provider")
 	case len(r.PostForm["note"]) != 1:
 		e = errors.New("record the original-credit evidence once; it is missing or repeated")
-	case len(r.PostForm["accept"]) != 1 || r.PostForm.Get("accept") != "yes":
-		e = errors.New("confirm that documented original credits agree with each chosen value before applying it")
 	case r.PostForm.Get("provider") == "Title priority":
 		e = s.store.ApplyPriorityTitleRefresh(n, rev, number, r.PostForm["field"], r.PostForm.Get("note"), true)
 	case r.FormValue("provider") == "MusicBrainz relationships":
@@ -2256,7 +2238,7 @@ func (s *Server) applyArtistRefresh(w http.ResponseWriter, r *http.Request, csrf
 	case len(r.PostForm["itunes_artist_note"]) != 1:
 		e = errors.New("iTunes artist evidence is missing or repeated")
 	default:
-		e = s.store.ApplyArtistRefresh(n, rev, number, r.PostForm.Get("itunes_artist_note"), len(r.PostForm["confirm_itunes_artist"]) == 1 && r.PostForm.Get("confirm_itunes_artist") == "yes")
+		e = s.store.ApplyArtistRefresh(n, rev, number, r.PostForm.Get("itunes_artist_note"), true)
 	}
 	s.refreshDone(w, r, csrf, n, e, "/jobs?notice="+url.QueryEscape("iTunes artist refresh approved and queued. Other metadata is unchanged."))
 }
@@ -2451,11 +2433,8 @@ func (s *Server) associate(w http.ResponseWriter, r *http.Request, csrf string) 
 		}
 		seen[id] = version
 	}
-	if e == nil && r.FormValue("accept") != "yes" {
-		e = errors.New("confirm that every listed track belongs to the same exact release at its listed position")
-	}
 	if e == nil {
-		e = s.store.Join(ids, seen, r.FormValue("identity") == "yes", r.FormValue("note"))
+		e = s.store.Join(ids, seen, true, r.FormValue("note"))
 	}
 	if e != nil {
 		p, err := s.releaseView(csrf, r.PostForm["track"])
@@ -2463,7 +2442,7 @@ func (s *Server) associate(w http.ResponseWriter, r *http.Request, csrf string) 
 			http.Error(w, humanize(err.Error()), 400)
 			return
 		}
-		p.Error, p.Note, p.Confirmed = e.Error(), r.FormValue("note"), r.FormValue("identity") == "yes"
+		p.Error, p.Note = e.Error(), r.FormValue("note")
 		s.render(w, p, 400, "")
 		return
 	}
@@ -2513,8 +2492,6 @@ func (s *Server) leave(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
 		e = errors.New("invalid track version")
-	} else if r.FormValue("accept") != "yes" {
-		e = errors.New("confirm that this track is removed from its release")
 	} else {
 		e = s.store.Leave(n, rev)
 	}
@@ -2618,8 +2595,6 @@ func (s *Server) applyCorrection(w http.ResponseWriter, r *http.Request, csrf st
 	}
 	if preview, err := number(r, "preview"); err != nil {
 		e = errors.New("invalid preview version")
-	} else if r.FormValue("accept") != "yes" {
-		e = errors.New("confirm that documented original credits support the corrected values for every listed member")
 	} else {
 		e = s.store.ApplyCorrection(n, preview, tags, r.FormValue("note"))
 	}

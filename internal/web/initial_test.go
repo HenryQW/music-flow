@@ -65,7 +65,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 	}
 	page = request("GET", "/review?id=1", nil).Body.String()
 	csrf := token.FindStringSubmatch(page)[1]
-	form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {j.SourceHash}, "initial_accept": {"yes"}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "note": {"Identity <script>private</script>"}, "profile": {"7"}, "complete": {"yes"}, "identifier_note": {"Identifier <evidence>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsubmitted <instrumental> evidence"}, "relationship_note": {"Unsubmitted <relationship> evidence"}}
+	form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {j.SourceHash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "note": {"Identity <script>private</script>"}, "profile": {"7"}, "complete": {"yes"}, "identifier_note": {"Identifier <evidence>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsubmitted <instrumental> evidence"}, "relationship_note": {"Unsubmitted <relationship> evidence"}}
 	for _, key := range flow.Core {
 		form[key] = []string{j.Proposed.Value(key)}
 	}
@@ -82,7 +82,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 		values []string
 	}{
 		{"id", []string{"invalid"}}, {"id", []string{"999999"}},
-		{"initial_accept", nil}, {"initial_accept", []string{"yes", "yes"}}, {"complete", nil}, {"profile", nil}, {"profile", []string{"7", "0"}},
+		{"complete", nil}, {"profile", nil}, {"profile", []string{"7", "0"}},
 		{"initial_source", []string{"wrong"}}, {"title_order", []string{"wrong"}}, {"TITLE", []string{"One", "Two"}}, {"note", []string{"One", "Two"}},
 		{"designation:COMMENT", nil}, {"designation:COMMENT", []string{""}}, {"designation:COMMENT", []string{"uncertain", "verify"}}, {"keep_musicbrainz", []string{"maybe"}}, {"unexpected", []string{"<unsafe>"}},
 	} {
@@ -145,10 +145,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 		t.Fatal("detail lost exact saved evidence")
 	}
 	consent := url.Values{"csrf": {csrf}, "preview": {number}}
-	if w = request("POST", "/initial/apply", consent); w.Code != 400 || w.Body.Len() > 4096 || !strings.Contains(w.Body.String(), `href="/initial?preview=`+number+`"`) {
-		t.Fatal("missing processing consent accepted or inaccessible error")
-	}
-	consent.Set("consent", "yes")
+
 	consent.Add("preview", number)
 	if w = request("POST", "/initial/apply", consent); w.Code != 400 {
 		t.Fatal("repeated preview accepted")

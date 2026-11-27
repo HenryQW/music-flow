@@ -22,7 +22,7 @@ func (s *Server) firstDatePage(w http.ResponseWriter, r *http.Request, csrf stri
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
 		p.DateValue, p.Note = r.PostForm.Get("date"), r.PostForm.Get("rationale")
-		allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "source": true, "action": true, "date": true, "rationale": true, "accept": true}
+		allowed := map[string]bool{"csrf": true, "id": true, "revision": true, "source": true, "action": true, "date": true, "rationale": true}
 		if r.URL.RawQuery != "" {
 			err = errors.New("date form must not include query fields")
 		}
@@ -31,14 +31,14 @@ func (s *Server) firstDatePage(w http.ResponseWriter, r *http.Request, csrf stri
 				err = errors.New("date form contains an unexpected, repeated or invalid field")
 			}
 		}
-		for _, k := range []string{"csrf", "id", "revision", "source", "action", "accept"} {
+		for _, k := range []string{"csrf", "id", "revision", "source", "action"} {
 			if len(r.PostForm[k]) != 1 {
 				err = errors.New("date form is incomplete")
 			}
 		}
 		rev, parseErr := strconv.Atoi(r.PostForm.Get("revision"))
 		action := r.PostForm.Get("action")
-		if parseErr != nil || rev < 1 || (action != "save" && action != "discard") || r.PostForm.Get("accept") != "yes" {
+		if parseErr != nil || rev < 1 || (action != "save" && action != "discard") {
 			err = errors.New("choose a current date decision and give separate consent")
 		}
 		if action == "save" && (len(r.PostForm["date"]) != 1 || len(r.PostForm["rationale"]) != 1) {

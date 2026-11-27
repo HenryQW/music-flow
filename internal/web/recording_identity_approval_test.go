@@ -30,13 +30,13 @@ func TestRecordingIdentityApprovalDisplayAndProtection(t *testing.T) {
 			}
 			actual := classicalApprovalForm(t, w.Body.String())
 			actual.Set("complete", "yes")
-			actual.Set("accept", "yes")
+
 			path := "/approve"
 			if initial {
 				path = "/review/initial"
-				actual.Set("initial_accept", "yes")
+
 			}
-			for _, trial := range []string{"session", "token", "origin", "revision", "repeat", "repeat-identity", "query", "unknown", "processing", "import"} {
+			for _, trial := range []string{"session", "token", "origin", "revision", "repeat", "repeat-identity", "query", "unknown", "import"} {
 				bad, _ := url.ParseQuery(actual.Encode())
 				origin := ""
 				requestPath := path
@@ -62,12 +62,6 @@ func TestRecordingIdentityApprovalDisplayAndProtection(t *testing.T) {
 					requestPath += "?id=1"
 				case "unknown":
 					bad.Set("unoffered", "Untrusted <field>")
-				case "processing":
-					if initial {
-						bad.Del("initial_accept")
-					} else {
-						bad.Del("accept")
-					}
 				case "import":
 					bad.Del("complete")
 				}
@@ -123,7 +117,7 @@ func TestRecordingIdentityApprovalDisplayAndProtection(t *testing.T) {
 				if len(token) != 2 {
 					t.Fatal("missing initial request token")
 				}
-				apply := url.Values{"csrf": {token[1]}, "preview": {fmt.Sprint(n)}, "consent": {"yes"}}
+				apply := url.Values{"csrf": {token[1]}, "preview": {fmt.Sprint(n)}}
 				if w = f.request("POST", "/initial/apply", apply.Encode(), ""); w.Code != 303 {
 					t.Fatal(w.Code, w.Body.String())
 				}

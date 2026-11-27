@@ -19,7 +19,7 @@ func (s *Server) releaseValues(w http.ResponseWriter, r *http.Request, csrf stri
 		}
 		// Other controls belong to the same ordinary Review form. They are
 		// retained, not interpreted as approval or release consent here.
-		ordinary := append([]string{"recording_release", "csrf", "id", "revision", "initial_source", "initial_accept", "note", "profile", "identifier_note", "title_order", "store", "by", "title_note", "confirm_title", "itunes_title_note", "confirm_itunes_title", "itunes_artist_note", "confirm_itunes_artist", "instrumental_source", "instrumental_note", "instrumental_accept", "relationship_source", "relationship_preview", "relationship_note", "relationship_accept", "relationship_field", "keep_musicbrainz", "keep_acoustid", "same_identity", "complete", "accept"}, flow.Core...)
+		ordinary := append([]string{"recording_release", "csrf", "id", "revision", "initial_source", "note", "profile", "identifier_note", "title_order", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "instrumental_source", "instrumental_note", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "keep_musicbrainz", "keep_acoustid", "complete"}, flow.Core...)
 		ordinary = append(ordinary, searchVariantOrdinaryFields...)
 		for key, values := range r.PostForm {
 			if strings.HasPrefix(key, "release_") {
@@ -28,7 +28,7 @@ func (s *Server) releaseValues(w http.ResponseWriter, r *http.Request, csrf stri
 					if len(values) > 2 {
 						return rev, errors.New("choose at most two release fields")
 					}
-				case "release_source", "release_action", "release_token", "release_accept":
+				case "release_source", "release_action", "release_token":
 					if len(values) != 1 {
 						return rev, errors.New("release fields must not repeat")
 					}
@@ -54,9 +54,6 @@ func (s *Server) releaseValues(w http.ResponseWriter, r *http.Request, csrf stri
 		}
 		if _, _, err = decisions(r, j, &Page{}); err != nil {
 			return rev, fmt.Errorf("tag choices cannot be retained safely; correct them before the release action: %w", err)
-		}
-		if r.PostForm.Get("release_accept") != "yes" {
-			return rev, errors.New("release consent is required for this separate action")
 		}
 		switch r.PostForm.Get("release_action") {
 		case "select":

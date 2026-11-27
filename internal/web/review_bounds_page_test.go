@@ -40,7 +40,7 @@ func TestReviewReleaseComparisonShowsIncomplete(t *testing.T) {
 		t.Fatal("comparison changed saved job", err)
 	}
 	shown := classicalApprovalForm(t, w.Body.String())
-	form := url.Values{"csrf": {shown.Get("csrf")}, "id": {strconv.FormatInt(f.job.ID, 10)}, "revision": {strconv.Itoa(f.job.Revision)}, "release_source": {f.job.SourceHash}, "release_action": {"discard"}, "release_accept": {"yes"}, "note": {""}}
+	form := url.Values{"csrf": {shown.Get("csrf")}, "id": {strconv.FormatInt(f.job.ID, 10)}, "revision": {strconv.Itoa(f.job.Revision)}, "release_source": {f.job.SourceHash}, "release_action": {"discard"}, "note": {""}}
 	for _, key := range flow.Core {
 		form.Set(key, f.job.Shown(key))
 	}
@@ -132,7 +132,7 @@ func TestReviewOversizedOrdinaryApprovalAdmission(t *testing.T) {
 			}
 			form := classicalApprovalForm(t, page.Body.String())
 			form.Set("note", "Evidence retained")
-			form.Set("accept", "yes")
+
 			form.Set("complete", "yes")
 			w := f.request("POST", "/approve", form.Encode(), "")
 			if w.Code != http.StatusSeeOther {
@@ -150,7 +150,6 @@ func TestQQMusicOversizedRefusalRetainsSubmittedText(t *testing.T) {
 	f := recordingIdentityWebFixtureWithTransport(t, false)
 	form := classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
 	form.Set("qqmusic_search", f.job.SourceHash)
-	form.Set("qqmusic_consent", "yes")
 	form.Set("note", "Unique submitted evidence")
 	if _, err := f.db.Exec("UPDATE jobs SET body=body || ? WHERE id=?", strings.Repeat(" ", flow.MaxInitialRecordBytes+1), f.job.ID); err != nil {
 		t.Fatal(err)

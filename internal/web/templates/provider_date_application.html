@@ -19,7 +19,6 @@
   </tbody></table>
   <form method="post" action="/release/date-application/apply">
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="preview" value="{{.Number}}">
-    <div class="form-check"><input class="form-check-input" type="checkbox" id="provider-date-apply-consent" name="consent" value="yes" required><label class="form-check-label" for="provider-date-apply-consent">I consent to apply this MusicBrainz DATE to the eligible approved members shown above.</label></div>
     <button type="submit" class="btn btn-primary">Apply this DATE</button>
   </form>
   {{end}}

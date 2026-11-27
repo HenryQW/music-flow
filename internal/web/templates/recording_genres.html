@@ -11,7 +11,6 @@
 {{if and (not $.Error) $.Job.RecordingGenreToken}}
 <form method="post" action="/review/recordings/genres">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="binding" value="{{$.Job.RecordingGenreToken}}"><input type="hidden" name="action" value="observe">
-<label><input type="checkbox" name="consent" value="yes" required> I separately consent to request community genre tags for this reviewed recording from MusicBrainz.</label>
 <button class="btn btn-secondary" type="submit">Request recording genre observation</button></form>{{end}}
 {{with .GenreObservation}}{{$attempt := .}}
 {{if not $.Job.RecordingGenreToken}}<p role="status">The current review does not permit a new request for this recording. This observation grants no current identity or field authority.</p>{{end}}
@@ -26,7 +25,6 @@
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="binding" value="{{$.Job.RecordingGenreToken}}"><input type="hidden" name="action" value="choose">
 <label for="recording-genre-index">Observed genre</label><select id="recording-genre-index" name="index" required><option value="">Choose one</option>{{range $index, $genre := .Genres}}<option value="{{$index}}">{{$genre.Name}} ({{$genre.ID}})</option>{{end}}</select>
 <label for="recording-genre-note">Independent written genre evidence</label><textarea id="recording-genre-note" name="note" maxlength="2000" required></textarea>
-<label><input type="checkbox" name="consent" value="yes" required> I separately consent to this exact MusicBrainz genre choice. It is not processing or import approval.</label>
 <button class="btn btn-secondary" type="submit">Save unapproved genre choice</button></form>{{end}}
 {{else}}<p>No earlier nonempty observation is retained.</p>{{end}}
 {{else}}<p>No recording genre observation has been requested.</p>{{end}}
@@ -39,8 +37,8 @@
 <p>Current source priority: {{join $.Settings.Priority " → "}}. The first eligible reviewed provider wins when there is no manual choice.</p>
 {{with $.Job.DraftGenreResolution}}<p>Last reviewed genre winner: {{.Winner}}. Changed decisions or order require a new priority review.</p>{{end}}
 {{if and (not $.Error) $.Job.RecordingGenreToken $.Job.CanReviewFirstGenre}}
-<form method="post" action="/review/recordings/genres"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="order" value="{{join $.Settings.Priority "|"}}"><input type="hidden" name="action" value="resolve"><label><input type="checkbox" name="consent" value="yes" required> I separately confirm the displayed genre decisions and source order. This is not processing or import approval.</label><button class="btn btn-secondary" type="submit">Review genre priority</button></form>{{end}}
-{{if and (not $.Error) $.Job.CanReviewFirstGenre}}<form method="post" action="/review/recordings/genres"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="discard"><label><input type="checkbox" name="consent" value="yes" required> I separately consent to discard this unapproved genre choice.</label><button class="btn btn-secondary" type="submit">Discard genre choice</button></form>{{end}}
+<form method="post" action="/review/recordings/genres"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="order" value="{{join $.Settings.Priority "|"}}"><input type="hidden" name="action" value="resolve"><button class="btn btn-secondary" type="submit">Review genre priority</button></form>{{end}}
+{{if and (not $.Error) $.Job.CanReviewFirstGenre}}<form method="post" action="/review/recordings/genres"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="action" value="discard"><button class="btn btn-secondary" type="submit">Discard genre choice</button></form>{{end}}
 {{end}}
 <p><a href="/review/convert-genre?id={{.Job.ID}}">Review Chinese provider genre conversion</a>. Save unsaved choices before leaving this page. Conversion can make earlier review decisions stale.</p><p><a href="/review?id={{.Job.ID}}#recording-observation">Return to Review</a></p>
 </main></body></html>{{end}}
