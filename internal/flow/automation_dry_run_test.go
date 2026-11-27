@@ -444,6 +444,104 @@ func TestAutomationDryRunStale(t *testing.T) {
 	}
 }
 
+func TestAutomationDryRunStalePriorityAndMembership(t *testing.T) {
+	f := newDryRunFixture(t)
+	s := f.s
+	j := mustJob(t, s)
+	order := s.Settings().Priority
+	j.DraftResolution = j.resolveTitles(order, j.Shown)
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(json_remove(body,'$.State'),'$.state','review') WHERE id=?`, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	startDryRun(t, s)
+	evaluate(t, s, 1)
+	if _, err := s.db.Exec("UPDATE automation_source_witness SET first_seen=?", time.Now().UTC().Add(-11*time.Minute).Format(automationTime)); err != nil {
+		t.Fatal(err)
+	}
+	if r := evaluate(t, s, 1); r.Approve != 1 {
+		t.Fatalf("initial evaluation did not pass: %+v", r.Runs)
+	}
+	checkStale := func(want string) {
+		t.Helper()
+		r, err := s.AutomationDryRuns(nil)
+		if err != nil || r.Approve != 0 || r.Stale != 1 || len(r.Runs) != 1 || r.Runs[0].Outcome != "approve" || r.Runs[0].Stale != want {
+			t.Fatalf("saved result after %q: %+v, %v", want, r, err)
+		}
+	}
+	if _, err := s.db.Exec("DELETE FROM automation_run_basis"); err != nil {
+		t.Fatal(err)
+	}
+	checkStale("this evaluation predates the saved priority and membership checks")
+	evaluate(t, s, 1)
+	order[0], order[1] = order[1], order[0]
+	if err := s.SetPriority(order); err != nil {
+		t.Fatal(err)
+	}
+	checkStale("metadata source priority changed")
+	if core := failedRules(evaluate(t, s, 1).Runs[0])[RuleCore]; !strings.Contains(core, "source order changed") {
+		t.Fatalf("changed priority passed Core: %q", core)
+	}
+	j.DraftResolution = j.resolveTitles(order, j.Shown)
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	before := evaluate(t, s, 1)
+	if before.Approve != 1 {
+		t.Fatalf("new resolution did not pass: %+v", before.Runs)
+	}
+	if _, err := s.db.Exec(`INSERT INTO edition_capacity_holds(job,body_hash) VALUES(?,?)`, j.ID, editionBodyDigest("synthetic hold")); err != nil {
+		t.Fatal(err)
+	}
+	checkStale("saved library jobs or edition evidence changed")
+	if _, err := s.db.Exec("DELETE FROM edition_capacity_holds WHERE job=?", j.ID); err != nil {
+		t.Fatal(err)
+	}
+	before = evaluate(t, s, 1)
+	if before.Approve != 1 {
+		t.Fatalf("evaluation after removing the hold did not pass: %+v", before.Runs)
+	}
+	// The provider response arrives after a second track has entered the group.
+	q := s.LidarrQueue
+	transport := q.client.Transport
+	q.client.Transport = dispatchTransport(func(req *http.Request) (*http.Response, error) {
+		resp, err := transport.RoundTrip(req)
+		if err == nil {
+			resp.Body = &coverArtChangeOnClose{ReadCloser: resp.Body, change: func() {
+				if err := copyDryRunSource(f.src, "Duplicate.flac"); err != nil {
+					t.Error(err)
+					return
+				}
+				if n, err := s.Scan(t.Context()); err != nil || n != 1 {
+					t.Errorf("scan changes=%d: %v", n, err)
+				}
+			}}
+		}
+		return resp, err
+	})
+	after := evaluate(t, s, 0)
+	if len(after.Runs) != 1 || !after.Runs[0].At.Equal(before.Runs[0].At) {
+		t.Fatalf("changed membership replaced the last result: %+v", after.Runs)
+	}
+	checkStale("saved library jobs or edition evidence changed")
+	q.client.Transport = transport
+	for _, run := range evaluate(t, s, 2).Runs {
+		if reason := failedRules(run)[RuleEdition]; !strings.Contains(reason, "2 jobs, need exactly one") {
+			t.Fatalf("job %d did not detect its duplicate: %q", run.Job, reason)
+		}
+	}
+}
+
+func copyDryRunSource(source, name string) error {
+	raw, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(filepath.Dir(source), name), raw, 0600)
+}
+
 // Jobs that cannot be evaluated record a failure and take their turn at the
 // back, so they never keep the pass from reaching other Review jobs. A job
 // larger than the read limit is counted, never parsed.
@@ -579,7 +677,7 @@ func TestAutomationDryRunExclusions(t *testing.T) {
 	f := newDryRunFixture(t)
 	s := f.s
 	base := mustJob(t, s)
-	if r := s.exclusionsRule(base, nil, nil); !r.Pass {
+	if r := s.exclusionsRule(t.Context(), base, nil, nil); !r.Pass {
 		t.Fatalf("clean job failed: %s", r.Reason)
 	}
 	for name, c := range map[string]struct {
@@ -594,7 +692,7 @@ func TestAutomationDryRunExclusions(t *testing.T) {
 	} {
 		j := base
 		c.change(&j)
-		if r := s.exclusionsRule(j, nil, nil); r.Pass || !strings.Contains(r.Reason, c.want) {
+		if r := s.exclusionsRule(t.Context(), j, nil, nil); r.Pass || !strings.Contains(r.Reason, c.want) {
 			t.Fatalf("%s: %+v", name, r)
 		}
 	}
@@ -691,6 +789,12 @@ func TestAutomationDryRunCountsLegacyEditionMember(t *testing.T) {
 	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; !strings.Contains(reason, "2 jobs, need exactly one") {
 		t.Fatalf("edition refusal = %q", reason)
 	}
+	if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body, '$.state','skipped') WHERE id=2`); err != nil {
+		t.Fatal(err)
+	}
+	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; !strings.Contains(reason, "repeated State field") {
+		t.Fatalf("ambiguous edition member refusal = %q", reason)
+	}
 	peer := Job{ID: 2, Source: peerSource, State: "published", Release: &Membership{ID: 1}}
 	raw, err := json.Marshal(peer)
 	if err != nil {
@@ -712,8 +816,10 @@ func TestAutomationDryRunFolderAlbum(t *testing.T) {
 	j := mustJob(t, s)
 	j.Proposed.Tags["ALBUMARTIST"] = []string{"Artist", "Ensemble"}
 	check := func() AutomationRuleResult {
-		members, err := s.automationGroup(t.Context(), j)
-		return s.exclusionsRule(j, members, err)
+		group := &automationGroup{}
+		err := s.readAutomationGroups(t.Context(), map[automationGroupKey]*automationGroup{automationGroupOf(j): group})
+		members, err := group.forJob(j, err)
+		return s.exclusionsRule(t.Context(), j, members, err)
 	}
 	other := Job{Source: filepath.Join(filepath.Dir(j.Source), "approved.flac"), SourceHash: digestText("approved"), State: "failed",
 		Approved: &Metadata{Tags: map[string][]string{"ALBUM": {j.Shown("ALBUM") + " (Remastered)"}, "ALBUMARTIST": {"Artist", "Ensemble"}}}}

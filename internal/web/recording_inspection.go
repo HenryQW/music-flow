@@ -4,9 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/HenryQW/music-flow/internal/flow"
 )
@@ -66,26 +63,7 @@ func recordingObservationFields(r *http.Request, action string) error {
 			return fmt.Errorf("recording observation field %s is missing or repeated", key)
 		}
 	}
-	for key, values := range r.PostForm {
-		if !slices.Contains(required, key) && !slices.Contains(ordinaryReviewFields, key) && !strings.HasPrefix(key, "identifier:") && !strings.HasPrefix(key, "designation:") {
-			return fmt.Errorf("recording observation field %s is unknown or belongs to another action", key)
-		}
-		if key != "relationship_field" && key != "release_field" && key != "conditional_relationship_field" && len(values) != 1 {
-			switch key {
-			case "itunes_artist_note":
-				return errors.New("iTunes artist evidence is repeated")
-			case "itunes_title_note":
-				return errors.New("iTunes title evidence is repeated")
-			}
-			return fmt.Errorf("recording observation field %s is repeated", key)
-		}
-		for _, value := range values {
-			if !utf8.ValidString(value) {
-				return errors.New("recording observation fields must contain valid text")
-			}
-		}
-	}
-	return nil
+	return checkOrdinaryReviewFields(r.PostForm, required, true)
 }
 
 func (s *Server) recordingObservation(w http.ResponseWriter, r *http.Request, csrf string) {

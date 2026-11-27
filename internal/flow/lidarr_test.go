@@ -109,7 +109,12 @@ func TestLidarrPayloadNativeAndBounds(t *testing.T) {
 func TestLidarrAtomicReportsDuplicateRestartAndCapacity(t *testing.T) {
 	s, reopen := testStore(t)
 	defer func() { s.Close() }()
+	beforeDelivery := s.JobsProgress().Generation
 	recordReport(t, s, "/reported/one.flac", "/reported/two.aiff", "/reported-other/no.flac")
+	delivered := s.JobsProgress().Generation
+	if delivered == beforeDelivery {
+		t.Fatal("saved path reports did not signal a Jobs refresh")
+	}
 	before := hintStatus(t, s)
 	if before.Counts["pending"] != 1 || before.Counts["unsupported"] != 1 || before.Counts["unmapped"] != 1 {
 		t.Fatal(before)
@@ -125,8 +130,8 @@ func TestLidarrAtomicReportsDuplicateRestartAndCapacity(t *testing.T) {
 		if e := s.RecordLidarr(report, "/reported"); e == nil {
 			t.Fatal("failed transaction claimed receipt")
 		}
-		if !reflect.DeepEqual(before, hintStatus(t, s)) {
-			t.Fatal("receipt or earlier hint escaped rollback")
+		if !reflect.DeepEqual(before, hintStatus(t, s)) || s.JobsProgress().Generation != delivered {
+			t.Fatal("receipt, earlier hint, or Jobs refresh escaped rollback")
 		}
 		if _, e := s.db.Exec("DROP TRIGGER IF EXISTS reject_hint; DROP TRIGGER IF EXISTS reject_receipt"); e != nil {
 			t.Fatal(e)

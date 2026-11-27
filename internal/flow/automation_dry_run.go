@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,17 +37,18 @@ var AutomationRules = []string{RuleQuietPeriod, RuleLidarrQueue, RuleIdentifiers
 
 const (
 	// AutomationDryRunLimit bounds the evaluations of one pass.
-	AutomationDryRunLimit   = 20
-	automationJobTimeout    = 2 * time.Minute // one job, including a first-sighting hash
-	automationPassTimeout   = 5 * time.Minute // one pass; later jobs wait for the next pass
-	automationQuiet         = 10 * time.Minute
-	automationMinScore      = 0.90
-	automationDurationLimit = 3000 // milliseconds
-	automationEditionLimit  = 200  // matching jobs retained for one edition check
-	automationReportLimit   = 1000 // rows shown on the page
-	automationReasonLimit   = 1024 // bytes kept of one reason
-	automationResultsLimit  = 64 << 10
-	automationTime          = "2006-01-02T15:04:05.000000000Z"
+	AutomationDryRunLimit    = 20
+	automationJobTimeout     = 2 * time.Minute // one job, including a first-sighting hash
+	automationPassTimeout    = 5 * time.Minute // one pass; later jobs wait for the next pass
+	automationQuiet          = 10 * time.Minute
+	automationMinScore       = 0.90
+	automationDurationLimit  = 3000 // milliseconds
+	automationEditionLimit   = 200  // matching jobs retained for one edition check
+	automationMembershipPage = 16   // release the database connection between pages
+	automationReportLimit    = 1000 // rows shown on the page
+	automationReasonLimit    = 1024 // bytes kept of one reason
+	automationResultsLimit   = 64 << 10
+	automationTime           = "2006-01-02T15:04:05.000000000Z"
 )
 
 // One row a job keeps the latest result; one row a job keeps the source
@@ -56,6 +58,37 @@ CREATE TABLE IF NOT EXISTS automation_dry_runs(job INTEGER PRIMARY KEY, job_revi
 	policy_revision INTEGER NOT NULL, rules_version INTEGER NOT NULL, at TEXT NOT NULL,
 	outcome TEXT NOT NULL CHECK(outcome IN ('approve','review')), results TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS automation_source_witness(job INTEGER PRIMARY KEY, source_hash TEXT NOT NULL, witness TEXT NOT NULL, first_seen TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS automation_membership_revision(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(typeof(revision)='integer'));
+INSERT OR IGNORE INTO automation_membership_revision VALUES(1,0);
+CREATE TRIGGER IF NOT EXISTS automation_membership_insert AFTER INSERT ON jobs BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS automation_membership_update AFTER UPDATE ON jobs WHEN OLD.id!=NEW.id OR OLD.source!=NEW.source OR OLD.body!=NEW.body BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS automation_membership_delete AFTER DELETE ON jobs BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+-- These saved inputs can change Exclusions without updating a job row.
+CREATE TRIGGER IF NOT EXISTS automation_hold_insert AFTER INSERT ON edition_capacity_holds BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS automation_hold_update AFTER UPDATE ON edition_capacity_holds WHEN OLD.job!=NEW.job OR OLD.body_hash!=NEW.body_hash OR OLD.cause!=NEW.cause BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS automation_hold_delete AFTER DELETE ON edition_capacity_holds BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS automation_composer_insert AFTER INSERT ON release_composers BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS automation_composer_update AFTER UPDATE ON release_composers WHEN OLD.release!=NEW.release OR OLD.body!=NEW.body BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER IF NOT EXISTS automation_composer_delete AFTER DELETE ON release_composers BEGIN
+ UPDATE automation_membership_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TABLE IF NOT EXISTS automation_run_basis(job INTEGER PRIMARY KEY, at TEXT NOT NULL, membership_revision INTEGER NOT NULL, priority_version TEXT NOT NULL);
 `
 
 // AutomationRuleResult is the result of one rule for one job.
@@ -65,8 +98,8 @@ type AutomationRuleResult struct {
 	Reason string `json:"reason"`
 }
 
-// AutomationResult is the latest dry-run result of one job. Stale is set when
-// the job changed after the evaluation.
+// AutomationResult is the latest saved evaluation of one job. Stale records a
+// detected change or missing evidence about the inputs used at evaluation.
 type AutomationResult struct {
 	Job            int64
 	Source         string
@@ -80,7 +113,7 @@ type AutomationResult struct {
 	Stale          string
 }
 
-// AutomationRuleCount counts current results that wait on one rule.
+// AutomationRuleCount counts saved evaluations with a failed rule and no detected change.
 type AutomationRuleCount struct {
 	Rule  string
 	Count int
@@ -102,10 +135,36 @@ type AutomationDryRunReport struct {
 }
 
 var errAutomationPolicyChanged = errors.New("the automatic-intake policy changed during the dry-run pass")
+var errAutomationBasisChanged = errors.New("saved jobs or source priority changed during the dry-run pass")
 
-// automationReview selects readable Review jobs. The size check comes first,
-// so SQLite never parses a body that is larger than the read limit.
-var automationReview = fmt.Sprintf("octet_length(%%[1]sbody) <= %d AND json_valid(%%[1]sbody) AND json_extract(%%[1]sbody,'$.State')='review'", MaxInitialRecordBytes)
+const automationMembershipRevision = "SELECT revision FROM automation_membership_revision WHERE id=1"
+
+type automationBasis struct {
+	membership int64
+	priority   string
+}
+
+// Prefer the current key spelling and accept legacy casing when it is absent.
+const automationSavedState = `COALESCE(json_extract(%[1]sbody,'$.State'),
+	(SELECT value FROM json_each(%[1]sbody) WHERE lower(replace(key,'ſ','s'))='state' LIMIT 1))`
+
+// Check the read limit before SQLite parses a saved job.
+var automationReview = "CASE WHEN octet_length(%[1]sbody) <= " + fmt.Sprint(MaxInitialRecordBytes) +
+	" AND json_valid(%[1]sbody) THEN " + automationSavedState + "='review' END"
+
+// Use the same validation in shared readers with the pass deadline.
+type automationQueries struct {
+	ctx context.Context
+	albumReadQuery
+}
+
+func (q automationQueries) QueryRow(query string, args ...any) *sql.Row {
+	return q.QueryRowContext(q.ctx, query, args...)
+}
+
+func (q automationQueries) Query(query string, args ...any) (*sql.Rows, error) {
+	return q.QueryContext(q.ctx, query, args...)
+}
 
 // automationUnreadable marks a result row of a job that could not be
 // evaluated; such a row is neither current nor stale.
@@ -127,16 +186,20 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, automationPassTimeout)
 	defer cancel()
-	// Results of jobs that left Review are not current; remove them.
+	// Drop results and witnesses for jobs that left Review.
 	review := "SELECT id FROM jobs WHERE " + fmt.Sprintf(automationReview, "")
-	for _, table := range []string{"automation_dry_runs", "automation_source_witness"} {
-		if _, err = s.db.Exec("DELETE FROM " + table + " WHERE job NOT IN (" + review + ")"); err != nil {
+	for _, table := range []string{"automation_dry_runs", "automation_source_witness", "automation_run_basis"} {
+		if _, err = s.db.ExecContext(ctx, "DELETE FROM "+table+" WHERE job NOT IN ("+review+")"); err != nil {
 			return 0, err
 		}
 	}
 	// Never-evaluated jobs come first, oldest first; then the least recently
 	// evaluated, so a quiet period completes when more than one pass is needed.
-	rows, err := s.db.Query(`SELECT j.id FROM jobs j LEFT JOIN automation_dry_runs d ON d.job=j.id
+	var basis automationBasis
+	if err = s.db.QueryRowContext(ctx, automationMembershipRevision).Scan(&basis.membership); err != nil {
+		return 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT j.id FROM jobs j LEFT JOIN automation_dry_runs d ON d.job=j.id
 		WHERE `+fmt.Sprintf(automationReview, "j.")+`
 		ORDER BY d.at IS NOT NULL, d.at, j.id LIMIT ?`, AutomationDryRunLimit)
 	if err != nil {
@@ -154,7 +217,39 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 		return 0, err
 	}
-	order := s.Settings().Priority
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	settings, _, err := readSettingsUsing(automationQueries{ctx, s.db})
+	if err != nil {
+		return 0, err
+	}
+	basis.priority = settings.PriorityVersion()
+	type candidate struct {
+		id  int64
+		job Job
+		err error
+	}
+	candidates := make([]candidate, 0, len(ids))
+	groups := map[automationGroupKey]*automationGroup{}
+	for _, id := range ids {
+		j, err := s.automationJob(ctx, id)
+		if err == nil && j.State != "review" {
+			err = errors.New("the job left Review")
+		}
+		candidates = append(candidates, candidate{id, j, err})
+		if err == nil {
+			groups[automationGroupOf(j)] = &automationGroup{}
+		}
+	}
+	membershipErr := s.readAutomationGroups(ctx, groups)
+	var membership int64
+	if err = s.db.QueryRowContext(ctx, automationMembershipRevision).Scan(&membership); err != nil {
+		return 0, err
+	}
+	if membership != basis.membership {
+		return 0, nil
+	}
 	var queue automationQueue
 	checkPolicy := func(ctx context.Context) error {
 		now, err := readAutomationPolicy(ctx, s.db)
@@ -178,7 +273,7 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 	})
 	n := 0
 	var errs []error
-	for _, id := range ids {
+	for _, candidate := range candidates {
 		if err = ctx.Err(); err != nil {
 			return n, err
 		}
@@ -187,16 +282,20 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 		} else if err != nil {
 			return n, err
 		}
-		done, err := s.metadataJob(ctx)
-		if err != nil {
-			return n, err
+		var run AutomationResult
+		var witness *sourceWitness
+		if err = candidate.err; err == nil {
+			done, slotErr := s.metadataJob(ctx)
+			if slotErr != nil {
+				return n, slotErr
+			}
+			// A per-job deadline bounds the time spent in provider and metadata slots.
+			jobCtx, cancel := context.WithTimeout(ctx, automationJobTimeout)
+			run, witness, err = s.evaluateAutomationJob(jobCtx, candidate.job, settings.Priority, &queue,
+				groups[automationGroupOf(candidate.job)], membershipErr)
+			cancel()
+			done()
 		}
-		// A per-job deadline makes a long provider pause fail its rule at
-		// once instead of holding the provider and metadata slots.
-		jobCtx, cancel := context.WithTimeout(ctx, automationJobTimeout)
-		run, witness, err := s.evaluateAutomationJob(jobCtx, id, order, &queue)
-		cancel()
-		done()
 		if ctx.Err() != nil {
 			return n, ctx.Err()
 		}
@@ -206,15 +305,15 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 		if err != nil {
 			// Record the failure, so the job takes its turn at the back of the
 			// rotation instead of blocking every later pass.
-			errs = append(errs, fmt.Errorf("job %d: %w", id, err))
-			run = AutomationResult{Job: id, JobRevision: automationUnreadable, Outcome: "review", At: time.Now().UTC()}
+			errs = append(errs, fmt.Errorf("job %d: %w", candidate.id, err))
+			run = AutomationResult{Job: candidate.id, JobRevision: automationUnreadable, Outcome: "review", At: time.Now().UTC()}
 			for _, rule := range AutomationRules {
 				run.Results = append(run.Results, fail(rule, clip("this job could not be evaluated: "+err.Error())))
 			}
 			witness = nil
 		}
 		run.PolicyRevision, run.RulesVersion = p.Revision, AutomationRuleVersion
-		if err = s.saveAutomationDryRun(run, witness); errors.Is(err, errAutomationPolicyChanged) {
+		if err = s.saveAutomationDryRun(ctx, run, witness, basis); errors.Is(err, errAutomationPolicyChanged) || errors.Is(err, errAutomationBasisChanged) {
 			return n, nil
 		} else if err != nil {
 			return n, err
@@ -245,14 +344,7 @@ func (s *Store) automationJob(ctx context.Context, id int64) (Job, error) {
 }
 
 // evaluateAutomationJob evaluates every rule. It saves nothing.
-func (s *Store) evaluateAutomationJob(ctx context.Context, id int64, order []string, queue *automationQueue) (AutomationResult, *sourceWitness, error) {
-	j, err := s.automationJob(ctx, id)
-	if err != nil {
-		return AutomationResult{}, nil, err
-	}
-	if j.State != "review" {
-		return AutomationResult{}, nil, errors.New("the job left Review")
-	}
+func (s *Store) evaluateAutomationJob(ctx context.Context, j Job, order []string, queue *automationQueue, group *automationGroup, membershipErr error) (AutomationResult, *sourceWitness, error) {
 	run := AutomationResult{Job: j.ID, Source: j.Source, JobRevision: j.Revision, SourceHash: j.SourceHash, At: time.Now().UTC()}
 	quiet, witness := s.quietPeriod(ctx, j, run.At)
 	tagged := j.identifierMetadata()
@@ -279,7 +371,7 @@ func (s *Store) evaluateAutomationJob(ctx context.Context, id int64, order []str
 	var members []Job
 	var memberErr error
 	if release != nil || j.Release == nil {
-		members, memberErr = s.automationGroup(ctx, j)
+		members, memberErr = group.forJob(j, membershipErr)
 	}
 	run.Results = []AutomationRuleResult{
 		quiet,
@@ -290,7 +382,7 @@ func (s *Store) evaluateAutomationJob(ctx context.Context, id int64, order []str
 		audioRule(j, ids),
 		editionRule(release, releaseErr, members, memberErr),
 		coreRule(j, order),
-		s.exclusionsRule(j, members, memberErr),
+		s.exclusionsRule(ctx, j, members, memberErr),
 	}
 	run.Outcome = "approve"
 	for i := range run.Results {
@@ -351,7 +443,7 @@ func (s *Store) quietPeriod(ctx context.Context, j Job, now time.Time) (Automati
 		return fail(RuleQuietPeriod, reason), current
 	}
 	var hash, saved, first string
-	err = s.db.QueryRow("SELECT CASE WHEN octet_length(source_hash)<=256 THEN source_hash END, CASE WHEN octet_length(witness)<=256 THEN witness END, CASE WHEN octet_length(first_seen)<=64 THEN first_seen END FROM automation_source_witness WHERE job=?", j.ID).Scan(&hash, &saved, &first)
+	err = s.db.QueryRowContext(ctx, "SELECT CASE WHEN octet_length(source_hash)<=256 THEN source_hash END, CASE WHEN octet_length(witness)<=256 THEN witness END, CASE WHEN octet_length(first_seen)<=64 THEN first_seen END FROM automation_source_witness WHERE job=?", j.ID).Scan(&hash, &saved, &first)
 	if errors.Is(err, sql.ErrNoRows) {
 		return start("waiting for quiet period: first sighting of this source")
 	}
@@ -585,62 +677,124 @@ func editionInventoryMember(j Job) bool {
 	return j.State == "review" || j.Approved != nil && j.State != "replaced" && j.State != "skipped"
 }
 
-// automationGroup reads one snapshot and uses the ordinary Review membership
-// rules. Limits apply to each read and to the retained group.
-func (s *Store) automationGroup(ctx context.Context, j Job) ([]Job, error) {
-	var release int64
+type automationGroupKey struct {
+	release int64
+	folder  string
+}
+
+func automationGroupOf(j Job) automationGroupKey {
 	if j.Release != nil {
-		release = j.Release.ID
+		return automationGroupKey{release: j.Release.ID}
 	}
-	folder := filepath.Dir(j.Source)
+	return automationGroupKey{folder: filepath.Dir(j.Source)}
+}
+
+type automationGroup struct {
+	members []Job
+	bytes   int
+	err     error
+}
+
+func (g *automationGroup) forJob(j Job, membershipErr error) ([]Job, error) {
+	if membershipErr != nil {
+		return nil, membershipErr
+	}
+	if g.err != nil {
+		return nil, g.err
+	}
+	for _, m := range g.members {
+		if m.ID == j.ID && m.Revision == j.Revision && m.Source == j.Source && m.SourceHash == j.SourceHash && m.State == j.State {
+			return g.members, nil
+		}
+	}
+	return nil, errors.New("the job changed while checking its group")
+}
+
+// Read only the groups this pass needs. Validate every row before filtering:
+// unreadable membership can hide a peer in any group. The caller checks the
+// saved revision after this paged read and again in the result transaction.
+func (s *Store) readAutomationGroups(ctx context.Context, groups map[automationGroupKey]*automationGroup) error {
+	if len(groups) == 0 {
+		return nil
+	}
+	for after := int64(math.MinInt64); ; {
+		rows, err := s.automationMembershipPage(ctx, after)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if !row.source.Valid || !row.body.Valid {
+				return fmt.Errorf("cannot determine membership of job %d: its source or record exceeds the read limit", row.id)
+			}
+			m, err := decodeJob(row.id, row.body.String)
+			if err == nil {
+				m, err = reviewJob(row.id, row.source.String, row.body.String, m, 0, false)
+			}
+			if err != nil {
+				return fmt.Errorf("cannot determine membership of job %d: %w", row.id, err)
+			}
+			key := automationGroupOf(m)
+			g := groups[key]
+			if g == nil || g.err != nil {
+				continue
+			}
+			if err := rejectRepeatedLayoutFields([]byte(row.body.String), "State", "Approved", "ApprovedSourceHash", "SourceHash", "Proposed"); err != nil {
+				g.err = fmt.Errorf("cannot determine membership of job %d: %w", row.id, err)
+				continue
+			}
+			if key.release != 0 {
+				// Unknown membership fields matter only to recipients in this release.
+				if _, err := reviewJob(row.id, row.source.String, row.body.String, m, key.release, false); err != nil {
+					g.err = fmt.Errorf("cannot determine membership of job %d: %w", row.id, err)
+					continue
+				}
+			}
+			folderPeer := key.release == 0 && m.Approved != nil && m.State != "replaced"
+			if !editionInventoryMember(m) && !folderPeer {
+				continue
+			}
+			size := len(row.source.String) + len(row.body.String)
+			if len(g.members) >= automationEditionLimit || size > MaxInitialJobBytes-g.bytes {
+				g.err = errors.New("the group exceeds the safe edition check limit")
+				g.members = nil
+				continue
+			}
+			g.bytes += size
+			g.members = append(g.members, m)
+		}
+		if len(rows) < automationMembershipPage || rows[len(rows)-1].id == math.MaxInt64 {
+			return nil
+		}
+		after = rows[len(rows)-1].id + 1
+	}
+}
+
+type automationMembershipRow struct {
+	id           int64
+	source, body sql.NullString
+}
+
+// Return the connection before decoding and retaining group members.
+func (s *Store) automationMembershipPage(ctx context.Context, from int64) ([]automationMembershipRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, CASE WHEN octet_length(source) <= ?1 THEN source END,
-		CASE WHEN octet_length(body) <= ?1 THEN body END FROM jobs ORDER BY id`, MaxInitialRecordBytes)
+		CASE WHEN octet_length(body) <= ?1 THEN body END FROM jobs WHERE id>=?2 ORDER BY id LIMIT ?3`,
+		MaxInitialRecordBytes, from, automationMembershipPage)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var members []Job
-	total := 0
-	found := false
+	var page []automationMembershipRow
 	for rows.Next() {
-		var id int64
-		var source, body sql.NullString
-		if err := rows.Scan(&id, &source, &body); err != nil {
+		var row automationMembershipRow
+		if err := rows.Scan(&row.id, &row.source, &row.body); err != nil {
 			return nil, err
 		}
-		if !source.Valid || !body.Valid {
-			return nil, fmt.Errorf("cannot determine membership of job %d: its source or record exceeds the read limit", id)
-		}
-		m, err := decodeJob(id, body.String)
-		if err == nil {
-			m, err = reviewJob(id, source.String, body.String, m, release, id == j.ID)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("cannot determine membership of job %d: %w", id, err)
-		}
-		if !reviewGroup(m, release, folder) {
-			continue
-		}
-		if id == j.ID {
-			found = m.Revision == j.Revision && m.Source == j.Source && m.SourceHash == j.SourceHash && m.State == j.State
-		}
-		folderPeer := release == 0 && id != j.ID && m.Approved != nil && m.State != "replaced"
-		if !editionInventoryMember(m) && !folderPeer {
-			continue
-		}
-		if len(members) >= automationEditionLimit || len(body.String)+len(source.String) > MaxInitialJobBytes-total {
-			return nil, errors.New("the group exceeds the safe edition check limit")
-		}
-		total += len(body.String) + len(source.String)
-		members = append(members, m)
+		page = append(page, row)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if !found {
-		return nil, errors.New("the job changed while checking its group")
-	}
-	return members, nil
+	return page, rows.Err()
 }
 
 // coreRule needs title, track artist, album, album artist and position to
@@ -679,9 +833,9 @@ func coreRule(j Job, order []string) AutomationRuleResult {
 // uses the check that manual approval runs. A Chinese conversion choice means
 // any saved, previewed or requested choice: manual approval never requires
 // one, and without a choice the text is kept.
-func (s *Store) exclusionsRule(j Job, members []Job, memberErr error) AutomationRuleResult {
+func (s *Store) exclusionsRule(ctx context.Context, j Job, members []Job, memberErr error) AutomationRuleResult {
 	var problems []string
-	if err := checkNoEditionHold(s.db, j.ID); err != nil {
+	if err := checkNoEditionHold(automationQueries{ctx, s.db}, j.ID); err != nil {
 		problems = append(problems, err.Error())
 	}
 	if j.Approved != nil && j.ApprovedSourceHash != j.SourceHash {
@@ -766,42 +920,59 @@ func (j Job) hasChineseChoice() bool {
 }
 
 // saveAutomationDryRun writes the witness and the result in one transaction,
-// only while the same dry-run policy is saved.
-func (s *Store) saveAutomationDryRun(run AutomationResult, w *sourceWitness) error {
+// only while the policy, saved jobs and priority still match the pass.
+func (s *Store) saveAutomationDryRun(ctx context.Context, run AutomationResult, w *sourceWitness, basis automationBasis) error {
 	results, err := json.Marshal(run.Results)
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	// Take the writer lock before the policy read.
-	if _, err = tx.Exec("DELETE FROM automation_dry_runs WHERE 0"); err != nil {
+	if _, err = tx.ExecContext(ctx, "DELETE FROM automation_dry_runs WHERE 0"); err != nil {
 		return err
 	}
-	p, err := readAutomationPolicy(context.Background(), tx)
+	p, err := readAutomationPolicy(ctx, tx)
 	if err != nil {
 		return err
 	}
 	if !p.DryRun() || p.Revision != run.PolicyRevision {
 		return errAutomationPolicyChanged
 	}
+	var membership int64
+	if err = tx.QueryRowContext(ctx, automationMembershipRevision).Scan(&membership); err != nil {
+		return err
+	}
+	settings, _, err := readSettingsUsing(automationQueries{ctx, tx})
+	if err != nil {
+		return err
+	}
+	if membership != basis.membership || settings.PriorityVersion() != basis.priority {
+		return errAutomationBasisChanged
+	}
 	if w == nil {
-		_, err = tx.Exec("DELETE FROM automation_source_witness WHERE job=?", run.Job)
+		_, err = tx.ExecContext(ctx, "DELETE FROM automation_source_witness WHERE job=?", run.Job)
 	} else {
-		_, err = tx.Exec(`INSERT INTO automation_source_witness(job,source_hash,witness,first_seen) VALUES(?,?,?,?)
+		_, err = tx.ExecContext(ctx, `INSERT INTO automation_source_witness(job,source_hash,witness,first_seen) VALUES(?,?,?,?)
 			ON CONFLICT(job) DO UPDATE SET source_hash=excluded.source_hash, witness=excluded.witness, first_seen=excluded.first_seen`,
 			run.Job, w.hash, w.witness, w.first.UTC().Format(automationTime))
 	}
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`INSERT INTO automation_dry_runs(job,job_revision,source_hash,policy_revision,rules_version,at,outcome,results) VALUES(?,?,?,?,?,?,?,?)
+	at := run.At.UTC().Format(automationTime)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO automation_dry_runs(job,job_revision,source_hash,policy_revision,rules_version,at,outcome,results) VALUES(?,?,?,?,?,?,?,?)
 		ON CONFLICT(job) DO UPDATE SET job_revision=excluded.job_revision, source_hash=excluded.source_hash, policy_revision=excluded.policy_revision,
 		rules_version=excluded.rules_version, at=excluded.at, outcome=excluded.outcome, results=excluded.results`,
-		run.Job, run.JobRevision, run.SourceHash, run.PolicyRevision, run.RulesVersion, run.At.UTC().Format(automationTime), run.Outcome, string(results)); err != nil {
+		run.Job, run.JobRevision, run.SourceHash, run.PolicyRevision, run.RulesVersion, at, run.Outcome, string(results)); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO automation_run_basis(job,at,membership_revision,priority_version) VALUES(?,?,?,?)
+		ON CONFLICT(job) DO UPDATE SET at=excluded.at, membership_revision=excluded.membership_revision, priority_version=excluded.priority_version`,
+		run.Job, at, basis.membership, basis.priority); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -811,8 +982,21 @@ func (s *Store) saveAutomationDryRun(run AutomationResult, w *sourceWitness) err
 // cursor starts at the first result. Result counts apply to this page.
 func (s *Store) AutomationDryRuns(after *int64) (AutomationDryRunReport, error) {
 	out := AutomationDryRunReport{After: after}
-	var err error
-	if out.Policy, err = s.AutomationPolicy(); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	if out.Policy, err = readAutomationPolicy(context.Background(), tx); err != nil {
+		return out, err
+	}
+	settings, _, err := readSettingsUsing(tx)
+	if err != nil {
+		return out, err
+	}
+	priorityVersion := settings.PriorityVersion()
+	var membershipRevision int64
+	if err = tx.QueryRow(automationMembershipRevision).Scan(&membershipRevision); err != nil {
 		return out, err
 	}
 	readable := fmt.Sprintf("octet_length(j.body) <= %d AND json_valid(j.body)", MaxInitialRecordBytes)
@@ -823,14 +1007,16 @@ func (s *Store) AutomationDryRuns(after *int64) (AutomationDryRunReport, error) 
 		args = append(args, *after)
 	}
 	args = append(args, automationReportLimit+1)
-	rows, err := s.db.Query(`SELECT d.job, d.job_revision, CASE WHEN octet_length(d.source_hash)<=256 THEN d.source_hash END,
+	rows, err := tx.Query(`SELECT d.job, d.job_revision, CASE WHEN octet_length(d.source_hash)<=256 THEN d.source_hash END,
 		d.policy_revision, d.rules_version, CASE WHEN octet_length(d.at)<=64 THEN d.at END, d.outcome,
 		CASE WHEN octet_length(d.results)<=? THEN d.results END,
 		CASE WHEN octet_length(j.source)<=4096 THEN j.source END,
 		CASE WHEN `+readable+` THEN json_extract(j.body,'$.Revision') END,
 		CASE WHEN `+readable+` AND octet_length(json_extract(j.body,'$.SourceHash'))<=256 THEN json_extract(j.body,'$.SourceHash') END,
-		CASE WHEN `+readable+` AND octet_length(json_extract(j.body,'$.State'))<=64 THEN json_extract(j.body,'$.State') END
-		FROM automation_dry_runs d LEFT JOIN jobs j ON j.id=d.job`+where+` ORDER BY d.job LIMIT ?`, args...)
+		CASE WHEN `+readable+` AND octet_length(`+fmt.Sprintf(automationSavedState, "j.")+`)<=64 THEN `+fmt.Sprintf(automationSavedState, "j.")+` END,
+		b.membership_revision, CASE WHEN octet_length(b.priority_version)<=4096 THEN b.priority_version END
+		FROM automation_dry_runs d LEFT JOIN jobs j ON j.id=d.job
+		LEFT JOIN automation_run_basis b ON b.job=d.job AND b.at=d.at`+where+` ORDER BY d.job LIMIT ?`, args...)
 	if err != nil {
 		return out, err
 	}
@@ -843,9 +1029,9 @@ func (s *Store) AutomationDryRuns(after *int64) (AutomationDryRunReport, error) 
 			break
 		}
 		var r AutomationResult
-		var hash, at, results, source, currentHash, state sql.NullString
-		var revision sql.NullInt64
-		if err = rows.Scan(&r.Job, &r.JobRevision, &hash, &r.PolicyRevision, &r.RulesVersion, &at, &r.Outcome, &results, &source, &revision, &currentHash, &state); err != nil {
+		var hash, at, results, source, currentHash, state, priority sql.NullString
+		var revision, membership sql.NullInt64
+		if err = rows.Scan(&r.Job, &r.JobRevision, &hash, &r.PolicyRevision, &r.RulesVersion, &at, &r.Outcome, &results, &source, &revision, &currentHash, &state, &membership, &priority); err != nil {
 			return out, err
 		}
 		if !hash.Valid || !at.Valid || !results.Valid {
@@ -872,6 +1058,12 @@ func (s *Store) AutomationDryRuns(after *int64) (AutomationDryRunReport, error) 
 			r.Stale = "the rules changed"
 		case r.PolicyRevision != out.Policy.Revision:
 			r.Stale = "the automation policy changed"
+		case !membership.Valid || !priority.Valid:
+			r.Stale = "this evaluation predates the saved priority and membership checks"
+		case priority.String != priorityVersion:
+			r.Stale = "metadata source priority changed"
+		case membership.Int64 != membershipRevision:
+			r.Stale = "saved library jobs or edition evidence changed"
 		}
 		switch {
 		case r.JobRevision == automationUnreadable:
@@ -895,16 +1087,18 @@ func (s *Store) AutomationDryRuns(after *int64) (AutomationDryRunReport, error) 
 	for _, rule := range AutomationRules {
 		out.Waiting = append(out.Waiting, AutomationRuleCount{rule, waiting[rule]})
 	}
-	// Release the single connection before reading the global counts.
+	// Close the result cursor before reading the global counts.
 	if err = rows.Close(); err != nil {
 		return out, err
 	}
-	if err = s.db.QueryRow(`SELECT count(*) FROM jobs WHERE ` + fmt.Sprintf(automationReview, "") + `
+	if err = tx.QueryRow(`SELECT count(*) FROM jobs WHERE ` + fmt.Sprintf(automationReview, "") + `
 		AND id NOT IN (SELECT job FROM automation_dry_runs)`).Scan(&out.Pending); err != nil {
 		return out, err
 	}
-	err = s.db.QueryRow("SELECT count(*) FROM jobs WHERE octet_length(body) > ?", MaxInitialRecordBytes).Scan(&out.TooLarge)
-	return out, err
+	if err = tx.QueryRow("SELECT count(*) FROM jobs WHERE octet_length(body) > ?", MaxInitialRecordBytes).Scan(&out.TooLarge); err != nil {
+		return out, err
+	}
+	return out, tx.Commit()
 }
 
 // decodeAutomationResults accepts only the known rules, once each, in order.

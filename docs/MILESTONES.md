@@ -218,6 +218,24 @@ Automatic matching, future-import approval and the full first release remain ope
 
 See [the proposal](PROPOSAL.md#remaining-review-and-evidence-gates) for the remaining first-release checks.
 
+The [recording search form](../internal/web/recording_search.go) now uses one validator for text, fingerprint and imported-identifier searches. The [fingerprint regression](../internal/web/recording_fingerprint_discovery_test.go) checks that a pending date note and two relationship selections reach the provider stub without approving the review. A synthetic browser check opened a scanned track and confirmed that the import completion checkbox starts unchecked.
+
+The command `docker --context desktop-linux build --progress plain --tag music-flow:review-speed-local .` built the local image. Its tool checks ran as a non-root user. All web tests and `go vet ./...` passed offline in that image. The flow package reached the limit in `go test -count=1 -timeout=12m ./...`. The active test passed in 1.72 seconds when run alone with `go test -count=1 -timeout=90s -run '^TestIdentifierVerificationLifecycle$' -v ./internal/flow`.
+
+The whole-application audit changes are in the table below.
+
+| Area | Change |
+| --- | --- |
+| Dry-run report | Show results as historical. Flag older evaluations and results affected by saved job, edition evidence, or priority changes. |
+| Review links | Keep the selected track open when published link targets cannot be read. Show the error beside the optional link action. |
+| Jobs refresh | Poll the small progress panel. Refresh the track list when work completes or the administrator selects Refresh tracks. |
+| Edition checks | Read and validate edition membership once per dry-run pass. Check the saved job revision before saving each result. |
+| Discovery | Schedule scans independently of the dry run. Allow one dry-run pass at a time. |
+| Lidarr reports | Read the reports for the selected track on Review. Keep full evidence on Jobs for recovery. |
+| Review fields | Share form validation. Choose the field values once and reuse the settings snapshot. |
+
+The pinned Linux runtime passed `go vet ./...`, the startup tests, and focused tests for all seven fixes. The output ownership check and initial approval forms passed separately, including the 1,000-track check. In a synthetic browser, a completed scan refreshed the open Jobs list. With 1,000 synthetic tracks, a status-only poll returned 560 bytes of uncompressed markup. The full list returned 1,470,831 bytes. The full suite and live-library acceptance remain open for this change.
+
 ## Automatic-intake dry-run evaluator (slice 1)
 
 With the policy in `dry-run`, a bounded pass records for each Review job `approve`, or `review` with each failed rule and its reason. Rules and limits: [AUTOMATIC-INTAKE-PLAN.md](AUTOMATIC-INTAKE-PLAN.md) section 5.

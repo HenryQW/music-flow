@@ -696,19 +696,18 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 	}
 	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`, `{"State":"held","Proposed":{"Artwork":"YQ=="}}`} {
 		setBody(9, corrupt)
-		for _, path := range []string{"/review?id=1", "/review?id=invalid", "/review?id=0", "/review?id=9999", "/review"} {
-			w := request("GET", path, nil)
-			if w.Code != 500 || w.Body.String() != "Cannot read review jobs.\n" {
-				t.Fatalf("unrelated decode error lost precedence at %s: %d %s", path, w.Code, w.Body.String())
+		w := request("GET", "/review?id=1", nil)
+		page := w.Body.String()
+		if w.Code != 200 || !strings.Contains(page, "Cannot read published tracks for linking") || !strings.Contains(page, "New review") || selectPattern.MatchString(page) {
+			t.Fatalf("link read error did not stay local to the selector: %d %s", w.Code, page)
+		}
+		for path, status := range map[string]int{"/review?id=invalid": 400, "/review?id=0": 400, "/review?id=9999": 404, "/review": 500} {
+			if w := request("GET", path, nil); w.Code != status {
+				t.Fatalf("unrelated saved row changed status at %s: %d", path, w.Code)
 			}
 		}
 	}
 	setBody(9, bodies[8])
-	for path, status := range map[string]int{"/review?id=invalid": 400, "/review?id=0": 400, "/review?id=9999": 404} {
-		if w := request("GET", path, nil); w.Code != status {
-			t.Fatalf("number or missing-job response changed at %s: %d", path, w.Code)
-		}
-	}
 }
 
 func TestRetainOutputsNeedsConsent(t *testing.T) {

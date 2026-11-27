@@ -15,6 +15,9 @@ func recordingPendingTextFields() []string {
 // Apply the existing body-only singleton allowlist to ordinary buttons when
 // they carry this new choice or its pending evidence. Never consume consent.
 func recordingTitleReviewFields(r *http.Request, j flow.Job) error {
+	if r.URL.Path == "/review/recordings" || recordingObservationRequest(r.URL.Path) {
+		return nil
+	}
 	_, present := r.PostForm["recording_title_note"]
 	_, datePresent := r.PostForm["recording_date_note"]
 	present = present || datePresent || j.RecordingDateChoice() != nil
@@ -25,18 +28,15 @@ func recordingTitleReviewFields(r *http.Request, j flow.Job) error {
 	_, relationshipAction := r.PostForm["recording_relationship_observe"]
 	_, creditAction := r.PostForm["recording_track_credit_observe"]
 	relationshipAction = relationshipAction || creditAction || recordingRelationshipRequestPresent(r) || artistRequestPresent(r) || j.DraftArtistResolution != nil
-	if !present && j.RecordingTitleChoice() == nil && !relationshipAction || recordingObservationRequest(r.URL.Path) {
+	if !present && j.RecordingTitleChoice() == nil && !relationshipAction {
 		return nil
 	}
 	action := map[string]string{
 		"/review/lookup": "lookup", "/review/select": "candidate", "/review/musicbrainz": "musicbrainz",
-		"/review/acoustid": "acoustid", "/review/recordings": "recording_search", "/review/lrclib": "lrclib_search", "/review/qqmusic": "qqmusic_search",
+		"/review/acoustid": "acoustid", "/review/lrclib": "lrclib_search", "/review/qqmusic": "qqmusic_search",
 		"/review/relationships": "relationship_action", "/review/release-values": "release_action",
 		"/review/classification": "classification_action", "/review/instrumental": "instrumental_action",
 	}[r.URL.Path]
-	if r.URL.Path == "/review/recordings" && len(r.PostForm["recording_imported"]) > 0 {
-		action = "recording_imported"
-	}
 	return recordingObservationFields(r, action)
 }
 

@@ -65,6 +65,7 @@ func TestJobsLiveProcessingStage(t *testing.T) {
 		cookies = append(cookies, w.Result().Cookies()...)
 		return w
 	}
+	statusURL := fmt.Sprintf("/jobs/status?generation=%d&reports=2", s.JobsProgress().Generation)
 	login := request("GET", "/login", nil, false)
 	token := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(login.Body.String())[1]
 	if w := request("POST", "/login", url.Values{"csrf": {token}, "password": {"synthetic-password-for-tests"}}, false); w.Code != 303 {
@@ -99,6 +100,10 @@ func TestJobsLiveProcessingStage(t *testing.T) {
 			if err != nil || saved.State != "published" || saved.Pending != nil {
 				t.Error("paused active worker did not finish normally", err, saved.Message)
 			}
+			w := request("GET", statusURL, nil, true)
+			if w.Code != 200 || !strings.Contains(w.Body.String(), `hx-get="/jobs?reports=2" hx-trigger="load"`) || strings.Contains(w.Body.String(), "Worker processing") {
+				t.Error("completed worker did not request one track refresh", w.Code)
+			}
 			for _, partial := range []bool{false, true} {
 				if w := request("GET", "/jobs", nil, partial); w.Code != 200 || strings.Contains(w.Body.String(), "Audio preparation") {
 					t.Error("completed worker kept its live stage", partial, w.Code)
@@ -118,6 +123,11 @@ func TestJobsLiveProcessingStage(t *testing.T) {
 			t.Fatal("worker never entered audio preparation")
 		}
 		time.Sleep(time.Millisecond)
+	}
+	w := request("GET", statusURL, nil, true)
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, "Worker processing 1") || !strings.Contains(body, "Audio preparation") || strings.Contains(body, "Synthetic &lt;track&gt;") || strings.Contains(body, `hx-trigger="load"`) {
+		t.Fatalf("active poll should show progress only: %d %s", w.Code, body)
 	}
 	active, err := s.Get(j.ID)
 	if err != nil || active.State != "active" {

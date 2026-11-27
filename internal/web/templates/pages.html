@@ -172,13 +172,19 @@
 
 {{define "job-list-error"}}<section id="job-list" class="jobs" aria-label="Jobs" hx-get="/jobs?reports={{.HintPage}}" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML"><div class="callout callout-warn" role="alert"><div><strong>{{.Error}}</strong><p>Private staging check: {{.ScanStaging.Matches}} immediate <code>scan-</code>, <code>check-</code>, <code>lookup-</code> or <code>fingerprint-</code> names; <code>job-</code>: {{.ScanStaging.Publication}}; incomplete: {{.ScanStaging.Incomplete}}. Entries may be active or left over; ownership is unknown. Publication entries may also be held or archived. Do not remove publication staging; it may contain journal or retained evidence. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspecting private staging. Nothing was removed.</p></div></div>{{template "provider-holds" .}}</section>{{end}}
 
-{{define "job-list"}}<section id="job-list" class="jobs" aria-labelledby="jobs-title" hx-get="/jobs?reports={{.HintPage}}" hx-trigger="every {{if .Polling}}2s{{else}}30s{{end}}" hx-target="this" hx-swap="outerHTML">
+{{define "jobs-status"}}<div id="jobs-status" hx-get="/jobs/status?generation={{.JobsGeneration}}&amp;reports={{.HintPage}}" hx-trigger="every {{if .JobsProgress.PollQuickly}}2s{{else}}30s{{end}}" hx-target="this" hx-swap="outerHTML">
+  <div class="callout" role="status" aria-live="polite"><div><strong>Scan: {{.JobsProgress.Discovery.State}}</strong><p>{{.JobsProgress.Discovery.Visited}} paths attempted · {{.JobsProgress.Discovery.Changed}} new or changed · {{.JobsProgress.Discovery.Errors}} errors in this traversal.{{if .JobsProgress.Scanning}} Scan in progress.{{end}}{{if .JobsProgress.Processing}} Worker processing {{len .JobsProgress.Processing}}.{{end}}{{if .JobsProgress.Discovery.Cursor}} Next pass continues after <span class="mono">{{printf "%q" .JobsProgress.Discovery.Cursor}}</span>.{{end}}{{if not .JobsProgress.Discovery.LastComplete.IsZero}} Last complete traversal: {{.JobsProgress.Discovery.LastComplete.UTC.Format "2006-01-02 15:04:05"}} (Coordinated Universal Time).{{end}}</p>{{range $id, $stage := .JobsProgress.Processing}}{{if $stage}}<p>Job {{$id}} · {{$stage}}</p>{{end}}{{end}}{{with .JobsProgress.Discovery.Problem}}<p>{{.}}</p>{{end}}{{with .JobsProgress.Discovery.Outputs}}{{if .State}}<p><strong>Independent owned output check: {{.State}}</strong>. {{.Visited}} saved jobs attempted · {{.Errors}} evidence errors.{{if .Through}} Next pass continues after job {{.Cursor}}, through job {{.Through}}.{{end}}{{with .Problem}} {{.}}{{end}}</p>{{end}}{{end}}<p><strong>Import completion is not established by discovery.</strong> Each approval needs your confirmation that importing has finished and no downloader is still writing the source. Lidarr reports do not replace that confirmation.</p></div></div>
+  {{if .RefreshJobs}}<div hidden hx-get="/jobs?reports={{.HintPage}}" hx-trigger="load" hx-target="#job-list" hx-swap="outerHTML"></div>{{end}}
+</div>{{end}}
+
+{{define "job-list"}}<section id="job-list" class="jobs" aria-labelledby="jobs-title">
   {{template "provider-holds" .}}
-  <div class="callout" role="status" aria-live="polite"><div><strong>Scan: {{.Discovery.State}}</strong><p>{{.Discovery.Visited}} paths attempted · {{.Discovery.Changed}} new or changed · {{.Discovery.Errors}} errors in this traversal.{{if .Discovery.Cursor}} Next pass continues after <span class="mono">{{printf "%q" .Discovery.Cursor}}</span>.{{end}}{{if not .Discovery.LastComplete.IsZero}} Last complete traversal: {{.Discovery.LastComplete.UTC.Format "2006-01-02 15:04:05"}} (Coordinated Universal Time).{{end}}</p>{{with .Discovery.Problem}}<p>{{.}}</p>{{end}}{{with .Discovery.Outputs}}{{if .State}}<p><strong>Independent owned output check: {{.State}}</strong>. {{.Visited}} saved jobs attempted · {{.Errors}} evidence errors.{{if .Through}} Next pass continues after job {{.Cursor}}, through job {{.Through}}.{{end}}{{with .Problem}} {{.}}{{end}}</p>{{end}}{{end}}<p><strong>Import completion is not established by discovery.</strong> Each approval needs your confirmation that importing has finished and no downloader is still writing the source. Lidarr reports do not replace that confirmation.</p></div></div>
+  {{template "jobs-status" .}}
   <div class="callout {{if or .ScanStaging.Matches .ScanStaging.Publication .ScanStaging.Incomplete}}callout-warn{{end}}" role="status"><div><strong>Private staging check</strong><p>Immediate names beginning with <code>scan-</code>, <code>check-</code>, <code>lookup-</code> or <code>fingerprint-</code>: {{.ScanStaging.Matches}}. Entries may be active or left over; their ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist.</p><p>Publication names beginning with <code>job-</code>: {{.ScanStaging.Publication}}. They may be active, held, archived or left over. Do not remove publication staging; it may contain journal or retained evidence.</p>{{if or .ScanStaging.Matches .ScanStaging.Publication .ScanStaging.Incomplete}}<p>Stop the service before inspecting private staging. Nothing was removed.</p>{{end}}{{if .ScanStaging.Incomplete}}<p>The check was incomplete because staging could not be read or the 1,000-entry limit was reached. More entries may exist.</p>{{end}}</div></div>
   {{template "lidarr-reports" .}}
   <div class="list-head">
     <h2 id="jobs-title">Tracks</h2>
+    <a class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}#jobs-title">Refresh tracks</a>
     <a class="btn btn-sm btn-ghost" id="releases-link" href="/releases">Releases</a>
     <p class="list-summary" aria-live="polite">{{if .JobRows}}{{len .JobRows}} total{{range groups .JobRows}} · {{stateLabel .State}} {{len .Jobs}}{{end}}{{else}}None yet{{end}}{{if .Settings.Paused}} · Worker paused{{end}}</p>
   </div>
@@ -517,7 +523,9 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 </form>
 </div>
 {{- end}}
-{{- if .Targets}}
+{{- if .LinkError}}
+<div class="callout callout-warn" role="status"><p>{{.LinkError}}</p></div>
+{{- else if .Targets}}
 <form method="get" action="/link" class="panel approve-panel" aria-labelledby="link-title">
   <input type="hidden" name="id" value="{{.Job.ID}}">
   <h2 id="link-title">Replaces a published track?</h2>
@@ -1071,18 +1079,18 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
 
 {{define "automation-dry-run"}}
 <section aria-labelledby="dry-run-summary-title">
-  <h2 id="dry-run-summary-title">Summary</h2>
+  <h2 id="dry-run-summary-title">Last evaluated outcomes</h2>
   <p class="section-note">Mode: <strong>{{if .DryRun.Policy.DryRun}}Dry-run{{else}}Off{{end}}</strong>{{if .DryRun.Policy.Revision}} (policy revision {{.DryRun.Policy.Revision}}){{end}}. Each pass evaluates at most 20 Review jobs. These results approve, queue and publish nothing. <a href="/settings#automation-title">Change the mode in Settings</a>.</p>
-  <p class="section-note">Unevaluated and oversized job counts cover all jobs. Other counts cover this page.</p>
+  <p class="section-note">Saved results reflect conditions at the time of evaluation. They do not show current eligibility. Unevaluated and oversized job counts cover all jobs. Other counts cover this page.</p>
   <dl class="panel facts">
-    <div><dt>Would approve</dt><dd>{{.DryRun.Approve}}</dd></div>
+    <div><dt>Would approve at last evaluation</dt><dd>{{.DryRun.Approve}}</dd></div>
     <div><dt>Stale</dt><dd>{{.DryRun.Stale}}</dd></div>
     <div><dt>Review jobs not evaluated yet</dt><dd>{{.DryRun.Pending}}</dd></div>
     <div><dt>Could not be evaluated</dt><dd>{{.DryRun.Unreadable}}</dd></div>
     <div><dt>Jobs too large to evaluate</dt><dd>{{.DryRun.TooLarge}}</dd></div>
   </dl>
   <div class="table-responsive"><table class="table table-sm" aria-labelledby="dry-run-wait-title">
-    <caption id="dry-run-wait-title">Current results that would wait, by failed rule</caption>
+    <caption id="dry-run-wait-title">Jobs that would wait at last evaluation, by failed rule</caption>
     <thead><tr><th scope="col">Rule</th><th scope="col">Would wait</th></tr></thead>
     <tbody>{{range .DryRun.Waiting}}<tr><td>{{.Rule}}</td><td>{{.Count}}</td></tr>{{end}}</tbody>
   </table></div>
@@ -1095,7 +1103,7 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
     <tbody>{{range .DryRun.Runs}}
     <tr>
       <td><a href="/jobs#job-{{.Job}}">Job {{.Job}}</a><br><span class="path">{{.Source}}</span><br>Evaluated {{.At.Format "2006-01-02 15:04 UTC"}}</td>
-      <td>{{if eq .JobRevision -1}}<strong>Could not be evaluated</strong>. It stays in Review.{{else if .Stale}}<strong>Stale</strong>: {{.Stale}}. The result is not current.{{else if eq .Outcome "approve"}}<strong>Would approve</strong>{{else}}<strong>Would wait for review</strong>{{end}}</td>
+      <td>{{if eq .JobRevision -1}}<strong>Could not be evaluated</strong>. It stays in Review.{{else if .Stale}}<strong>Stale</strong>. {{.Stale}}{{else if eq .Outcome "approve"}}<strong>Would approve at last evaluation</strong>{{else}}<strong>Would wait at last evaluation</strong>{{end}}</td>
       <td><ul class="list-unstyled mb-0">{{range .Results}}<li>{{if .Pass}}Pass{{else}}<strong>Fail</strong>{{end}}: {{.Rule}}: {{.Reason}}</li>{{end}}</ul></td>
     </tr>{{end}}</tbody>
   </table></div>

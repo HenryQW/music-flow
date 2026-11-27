@@ -64,22 +64,44 @@ func initialReviewFields(r *http.Request) error {
 			return fmt.Errorf("review field %s is missing or repeated", key)
 		}
 	}
-	for key, values := range r.PostForm {
-		if !slices.Contains(required, key) && !slices.Contains(ordinaryReviewFields, key) && !strings.HasPrefix(key, "identifier:") && !strings.HasPrefix(key, "designation:") {
-			return fmt.Errorf("unknown review field %s", key)
-		}
-		if key != "relationship_field" && key != "release_field" && key != "conditional_relationship_field" && len(values) != 1 {
-			return fmt.Errorf("review field %s is repeated", key)
-		}
-		for _, value := range values {
-			if !utf8.ValidString(value) {
-				return errors.New("review fields must contain valid text")
-			}
-		}
+	if err := checkOrdinaryReviewFields(r.PostForm, required, false); err != nil {
+		return err
 	}
 	for _, key := range []string{"complete", "keep_musicbrainz", "keep_acoustid"} {
 		if value, present := r.PostForm[key]; present && value[0] != "yes" {
 			return fmt.Errorf("invalid review confirmation %s", key)
+		}
+	}
+	return nil
+}
+
+func checkOrdinaryReviewFields(form url.Values, required []string, recording bool) error {
+	label := "review"
+	if recording {
+		label = "recording observation"
+	}
+	for key, values := range form {
+		if !slices.Contains(required, key) && !slices.Contains(ordinaryReviewFields, key) && !strings.HasPrefix(key, "identifier:") && !strings.HasPrefix(key, "designation:") {
+			if recording {
+				return fmt.Errorf("recording observation field %s is unknown or belongs to another action", key)
+			}
+			return fmt.Errorf("unknown review field %s", key)
+		}
+		if key != "relationship_field" && key != "release_field" && key != "conditional_relationship_field" && len(values) != 1 {
+			if recording {
+				switch key {
+				case "itunes_artist_note":
+					return errors.New("iTunes artist evidence is repeated")
+				case "itunes_title_note":
+					return errors.New("iTunes title evidence is repeated")
+				}
+			}
+			return fmt.Errorf("%s field %s is repeated", label, key)
+		}
+		for _, value := range values {
+			if !utf8.ValidString(value) {
+				return fmt.Errorf("%s fields must contain valid text", label)
+			}
 		}
 	}
 	return nil

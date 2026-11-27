@@ -45,6 +45,9 @@ func TestFingerprintRecordingSearchForm(t *testing.T) {
 	v.Set("recording_fingerprint", j.SourceHash)
 	v.Set("TITLE", "")
 	v.Set("ARTIST", "")
+	v.Set("recording_date_note", "Pending <date>")
+	v.Add("conditional_relationship_field", "WORK")
+	v.Add("conditional_relationship_field", "COMPOSER")
 	bad, _ := url.ParseQuery(v.Encode())
 	bad.Set("recording_search", j.SourceHash)
 	if w := f.request("POST", "/review/recordings", bad.Encode(), ""); w.Code != 400 || calls != 0 {
@@ -54,8 +57,12 @@ func TestFingerprintRecordingSearchForm(t *testing.T) {
 		t.Fatal("origin accepted", w.Code)
 	}
 	w := f.request("POST", "/review/recordings", v.Encode(), "")
-	if w.Code != 200 || calls != 1 || !strings.Contains(w.Body.String(), "Saved &lt;match&gt;") || !strings.Contains(w.Body.String(), "saved fingerprint identifiers") {
-		t.Fatal("fingerprint discovery failed", w.Code, calls, w.Body.String())
+	body := w.Body.String()
+	if w.Code != 200 || calls != 1 || !strings.Contains(body, "Saved &lt;match&gt;") || !strings.Contains(body, "saved fingerprint identifiers") {
+		t.Fatalf("fingerprint discovery failed with ordinary review controls: status=%d, provider calls=%d", w.Code, calls)
+	}
+	if !strings.Contains(body, "Pending &lt;date&gt;") || !strings.Contains(body, `<dt class="path">conditional_relationship_field</dt><dd class="value">WORK</dd><dd class="value">COMPOSER</dd>`) {
+		t.Fatal("pending review inputs were lost")
 	}
 	got, err := f.store.Get(1)
 	if err != nil || got.Approved != nil || got.Pending != nil || got.RecordingSearch == nil || got.RecordingSearch.ResultMethod != "saved fingerprint identifiers" {

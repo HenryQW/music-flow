@@ -119,7 +119,7 @@ func TestAutomationPolicyForm(t *testing.T) {
 		t.Fatalf("evaluated %d: %v", n, err)
 	}
 	body = request("GET", "/automation", nil, cookies).Body.String()
-	for _, want := range []string{"Would wait for review", "<strong>Fail</strong>: Embedded identifiers", "Fail</strong>: Lidarr queue", "&lt;script&gt;synthetic.flac"} {
+	for _, want := range []string{"Would wait at last evaluation", "Saved results reflect conditions at the time of evaluation.", "<strong>Fail</strong>: Embedded identifiers", "Fail</strong>: Lidarr queue", "&lt;script&gt;synthetic.flac"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("dry-run results page lacks %q:\n%s", want, body)
 		}

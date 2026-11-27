@@ -663,6 +663,7 @@ func retryJournalLayout(j Journal) bool {
 func (s *Store) reserveJob() (*Job, error) {
 	queued := maps.Clone(s.queued)
 	var job *Job
+	var held bool
 	e := s.update(func(tx *sql.Tx) error {
 		if e := readQueue(tx, `SELECT c.id, j.body, h.body_hash FROM job_changes c
 			LEFT JOIN jobs j ON j.id=c.id LEFT JOIN edition_capacity_holds h ON h.job=c.id ORDER BY c.id DESC`, queued); e != nil {
@@ -743,6 +744,7 @@ func (s *Store) reserveJob() (*Job, error) {
 				if e = holdEditionCapacity(tx, original, raw, failure); e != nil {
 					return e
 				}
+				held = true
 				delete(queued, id)
 				job = nil
 				continue
@@ -766,6 +768,9 @@ func (s *Store) reserveJob() (*Job, error) {
 	})
 	if e == nil {
 		s.queued = queued
+		if held {
+			s.jobsGeneration++
+		}
 	}
 	return job, e
 }

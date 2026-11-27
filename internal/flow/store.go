@@ -507,6 +507,8 @@ type Store struct {
 	activeScanIntent      atomic.Int64   // Intent of the scan copy that this process is inspecting now.
 	lidarrInspections     map[int64]bool // Active report IDs, protected by mu.
 	discovery             Discovery
+	scanning              bool   // An admitted discovery pass is in progress.
+	jobsGeneration        uint64 // Advances when discovery or processing can have changed the Jobs list.
 	db                    *sql.DB
 	scanRecoveryDB        *sql.DB
 	input, output         *os.Root
@@ -3148,6 +3150,8 @@ func (s *Store) ProcessOne(ctx context.Context) (bool, error) {
 			attempt.journalBody = job.observedBody
 		}
 		s.processing[job.ID] = processingStage{attempt: job.Attempt, publication: attempt}
+	} else if job != nil {
+		s.jobsGeneration++
 	}
 	s.mu.Unlock()
 	if e != nil {

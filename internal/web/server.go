@@ -299,7 +299,9 @@ type Page struct {
 	KeepFingerprint                                                                           bool
 	ImportComplete                                                                            bool
 	ApprovalProfile                                                                           string
-	Discovery                                                                                 flow.Discovery
+	JobsProgress                                                                              flow.JobsProgress
+	JobsGeneration                                                                            uint64
+	RefreshJobs                                                                               bool
 	ScanStaging                                                                               flow.ScanStagingStatus
 	ScanRecovery                                                                              flow.ScanRecovery
 	ScanPreview                                                                               *flow.ScanIntent
@@ -315,8 +317,7 @@ type Page struct {
 	LidarrHints                                                                               []flow.LidarrHint
 	LidarrError                                                                               string
 	HintPage, HintPrevious, HintNext                                                          int
-	Active, Queued                                                                            int
-	Polling                                                                                   bool
+	Queued                                                                                    int
 	Settings                                                                                  flow.Settings
 	SettingsUnavailable                                                                       bool
 	Input, Output                                                                             string
@@ -340,8 +341,9 @@ type Page struct {
 	LyricPolicy  flow.LyricPolicyPreview
 	// Targets are the published tracks a reviewed track can be linked to;
 	// Target is the one compared on the link page.
-	Targets []flow.LinkTarget
-	Target  flow.Job
+	Targets   []flow.LinkTarget
+	LinkError string
+	Target    flow.Job
 	// Identity compares the saved approval with a changed source; Corrections
 	// are the saved manual corrections that can carry to a different identity,
 	// and Carry the ones selected in a rejected request.
@@ -443,6 +445,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("GET /{$}", s.auth(s.jobs))
 	mux.HandleFunc("GET /jobs", s.auth(s.jobs))
+	mux.HandleFunc("GET /jobs/status", s.auth(s.jobsStatus))
 	mux.HandleFunc("GET /review", s.auth(s.review))
 	mux.HandleFunc("GET /review/edition", s.auth(s.editionReuse))
 	mux.HandleFunc("POST /review/edition", s.auth(s.editionReuse))
@@ -818,6 +821,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, csrf string) {
 	http.Redirect(w, r, "/login", 303)
 }
 func (s *Server) jobPage(csrf string) (Page, error) {
+	// A completion during the list read must remain visible to the next poll.
+	progress := s.store.JobsProgress()
 	var rows []jobRow
 	e := s.store.VisitJobs(func(j flow.Job, stage string) {
 		row := compactJob(j)
@@ -826,7 +831,7 @@ func (s *Server) jobPage(csrf string) (Page, error) {
 		}
 		rows = append(rows, row)
 	})
-	p := Page{Title: "Jobs", CSRF: csrf, Settings: s.store.Settings(), Discovery: s.store.Discovery(), ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
+	p := Page{Title: "Jobs", CSRF: csrf, Settings: s.store.Settings(), JobsProgress: progress, JobsGeneration: progress.Generation, ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
 	if e != nil {
 		return p, e
 	}
@@ -838,16 +843,25 @@ func (s *Server) jobPage(csrf string) (Page, error) {
 		p.HintNext = 2
 	}
 	for _, j := range rows {
-		if j.State == "active" {
-			p.Active++
-		}
 		if j.State == "queued" {
 			p.Queued++
 		}
 	}
-	p.Polling = p.Discovery.State == "running" || p.Active > 0 || (p.Queued > 0 && !p.Settings.Paused)
 	return p, e
 }
+
+func (s *Server) jobsStatus(w http.ResponseWriter, r *http.Request, csrf string) {
+	generation, err := strconv.ParseUint(r.URL.Query().Get("generation"), 10, 64)
+	if err != nil {
+		http.Error(w, "Invalid Jobs list version.", http.StatusBadRequest)
+		return
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("reports"))
+	progress := s.store.JobsProgress()
+	s.render(w, Page{CSRF: csrf, HintPage: max(1, page), JobsProgress: progress, JobsGeneration: generation,
+		RefreshJobs: progress.Generation != generation}, http.StatusOK, "jobs-status")
+}
+
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 	p, e := s.jobPage(csrf)
 	if e != nil {
@@ -1023,21 +1037,17 @@ func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 // reviewFields uses the supplied job and release view without reloading them.
 func (s *Server) reviewFields(p Page, submitted map[string]string) Page {
 	j := p.Job
-	status, e := s.store.LidarrStatus()
+	status, e := s.store.ReviewLidarrStatus(j.Source)
 	if e != nil {
-		p.LidarrError = "Cannot read all Lidarr reports safely."
+		p.LidarrError = "Cannot read Lidarr reports for this track safely."
 	} else if status.ReceiptProblem != "" {
 		p.LidarrError = status.ReceiptProblem
 	}
-	for _, h := range status.Hints {
-		if h.Relative == j.Source {
-			p.LidarrHints = append(p.LidarrHints, h)
-		}
-	}
+	p.LidarrHints = status.Hints
 	p.Settings = s.store.Settings()
-	profile := j.Profile
-	if j.Approved == nil {
-		profile = s.store.Settings().Profile
+	profile := p.Settings.Profile
+	if j.Approved != nil {
+		profile = j.Profile
 	}
 	p.ApprovalProfile = strconv.Itoa(profile)
 	p.Fields = fields(j, submitted)
@@ -1139,12 +1149,6 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 		p.Jobs = jobs
 	} else {
-		// Decode jobs in List order before parsing the number, retaining only targets.
-		targets, e := s.store.LinkTargets()
-		if e != nil {
-			http.Error(w, "Cannot read review jobs.", 500)
-			return
-		}
 		n, e := id(r)
 		if e != nil {
 			http.Error(w, e.Error(), 400)
@@ -1174,9 +1178,14 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			p.Store, p.By = p.Job.SearchVariantPreview.Store, p.Job.SearchVariantPreview.By
 		}
 		if p.Job.CanLinkSource() == nil {
-			for _, target := range targets {
-				if target.ID != p.Job.ID {
-					p.Targets = append(p.Targets, target)
+			targets, err := s.store.LinkTargets()
+			if err != nil {
+				p.LinkError = "Cannot read published tracks for linking. Other review actions are still available."
+			} else {
+				for _, target := range targets {
+					if target.ID != p.Job.ID {
+						p.Targets = append(p.Targets, target)
+					}
 				}
 			}
 		}
@@ -1633,6 +1642,11 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 		http.Error(w, searchVariantSavedReviewRefusal, http.StatusBadRequest)
 		return
 	}
+	// Keep saved initial inputs for GET. These POST responses use the saved
+	// core fields without replacing the rest of the submitted form.
+	if e == nil && (release || artistDiscard || recordingSearch) {
+		draft = map[string]string{}
+	}
 	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.PostForm.Get("note"), TitleNote: r.PostForm.Get("title_note"), ITunesTitleNote: r.PostForm.Get("itunes_title_note"), ITunesArtistNote: r.PostForm.Get("itunes_artist_note"), InstrumentalNote: r.PostForm.Get("instrumental_note"), RelationshipNote: r.PostForm.Get("relationship_note")}, draft)
 	p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note")
 	p.RecordingRelease = r.PostForm.Get("recording_release")
@@ -1678,15 +1692,6 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			}
 			if r.URL.Path == "/review/recordings/identity" {
 				p.Notice = "Unapproved recording identity draft action saved. Both processing approval paths revalidate and promote a valid saved draft. Review or explicitly discard an invalid draft. Other form choices remain unsaved."
-			}
-		}
-		if release || artistDiscard || recordingSearch {
-			p.Fields = fields(j, nil)
-			p.Missing = nil
-			for _, f := range p.Fields {
-				if f.Proposed == "" {
-					p.Missing = append(p.Missing, f.Label)
-				}
 			}
 		}
 	}

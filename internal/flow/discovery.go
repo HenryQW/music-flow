@@ -46,6 +46,37 @@ func (s *Store) Discovery() Discovery {
 	return s.discovery
 }
 
+// JobsProgress reads live progress without reading the saved track list.
+type JobsProgress struct {
+	Discovery  Discovery
+	Generation uint64
+	Scanning   bool
+	Processing map[int64]string
+	Queued     int
+	Paused     bool
+}
+
+func (s *Store) JobsProgress() JobsProgress {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := JobsProgress{Discovery: s.discovery, Generation: s.jobsGeneration, Scanning: s.scanning, Queued: len(s.queued), Paused: s.settings.Paused}
+	if len(s.processing) != 0 {
+		p.Processing = make(map[int64]string, len(s.processing))
+		for id, stage := range s.processing {
+			p.Processing[id] = stage.name
+		}
+	}
+	return p
+}
+
+func (p JobsProgress) Busy() bool {
+	return p.Scanning || len(p.Processing) > 0
+}
+
+func (p JobsProgress) PollQuickly() bool {
+	return p.Busy() || (p.Queued > 0 && !p.Paused)
+}
+
 func (s *Store) loadDiscovery() error {
 	var raw string
 	e := s.db.QueryRow("SELECT body FROM discovery WHERE id=1").Scan(&raw)
@@ -103,28 +134,43 @@ func (s *Store) Discover(ctx context.Context) error {
 // A scan hold keeps the service and this loop running. Acknowledgement in
 // Scan recovery wakes the next pass; the timer covers every other case.
 func (s *Store) discover(ctx context.Context, interval time.Duration) error {
-	for {
-		if ctx.Err() != nil {
-			return nil
+	var dryRunDone chan struct{}
+	defer func() {
+		if dryRunDone != nil {
+			<-dryRunDone
 		}
+	}()
+	for ctx.Err() == nil {
 		if _, err := s.Scan(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("scheduled discovery: %v", err)
 		}
-		// A dry-run pass records results only; it does nothing when the
-		// policy is off.
-		if _, err := s.EvaluateAutomation(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("automatic-intake dry-run: %v", err)
+		if ctx.Err() != nil {
+			break
 		}
 		timer := time.NewTimer(interval)
 		select {
+		case <-dryRunDone:
+			dryRunDone = nil
+		default:
+		}
+		if dryRunDone == nil {
+			dryRunDone = make(chan struct{})
+			go func(done chan struct{}) {
+				defer close(done)
+				if _, err := s.EvaluateAutomation(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("automatic-intake dry-run: %v", err)
+				}
+			}(dryRunDone)
+		}
+		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil
 		case <-s.scanWake:
 			timer.Stop()
 		case <-timer.C:
 		}
 	}
+	return nil
 }
 
 var errScanPartial = errors.New("scan pass limit reached; the next pass continues from the saved path")
@@ -142,7 +188,16 @@ func (s *Store) Scan(ctx context.Context) (int, error) {
 	if !s.scanMu.TryLock() {
 		return 0, errors.New("a scan is already running")
 	}
-	defer s.scanMu.Unlock()
+	s.mu.Lock()
+	s.scanning = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.scanning = false
+		s.jobsGeneration++
+		s.mu.Unlock()
+		s.scanMu.Unlock()
+	}()
 	// Check durable scan intents before every stage of the pass.
 	if e := s.scanHold(); e != nil {
 		return 0, e
