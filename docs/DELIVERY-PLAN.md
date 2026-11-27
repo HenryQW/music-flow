@@ -133,7 +133,6 @@ QQ Music access, live AcoustID registration and terms, real Lidarr completion ev
 | Check | Scope |
 | --- | --- |
 | Run the full test suite. | Test the combined scan recovery, Review, oversized source output audit and WAV intake changes. Focused race tests and static checks passed. |
-| Review the final MP3 identifier correction independently. | Check that recovery preserves identifier conflicts. See the [MP3 identifier review](MP3-IDENTIFIER-REVIEW.md#limits). |
 
 ## Current evidence
 
