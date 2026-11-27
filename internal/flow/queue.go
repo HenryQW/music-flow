@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
@@ -614,7 +613,7 @@ func (s *Store) retryJournalOwner(tx *sql.Tx) (int64, time.Time, bool, error) {
 			return 0, time.Time{}, false, nil
 		}
 	}
-	if !retryJournalLayout(*j.Pending) {
+	if admitJournal(j.Owned, *j.Pending) != nil {
 		return 0, time.Time{}, false, nil
 	}
 	if err = checkOtherPublications(tx, j.ID); err != nil {
@@ -625,36 +624,6 @@ func (s *Store) retryJournalOwner(tx *sql.Tx) (int64, time.Time, bool, error) {
 		return 0, time.Time{}, false, err
 	}
 	return j.ID, j.Retry.Due, true, nil
-}
-
-func retryJournalLayout(j Journal) bool {
-	if !journalPath(j.Directory, ".staging") || filepath.Dir(j.Directory) != ".staging" || len(j.New) < 1 || len(j.New) > 2 {
-		return false
-	}
-	old := make(map[string]bool)
-	for _, f := range j.Old {
-		if !journalPath(f.Path, "library") || f.Hash == "" || old[f.Path] {
-			return false
-		}
-		old[f.Path] = true
-	}
-	for i, f := range j.New {
-		ext := filepath.Ext(f.Path)
-		name := "audio" + ext
-		if i == 0 && ext != ".m4a" && ext != ".mp3" {
-			return false
-		}
-		if i == 1 {
-			if (ext != ".lrc" && ext != ".txt") || strings.TrimSuffix(f.Path, ext) != strings.TrimSuffix(j.New[0].Path, filepath.Ext(j.New[0].Path)) {
-				return false
-			}
-			name = "lyrics" + ext
-		}
-		if !journalPath(f.Path, "library") || f.Hash == "" || f.Stage != filepath.Join(j.Directory, name) {
-			return false
-		}
-	}
-	return true
 }
 
 func (j *Job) prepareReservation() {

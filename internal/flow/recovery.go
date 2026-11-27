@@ -445,26 +445,20 @@ func journalPath(path, parent string) bool {
 	return filepath.IsLocal(path) && filepath.Clean(path) == path && strings.HasPrefix(path, parent+string(filepath.Separator))
 }
 
-// unusedJournal accepts only the complete unused arrangement produced by
-// this service. Equal hashes on an overlapping path cannot show which side
-// of an exchange is present, so even an otherwise unchanged set is refused.
-func unusedJournal(root *os.Root, j Journal) error {
+// checkJournalLayout accepts only the exact layout this service saves: one
+// private stage directory, one staged audio file and at most one lyric
+// sidecar with the same stem, canonical library paths and no repeats. It does
+// not read files, so recovery can still accept partial publication progress.
+func checkJournalLayout(j Journal) error {
 	if !journalPath(j.Directory, ".staging") || filepath.Dir(j.Directory) != ".staging" || len(j.New) < 1 || len(j.New) > 2 {
 		return errors.New("journal layout is uncertain")
 	}
-	old := map[string]OwnedFile{}
-	for i, f := range j.Old {
-		if !journalPath(f.Path, "library") || f.Hash == "" || old[f.Path].Path != "" {
+	old := map[string]bool{}
+	for _, f := range j.Old {
+		if !journalPath(f.Path, "library") || f.Hash == "" || old[f.Path] {
 			return errors.New("journal old paths are uncertain or repeated")
 		}
-		old[f.Path] = f
-		backup := filepath.Join(j.Directory, fmt.Sprintf("obsolete-%d", i))
-		if e := regularPath(root, backup); e != nil {
-			return e
-		}
-		if e := absent(root, backup); e != nil {
-			return e
-		}
+		old[f.Path] = true
 	}
 	destinations, stages := map[string]bool{}, map[string]bool{}
 	for i, f := range j.New {
@@ -484,7 +478,44 @@ func unusedJournal(root *os.Root, j Journal) error {
 			return errors.New("journal new paths are uncertain or repeated")
 		}
 		destinations[f.Path], stages[f.Stage] = true, true
-		if previous, exists := old[f.Path]; exists && previous.Hash == f.Hash {
+	}
+	return nil
+}
+
+// admitJournal runs before any file action of a journal: the exact layout,
+// and an old set equal to the prior owned files and external markers.
+// Publication retires every old path absent from the new set, so a journal
+// that lost or changed entries must never reach it.
+func admitJournal(owned []OwnedFile, j Journal) error {
+	if !slices.Equal(owned, j.Old) {
+		return safetyHold{errors.New("owned files and external markers differ from the journal old set")}
+	}
+	if err := checkJournalLayout(j); err != nil {
+		return safetyHold{err}
+	}
+	return nil
+}
+
+// unusedJournal accepts only the complete unused arrangement produced by
+// this service. Equal hashes on an overlapping path cannot show which side
+// of an exchange is present, so even an otherwise unchanged set is refused.
+func unusedJournal(root *os.Root, j Journal) error {
+	if err := checkJournalLayout(j); err != nil {
+		return err
+	}
+	old := map[string]string{}
+	for i, f := range j.Old {
+		old[f.Path] = f.Hash
+		backup := filepath.Join(j.Directory, fmt.Sprintf("obsolete-%d", i))
+		if e := regularPath(root, backup); e != nil {
+			return e
+		}
+		if e := absent(root, backup); e != nil {
+			return e
+		}
+	}
+	for _, f := range j.New {
+		if old[f.Path] == f.Hash {
 			return fmt.Errorf("equal old and new hashes cannot exclude an exchange: %s", f.Path)
 		}
 		if e := checkHash(root, f.Stage, f.Hash, fmt.Sprintf("new stage changed or is missing: %s", f.Stage)); e != nil {
