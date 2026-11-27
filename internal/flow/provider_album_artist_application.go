@@ -62,11 +62,15 @@ func readAlbumArtistPreview(raw []byte, id int64) (ProviderAlbumArtistPreview, e
 }
 
 func (s *Store) loadProviderAlbumArtistPreviews(release int64) ([]ProviderAlbumArtistPreview, int, error) {
-	attempts, _, err := s.loadAlbumAttempts(release)
+	return s.loadProviderAlbumArtistPreviewsUsing(s.db, release)
+}
+
+func (s *Store) loadProviderAlbumArtistPreviewsUsing(q albumReadQuery, release int64) ([]ProviderAlbumArtistPreview, int, error) {
+	attempts, _, err := s.loadAlbumAttemptsUsing(q, release)
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query("SELECT id,CASE WHEN octet_length(body) <= ? THEN body END FROM release_album_artist_previews WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
+	rows, err := q.Query("SELECT id,CASE WHEN octet_length(body) <= ? THEN body END FROM release_album_artist_previews WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -108,11 +112,15 @@ func (s *Store) loadProviderAlbumArtistPreview(release int64) (*ProviderAlbumArt
 }
 
 func (s *Store) loadProviderAlbumArtistDecisions(release int64) ([]ProviderAlbumArtistDecision, int, error) {
-	previews, _, err := s.loadProviderAlbumArtistPreviews(release)
+	return s.loadProviderAlbumArtistDecisionsUsing(s.db, release)
+}
+
+func (s *Store) loadProviderAlbumArtistDecisionsUsing(q albumReadQuery, release int64) ([]ProviderAlbumArtistDecision, int, error) {
+	previews, _, err := s.loadProviderAlbumArtistPreviewsUsing(q, release)
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.Query("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM release_album_artist_applications WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
+	rows, err := q.Query("SELECT CASE WHEN octet_length(body) <= ? THEN body END FROM release_album_artist_applications WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -347,6 +355,10 @@ func (s *Store) checkProviderAlbumArtistApplication(release int64, a ProviderAlb
 }
 
 func prepareProviderAlbumArtistApplication(rows []CorrectionRow, values []string) ([]*Job, []ProviderAlbumArtistEffect, error) {
+	return prepareAlbumArtistApplication(rows, values, "MusicBrainz")
+}
+
+func prepareAlbumArtistApplication(rows []CorrectionRow, values []string, provider string) ([]*Job, []ProviderAlbumArtistEffect, error) {
 	var updated []*Job
 	var effects []ProviderAlbumArtistEffect
 	var after []Job
@@ -372,7 +384,7 @@ func prepareProviderAlbumArtistApplication(rows []CorrectionRow, values []string
 			if j.FieldSources == nil {
 				j.FieldSources = map[string]string{}
 			}
-			j.FieldSources["ALBUMARTIST"] = "MusicBrainz"
+			j.FieldSources["ALBUMARTIST"] = provider
 			if err := m.Validate(); err != nil {
 				return nil, nil, err
 			}
@@ -386,7 +398,7 @@ func prepareProviderAlbumArtistApplication(rows []CorrectionRow, values []string
 				}
 				j.queue()
 			}
-			j.Message = "MusicBrainz release ALBUMARTIST applied with separate consent. Existing output stays until validated replacement."
+			j.Message = provider + " release ALBUMARTIST applied with separate consent. Existing output stays until validated replacement."
 			if err := checkRecordingObservationSize(j); err != nil {
 				return nil, nil, err
 			}

@@ -1,0 +1,1 @@
+Synthetic LRCLIB by-ID records for the disabled lyric retrieval check. The lyrics are original test text written for Music Flow. Each `get/{id}.json` file is the body of the documented `GET /api/get/{id}` response. Do not add real provider lyrics.

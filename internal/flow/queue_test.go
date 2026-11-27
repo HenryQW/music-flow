@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.senan.xyz/taglib"
 )
 
 func TestQueueOrdinaryWritesAfterWarmup(t *testing.T) {
@@ -273,5 +275,60 @@ func TestQueueDoesNotReserveActiveJobTwice(t *testing.T) {
 	}
 	if starts != 1 {
 		t.Fatal("duplicate reservation History", starts)
+	}
+}
+
+// An older version saved first approvals without the current 524288-byte
+// check. Such a record retains its metadata and has no record size cap:
+// restart keeps it queued and the worker publishes its saved approval.
+func TestLegacyOversizedApprovalPublishesAfterRestart(t *testing.T) {
+	s, reopen := testStore(t)
+	defer func() { s.Close() }()
+	src := source(t, s, "flac")
+	// Each value stays within the 65536-byte tag limit. Chinese text would add
+	// a separate conversion review.
+	tags := map[string][]string{"TITLE": {"Synthetic Song"}, "ARTIST": {"Example Artist"}, "ALBUM": {"Example Album"},
+		"ALBUMARTIST": {"Example Artist"}, "TRACKNUMBER": {"3/12"}, "DISCNUMBER": {"1/1"}}
+	for i := range 6 {
+		tags["COMMENT"] = append(tags["COMMENT"], fmt.Sprintf("Synthetic liner note %d\n", i)+strings.Repeat("Recorded in a synthetic room.\n", 2000))
+	}
+	if e := taglib.WriteTags(src, tags, taglib.Clear); e != nil {
+		t.Fatal(e)
+	}
+	if n, e := s.Scan(t.Context()); e != nil || n != 1 {
+		t.Fatalf("scan %d: %v", n, e)
+	}
+	j := mustJob(t, s)
+	jobs, e := s.List()
+	if e != nil {
+		t.Fatal(e)
+	}
+	// Build the ordinary approval and save it as the older version did.
+	if e = s.constructApproval(&j, j.Revision, j.Proposed, "Synthetic release material and listening check; no catalogue identifier.", false, false, false, true, j.Profile, jobs, nil, false, nil); e == nil || !strings.Contains(e.Error(), "524288") {
+		t.Fatal("expected the current approval size check", e)
+	}
+	b, e := json.Marshal(jobForSave(j))
+	if e != nil || len(b) <= MaxInitialRecordBytes || j.State != "queued" || !reflect.DeepEqual(j.Approved.Tags["COMMENT"], tags["COMMENT"]) {
+		t.Fatalf("legacy approval has %d bytes in state %s: %v", len(b), j.State, e)
+	}
+	if _, e = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", string(b), j.ID); e != nil {
+		t.Fatal(e)
+	}
+	s.Close()
+	s = reopen()
+	if recoveryBody(t, s, j.ID) != string(b) {
+		t.Fatal("startup rewrote the queued record")
+	}
+	assertCapacityHold(t, s, j.ID, false)
+	j = runJob(t, s)
+	if j.State != "published" || !reflect.DeepEqual(j.Approved.Tags["COMMENT"], tags["COMMENT"]) {
+		t.Fatalf("%s: %s", j.State, j.Message)
+	}
+	if len(recoveryBody(t, s, j.ID)) <= MaxInitialRecordBytes {
+		t.Fatal("published record lost retained metadata")
+	}
+	got, e := readMetadata(filepath.Join(s.OutputPath, j.Owned[0].Path))
+	if e != nil || !reflect.DeepEqual(got.Tags["COMMENT"], tags["COMMENT"]) {
+		t.Fatal("published file lost approved metadata", e)
 	}
 }
