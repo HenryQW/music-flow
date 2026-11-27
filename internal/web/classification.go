@@ -23,8 +23,8 @@ func (s *Server) classificationDraft(w http.ResponseWriter, r *http.Request, csr
 			}
 		}
 		action := r.PostForm.Get("classification_action")
-		if action != "save" && action != "discard" {
-			return rev, errors.New("choose save or discard for the classification draft")
+		if action != "save" && action != "discard" && action != "accept" {
+			return rev, errors.New("choose save, accept or discard for the classification draft")
 		}
 		for key, values := range r.PostForm {
 			if key != "relationship_field" && key != "release_field" && len(values) != 1 {
@@ -38,8 +38,12 @@ func (s *Server) classificationDraft(w http.ResponseWriter, r *http.Request, csr
 		if _, _, err = decisions(r, j, &Page{}); err != nil {
 			return rev, fmt.Errorf("tag choices cannot be retained safely; correct them before the classification action: %w", err)
 		}
-		err = s.store.SetClassificationDraft(n, rev, r.PostForm.Get("classification_source"), draft, action == "save",
-			r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note"), true)
+		if action == "accept" {
+			err = s.store.AcceptClassificationDraft(n, rev, r.PostForm.Get("classification_source"), draft, true)
+		} else {
+			err = s.store.SetClassificationDraft(n, rev, r.PostForm.Get("classification_source"), draft, action == "save",
+				r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note"), true)
+		}
 		if err == nil {
 			rev++
 		}

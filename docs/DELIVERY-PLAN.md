@@ -227,6 +227,8 @@ First-approval Chinese album-title conversion uses the separately reviewed winni
 
 Explicit MusicBrainz release inspection retains the top-level release date as source-bound evidence. Separate first-approval reviews can select an observed or manually evidenced date. An associated release also has a separately consented manual date correction with bounded history. See [inspection scope and checks](RECORDING-INSPECTION.md).
 
+The individual approval can retain a separately reviewed manual classification for the exact source and edition. The reviewer selects the saved draft before processing approval. Ordinary rebuild keeps that decision unchanged; it changes no tags. See [manual classification scope and limits](OPERATIONS.md#manual-classification-draft).
+
 The accepted classical mapping already references an immutable release-composer record by release, revision and hash. That record retains its classification and reasoning. Copying it into each job would duplicate evidence without adding automatic classification; keep the missing automatic policy open.
 MusicBrainz describes a symphony or opera as an aggregate work; a recording may link to one smaller movement. [Work structure](https://musicbrainz.org/doc/Work) alone does not prove that every recording on a release is classical. An automatic policy needs evidence for the whole release and must hold uncertain cases.
 MusicBrainz describes [genres](https://musicbrainz.org/doc/Genre) as subjective tags that users can add and vote on. That page has not been reviewed by its documentation team. A [soundtrack](https://musicbrainz.org/doc/Release_Group/Type) is a secondary release-group type that can coexist with other types. These labels alone do not establish an exact-edition classification.

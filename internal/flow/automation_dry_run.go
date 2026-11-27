@@ -1030,7 +1030,7 @@ func (s *Store) exclusionsRule(ctx context.Context, j Job, members []Job, member
 		problems = append(problems, "the review has a classical mapping")
 	}
 	if j.DraftClassification != nil {
-		problems = append(problems, errClassificationDraft.Error())
+		problems = append(problems, "a manual classification draft exists; automation never accepts a classification, so a person must explicitly discard it or approve the track individually")
 	}
 	if j.Pending != nil {
 		problems = append(problems, "a publication journal is pending")

@@ -395,6 +395,7 @@
 {{- if and .InstrumentalNote (not .Job.CanLookup)}}
 <section class="panel"><h2>Submitted instrumental evidence — not saved</h2><p class="value">{{.InstrumentalNote}}</p></section>
 {{- end}}
+{{template "classification-accepted" .}}
 {{template "initial-submitted" .}}
 {{template "edition-reuse-evidence" .Job}}
 {{template "recording-identity-saved" .}}

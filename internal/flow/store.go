@@ -194,8 +194,12 @@ type Job struct {
 	DraftDate           *FirstDate            `json:",omitempty"`
 	DraftGenre          *FirstGenre           `json:",omitempty"`
 	DraftClassification *ClassificationDraft  `json:",omitempty"`
-	DraftClassical      *ClassicalMapping     `json:",omitempty"`
-	Classical           *ClassicalMapping     `json:",omitempty"`
+	// Classification is the accepted per-track classification of the saved
+	// approved identity. Same-identity approval, rebuild and link keep it;
+	// different-identity approval replaces or clears it.
+	Classification *ClassificationDraft `json:",omitempty"`
+	DraftClassical *ClassicalMapping    `json:",omitempty"`
+	Classical      *ClassicalMapping    `json:",omitempty"`
 	// Release is the explicit membership of one exact release. A link moves
 	// it to the new source; approval of a different identity and a changed
 	// source before the first approval remove it.
@@ -1993,7 +1997,7 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	if j.Revision != rev || j.State != "review" || j.Pending != nil {
 		return errors.New("review changed; reload before approval")
 	}
-	if j.DraftClassification != nil {
+	if d := j.DraftClassification; d != nil && d.AcceptConsent.IsZero() {
 		return errClassificationDraft
 	}
 	if e = j.checkCollectionEvidence(); e != nil {
@@ -2156,6 +2160,9 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 		return e
 	}
 	if e = base.Validate(); e != nil {
+		return e
+	}
+	if e = j.checkClassificationAcceptance(base); e != nil {
 		return e
 	}
 	if d := j.DraftInstrumental; d != nil {
@@ -2452,10 +2459,26 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	j.DraftTitle, j.DraftITunesTitle, j.DraftResolution = nil, nil, nil
 	j.DraftITunesArtist = nil
 	j.DraftArtistResolution = nil
+	// History keeps only the job message, so the approval message is the audit
+	// trail of an accepted classification and of the earlier one it replaces.
+	var classificationAudit string
 	if j.Fresh() {
 		j.Instrumental = j.DraftInstrumental
+		if old := j.Classification; old != nil {
+			classificationAudit = fmt.Sprintf(" Earlier accepted classification %s for source version %s (accepted %s) is removed by this different-identity approval; catalogue reference: %q.",
+				old.Result, old.SourceHash, old.AcceptedAt.UTC().Format(time.RFC3339), truncateOutputDiagnostic(old.Reference, 600))
+		}
+		j.Classification = nil
+		if d := j.DraftClassification; d != nil {
+			accepted := *d
+			accepted.AcceptedAt = time.Now().UTC()
+			j.Classification = &accepted
+			classificationAudit += fmt.Sprintf(" Manual classification %s accepted for this source version with separate consent of %s; catalogue reference: %q. It changes no tags.",
+				d.Result, d.AcceptConsent.UTC().Format(time.RFC3339), truncateOutputDiagnostic(d.Reference, 600))
+		}
 	}
 	j.DraftInstrumental = nil
+	j.DraftClassification = nil
 	if d := j.DraftRelationships; d != nil {
 		for _, key := range d.Keys {
 			if key == "WORK" {
@@ -2648,6 +2671,7 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 			j.Release = nil
 		}
 	}
+	j.Message += classificationAudit
 	if keepEvidence {
 		checks := evidence.Checks(base.Value, j.Duration)
 		evidence.Accepted, j.MusicBrainz = true, evidence
@@ -3023,7 +3047,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	j.Instrumental, j.DraftInstrumental = old.Instrumental, nil
 	j.DraftGenre = nil
 	j.DraftDate = nil
-	j.DraftClassification = nil
+	j.Classification, j.DraftClassification = old.Classification, nil
 	j.AcceptedRelease, j.DraftRelease = old.AcceptedRelease, nil
 	j.AcceptedEditionReuse, j.DraftEditionReuse = old.AcceptedEditionReuse, nil
 	j.RetiredEditionReuse = old.RetiredEditionReuse
