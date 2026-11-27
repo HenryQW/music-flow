@@ -3353,7 +3353,11 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 		}
 	}
 	recovering := j.Pending != nil
-	if !recovering {
+	if recovering {
+		if e := admitJournal(j.Owned, *j.Pending); e != nil {
+			return e
+		}
+	} else {
 		if e := checkOwnedContext(ctx, s.output, j.Owned); e != nil {
 			return e
 		}
@@ -3397,11 +3401,11 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 			if e := syncFile(path); e != nil {
 				return e
 			}
-			h, e := fileHash(path)
+			stage, e := filepath.Rel(s.OutputPath, path)
 			if e != nil {
 				return e
 			}
-			stage, e := filepath.Rel(s.OutputPath, path)
+			h, e := rootHashContext(ctx, s.output, stage)
 			if e != nil {
 				return e
 			}
@@ -3424,6 +3428,9 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 			return e
 		}
 		enter("Publication check")
+		if e = admitJournal(j.Owned, *journal); e != nil {
+			return e
+		}
 		if e = preflightContext(ctx, s.output, *journal); e != nil {
 			return e
 		}
