@@ -170,11 +170,11 @@
 {{end}}{{end}}{{end}}
 {{define "provider-holds"}}{{with .ProviderHolds}}<div class="callout callout-warn" role="status"><div><strong>Provider requests need investigation</strong><p>Providers: {{range $i, $hold := .}}{{if $i}}, {{end}}<span class="value">{{$hold.Name}}</span>{{end}}. A provider may be paused, or its status could not be checked. Stop the service before inspecting the database. Preserve the database and its companion files together. No automatic recovery is available.</p></div></div>{{end}}{{end}}
 
-{{define "job-list-error"}}<section id="job-list" class="jobs" aria-label="Jobs" hx-get="/jobs?reports={{.HintPage}}" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML"><div class="callout callout-warn" role="alert"><div><strong>{{.Error}}</strong><p>Private staging check: {{.ScanStaging.Matches}} immediate <code>scan-</code>, <code>check-</code>, <code>lookup-</code> or <code>fingerprint-</code> names; <code>job-</code>: {{.ScanStaging.Publication}}; incomplete: {{.ScanStaging.Incomplete}}. Entries may be active or left over; ownership is unknown. Publication entries may also be held or archived. Do not remove publication staging; it may contain journal or retained evidence. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspecting private staging. Nothing was removed.</p></div></div>{{template "provider-holds" .}}</section>{{end}}
+{{define "job-list-error"}}<section id="job-list" class="jobs" aria-label="Jobs" hx-get="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML"><div class="callout callout-warn" role="alert"><div><strong>{{.Error}}</strong><p>Private staging check: {{.ScanStaging.Matches}} immediate <code>scan-</code>, <code>check-</code>, <code>lookup-</code> or <code>fingerprint-</code> names; <code>job-</code>: {{.ScanStaging.Publication}}; incomplete: {{.ScanStaging.Incomplete}}. Entries may be active or left over; ownership is unknown. Publication entries may also be held or archived. Do not remove publication staging; it may contain journal or retained evidence. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspecting private staging. Nothing was removed.</p></div></div>{{template "provider-holds" .}}</section>{{end}}
 
-{{define "jobs-status"}}<div id="jobs-status" hx-get="/jobs/status?generation={{.JobsGeneration}}&amp;reports={{.HintPage}}" hx-trigger="every {{if .JobsProgress.PollQuickly}}2s{{else}}30s{{end}}" hx-target="this" hx-swap="outerHTML">
+{{define "jobs-status"}}<div id="jobs-status" hx-get="/jobs/status?generation={{.JobsGeneration}}&amp;reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}" hx-trigger="every {{if .JobsProgress.PollQuickly}}2s{{else}}30s{{end}}" hx-target="this" hx-swap="outerHTML">
   <div class="callout" role="status" aria-live="polite"><div><strong>Scan: {{.JobsProgress.Discovery.State}}</strong><p>{{.JobsProgress.Discovery.Visited}} paths attempted · {{.JobsProgress.Discovery.Changed}} new or changed · {{.JobsProgress.Discovery.Errors}} errors in this traversal.{{if .JobsProgress.Scanning}} Scan in progress.{{end}}{{if .JobsProgress.Processing}} Worker processing {{len .JobsProgress.Processing}}.{{end}}{{if .JobsProgress.Discovery.Cursor}} Next pass continues after <span class="mono">{{printf "%q" .JobsProgress.Discovery.Cursor}}</span>.{{end}}{{if not .JobsProgress.Discovery.LastComplete.IsZero}} Last complete traversal: {{.JobsProgress.Discovery.LastComplete.UTC.Format "2006-01-02 15:04:05"}} (Coordinated Universal Time).{{end}}</p>{{range $id, $stage := .JobsProgress.Processing}}{{if $stage}}<p>Job {{$id}} · {{$stage}}</p>{{end}}{{end}}{{with .JobsProgress.Discovery.Problem}}<p>{{.}}</p>{{end}}{{with .JobsProgress.Discovery.Outputs}}{{if .State}}<p><strong>Independent owned output check: {{.State}}</strong>. {{.Visited}} saved jobs attempted · {{.Errors}} evidence errors.{{if .Through}} Next pass continues after job {{.Cursor}}, through job {{.Through}}.{{end}}{{with .Problem}} {{.}}{{end}}</p>{{end}}{{end}}<p><strong>Import completion is not established by discovery.</strong> Each approval needs your confirmation that importing has finished and no downloader is still writing the source. Lidarr reports do not replace that confirmation.</p></div></div>
-  {{if .RefreshJobs}}<div hidden hx-get="/jobs?reports={{.HintPage}}" hx-trigger="load" hx-target="#job-list" hx-swap="outerHTML"></div>{{end}}
+  {{if .RefreshJobs}}<div hidden hx-get="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}" hx-trigger="load" hx-target="#job-list" hx-swap="outerHTML"></div>{{end}}
 </div>{{end}}
 
 {{define "job-list"}}<section id="job-list" class="jobs" aria-labelledby="jobs-title">
@@ -184,11 +184,11 @@
   {{template "lidarr-reports" .}}
   <div class="list-head">
     <h2 id="jobs-title">Tracks</h2>
-    <a class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}#jobs-title">Refresh tracks</a>
+    <a class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}#jobs-title">Refresh tracks</a>
     <a class="btn btn-sm btn-ghost" id="releases-link" href="/releases">Releases</a>
-    <p class="list-summary" aria-live="polite">{{if .JobRows}}{{len .JobRows}} total{{range groups .JobRows}} · {{stateLabel .State}} {{len .Jobs}}{{end}}{{else}}None yet{{end}}{{if .Settings.Paused}} · Worker paused{{end}}</p>
+    <p class="list-summary" aria-live="polite">{{if .JobRows}}{{len .JobRows}} on this page{{range groups .JobRows}} · {{stateLabel .State}} {{len .Jobs}}{{end}}{{end}}</p>
   </div>
-  {{- if and .Settings.Paused .Queued}}
+  {{- if .Settings.Paused}}
   <div class="callout callout-warn">{{template "icon" "warning"}}<p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker in <a href="/settings" id="paused-settings">Settings</a>.</p></div>
   {{- end}}
   {{- range groups .JobRows}}
@@ -238,16 +238,16 @@
           {{- end}}
           {{- if .Skip}}
           <p class="hint">Skip retires any unapproved recording genre observation for this review.</p>
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="skip"><button id="job-{{.ID}}-skip" class="btn btn-sm btn-secondary">Skip<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="skip"><button id="job-{{.ID}}-skip" class="btn btn-sm btn-secondary">Skip<span class="visually-hidden"> {{$t.Title}}</span></button></form>
           {{- end}}
           {{- if .ReturnToReview}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="review"><button id="job-{{.ID}}-review-again" class="btn btn-sm btn-secondary">Return to review<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="review"><button id="job-{{.ID}}-review-again" class="btn btn-sm btn-secondary">Return to review<span class="visually-hidden"> {{$t.Title}}</span></button></form>
           {{- end}}
           {{- if .Cancel}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="cancel"><button id="job-{{.ID}}-cancel" class="btn btn-sm btn-secondary">Cancel<span class="visually-hidden"> queued work for {{$t.Title}}</span></button></form>
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="cancel"><button id="job-{{.ID}}-cancel" class="btn btn-sm btn-secondary">Cancel<span class="visually-hidden"> queued work for {{$t.Title}}</span></button></form>
           {{- end}}
           {{- if .CanRetry}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
           {{- end}}
           {{- if .LyricPolicy}}
           <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-lyric-policy" href="/lyrics/policy?id={{.ID}}">Review lyric content policy<span class="visually-hidden"> of {{$t.Title}}</span></a>
@@ -259,7 +259,7 @@
           <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-outputs" href="/outputs?id={{.ID}}">Check outputs<span class="visually-hidden"> of {{$t.Title}}</span></a>
           {{- end}}
           {{- if .Rebuild}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="rebuild"><button id="job-{{.ID}}-rebuild" class="btn btn-sm btn-secondary">Rebuild<span class="visually-hidden"> {{$t.Title}} with saved approval</span></button></form>
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="rebuild"><button id="job-{{.ID}}-rebuild" class="btn btn-sm btn-secondary">Rebuild<span class="visually-hidden"> {{$t.Title}} with saved approval</span></button></form>
           {{- end}}
           {{- if .InstrumentalAction}}
           <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-instrumental" href="/instrumental?id={{.ID}}">Instrumental status<span class="visually-hidden"> of {{$t.Title}}</span></a>
@@ -282,12 +282,20 @@
     </ul>
   </div>
   {{- else}}
+  {{- if .JobCursor}}
+  <p>No tracks on this page.</p>
+  {{- else}}
   <div class="empty">
     {{template "icon" "jobs"}}
     <h3>No tracks yet</h3>
     <p>Put supported audio files in the read-only input folder and wait for discovery, or select Scan for review. Before each approval, confirm that importing has finished. No sample tracks are added.</p>
   </div>
   {{- end}}
+  {{- end}}
+  {{if or .JobCursor .JobNext}}<nav aria-label="Track pages" class="form-actions">
+    {{if .JobCursor}}<a class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}#jobs-title">Newest tracks</a>{{end}}
+    {{if .JobNext}}<a class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}&amp;at={{.JobNext}}#jobs-title">Older tracks</a>{{end}}
+  </nav>{{end}}
 </section>{{end}}
 
 {{define "lookup-record-note"}}{{if lookupRecord .}}<p class="warn">This saved lookup or selection message is not verified against the retained candidates.</p>{{if ne (lookupMessage .) .}}<details><summary>Original saved lookup message</summary><pre class="value">{{.}}</pre></details>{{end}}{{end}}{{end}}
@@ -538,7 +546,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 </form>
 {{- end}}
 {{- else}}
-<div class="callout callout-end">{{template "icon" "info"}}<p>This track is not waiting for review. <a href="/jobs">Open Jobs</a> for its available actions.</p></div>
+<div class="callout callout-end">{{template "icon" "info"}}<p>This track is not waiting for review. <a href="{{jobURL .Job.ID}}">Open Jobs</a> for its available actions.</p></div>
 {{- end}}
 {{end}}
 
@@ -659,7 +667,7 @@ file changes on this page. */}}
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">Identifiers of {{$t.Title}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{- if .Blocked}}
@@ -670,7 +678,7 @@ file changes on this page. */}}
 <form method="post" action="/identifiers" class="approve">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   {{template "identifiers" .}}
-  <div class="form-actions"><button class="btn btn-primary" id="identifiers-button">Save identifier decisions</button><a class="btn btn-secondary" href="/jobs#job-{{.Job.ID}}">Back to Jobs</a></div>
+  <div class="form-actions"><button class="btn btn-primary" id="identifiers-button">Save identifier decisions</button><a class="btn btn-secondary" href="{{jobURL .Job.ID}}">Back to Jobs</a></div>
 </form>
 {{- end}}
 </div>
@@ -1102,7 +1110,7 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
     <thead><tr><th scope="col">Job</th><th scope="col">Outcome</th><th scope="col">Rules</th></tr></thead>
     <tbody>{{range .DryRun.Runs}}
     <tr>
-      <td><a href="/jobs#job-{{.Job}}">Job {{.Job}}</a><br><span class="path">{{.Source}}</span><br>Evaluated {{.At.Format "2006-01-02 15:04 UTC"}}</td>
+      <td><a href="{{jobURL .Job}}">Job {{.Job}}</a><br><span class="path">{{.Source}}</span><br>Evaluated {{.At.Format "2006-01-02 15:04 UTC"}}</td>
       <td>{{if eq .JobRevision -1}}<strong>Could not be evaluated</strong>. It stays in Review.{{else if .Stale}}<strong>Stale</strong>. {{.Stale}}{{else if eq .Outcome "approve"}}<strong>Would approve at last evaluation</strong>{{else}}<strong>Would wait at last evaluation</strong>{{end}}</td>
       <td><ul class="list-unstyled mb-0">{{range .Results}}<li>{{if .Pass}}Pass{{else}}<strong>Fail</strong>{{end}}: {{.Rule}}: {{.Reason}}</li>{{end}}</ul></td>
     </tr>{{end}}</tbody>
@@ -1126,7 +1134,7 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
   <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}</p>
   {{- end}}
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a>{{if eq .Job.State "review"}}<a href="/review?id={{.Job.ID}}">Review</a>{{end}}</p>
+  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Jobs</a>{{if eq .Job.State "review"}}<a href="/review?id={{.Job.ID}}">Review</a>{{end}}</p>
 </section>
 {{template "retry-wait" .Job}}
 {{if .Job.CollectionObservation}}<p><a href="/review/collection-observation?id={{.Job.ID}}">View retained iTunes collection observation and attempt</a>.</p>{{end}}
@@ -1189,7 +1197,7 @@ state back, so a file that changes again before submission is not retained. */}}
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">{{$t.Title}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{- if eq .Job.State "held"}}
@@ -1230,7 +1238,7 @@ state back, so a file that changes again before submission is not retained. */}}
     <li>If a file changes again before you submit, nothing is saved. A change after you retain causes a new hold.</li>
     <li>A later Rebuild replaces the retained files with new copies from the approved source and creates missing files again. It keeps the replaced bytes in private staging and does not delete them.</li>
   </ul>
-  <div class="form-actions"><button class="btn btn-primary" id="retain-button">Retain current files</button><a class="btn btn-secondary" href="/jobs#job-{{.Job.ID}}">Back to Jobs</a></div>
+  <div class="form-actions"><button class="btn btn-primary" id="retain-button">Retain current files</button><a class="btn btn-secondary" href="{{jobURL .Job.ID}}">Back to Jobs</a></div>
 </form>
 {{- end}}
 </div>
@@ -1315,13 +1323,13 @@ a change after loading refuses the choice. */}}
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">Lyric files for {{$t.Title}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links">{{if $fresh}}<a href="/review?id={{.Job.ID}}#lyrics">Back to review</a>{{else}}<a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links">{{if $fresh}}<a href="/review?id={{.Job.ID}}#lyrics">Back to review</a>{{else}}<a href="{{jobURL .Job.ID}}">Open in Jobs</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 <div class="callout callout-warn">{{template "icon" "warning"}}<div><p>A matching filename is not evidence that the text belongs to this recording. Read each text and check it against the recording before you choose it.</p><p class="callout-sub">Only a file with the source's exact filename stem and a .lrc or .txt extension, in any letter case, in the source's folder of the read-only input, is offered. Conflicting names or an incomplete directory read block both choices. Files are read only and never changed. Permission to use the text is not checked.</p></div></div>
 <p class="track-note">{{lyricsNote .Job}}</p>
 {{- if .Blocked}}
-<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} {{if $fresh}}<a href="/review?id={{.Job.ID}}">Back to review</a>{{else}}<a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a>{{end}}</p></div>
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} {{if $fresh}}<a href="/review?id={{.Job.ID}}">Back to review</a>{{else}}<a href="{{jobURL .Job.ID}}">Open in Jobs</a>{{end}}</p></div>
 {{- else}}
 {{- if not $fresh}}
 <p class="hint">Lyric refresh of a published track: choosing a file only previews it beside the approved lyrics. A separate approval replaces the approved lyrics and queues publication; identity, other metadata and your corrections stay as approved.</p>
@@ -1383,7 +1391,7 @@ a change after loading refuses the choice. */}}
     {{- range $.Job.Owned}}{{if .External}}
     <p class="hint">Retained external file <span class="path">{{.Path}}</span> is replaced at publication, as at a rebuild; its bytes stay in private staging.</p>
     {{- end}}{{end}}
-    <div class="form-actions"><button class="btn btn-primary" id="apply-lyrics">Approve lyrics and queue</button><a class="btn btn-secondary" href="/jobs#job-{{$.Job.ID}}">Back to Jobs</a></div>
+    <div class="form-actions"><button class="btn btn-primary" id="apply-lyrics">Approve lyrics and queue</button><a class="btn btn-secondary" href="{{jobURL $.Job.ID}}">Back to Jobs</a></div>
   </section>
 </form>
 {{- end}}
@@ -1401,7 +1409,7 @@ requires that same provider, the track revision and the preview number. */}}
   <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}</p>
   {{- end}}
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/jobs#job-{{.Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{template "published-artist-refresh" .}}
@@ -1493,7 +1501,7 @@ requires that same provider, the track revision and the preview number. */}}
     {{- range $.Job.Owned}}{{if .External}}
     <p class="hint">Retained external file <span class="path">{{.Path}}</span> is replaced at publication, as at a rebuild; its bytes stay in private staging.</p>
     {{- end}}{{end}}
-    <div class="form-actions"><button class="btn btn-primary" id="apply-button">Apply chosen values and queue</button><a class="btn btn-secondary" href="/jobs#job-{{$.Job.ID}}">Back to Jobs</a></div>
+    <div class="form-actions"><button class="btn btn-primary" id="apply-button">Apply chosen values and queue</button><a class="btn btn-secondary" href="{{jobURL $.Job.ID}}">Back to Jobs</a></div>
   </section>
   {{- else}}
   <p class="hint">No title, role or work value is offered. The saved metadata and the published copy stay unchanged until a separate approval.</p>

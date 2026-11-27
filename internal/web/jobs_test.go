@@ -233,7 +233,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 			t.Fatal(e)
 		}
 		_, want := store.List()
-		p, got := (&Server{store: store}).jobPage("unused")
+		p, got := (&Server{store: store}).jobPage("unused", 0)
 		if want == nil || got == nil || got.Error() != want.Error() || len(p.JobRows) != 0 || len(p.Jobs) != 0 {
 			t.Fatalf("full-record error changed or retained partial results: got %v, want %v", got, want)
 		}
@@ -247,5 +247,111 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 				t.Fatalf("error retry lost report page: %s", body)
 			}
 		}
+	}
+}
+
+func TestJobsCursorKeepsOlderTracksReachable(t *testing.T) {
+	dir := t.TempDir()
+	input, data := filepath.Join(dir, "input"), filepath.Join(dir, "data")
+	if err := os.Mkdir(input, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := flow.Open(data, input, filepath.Join(dir, "output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	db, err := sql.Open("sqlite", filepath.Join(data, "music-flow.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Sparse keys ensure the cursor comes from the database order.
+	if _, err = db.Exec(`WITH RECURSIVE ids(id) AS (VALUES(2) UNION ALL SELECT id+2 FROM ids WHERE id<204)
+INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Revision',1,'State','review') FROM ids`); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(store, "synthetic-password-for-tests", "http://localhost:8080", LidarrConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cookies []*http.Cookie
+	request := func(method, path string, form url.Values, partial bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if partial {
+			r.Header.Set("HX-Request", "true")
+			r.Header.Set("HX-Request-Type", "partial")
+		}
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		cookies = append(cookies, w.Result().Cookies()...)
+		return w
+	}
+	login := request("GET", "/login", nil, false)
+	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(login.Body.String())[1]
+	form := url.Values{"csrf": {csrf}, "password": {"synthetic-password-for-tests"}}
+	if w := request("POST", "/login", form, false); w.Code != http.StatusSeeOther {
+		t.Fatal("sign-in failed", w.Code)
+	}
+	check := func(path string, count int, highest int64) string {
+		t.Helper()
+		w := request("GET", path, nil, false)
+		body := w.Body.String()
+		rows := regexp.MustCompile(`<li[^>]* id="job-(\d+)"`).FindAllStringSubmatch(body, -1)
+		if w.Code != http.StatusOK || len(rows) != count {
+			t.Fatalf("%s: status %d, rows %d, want %d", path, w.Code, len(rows), count)
+		}
+		for i, row := range rows {
+			if want := strconv.FormatInt(highest-int64(i)*2, 10); row[1] != want {
+				t.Fatalf("%s: row %d has job %s, want %s", path, i, row[1], want)
+			}
+		}
+		return body
+	}
+	first := check("/jobs", 100, 204)
+	if !strings.Contains(first, `href="/jobs?reports=1&amp;at=4#jobs-title"`) {
+		t.Fatal("first page has no link to the next row key")
+	}
+	if _, err = db.Exec(`INSERT INTO jobs(id,source,body) VALUES(206,'206.flac','{"ID":206,"State":"review"}')`); err != nil {
+		t.Fatal(err)
+	}
+	older := check("/jobs?reports=1&at=4", 2, 4)
+	if !strings.Contains(older, `href="/jobs?reports=1#jobs-title">Newest tracks`) || strings.Contains(older, "Older tracks</a>") {
+		t.Fatal("last page has incorrect navigation")
+	}
+	if !strings.Contains(older, `name="at" value="4"`) {
+		t.Fatal("action form lost its page cursor")
+	}
+	csrf = regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(older)[1]
+	w := request("POST", "/action", url.Values{"csrf": {csrf}, "at": {"4"}, "id": {"2"}, "revision": {"invalid"}}, false)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `id="job-4"`) || strings.Contains(w.Body.String(), `id="job-206"`) {
+		t.Fatal("failed action did not reopen its Jobs page", w.Code)
+	}
+	link := request("GET", "/history?id=2", nil, false)
+	if link.Code != http.StatusOK || !strings.Contains(link.Body.String(), `href="/jobs?at=2#job-2"`) {
+		t.Fatal("History lost the direct link to an older job", link.Code)
+	}
+	check("/jobs?at=2", 1, 2)
+	poll := request("GET", "/jobs/status?generation=18446744073709551615&reports=2&at=4", nil, true)
+	if poll.Code != http.StatusOK || !strings.Contains(poll.Body.String(), `hx-get="/jobs?reports=2&amp;at=4" hx-trigger="load"`) {
+		t.Fatal("status refresh lost a page cursor", poll.Code)
+	}
+	for _, path := range []string{"/jobs?at=%zz", "/jobs?at=4&at=2", "/jobs/status?generation=1&at=%zz"} {
+		if w := request("GET", path, nil, true); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want bad request", path, w.Code)
+		}
+	}
+
+	if _, err = db.Exec(`UPDATE jobs SET body='{' WHERE id=4`); err != nil {
+		t.Fatal(err)
+	}
+	check("/jobs", 100, 206)
+	bad := request("GET", "/jobs?reports=2&at=4", nil, true)
+	if bad.Code != http.StatusInternalServerError || !strings.Contains(bad.Body.String(), `hx-get="/jobs?reports=2&amp;at=4"`) {
+		t.Fatal("failed refresh lost a page cursor", bad.Code)
 	}
 }

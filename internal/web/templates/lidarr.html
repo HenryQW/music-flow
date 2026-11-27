@@ -20,7 +20,7 @@
       </form></td>
     </tr>{{end}}</tbody>
   </table></div>
-  <nav aria-label="Lidarr report pages">{{if .HintPrevious}}<a id="hint-previous" href="/jobs?reports={{.HintPrevious}}#lidarr-reports">Previous reports</a>{{end}} {{if .HintNext}}<a id="hint-next" href="/jobs?reports={{.HintNext}}#lidarr-reports">Next reports</a>{{end}}</nav>
+  <nav aria-label="Lidarr report pages">{{if .HintPrevious}}<a id="hint-previous" href="/jobs?reports={{.HintPrevious}}{{with .JobCursor}}&amp;at={{.}}{{end}}#lidarr-reports">Previous reports</a>{{end}} {{if .HintNext}}<a id="hint-next" href="/jobs?reports={{.HintNext}}{{with .JobCursor}}&amp;at={{.}}{{end}}#lidarr-reports">Next reports</a>{{end}}</nav>
   {{end}}
 </section>
 {{end}}

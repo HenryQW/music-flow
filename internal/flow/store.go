@@ -1507,37 +1507,63 @@ func (s *Store) LinkTargets() ([]LinkTarget, error) {
 // The locked visitor must not call Store methods or retain jobs. A later decode
 // error can follow earlier visits; callers must discard their results on failure.
 func (s *Store) VisitJobs(visit func(Job, string)) error {
+	_, err := s.visitJobs(0, 0, visit)
+	return err
+}
+
+// VisitJobsPage visits up to 100 jobs, starting at or below the given row key.
+// A zero key starts at the newest row. A nonzero result starts the next page.
+// The same visitor and error rules as VisitJobs apply.
+func (s *Store) VisitJobsPage(at int64, visit func(Job, string)) (int64, error) {
+	return s.visitJobs(at, 100, visit)
+}
+
+func (s *Store) visitJobs(at int64, limit int, visit func(Job, string)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, e := s.db.Query("SELECT j.id, j.body, h.body_hash, h.cause FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id ORDER BY j.id DESC")
+	query := "SELECT j.id, j.body, h.body_hash, h.cause FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id"
+	var args []any
+	if at != 0 {
+		query += " WHERE j.id<=?"
+		args = append(args, at)
+	}
+	query += " ORDER BY j.id DESC"
+	if limit != 0 {
+		query += " LIMIT ?"
+		args = append(args, limit+1)
+	}
+	rows, e := s.db.Query(query, args...)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	defer rows.Close()
-	for rows.Next() {
+	for count := 0; rows.Next(); count++ {
 		var id int64
 		var b string
 		var hold, cause sql.NullString
 		if e = rows.Scan(&id, &b, &hold, &cause); e != nil {
-			return e
+			return 0, e
+		}
+		if limit != 0 && count == limit {
+			return id, rows.Err()
 		}
 		matchingHold := false
 		if hold.Valid {
 			if e = checkHoldHash(hold.String); e != nil {
-				return e
+				return 0, e
 			}
 			if !cause.Valid {
-				return errors.New("invalid edition capacity hold cause; processing refused")
+				return 0, errors.New("invalid edition capacity hold cause; processing refused")
 			}
 			if e = checkHoldCause(cause.String); e != nil {
-				return e
+				return 0, e
 			}
 			matchingHold = hold.String == editionBodyDigest(b)
 		}
 		var j Job
 		if e = unmarshalJob([]byte(b), &j); e != nil {
 			if !matchingHold {
-				return e
+				return 0, e
 			}
 			j = Job{ID: id}
 		}
@@ -1550,7 +1576,7 @@ func (s *Store) VisitJobs(visit func(Job, string)) error {
 		}
 		visit(j, stage)
 	}
-	return rows.Err()
+	return 0, rows.Err()
 }
 
 func (s *Store) List() ([]Job, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.list() }

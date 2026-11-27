@@ -115,7 +115,7 @@ func (s *Server) lidarrAction(w http.ResponseWriter, r *http.Request, csrf strin
 		e = s.store.LidarrAction(n, revision, r.PostForm.Get("action"))
 	}
 	if e != nil {
-		p, readErr := s.jobPage(csrf)
+		p, readErr := s.jobPage(csrf, 0)
 		if readErr != nil {
 			s.jobPageError(w, r, p, "Cannot read path reports.")
 			return
