@@ -45,6 +45,8 @@ No lyrics, credentials, registration or private library data were requested.
 The beta interface can change; this observation does not establish an immutable lyric revision.
 Do not enable permanent lyric acquisition until applicable content-use conditions are established.
 
+A disabled, test-only [by-ID retrieval](LRCLIB-LYRIC-RETRIEVAL.md) sends each ambiguity to Review.
+
 ## Cover Art Archive
 
 The [Cover Art Archive interface](https://musicbrainz.org/doc/Cover_Art_Archive/API) lists artwork for an exact MusicBrainz release. It also offers release-group artwork, which can come from a different edition. The release endpoint can redirect to an Internet Archive image; a client must validate every destination and limit the downloaded data. The documented `503` response can indicate rate limiting.
