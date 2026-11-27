@@ -366,14 +366,15 @@ type Page struct {
 	// ReleaseList is one Releases page and ReleaseGroups its shown tracks;
 	// Association is the chosen tracks compared before an association, and
 	// Chosen their numbers.
-	ReleasesBack               string
-	ReleaseList                flow.ReleaseListing
-	ReleaseGroups              []releaseGroup
-	ProviderDateReleases       []int64
-	ProviderAlbumReleases      []int64
-	ITunesAlbumRefreshReleases []int64
-	ReleasesUnavailable        bool
-	Association                flow.Association
+	ReleasesBack                string
+	ReleaseList                 flow.ReleaseListing
+	ReleaseGroups               []releaseGroup
+	ProviderDateReleases        []int64
+	ProviderAlbumReleases       []int64
+	ITunesAlbumRefreshReleases  []int64
+	ITunesArtistRefreshReleases []int64
+	ReleasesUnavailable         bool
+	Association                 flow.Association
 	// Correction is a release with its latest correction preview; Proposed
 	// holds the values of a rejected preview request.
 	ClassicalMapping        flow.ClassicalMappingPage
@@ -385,6 +386,7 @@ type Page struct {
 	ProviderDate            flow.ProviderDatePage
 	ProviderDateApplication flow.ProviderDateApplicationPage
 	ProviderAlbum           flow.ProviderAlbumPage
+	ITunesReleaseArtist     flow.ITunesReleaseArtistPage
 	ITunesAlbumRefresh      flow.ITunesAlbumRefreshPage
 	ProviderAlbumArtist     flow.ProviderAlbumArtistPage
 	Proposed                map[string]string
@@ -491,6 +493,10 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /release/album-refresh/observe", s.auth(s.observeProviderAlbum))
 	mux.HandleFunc("POST /release/album-refresh/preview", s.auth(s.previewProviderAlbum))
 	mux.HandleFunc("POST /release/album-refresh/apply", s.auth(s.applyProviderAlbum))
+	mux.HandleFunc("GET /release/itunes-album-artist-refresh", s.auth(s.itunesReleaseArtist))
+	mux.HandleFunc("POST /release/itunes-album-artist-refresh/observe", s.auth(s.itunesReleaseArtist))
+	mux.HandleFunc("POST /release/itunes-album-artist-refresh/preview", s.auth(s.itunesReleaseArtist))
+	mux.HandleFunc("POST /release/itunes-album-artist-refresh/apply", s.auth(s.itunesReleaseArtist))
 	mux.HandleFunc("GET /release/itunes-album-refresh", s.auth(s.itunesAlbumRefresh))
 	mux.HandleFunc("POST /release/itunes-album-refresh/observe", s.auth(s.observeITunesAlbumRefresh))
 	mux.HandleFunc("POST /release/itunes-album-refresh/preview", s.auth(s.previewITunesAlbumRefresh))
@@ -1213,10 +1219,13 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			http.Error(w, "Invalid Review page cursor.", http.StatusBadRequest)
 			return
 		}
-		p.JobNext, p.ReviewTotal, err = s.store.VisitReviewPage(p.JobCursor, func(j flow.Job) {
-			row := jobRow{ID: j.ID, State: j.State, Source: j.Source, Track: track(j), ShowMessage: j.Approved != nil || j.Lookup != nil}
-			if row.ShowMessage {
-				row.Message = j.Message
+		p.JobNext, p.ReviewTotal, err = s.store.VisitReviewPage(p.JobCursor, func(item flow.ReviewListItem) {
+			row := jobRow{
+				ID: item.ID, State: "review", Source: item.Source, ShowMessage: item.Message != nil,
+				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album},
+			}
+			if item.Message != nil {
+				row.Message = *item.Message
 			}
 			p.JobRows = append(p.JobRows, row)
 		})
@@ -2512,11 +2521,12 @@ func (s *Server) releases(w http.ResponseWriter, r *http.Request, csrf string) {
 	dateReleases, dateErr := s.store.ProviderDateReleases()
 	albumReleases, albumErr := s.store.ProviderAlbumReleases()
 	itunesAlbums, itunesErr := s.store.ITunesAlbumRefreshReleases()
-	if dateErr != nil || albumErr != nil || itunesErr != nil || e != nil && len(dateReleases) == 0 && len(albumReleases) == 0 && len(itunesAlbums) == 0 {
+	itunesArtists, artistErr := s.store.ITunesAlbumArtistRefreshReleases()
+	if dateErr != nil || albumErr != nil || itunesErr != nil || artistErr != nil || e != nil && len(dateReleases) == 0 && len(albumReleases) == 0 && len(itunesAlbums) == 0 && len(itunesArtists) == 0 {
 		http.Error(w, "Cannot read releases.", 500)
 		return
 	}
-	p := Page{Title: "Releases", CSRF: csrf, ReleaseList: listing, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, ReleasesUnavailable: e != nil, Notice: query.Get("notice")}
+	p := Page{Title: "Releases", CSRF: csrf, ReleaseList: listing, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, ITunesArtistRefreshReleases: itunesArtists, ReleasesUnavailable: e != nil, Notice: query.Get("notice")}
 	if e == nil {
 		for _, g := range listing.Groups {
 			p.ReleaseGroups = append(p.ReleaseGroups, releaseGroup{g, rows[:g.Shown]})
@@ -2524,7 +2534,7 @@ func (s *Server) releases(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 	}
 	status := http.StatusOK
-	if listing.UnreadableTotal > 0 && len(dateReleases)+len(albumReleases)+len(itunesAlbums) == 0 {
+	if listing.UnreadableTotal > 0 && len(dateReleases)+len(albumReleases)+len(itunesAlbums)+len(itunesArtists) == 0 {
 		status = http.StatusInternalServerError
 	}
 	s.render(w, p, status, "")

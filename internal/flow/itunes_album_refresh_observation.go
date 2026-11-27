@@ -141,6 +141,42 @@ func itunesAlbumRefreshAttemptBytes(a ITunesAlbumRefreshAttempt) ([]byte, error)
 }
 
 func (s *Store) ObserveITunesAlbumRefresh(ctx context.Context, release int64, token string, consent bool) error {
+	return s.observeITunesAlbumField(ctx, release, token, consent, false)
+}
+
+func (s *Store) ObserveITunesAlbumArtistRefresh(ctx context.Context, release int64, token string, consent bool) error {
+	return s.observeITunesAlbumField(ctx, release, token, consent, true)
+}
+
+func (s *Store) observeITunesAlbumField(ctx context.Context, release int64, token string, consent, artist bool) error {
+	table := "release_itunes_album_observations"
+	loadAttempts := s.loadITunesAlbumRefreshAttempts
+	layout := checkITunesAlbumLayout
+	if artist {
+		table = "release_itunes_artist_observations"
+		loadAttempts = func(release int64) ([]ITunesAlbumRefreshAttempt, int, error) {
+			a, err := latestITunesArtistObservation(s.db, release)
+			if a == nil || err != nil {
+				return nil, 0, err
+			}
+			return []ITunesAlbumRefreshAttempt{*a}, 0, nil
+		}
+		layout = checkITunesAlbumArtistLayout
+	}
+	// Guard both artist observation writes. A database trigger on either write
+	// could otherwise change a job or its History before an artist preview exists.
+	exec := s.db.Exec
+	if artist {
+		exec = func(query string, args ...any) (sql.Result, error) {
+			var result sql.Result
+			err := s.artistWrite(func(tx *sql.Tx) error {
+				var err error
+				result, err = tx.Exec(query, args...)
+				return err
+			})
+			return result, err
+		}
+	}
 	if !consent {
 		return errors.New("separate iTunes request consent is required")
 	}
@@ -155,20 +191,26 @@ func (s *Store) ObserveITunesAlbumRefresh(ctx context.Context, release int64, to
 		err = errors.New("release members or source priority changed; reload before requesting")
 	}
 	if err == nil && s.albumRequests[release] != 0 {
-		err = errors.New("a iTunes ALBUM request is already in progress")
+		err = errors.New("a release album request is already in progress")
 	}
 	var attempts []ITunesAlbumRefreshAttempt
 	var total int
 	if err == nil {
-		attempts, total, err = s.loadITunesAlbumRefreshAttempts(release)
+		attempts, total, err = loadAttempts(release)
 	}
-	if err == nil {
+	count := len(attempts)
+	if err == nil && artist {
+		// The artist loader decodes only the latest attempt. Admission counts every
+		// retained artist observation of this release without reading its body.
+		count, total, err = itunesArtistObservationUsage(s.db, release)
+	}
+	if err == nil && !artist {
 		_, _, err = s.loadITunesAlbumRefreshDecisionsUsing(s.db, release)
 	}
-	if err == nil {
+	if err == nil && !artist {
 		_, _, err = s.loadProviderAlbumDecisionsUsing(s.db, release)
 	}
-	if err == nil && len(attempts) >= maxLayoutMembers {
+	if err == nil && count >= maxLayoutMembers {
 		err = errors.New("iTunes ALBUM request history is full")
 	}
 	if err == nil {
@@ -207,7 +249,7 @@ func (s *Store) ObserveITunesAlbumRefresh(ctx context.Context, release int64, to
 	}
 	var result sql.Result
 	if err == nil {
-		result, err = s.db.Exec("INSERT INTO release_itunes_album_observations(release,body) VALUES(?,?)", release, string(b))
+		result, err = exec("INSERT INTO "+table+"(release,body) VALUES(?,?)", release, string(b))
 	}
 	if err == nil {
 		a.Number, err = result.LastInsertId()
@@ -219,16 +261,22 @@ func (s *Store) ObserveITunesAlbumRefresh(ctx context.Context, release int64, to
 	if s.albumRequests == nil {
 		s.albumRequests = map[int64]int64{}
 	}
-	s.albumRequests[release] = a.Number
+	requestID := a.Number
+	// Observation tables have independent row numbers. Distinguish the artist
+	// request from a pending title request with the same number after restart.
+	if artist {
+		requestID = -a.Number
+	}
+	s.albumRequests[release] = requestID
 	s.mu.Unlock()
 
 	check := func() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.albumRequests[release] != a.Number {
+		if s.albumRequests[release] != requestID {
 			return errors.New("iTunes ALBUM request was superseded")
 		}
-		current, _, err := s.loadITunesAlbumRefreshAttempts(release)
+		current, _, err := loadAttempts(release)
 		if err != nil {
 			return err
 		}
@@ -265,7 +313,7 @@ func (s *Store) ObserveITunesAlbumRefresh(ctx context.Context, release int64, to
 	if requestErr == nil {
 		var actualStore string
 		var actualCollection int64
-		title, actualStore, actualCollection, requestErr = checkITunesAlbumLayout(body, jobs)
+		title, actualStore, actualCollection, requestErr = layout(body, jobs)
 		if requestErr == nil && (actualStore != store || actualCollection != collection) {
 			requestErr = errors.New("iTunes collection identity changed")
 		}
@@ -276,15 +324,15 @@ func (s *Store) ObserveITunesAlbumRefresh(ctx context.Context, release int64, to
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer func() {
-		if s.albumRequests[release] == a.Number {
+		if s.albumRequests[release] == requestID {
 			delete(s.albumRequests, release)
 		}
 	}()
-	current, _, err := s.loadITunesAlbumRefreshAttempts(release)
+	current, _, err := loadAttempts(release)
 	if err != nil {
 		return err
 	}
-	if len(current) == 0 || !reflect.DeepEqual(current[len(current)-1], a) || s.albumRequests[release] != a.Number {
+	if len(current) == 0 || !reflect.DeepEqual(current[len(current)-1], a) || s.albumRequests[release] != requestID {
 		return errors.New("iTunes ALBUM request changed or was superseded; its result was not saved")
 	}
 	if requestErr == nil {
@@ -321,7 +369,7 @@ func (s *Store) ObserveITunesAlbumRefresh(ctx context.Context, release int64, to
 	b, err = itunesAlbumRefreshAttemptBytes(a)
 	if err == nil {
 		var result sql.Result
-		result, err = s.db.Exec("UPDATE release_itunes_album_observations SET body=? WHERE id=? AND release=? AND body=?", string(b), a.Number, release, string(mustITunesAlbumRefreshAttemptBytes(current[len(current)-1])))
+		result, err = exec("UPDATE "+table+" SET body=? WHERE id=? AND release=? AND body=?", string(b), a.Number, release, string(mustITunesAlbumRefreshAttemptBytes(current[len(current)-1])))
 		if err == nil {
 			var n int64
 			n, err = result.RowsAffected()
