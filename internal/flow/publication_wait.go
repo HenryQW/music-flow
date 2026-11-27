@@ -52,6 +52,12 @@ func (s *Store) finishPublicationAttempt(id int64, attempt int, p *publicationAt
 	close(p.done)
 }
 
+// Only bounded, unheld records can authorize waiting for another worker or
+// deferring queued work. Filter them before SQLite returns the saved body.
+const publicationWaitRecord = `SELECT j.body, j.source FROM jobs j
+	WHERE j.id=? AND octet_length(j.body)<=?
+	AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=j.id)`
+
 // waitForPublication holds Store.mu on entry and return. Only a fresh,
 // unjournaled worker may wait for the exact journal saved by a live attempt.
 func (s *Store) waitForPublication(ctx context.Context, waiter *Job) error {
@@ -72,14 +78,13 @@ func (s *Store) waitForPublication(ctx context.Context, waiter *Job) error {
 		}
 		// A changed or already-journaled waiter cannot safely enter a wait.
 		var waiterRaw, waiterSource string
-		var waiterHold sql.NullString
-		if e := s.db.QueryRow(`SELECT j.body, j.source, h.body_hash FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id WHERE j.id=?`, waiter.ID).Scan(&waiterRaw, &waiterSource, &waiterHold); e != nil {
+		if e := s.db.QueryRow(publicationWaitRecord, waiter.ID, MaxInitialRecordBytes).Scan(&waiterRaw, &waiterSource); e != nil {
 			if errors.Is(e, sql.ErrNoRows) {
 				return safetyHold{err}
 			}
 			return jobSaveError{e}
 		}
-		if waiterHold.Valid || waiterRaw != waiter.observedBody || len(waiterRaw) > MaxInitialRecordBytes || rejectRepeatedLayoutFields([]byte(waiterRaw), "ID", "Source", "Pending") != nil {
+		if waiterRaw != waiter.observedBody || rejectRepeatedLayoutFields([]byte(waiterRaw), "ID", "Source", "Pending") != nil {
 			return safetyHold{err}
 		}
 		current, e := decodeJob(waiter.ID, waiterRaw)
@@ -96,14 +101,13 @@ func (s *Store) waitForPublication(ctx context.Context, waiter *Job) error {
 		}
 		live := p.publication
 		var raw, source string
-		var hold sql.NullString
-		if e := s.db.QueryRow(`SELECT j.body, j.source, h.body_hash FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id WHERE j.id=?`, block.id).Scan(&raw, &source, &hold); e != nil {
+		if e := s.db.QueryRow(publicationWaitRecord, block.id, MaxInitialRecordBytes).Scan(&raw, &source); e != nil {
 			if errors.Is(e, sql.ErrNoRows) {
 				return safetyHold{err}
 			}
 			return jobSaveError{e}
 		}
-		if hold.Valid || raw != live.journalBody || len(raw) > MaxInitialRecordBytes || !validJSONUnicode([]byte(raw)) {
+		if raw != live.journalBody || !validJSONUnicode([]byte(raw)) {
 			return safetyHold{err}
 		}
 		if rejectRepeatedLayoutFields([]byte(raw), "ID", "Source", "Pending") != nil {
