@@ -67,7 +67,7 @@ The logs record the exact container commands and heartbeats. `run-check.sh`, `ba
 ## Limits
 
 - The complete repository test suite was not run. Tests use synthetic audio only.
-- The supplied independent reviews identified the recovery gaps. A new independent review of the latest correction was not run because the task forbids delegation.
+- An independent review at `e5f7757` checked selected, omitted and conflicting identifiers, including recovery before and after file exchange. All nine `TestMP3` tests passed offline on Linux with synthetic audio. The reviewer found no further defect in this correction.
 - This slice does not establish equivalence for other key spellings or file formats. It does not infer identity evidence.
 - The original worktree has diverged from the copied baseline, including `internal/flow/media.go` and `docs/OPERATIONS.md`. Review and reconcile those changes before any integration.
 - The evidence logs are in temporary storage and are not part of this checkout.

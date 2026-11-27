@@ -52,6 +52,17 @@ The preview checks the accepted edition, layout, member records, source order, s
 
 The application checks its database evidence and files again inside the transaction. An external writer can still change a file after the final check. The observation, preview and application do not approve identity or import.
 
+## Cross-provider release refresh
+
+The named album and album-artist actions require the selected provider to rank first. A lower-ranked value requires current evidence that every higher provider lacks that field for the accepted edition.
+
+| Higher provider | Evidence available for a missing field |
+| --- | --- |
+| iTunes | A valid collection response requires a title and artist. A failed request, incomplete layout or missing accepted edition leaves the field unresolved. |
+| MusicBrainz | A matching release layout can record an absent title. This observation gives no evidence about an absent album artist. |
+
+An empty search cannot establish absence on a specific edition. The available observations support checking one title fallback: MusicBrainz ranks first, its exact release lacks a title, and iTunes ranks second with a title for the same edition. Neither provider supplies equivalent evidence for an album-artist fallback. Manual corrections keep priority.
+
 ## Local checks
 
 Synthetic offline Linux tests covered separate consent, native response and layout checks, source and output changes, manual protection, group membership, transactional application, generated-audio publication and restart. The combined candidate also passed relevant MusicBrainz date and imported genre checks. Scoped Go static analysis passed.
