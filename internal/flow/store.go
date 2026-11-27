@@ -3342,6 +3342,12 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 	if e := j.Approved.checkLyricContent(); e != nil {
 		return e
 	}
+	if w := j.Work; w != nil {
+		evidence := w.Evidence.checkedWork()
+		if evidence.Status != "available" || w.At.IsZero() || strings.TrimSpace(w.Note) == "" || !slices.Equal(j.Approved.Tags["WORK"], []string{evidence.Title}) {
+			return safetyHold{errors.New("the approved WORK differs from its saved direct relationship or lacks original-credit consent")}
+		}
+	}
 	recovering := j.Pending != nil
 	if !recovering {
 		if e := checkOwnedContext(ctx, s.output, j.Owned); e != nil {
@@ -3472,7 +3478,7 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 		}
 	}
 	enter("Identifier check")
-	if held, e := s.stagedMetadata(*j.Pending, *j.Approved, j.Classical); e != nil {
+	if held, e := s.stagedMetadata(*j.Pending, *j.Approved, j); e != nil {
 		return e
 	} else if held != nil {
 		return fmt.Errorf("%w: %s. No further file was changed; the journal, staged files and published copy are kept. Review the identifier decisions, then select Check and retry; a fingerprint, missing approved value or identifier to omit needs the separate Archive held journal check, which refuses any exchanged or uncertain arrangement, or manual recovery as the operations guide describes", errUnverified, strings.Join(held, ", "))

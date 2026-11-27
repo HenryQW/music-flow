@@ -563,10 +563,13 @@ Focused race checks passed for flow and web artist, credit and initial-review be
 The 1,000-track web capacity case passed separately after the initial five-minute race timeout.
 Live-provider, real-media, screen-reader, player and production acceptance remain NOT CHECKED.
 
+### Reviewed musical work on a changed source
+
+Review keeps earlier qualified work relationships visible with their original decision. A new work choice requires a direct relationship for the reviewed recording. Approval checks the saved relationship against its work summary. Publication and restart recovery check the selected work against the approved metadata and the audio identified by the journal hash. A mismatch holds the job and preserves the previous copy.
+
 ## Not delivered
 
 - Release-wide iTunes album-artist refresh for published copies. The isolated candidate can refuse normal use at 4,096 History rows or 8 MiB. A replacement needs a supported policy for older History schemas and writer-locked evidence checks.
-- Direct musical work review for a changed source. The isolated candidate needs proof that unsupported history stays visible and that publication still binds the approved evidence.
 
 LRCLIB metadata-only summary search and a Cover Art Archive release listing are available with separate consent. They do not retrieve or authorize lyrics or artwork. The full integrations remain open. See [provider evidence](PROVIDER-ENTRY.md).
 

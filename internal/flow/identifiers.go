@@ -501,7 +501,7 @@ func (s *Store) stagedUnverified(j Journal, m Metadata) ([]string, error) {
 	return s.stagedMetadata(j, m, nil)
 }
 
-func (s *Store) stagedMetadata(j Journal, m Metadata, mapping *ClassicalMapping) ([]string, error) {
+func (s *Store) stagedMetadata(j Journal, m Metadata, approval *Job) ([]string, error) {
 	if e := m.checkLyricContent(); e != nil {
 		return nil, e
 	}
@@ -546,8 +546,8 @@ func (s *Store) stagedMetadata(j Journal, m Metadata, mapping *ClassicalMapping)
 			if e != nil {
 				return nil, e
 			}
-			if mapping != nil {
-				if err := checkMappedMetadata(Job{Classical: mapping}, got); err != nil {
+			if approval != nil && approval.Classical != nil {
+				if err := checkMappedMetadata(*approval, got); err != nil {
 					return nil, safetyHold{fmt.Errorf("staged classical metadata differs from approval: %w", err)}
 				}
 			}
@@ -569,6 +569,9 @@ func (s *Store) stagedMetadata(j Journal, m Metadata, mapping *ClassicalMapping)
 			// A decision verified after staging must be present in the staged copy;
 			// otherwise a retry would publish without the approved identifier.
 			published := m.Published()
+			if approval != nil && approval.Work != nil && !slices.Equal(got.Tags["WORK"], published["WORK"]) {
+				return nil, safetyHold{errors.New("staged WORK differs from the approved musical work or its output policy")}
+			}
 			for _, key := range slices.Sorted(maps.Keys(published)) {
 				if _, ok := m.identifierFamily(key); !ok {
 					continue

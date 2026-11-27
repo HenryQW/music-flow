@@ -168,7 +168,8 @@ func (j Job) draftRelationshipFields(e RelationshipEvidence, m Metadata) []Refre
 	for _, r := range e.Roles {
 		field(r.Key, strings.Join(r.Names, "\n"), r.Status, r.Reason)
 	}
-	field("WORK", e.Work.Title, e.Work.Status, e.Work.Reason)
+	w := e.checkedWork()
+	field("WORK", w.Title, w.Status, w.Reason)
 	return fields
 }
 
