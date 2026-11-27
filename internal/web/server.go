@@ -2431,22 +2431,15 @@ func releaseOf(j flow.Job) releaseRow {
 // releases lists every release with its members and the tracks that are in
 // no release, for an explicit choice. Nothing is preselected or suggested.
 func (s *Server) releases(w http.ResponseWriter, r *http.Request, csrf string) {
-	groups, e := s.store.Releases()
-	jobs, err := s.store.List()
+	groups, jobs, e := s.store.Releases()
 	dateReleases, dateErr := s.store.ProviderDateReleases()
 	albumReleases, albumErr := s.store.ProviderAlbumReleases()
 	itunesAlbums, itunesErr := s.store.ITunesAlbumRefreshReleases()
-	if dateErr != nil || albumErr != nil || itunesErr != nil || (e != nil || err != nil) && len(dateReleases) == 0 && len(albumReleases) == 0 && len(itunesAlbums) == 0 {
+	if dateErr != nil || albumErr != nil || itunesErr != nil || e != nil && len(dateReleases) == 0 && len(albumReleases) == 0 && len(itunesAlbums) == 0 {
 		http.Error(w, "Cannot read releases.", 500)
 		return
 	}
-	p := Page{Title: "Releases", CSRF: csrf, Releases: groups, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, ReleasesUnavailable: e != nil || err != nil, Notice: r.URL.Query().Get("notice")}
-	for _, j := range jobs {
-		if j.Release == nil && j.State != "replaced" {
-			p.Jobs = append(p.Jobs, j)
-		}
-	}
-	slices.SortFunc(p.Jobs, func(a, b flow.Job) int { return strings.Compare(a.Source, b.Source) })
+	p := Page{Title: "Releases", CSRF: csrf, Releases: groups, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, Jobs: jobs, ReleasesUnavailable: e != nil, Notice: r.URL.Query().Get("notice")}
 	s.render(w, p, 200, "")
 }
 
@@ -2529,7 +2522,7 @@ func (s *Server) leaveView(csrf string, n int64) (Page, error) {
 		p.Blocked = humanize(err.Error())
 		return p, nil
 	}
-	groups, e := s.store.Releases()
+	groups, _, e := s.store.Releases()
 	for _, g := range groups {
 		if g[0].Release.ID == j.Release.ID {
 			p.Association = flow.Association{Release: j.Release.ID, Tracks: g}

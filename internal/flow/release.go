@@ -158,6 +158,8 @@ func releaseConflict(tracks []Job) error {
 	return nil
 }
 
+func compareJobSource(a, b Job) int { return strings.Compare(a.Source, b.Source) }
+
 // members lists the tracks of release id, by source path.
 func members(jobs []Job, id int64) []Job {
 	var out []Job
@@ -166,7 +168,7 @@ func members(jobs []Job, id int64) []Job {
 			out = append(out, j)
 		}
 	}
-	slices.SortFunc(out, func(a, b Job) int { return strings.Compare(a.Source, b.Source) })
+	slices.SortFunc(out, compareJobSource)
 	return out
 }
 
@@ -256,7 +258,7 @@ func associate(jobs []Job, chosen []int64) (Association, error) {
 			}
 		}
 	}
-	slices.SortFunc(a.Tracks, func(x, y Job) int { return strings.Compare(x.Source, y.Source) })
+	slices.SortFunc(a.Tracks, compareJobSource)
 	switch {
 	case joining == 0:
 		a.Blocked = errors.New("choose at least one track that is not yet a member of the release")
@@ -284,26 +286,41 @@ func (s *Store) Associate(chosen []int64) (Association, error) {
 	return a, e
 }
 
-// Releases lists the members of every release, by release number.
-func (s *Store) Releases() ([][]Job, error) {
+// Releases reads the release members and unassociated tracks from one snapshot.
+// Releases are ordered by number and tracks by source path.
+func (s *Store) Releases() (groups [][]Job, unassociated []Job, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	jobs, e := s.list()
-	if e != nil {
-		return nil, e
+	rows, err := s.db.Query("SELECT body FROM jobs ORDER BY id DESC")
+	if err != nil {
+		return nil, nil, err
 	}
-	var ids []int64
-	for _, j := range jobs {
-		if j.Release != nil && !slices.Contains(ids, j.Release.ID) {
-			ids = append(ids, j.Release.ID)
+	defer rows.Close()
+	byRelease := make(map[int64][]Job)
+	for rows.Next() {
+		var body []byte
+		if err := rows.Scan(&body); err != nil {
+			return nil, nil, err
+		}
+		var j Job
+		if err := unmarshalJob(body, &j); err != nil {
+			return nil, nil, err
+		}
+		if j.Release != nil {
+			byRelease[j.Release.ID] = append(byRelease[j.Release.ID], j)
+		} else if j.State != "replaced" {
+			unassociated = append(unassociated, j)
 		}
 	}
-	slices.Sort(ids)
-	var out [][]Job
-	for _, id := range ids {
-		out = append(out, members(jobs, id))
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
 	}
-	return out, nil
+	for _, id := range slices.Sorted(maps.Keys(byRelease)) {
+		slices.SortFunc(byRelease[id], compareJobSource)
+		groups = append(groups, byRelease[id])
+	}
+	slices.SortFunc(unassociated, compareJobSource)
+	return groups, unassociated, nil
 }
 
 // Join saves the association of the chosen tracks after the administrator
