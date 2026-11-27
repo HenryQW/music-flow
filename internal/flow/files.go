@@ -188,22 +188,25 @@ func rootHash(root *os.Root, p string) (string, error) {
 }
 
 func rootHashContext(ctx context.Context, root *os.Root, p string) (string, error) {
-	f, e := openRegular(root, p)
-	if e != nil {
-		return "", e
-	}
-	defer f.Close()
-	info, e := f.Stat()
-	if e != nil {
-		return "", e
-	}
-	if info.Size() > 512<<20 {
-		return "", safetyHold{errors.New("audio or sidecar exceeds 512 MiB")}
-	}
-	return digest(contextReader{ctx, f})
+	hash, _, err := scanHash(ctx, root, p)
+	return hash, err
 }
+
+// syncDirAncestors persists each directory entry from the child to the root.
+func syncDirAncestors(root *os.Root, dir string) error {
+	for {
+		if err := syncDir(root, dir); err != nil {
+			return err
+		}
+		if dir == "." {
+			return nil
+		}
+		dir = filepath.Dir(dir)
+	}
+}
+
 func syncDir(root *os.Root, p string) error {
-	f, e := root.Open(p)
+	f, e := openDirectory(root, p)
 	if e != nil {
 		return e
 	}
@@ -341,23 +344,72 @@ func preflightContext(ctx context.Context, root *os.Root, j Journal) error {
 	return ctx.Err()
 }
 
-// Exchange keeps the previous file in private staging, even if another writer
-// changes it after the integrity check. Recovery inspects both sides. Both
-// parents open without symbolic links, so a parent swapped for a link after
-// the checks cannot redirect the rename to a file outside the journal.
-func move(root *os.Root, a, b string, flags uint) error {
-	ad, e := openDirectory(root, filepath.Dir(a))
-	if e != nil {
-		return e
-	}
-	defer ad.Close()
-	bd, e := openDirectory(root, filepath.Dir(b))
-	if e != nil {
-		return e
-	}
-	defer bd.Close()
-	return unix.Renameat2(int(ad.Fd()), filepath.Base(a), int(bd.Fd()), filepath.Base(b), flags)
+// A publication entry keeps its parent open from the integrity check through
+// rename and sync, so a different directory cannot receive the operation.
+type publicationEntry struct {
+	path   string
+	parent *os.File
 }
+
+func openPublicationEntry(root *os.Root, path string) (publicationEntry, error) {
+	if !filepath.IsLocal(path) {
+		return publicationEntry{}, safetyHold{errors.New("path must remain inside its root")}
+	}
+	parent, err := openDirectory(root, filepath.Dir(path))
+	return publicationEntry{path, parent}, err
+}
+
+func (e publicationEntry) hash() (string, error) {
+	f, err := openConfinedAt(e.parent, filepath.Base(e.path), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, false)
+	if err != nil {
+		return "", err
+	}
+	hash, _, err := scanHashOpened(context.Background(), f)
+	return hash, err
+}
+
+func (e publicationEntry) checkHash(want, problem string) error {
+	hash, err := e.hash()
+	if err != nil {
+		return holdMissing(fmt.Errorf("check file integrity %s: %w", e.path, err))
+	}
+	if hash != want {
+		return safetyHold{errors.New(problem)}
+	}
+	return nil
+}
+
+func (e publicationEntry) checkParent(root *os.Root) error {
+	path := filepath.Dir(e.path)
+	current, err := openDirectory(root, path)
+	if err != nil {
+		return holdMissing(err)
+	}
+	defer current.Close()
+	checked, err := e.parent.Stat()
+	if err != nil {
+		return err
+	}
+	named, err := current.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(checked, named) {
+		return safetyHold{fmt.Errorf("publication parent changed: %s", path)}
+	}
+	return nil
+}
+
+func movePublicationEntries(root *os.Root, from, to publicationEntry, flags uint) error {
+	if err := from.checkParent(root); err != nil {
+		return err
+	}
+	if err := to.checkParent(root); err != nil {
+		return err
+	}
+	return unix.Renameat2(int(from.parent.Fd()), filepath.Base(from.path), int(to.parent.Fd()), filepath.Base(to.path), flags)
+}
+
 func publish(root *os.Root, j Journal) error {
 	old := map[string]string{}
 	for _, f := range j.Old {
@@ -366,75 +418,14 @@ func publish(root *os.Root, j Journal) error {
 	next := map[string]bool{}
 	for _, f := range j.New {
 		next[f.Path] = true
-		if e := regularPath(root, f.Path); e != nil {
-			return e
-		}
-		current, e := rootHash(root, f.Path)
-		if e != nil && !errors.Is(e, fs.ErrNotExist) {
-			return e
-		}
-		if current == f.Hash {
-			if old[f.Path] == "" {
-				if _, err := root.Lstat(f.Stage); err == nil {
-					return safetyHold{fmt.Errorf("unrelated output collision: %s", f.Path)}
-				} else if !errors.Is(err, fs.ErrNotExist) {
-					return err
-				}
-			}
-			// An interrupted exchange must still have the unchanged previous bytes.
-			if old[f.Path] != "" && old[f.Path] != f.Hash {
-				if e := checkHash(root, f.Stage, old[f.Path], fmt.Sprintf("replacement backup changed: %s; both files are retained", f.Path)); e != nil {
-					return e
-				}
-			}
-			// A previous attempt can have moved the file but failed to sync.
-			if e = syncDir(root, filepath.Dir(f.Path)); e != nil {
-				return e
-			}
-			if e = syncDir(root, filepath.Dir(f.Stage)); e != nil {
-				return e
-			}
-			continue
-		}
-		if old[f.Path] != "" && current != old[f.Path] {
-			return safetyHold{errors.Join(fmt.Errorf("owned output changed or is missing: %s", f.Path), e)}
-		}
-		if old[f.Path] == "" && e == nil {
-			return safetyHold{fmt.Errorf("unrelated output collision: %s", f.Path)}
-		}
-		if e := checkHash(root, f.Stage, f.Hash, fmt.Sprintf("validated stage changed or is missing: %s", f.Stage)); e != nil {
-			return e
-		}
-		if e = root.MkdirAll(filepath.Dir(f.Path), 0755); e != nil {
-			return e
-		}
-		if old[f.Path] != "" {
-			if e = move(root, f.Stage, f.Path, unix.RENAME_EXCHANGE); e != nil {
-				return holdMissing(e)
-			}
-			if e = checkHash(root, f.Stage, old[f.Path], fmt.Sprintf("output changed during replacement: %s; previous bytes remain in staging", f.Path)); e != nil {
-				return e
-			}
-		} else {
-			if e = move(root, f.Stage, f.Path, unix.RENAME_NOREPLACE); e != nil {
-				e = fmt.Errorf("publish without overwrite: %w", e)
-				if errors.Is(e, fs.ErrExist) {
-					return safetyHold{e}
-				}
-				return holdMissing(e)
-			}
-		}
-		if e = syncDir(root, filepath.Dir(f.Path)); e != nil {
-			return e
-		}
-		if e = syncDir(root, filepath.Dir(f.Stage)); e != nil {
-			return e
+		if err := publishFile(root, f, old[f.Path]); err != nil {
+			return err
 		}
 	}
 	// Confirm the entire new set before removing superseded owned files.
 	for _, f := range j.New {
-		if e := checkHash(root, f.Path, f.Hash, fmt.Sprintf("published file changed: %s", f.Path)); e != nil {
-			return e
+		if err := checkHash(root, f.Path, f.Hash, fmt.Sprintf("published file changed: %s", f.Path)); err != nil {
+			return err
 		}
 	}
 	for i, f := range j.Old {
@@ -442,42 +433,149 @@ func publish(root *os.Root, j Journal) error {
 			continue
 		}
 		backup := filepath.Join(j.Directory, fmt.Sprintf("obsolete-%d", i))
-		h, e := rootHash(root, f.Path)
-		if errors.Is(e, fs.ErrNotExist) {
-			if e = checkHash(root, backup, f.Hash, fmt.Sprintf("superseded output missing: %s", f.Path)); e != nil {
-				return e
-			}
-			if e = syncDir(root, filepath.Dir(f.Path)); e != nil {
-				return e
-			}
-			if e = syncDir(root, j.Directory); e != nil {
-				return e
-			}
-			continue
-		}
-		if e != nil {
-			return e
-		}
-		if h != f.Hash {
-			return safetyHold{fmt.Errorf("superseded output changed: %s", f.Path)}
-		}
-		if e = move(root, f.Path, backup, unix.RENAME_NOREPLACE); e != nil {
-			if errors.Is(e, fs.ErrExist) {
-				return safetyHold{fmt.Errorf("retirement backup collision %s: %w", backup, e)}
-			}
-			return holdMissing(e)
-		}
-		if e = checkHash(root, backup, f.Hash, fmt.Sprintf("superseded output changed during retirement: %s; retained in staging", f.Path)); e != nil {
-			return e
-		}
-		if e = syncDir(root, filepath.Dir(f.Path)); e != nil {
-			return e
-		}
-		if e = syncDir(root, j.Directory); e != nil {
-			return e
+		if err := retireFile(root, f, backup); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func publishFile(root *os.Root, f NewFile, old string) error {
+	if err := regularPath(root, f.Path); err != nil {
+		return err
+	}
+	dest, err := openPublicationEntry(root, f.Path)
+	var current string
+	if err == nil {
+		defer dest.parent.Close()
+		current, err = dest.hash()
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if current != f.Hash {
+		if old != "" && current != old {
+			return safetyHold{errors.Join(fmt.Errorf("owned output changed or is missing: %s", f.Path), err)}
+		}
+		if old == "" && err == nil {
+			return safetyHold{fmt.Errorf("unrelated output collision: %s", f.Path)}
+		}
+	}
+	stage, err := openPublicationEntry(root, f.Stage)
+	if err != nil {
+		if current != f.Hash || old != "" && old != f.Hash {
+			return holdMissing(fmt.Errorf("check file integrity %s: %w", f.Stage, err))
+		}
+		return err
+	}
+	defer stage.parent.Close()
+	if current == f.Hash {
+		if old == "" {
+			var stat unix.Stat_t
+			err := unix.Fstatat(int(stage.parent.Fd()), filepath.Base(f.Stage), &stat, unix.AT_SYMLINK_NOFOLLOW)
+			if err == nil {
+				return safetyHold{fmt.Errorf("unrelated output collision: %s", f.Path)}
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		// An interrupted exchange must still have the unchanged previous bytes.
+		if old != "" && old != f.Hash {
+			if err := stage.checkHash(old, fmt.Sprintf("replacement backup changed: %s; both files are retained", f.Path)); err != nil {
+				return err
+			}
+		}
+	} else {
+		if err := stage.checkHash(f.Hash, fmt.Sprintf("validated stage changed or is missing: %s", f.Stage)); err != nil {
+			return err
+		}
+		if dest.parent == nil {
+			if err := root.MkdirAll(filepath.Dir(f.Path), 0755); err != nil {
+				return err
+			}
+			dest, err = openPublicationEntry(root, f.Path)
+			if err != nil {
+				return err
+			}
+			defer dest.parent.Close()
+		}
+	}
+	// Persist the ancestors before the move. A prior attempt may already have
+	// moved the file, but failed to sync these directories.
+	if err := syncDirAncestors(root, filepath.Dir(filepath.Dir(f.Path))); err != nil {
+		return err
+	}
+	if current != f.Hash {
+		if old != "" {
+			if err := movePublicationEntries(root, stage, dest, unix.RENAME_EXCHANGE); err != nil {
+				return holdMissing(err)
+			}
+			if err := stage.checkHash(old, fmt.Sprintf("output changed during replacement: %s; previous bytes remain in staging", f.Path)); err != nil {
+				return err
+			}
+		} else if err := movePublicationEntries(root, stage, dest, unix.RENAME_NOREPLACE); err != nil {
+			err = fmt.Errorf("publish without overwrite: %w", err)
+			if errors.Is(err, fs.ErrExist) {
+				return safetyHold{err}
+			}
+			return holdMissing(err)
+		}
+	}
+	return syncPublicationEntries(root, dest, stage)
+}
+
+func retireFile(root *os.Root, f OwnedFile, backup string) error {
+	old, err := openPublicationEntry(root, f.Path)
+	var hash string
+	if err == nil {
+		defer old.parent.Close()
+		hash, err = old.hash()
+	}
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
+		return err
+	}
+	if !missing && hash != f.Hash {
+		return safetyHold{fmt.Errorf("superseded output changed: %s", f.Path)}
+	}
+	stage, err := openPublicationEntry(root, backup)
+	if err != nil {
+		return holdMissing(err)
+	}
+	defer stage.parent.Close()
+	if missing {
+		if err := stage.checkHash(f.Hash, fmt.Sprintf("superseded output missing: %s", f.Path)); err != nil {
+			return err
+		}
+		if old.parent == nil {
+			return safetyHold{fmt.Errorf("cannot confirm retirement directory: %s", filepath.Dir(f.Path))}
+		}
+	} else {
+		if err := movePublicationEntries(root, old, stage, unix.RENAME_NOREPLACE); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return safetyHold{fmt.Errorf("retirement backup collision %s: %w", backup, err)}
+			}
+			return holdMissing(err)
+		}
+		if err := stage.checkHash(f.Hash, fmt.Sprintf("superseded output changed during retirement: %s; retained in staging", f.Path)); err != nil {
+			return err
+		}
+	}
+	return syncPublicationEntries(root, stage, old)
+}
+
+func syncPublicationEntries(root *os.Root, first, second publicationEntry) error {
+	if err := first.parent.Sync(); err != nil {
+		return err
+	}
+	if err := second.parent.Sync(); err != nil {
+		return err
+	}
+	if err := first.checkParent(root); err != nil {
+		return err
+	}
+	return second.checkParent(root)
 }
 
 // Delete only known, unchanged private files after the completed job is durable.

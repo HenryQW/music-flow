@@ -213,7 +213,9 @@ func TestProcessingStagesAndConcurrentJobs(t *testing.T) {
 	if !exists || newer.attempt != two.Attempt+1 {
 		t.Fatal("old cleanup erased a newer attempt", newer, exists)
 	}
-	s.clearProcessing(secondID, newer.attempt)
+	s.mu.Lock()
+	delete(s.processing, secondID)
+	s.mu.Unlock()
 
 	for _, j := range jobs {
 		saved, err := s.Get(j.ID)

@@ -294,7 +294,7 @@ type scanHashCloseError struct{ error }
 func (e scanHashCloseError) Unwrap() error { return e.error }
 
 // Only the first confined input open can schedule a missing-source retry.
-func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMissing bool) (hash string, witness fs.FileInfo, resultErr error) {
+func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMissing bool) (string, fs.FileInfo, error) {
 	f, e := openRegular(root, rel)
 	if e != nil {
 		if p, ok := e.(*fs.PathError); markMissing && ok && p.Op == "open" && p.Path == rel && p.Err == syscall.ENOENT {
@@ -305,10 +305,19 @@ func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMis
 		}
 		return "", nil, e
 	}
+	return scanHashOpened(ctx, f)
+}
+
+func scanHashOpened(ctx context.Context, f *os.File) (hash string, witness fs.FileInfo, resultErr error) {
 	defer func() {
 		if err := f.Close(); err != nil {
 			hash, witness = "", nil
-			resultErr = errors.Join(resultErr, scanHashCloseError{fmt.Errorf("close hashed file: %w", err)})
+			closeErr := scanHashCloseError{fmt.Errorf("close hashed file: %w", err)}
+			if resultErr == nil {
+				resultErr = closeErr
+			} else {
+				resultErr = errors.Join(resultErr, closeErr)
+			}
 		}
 	}()
 	before, e := f.Stat()
@@ -318,9 +327,13 @@ func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMis
 	if before.Size() > maxScanFileBytes {
 		return "", nil, safetyHold{errors.New("file exceeds 512 MiB")}
 	}
-	h, e := digest(contextReader{ctx, io.LimitReader(f, maxScanFileBytes+1)})
+	contents := &io.LimitedReader{R: f, N: maxScanFileBytes + 1}
+	h, e := digest(contextReader{ctx, contents})
 	if e != nil {
 		return "", nil, e
+	}
+	if contents.N == 0 {
+		return "", nil, safetyHold{errors.New("file exceeds 512 MiB")}
 	}
 	after, e := f.Stat()
 	if e != nil {
@@ -490,7 +503,8 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		duration = info.Duration
 	}
 	var ownedErr error
-	for _, f := range j.Owned {
+	var suspect int
+	for i, f := range j.Owned {
 		actual, _, err := scanHash(ctx, s.output, f.Path)
 		var inconclusive error
 		ownedErr, inconclusive = classifyScannedOutput(f, actual, err)
@@ -498,6 +512,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 			return false, errors.Join(inconclusive, ctx.Err())
 		}
 		if ownedErr != nil {
+			suspect = i
 			break
 		}
 	}
@@ -507,6 +522,26 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	}
 	if actual != h {
 		return false, errSourceChangedDuringInspection
+	}
+	// A repair can happen during the source recheck. Read the suspect and
+	// unseen outputs before taking the store lock.
+	var ownedWitness fs.FileInfo
+	var ownedReadErr error
+	if ownedErr != nil {
+		for i := suspect; i < len(j.Owned); i++ {
+			f := j.Owned[i]
+			var actual string
+			actual, ownedWitness, ownedReadErr = scanHash(ctx, s.output, f.Path)
+			var inconclusive error
+			ownedErr, inconclusive = classifyScannedOutput(f, actual, ownedReadErr)
+			if err := errors.Join(inconclusive, ctx.Err()); err != nil {
+				return false, err
+			}
+			if ownedErr != nil {
+				suspect = i
+				break
+			}
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -525,6 +560,22 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	}
 	if current.ID != j.ID || current.Revision != j.Revision || scanBusy(current) {
 		return false, errors.New("track changed during scan; the result was discarded")
+	}
+	if ownedErr != nil && (ownedWitness != nil || errors.Is(ownedReadErr, fs.ErrNotExist)) {
+		f, err := openRegular(s.output, j.Owned[suspect].Path)
+		if err != nil {
+			if ownedWitness != nil || !errors.Is(err, fs.ErrNotExist) {
+				return false, fmt.Errorf("cannot confirm owned output; result discarded: %w", err)
+			}
+		} else {
+			now, statErr := f.Stat()
+			if err := errors.Join(statErr, f.Close()); err != nil {
+				return false, err
+			}
+			if ownedWitness == nil || !sameSource(ownedWitness, now) {
+				return false, errors.New("owned output changed during check; result discarded")
+			}
+		}
 	}
 	f, e := openRegular(s.input, rel)
 	if e != nil {

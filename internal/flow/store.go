@@ -501,6 +501,7 @@ type Store struct {
 	startupDone           chan struct{}
 	startupErr            error // Published before startupDone closes.
 	mu                    sync.Mutex
+	automationDispatch    sync.RWMutex
 	scanMu                sync.Mutex
 	scanWake              chan struct{}  // Wakes scheduled discovery after a scan intent acknowledgement.
 	activeScanIntent      atomic.Int64   // Intent of the scan copy that this process is inspecting now.
@@ -3223,15 +3224,6 @@ type processingStage struct {
 	publication *publicationAttempt
 }
 
-// clearProcessing cannot clear a later reservation after this worker unlocks.
-func (s *Store) clearProcessing(id int64, attempt int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if p, ok := s.processing[id]; ok && p.attempt == attempt {
-		delete(s.processing, id)
-	}
-}
-
 // process shares each entered stage between live display and failure labels.
 func (s *Store) process(ctx context.Context, j *Job) (err error) {
 	attempt := j.Attempt
@@ -3260,7 +3252,8 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 	if e := j.Approved.checkLyricContent(); e != nil {
 		return e
 	}
-	if j.Pending == nil {
+	recovering := j.Pending != nil
+	if !recovering {
 		if e := checkOwnedContext(ctx, s.output, j.Owned); e != nil {
 			return e
 		}
@@ -3327,7 +3320,7 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 				return e
 			}
 		}
-		if e = syncDir(s.output, relDir); e != nil {
+		if e = syncDirAncestors(s.output, relDir); e != nil {
 			return e
 		}
 		enter("Publication check")
@@ -3341,8 +3334,8 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 				s.mu.Unlock()
 				return e
 			}
-			// Both owned-output and source hashing can be unbounded. Recheck
-			// them without blocking the store, then repeat the blanket guard.
+			// Recheck the owned output and source without blocking the store,
+			// then repeat the blanket guard.
 			s.mu.Unlock()
 			if e = preflightContext(ctx, s.output, *journal); e != nil {
 				return e
@@ -3434,6 +3427,12 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 		}
 		if err = ctx.Err(); err != nil {
 			return err
+		}
+		if recovering {
+			// Older journals synced the staging directory, but could omit its parents.
+			if err = syncDirAncestors(s.output, filepath.Dir(j.Pending.Directory)); err != nil {
+				return err
+			}
 		}
 		if err = publish(s.output, *j.Pending); err != nil {
 			return err
