@@ -57,7 +57,7 @@ The listing request itself returned a temporary redirect to an Internet Archive 
 
 A public example returned six summaries through the application client. Focused non-root tests covered consent, source and review changes, redirect validation, saved evidence, restart and link cancellation. An authenticated synthetic page showed the separate unchecked consent and escaped provider text. The page check used saved HTML, not a live submission. These checks do not establish broad coverage, player behavior or permission to use artwork.
 
-Requests are serialized and spaced. The service holds the store lock until each response's headers arrive, for up to the client timeout. A stopped request or a transport failure after dispatch can leave a persistent cooldown marked `pending`; the Jobs recovery form replaces it with a 1-hour pause and sends no request. Keep the database and its companion files together for investigation. Artwork download, selection, embedding and rights checks remain unimplemented.
+Requests are serialized and spaced. The service holds the store lock until each response's headers arrive, for up to the client timeout. A stopped request or a transport failure after dispatch can leave a persistent cooldown marked `pending`; the Jobs recovery form replaces it with a 1-hour pause and sends no request. Keep the database and its companion files together for investigation. Exact image retrieval exists only as the disabled client method below. Artwork selection, saving, embedding and rights checks remain unimplemented.
 
 A validated listing stays in the `cover_art_cache` table for one hour, keyed by the release identifier. A repeat observation of that release in that hour sends no request and saves the original observation time. On reuse, the saved release must match the requested release, and its image summaries must pass the listing checks. An inconsistent entry fails the observation and preserves the previous preview. A pending or invalid cooldown still refuses it. Failures and invalid listings are not cached.
 
@@ -65,7 +65,37 @@ A validated listing stays in the `cover_art_cache` table for one hour, keyed by 
 curl --silent --show-error --max-time 12 --head 'https://coverartarchive.org/release/76df3287-6cda-33eb-8e9a-044b5e15ffdd/front'
 ```
 
-The archive says it collects covers for archival use and advises users to [use images at their own risk](https://musicbrainz.org/doc/Cover_Art_Archive). That statement does not establish rights to embed a particular image. Artwork acquisition and permission checks remain unimplemented.
+The archive says it collects covers for archival use and advises users to [use images at their own risk](https://musicbrainz.org/doc/Cover_Art_Archive). That statement does not establish rights to embed a particular image. Artwork permission checks remain unimplemented.
+
+### Exact image retrieval (disabled)
+
+Status: offline only. No page, job, setting, environment variable or startup path calls it. Enabling it needs established reuse rights and a separate identity approval of the exact release and image.
+
+The client method `coverArtArchive.image` in `internal/flow/cover_art_archive.go` retrieves one original image by release and image identifier. It uses the documented `GET https://coverartarchive.org/release/<release>/<image>` endpoint. It never uses `front`, `back`, thumbnails, release groups or image URLs from a listing, because those can change or name another edition.
+
+| Step | Rule |
+| --- | --- |
+| Identity | A lowercase canonical release identifier and a canonical decimal image identifier, checked before any request. |
+| First redirect | HTTP 307 to `https://archive.org/download/mbid-<release>/mbid-<release>-<image>.<suffix>`. |
+| Second redirect | HTTP 302 to `https://<ia or dn server>.<region>.archive.org/<n>/items/mbid-<release>/` and the same file name. |
+| Final response | HTTP 200 only after both redirects. The suffix is `jpg` or `png`, with the matching `Content-Type`. |
+| Bytes | At most 2 MiB, the existing embedding limit, checked against `Content-Length` and while reading. |
+| Image | The decoder must agree with the suffix. Each side is at most 6,000 pixels and the area at most 16,777,216 pixels; the whole image must decode. |
+| Result | Release, image, format, dimensions, SHA-256 and bytes are returned in memory. Nothing is saved or cached. |
+
+Redirect targets need HTTPS and no credentials, port, query, fragment or alternative path encoding. Thumbnails (`_thumb250`, `-250`), another image, another release and a changed suffix are refused. Requests share the listing client: one request at a time, one-second spacing, `Retry-After`, the persistent cooldown and the `pending` marker after a transport failure.
+
+The redirect service can resolve a merged release during lookup and still build the image redirect with the identifier in the request. Before enabling retrieval, verify that the selected release is still the current edition. The image redirect alone cannot establish that identity. [Upstream lookup](https://github.com/metabrainz/coverart_redirect/blob/c07cada5b7a1325d6859987461712b46144e18a8/artwork_redirect/request.py#L286-L314) and [redirect construction](https://github.com/metabrainz/coverart_redirect/blob/c07cada5b7a1325d6859987461712b46144e18a8/artwork_redirect/request.py#L476-L485).
+
+Generated images exercise the expected second redirect and archive `Content-Type`. Live image responses remain unverified. The client accepts JPEG and PNG files. The decoders ignore bytes after a complete image.
+
+Offline validation uses the synthetic fixture transport and generated JPEG and PNG images. It sends no network request:
+
+```sh
+go test -count=1 -run '^TestCoverArtImage' ./internal/flow
+```
+
+Run it inside the pinned Linux check image described in [Operations](OPERATIONS.md#checks); the package builds only on Linux. On 28 November 2026, the focused cover-art and provider-hold tests passed with no container network. A mutation check showed that removing the suffix binding or the side limit fails the tests. No public image was requested, so archive behavior, coverage and rights stay unverified.
 
 ## Required Chinese providers
 

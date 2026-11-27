@@ -1,9 +1,14 @@
 package flow
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -506,4 +511,184 @@ func TestCoverArtListingCache(t *testing.T) {
 	if _, err := observe(); err == nil || calls != 3 {
 		t.Fatalf("cache hit accepted a changed source: calls=%d err=%v", calls, err)
 	}
+}
+
+// coverArtImageFixture serves the documented 307 and 302 redirects to one
+// archive file and then the given final response. It never contacts a network.
+func coverArtImageFixture(t *testing.T, c *coverArtArchive, release, id, first, second string, final func() *http.Response) *int {
+	t.Helper()
+	calls := 0
+	c.client.Transport = coverArtRoundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		redirect := func(status int, location string) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Header: http.Header{"Location": {location}}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		}
+		switch calls {
+		case 1:
+			if r.URL.String() != "https://coverartarchive.org/release/"+release+"/"+id || r.Header.Get("User-Agent") != userAgent {
+				t.Fatalf("unexpected first request: %s", r.URL)
+			}
+			return redirect(http.StatusTemporaryRedirect, first)
+		case 2:
+			if r.URL.String() != first {
+				t.Fatalf("unexpected second request: %s", r.URL)
+			}
+			return redirect(http.StatusFound, second)
+		case 3:
+			if r.URL.String() != second {
+				t.Fatalf("unexpected image request: %s", r.URL)
+			}
+			resp := final()
+			resp.Request = r
+			return resp, nil
+		}
+		t.Fatal("unexpected extra request")
+		return nil, nil
+	})
+	return &calls
+}
+
+func coverArtImageBytes(t *testing.T, format string, width, height int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	img.Set(0, 0, color.RGBA{200, 20, 20, 255})
+	var b bytes.Buffer
+	var err error
+	if format == "png" {
+		err = png.Encode(&b, img)
+	} else {
+		err = jpeg.Encode(&b, img, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func coverArtImageResponse(kind string, data []byte) func() *http.Response {
+	return func() *http.Response {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {kind}}, ContentLength: int64(len(data)), Body: io.NopCloser(bytes.NewReader(data))}
+	}
+}
+
+// Offline validation path for exact image retrieval; see docs/PROVIDER-ENTRY.md.
+func TestCoverArtImageRetrievesExactImage(t *testing.T) {
+	const release, id = "76df3287-6cda-33eb-8e9a-044b5e15ffdd", "829521842"
+	for suffix, kind := range map[string]string{"jpg": "image/jpeg", "png": "image/png"} {
+		t.Run(suffix, func(t *testing.T) {
+			c := newCoverArtArchive(nil)
+			c.interval = 0
+			data := coverArtImageBytes(t, suffix, 64, 48)
+			file := "mbid-" + release + "-" + id + "." + suffix
+			calls := coverArtImageFixture(t, c, release, id,
+				"https://archive.org/download/mbid-"+release+"/"+file,
+				"https://ia800100.us.archive.org/12/items/mbid-"+release+"/"+file,
+				coverArtImageResponse(kind, data))
+			got, err := c.image(t.Context(), release, id)
+			if err != nil || *calls != 3 {
+				t.Fatalf("calls=%d err=%v", *calls, err)
+			}
+			if got.Release != release || got.ID != id || got.Format != suffix || got.Width != 64 || got.Height != 48 || got.SHA256 != artworkHash(data) || !bytes.Equal(got.Data, data) {
+				t.Fatalf("unexpected image: %+v", got)
+			}
+		})
+	}
+}
+
+func TestCoverArtImageRefusesOtherIdentity(t *testing.T) {
+	const release, id = "76df3287-6cda-33eb-8e9a-044b5e15ffdd", "123"
+	file := "mbid-" + release + "-" + id + ".jpg"
+	for name, tc := range map[string]struct {
+		url string
+		hop int
+	}{
+		"other release":     {"https://archive.org/download/mbid-00000000-0000-0000-0000-000000000000/mbid-00000000-0000-0000-0000-000000000000-123.jpg", 0},
+		"release mismatch":  {"https://archive.org/download/mbid-" + release + "/mbid-00000000-0000-0000-0000-000000000000-123.jpg", 0},
+		"longer image id":   {"https://archive.org/download/mbid-" + release + "/mbid-" + release + "-1234.jpg", 0},
+		"thumbnail":         {"https://archive.org/download/mbid-" + release + "/mbid-" + release + "-123_thumb250.jpg", 0},
+		"sized thumbnail":   {"https://archive.org/download/mbid-" + release + "/mbid-" + release + "-123-250.jpg", 0},
+		"unsupported gif":   {"https://archive.org/download/mbid-" + release + "/mbid-" + release + "-123.gif", 0},
+		"listing":           {"https://archive.org/download/mbid-" + release + "/index.json", 0},
+		"insecure":          {"http://archive.org/download/mbid-" + release + "/" + file, 0},
+		"port":              {"https://archive.org:8443/download/mbid-" + release + "/" + file, 0},
+		"query":             {"https://archive.org/download/mbid-" + release + "/" + file + "?x=1", 0},
+		"encoded path":      {"https://archive.org/download/mbid-" + release + "/mbid-" + release + "-123%2Ejpg", 0},
+		"server too early":  {"https://ia800100.us.archive.org/12/items/mbid-" + release + "/" + file, 0},
+		"untrusted server":  {"https://evil.us.archive.org/12/items/mbid-" + release + "/" + file, 1},
+		"server other item": {"https://ia800100.us.archive.org/12/items/mbid-00000000-0000-0000-0000-000000000000/" + file, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := coverArtImageRedirect(tc.url, release, id, tc.hop); err == nil {
+				t.Fatal("unsafe image redirect accepted")
+			}
+		})
+	}
+	c := newCoverArtArchive(nil)
+	c.client.Transport = coverArtRoundTrip(func(r *http.Request) (*http.Response, error) {
+		t.Fatalf("request sent for an invalid identity: %s", r.URL)
+		return nil, nil
+	})
+	for _, bad := range [][2]string{{release, "front"}, {release, "0"}, {release, "0123"}, {release, "123-250"}, {strings.ToUpper(release), id}, {"", id}} {
+		if _, err := c.image(t.Context(), bad[0], bad[1]); err == nil {
+			t.Fatalf("accepted identity %q", bad)
+		}
+	}
+}
+
+func TestCoverArtImageRefusesUnsafeResponses(t *testing.T) {
+	const release, id = "76df3287-6cda-33eb-8e9a-044b5e15ffdd", "829521842"
+	file := func(suffix string) string { return "mbid-" + release + "-" + id + "." + suffix }
+	first := func(suffix string) string { return "https://archive.org/download/mbid-" + release + "/" + file(suffix) }
+	second := func(suffix string) string {
+		return "https://ia800100.us.archive.org/12/items/mbid-" + release + "/" + file(suffix)
+	}
+	jpg := coverArtImageBytes(t, "jpg", 16, 16)
+	pngData := coverArtImageBytes(t, "png", 16, 16)
+	streamed := func(data []byte) func() *http.Response {
+		return func() *http.Response {
+			resp := coverArtImageResponse("image/jpeg", data)()
+			resp.ContentLength = -1
+			return resp
+		}
+	}
+	for name, tc := range map[string]struct {
+		firstSuffix, secondSuffix string
+		final                     func() *http.Response
+	}{
+		"changed suffix":     {"jpg", "png", coverArtImageResponse("image/png", pngData)},
+		"wrong content type": {"jpg", "jpg", coverArtImageResponse("text/html", jpg)},
+		"declared oversize": {"jpg", "jpg", func() *http.Response {
+			r := coverArtImageResponse("image/jpeg", jpg)()
+			r.ContentLength = maxArtworkBytes + 1
+			return r
+		}},
+		"streamed oversize": {"jpg", "jpg", streamed(append(append([]byte(nil), jpg...), make([]byte, maxArtworkBytes)...))},
+		"empty":             {"jpg", "jpg", streamed(nil)},
+		"truncated":         {"jpg", "jpg", coverArtImageResponse("image/jpeg", jpg[:len(jpg)/2])},
+		"png labelled jpeg": {"jpg", "jpg", coverArtImageResponse("image/jpeg", pngData)},
+		"too wide":          {"png", "png", coverArtImageResponse("image/png", coverArtImageBytes(t, "png", maxCoverArtSide+1, 1))},
+		"not found after hops": {"jpg", "jpg", func() *http.Response {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCoverArtArchive(nil)
+			c.interval = 0
+			coverArtImageFixture(t, c, release, id, first(tc.firstSuffix), second(tc.secondSuffix), tc.final)
+			if got, err := c.image(t.Context(), release, id); err == nil || got.Data != nil {
+				t.Fatalf("unsafe image accepted: %+v", got)
+			}
+		})
+	}
+	t.Run("direct image without redirects", func(t *testing.T) {
+		c := newCoverArtArchive(nil)
+		c.client.Transport = coverArtRoundTrip(func(r *http.Request) (*http.Response, error) {
+			resp := coverArtImageResponse("image/jpeg", jpg)()
+			resp.Request = r
+			return resp, nil
+		})
+		if _, err := c.image(t.Context(), release, id); err == nil {
+			t.Fatal("image accepted without the documented redirects")
+		}
+	})
 }
