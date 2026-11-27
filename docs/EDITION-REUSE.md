@@ -242,6 +242,8 @@ Protected-form regressions also check current-byte refusal at preview, save and 
 Refusals compare complete stored records, exact raw draft bytes, History, frozen preview and queue state.
 Exact 524,288-byte controls remain accepted where all other gates pass.
 
+Jobs now offers [capacity hold review and release](CAPACITY-HOLD-RESOLUTION.md). Release preserves the exact record and requires consent after current checks pass. Unsupported evidence and over-limit records stay held.
+
 At that stage, browser rendering, final independent review, assistive technology, race checks and the full suite were not checked.
 Later combined validation is recorded below.
 
