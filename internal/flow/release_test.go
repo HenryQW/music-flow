@@ -385,18 +385,18 @@ func TestReleaseListingPartitionsTracksInSourceOrder(t *testing.T) {
 		!slices.Equal(shown, []int64{3, 4, 1, 2, 6}) {
 		t.Fatalf("expected release 2 with b, release 8 with a and c, then only unassociated d and f: %v", shown)
 	}
-	target, group, err := s.PreviewLeave(t.Context(), 1)
-	if err != nil || target.ID != 1 || len(group) != 2 || group[0].ID != 4 || group[1].ID != 1 {
+	target, group, blocked, err := s.PreviewLeave(t.Context(), 1)
+	if err != nil || blocked != nil || target.ID != 1 || len(group) != 2 || group[0].ID != 4 || group[1].ID != 1 {
 		t.Fatalf("release removal preview: target %d, %d members, error %v", target.ID, len(group), err)
 	}
 	if _, err := s.db.Exec(`UPDATE jobs SET body='{' WHERE id=5`); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.PreviewLeave(t.Context(), 1); err == nil {
+	if _, _, _, err := s.PreviewLeave(t.Context(), 1); err == nil {
 		t.Fatal("release comparison hid an unreadable track")
 	}
-	target, group, err = s.PreviewLeave(t.Context(), 2)
-	if err != nil || target.CanLeave() == nil || len(group) != 0 {
+	target, group, blocked, err = s.PreviewLeave(t.Context(), 2)
+	if err != nil || blocked == nil || len(group) != 0 {
 		t.Fatalf("unassociated track should show its own refusal: %v", err)
 	}
 }
@@ -425,12 +425,12 @@ func TestPreviewLeaveConcurrentMembership(t *testing.T) {
 	reader := sql.OpenDB(qqBoundsConnector{Connector: base, beforeQuery: before, large: new(bool)})
 	defer reader.Close()
 	preview := &Store{db: reader}
-	target, members, err := preview.PreviewLeave(t.Context(), 1)
-	if err != nil || !changed || target.CanLeave() != nil || len(members) != 2 || members[0].ID != target.ID {
+	target, members, blocked, err := preview.PreviewLeave(t.Context(), 1)
+	if err != nil || !changed || blocked != nil || len(members) != 2 || members[0].ID != target.ID {
 		t.Fatalf("inconsistent removal preview: target %d, %d members, concurrent change %t, error %v", target.ID, len(members), changed, err)
 	}
-	target, members, err = preview.PreviewLeave(t.Context(), 1)
-	if err != nil || target.Release != nil || len(members) != 0 {
+	target, members, blocked, err = preview.PreviewLeave(t.Context(), 1)
+	if err != nil || blocked == nil || target.Release != nil || len(members) != 0 {
 		t.Fatalf("subsequent preview missed removal: %v", err)
 	}
 }

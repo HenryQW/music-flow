@@ -367,6 +367,9 @@ type ReleaseGroup struct {
 	First, Shown int   // the 1-based place of the first shown track, and the shown count
 	Members      int
 	Completeness string
+	// Fixed reports that no member can leave: the release has an accepted
+	// Classical composer authority or an unusable composer record.
+	Fixed bool
 }
 
 // Last is the 1-based place of the last shown track in its group.
@@ -501,6 +504,11 @@ func (s *Store) ReleasePage(ctx context.Context, page int, release int64, chosen
 		}
 		if k.member {
 			g.Completeness = coverage.summary()
+			blocked, err := classicalLeaveBlock(tx, k.release)
+			if err != nil {
+				return l, err
+			}
+			g.Fixed = blocked != nil
 		}
 		l.Groups = append(l.Groups, g)
 		i = min(last, end)
@@ -663,36 +671,44 @@ func (j Job) CanLeave() error {
 		return errors.New("this track belongs to no release")
 	case j.State == "active" || j.State == "queued" || j.Pending != nil:
 		return errors.New("this track has queued, processing or pending publication work; let it finish first")
+	case j.Classical != nil:
+		return errClassicalMembership
 	}
 	return nil
 }
 
 // PreviewLeave reads the displayed track and its release members from one
-// snapshot. A track that cannot leave needs only its own history and state.
-func (s *Store) PreviewLeave(ctx context.Context, id int64) (Job, []Job, error) {
+// snapshot. blocked explains why the track cannot leave, including an
+// accepted Classical composer authority of its release. A blocked track needs
+// only its own history and state.
+func (s *Store) PreviewLeave(ctx context.Context, id int64) (j Job, group []Job, blocked, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return Job{}, nil, err
+		return Job{}, nil, nil, err
 	}
 	defer tx.Rollback()
-	j, _, err := readJobWithBody(tx, id)
+	j, _, err = readJobWithBody(tx, id)
 	if err != nil {
-		return Job{}, nil, err
+		return Job{}, nil, nil, err
 	}
-	if err := resolveChineseAlbumHistory(tx, &j); err != nil {
-		return Job{}, nil, err
+	if err = resolveChineseAlbumHistory(tx, &j); err != nil {
+		return Job{}, nil, nil, err
 	}
-	var group []Job
-	if j.CanLeave() == nil {
+	if blocked = j.CanLeave(); blocked == nil {
+		if blocked, err = classicalLeaveBlock(tx, j.Release.ID); err != nil {
+			return Job{}, nil, nil, err
+		}
+	}
+	if blocked == nil {
 		group, err = readReleaseMembers(tx, j)
 		if err != nil {
-			return Job{}, nil, err
+			return Job{}, nil, nil, err
 		}
 		slices.SortFunc(group, compareJobSource)
 	}
-	return j, group, tx.Commit()
+	return j, group, blocked, tx.Commit()
 }
 
 // Leave removes a track from its release after the administrator confirmed
