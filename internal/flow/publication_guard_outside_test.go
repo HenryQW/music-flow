@@ -90,7 +90,7 @@ func (c *outsideFaultConn) QueryContext(ctx context.Context, q string, args []dr
 		if guard {
 			id, _ = args[len(args)-1].Value.(int64)
 		}
-		row := strings.Contains(q, "SELECT j.body, j.source, h.body_hash FROM jobs j LEFT JOIN edition_capacity_holds")
+		row := q == publicationWaitRecord
 		hit := false
 		if p.name == "Publication journal" {
 			if guard && id == f.target {

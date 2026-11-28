@@ -700,6 +700,12 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
  CREATE INDEX IF NOT EXISTS release_itunes_album_previews_release ON release_itunes_album_previews(release);
  CREATE TABLE IF NOT EXISTS release_itunes_album_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS release_itunes_album_applications_release ON release_itunes_album_applications(release);
+ CREATE TABLE IF NOT EXISTS release_album_fallback_observations(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_album_fallback_observations_release ON release_album_fallback_observations(release);
+ CREATE TABLE IF NOT EXISTS release_album_fallback_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_album_fallback_previews_release ON release_album_fallback_previews(release);
+ CREATE TABLE IF NOT EXISTS release_album_fallback_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS release_album_fallback_applications_release ON release_album_fallback_applications(release);
  CREATE TABLE IF NOT EXISTS release_album_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS release_album_previews_release ON release_album_previews(release);
  CREATE TABLE IF NOT EXISTS release_album_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);

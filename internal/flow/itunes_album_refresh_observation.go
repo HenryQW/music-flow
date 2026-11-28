@@ -65,13 +65,19 @@ func (s *Store) checkITunesAlbumRefreshPriorityUsing(q albumReadQuery) error {
 }
 
 func readITunesAlbumRefreshAttempt(raw []byte, id int64) (ITunesAlbumRefreshAttempt, error) {
+	return readITunesAlbumAttemptOrdered(raw, id, itunesAlbumRefreshOrderValid)
+}
+
+// readITunesAlbumAttemptOrdered validates a saved iTunes ALBUM request whose
+// source order the caller's action accepts.
+func readITunesAlbumAttemptOrdered(raw []byte, id int64, orderValid func([]string) bool) (ITunesAlbumRefreshAttempt, error) {
 	var a ITunesAlbumRefreshAttempt
 	bad := errors.New("unsupported or damaged saved iTunes ALBUM request; it was preserved")
 	if len(raw) == 0 || len(raw) > maxProviderAlbumBytes || !json.Valid(raw) || !validJSONUnicode(raw) || checkEditionRawEvidence(raw, reflect.TypeOf(a), 0) != nil || readSavedMediumFormat(raw, []string{"Version", "Status", "Failure", "Release", "Title", "Store", "CollectionID", "Response", "Members", "Order", "Epoch", "ConsentedAt", "ObservedAt"}, "", &a) != nil {
 		return a, bad
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || validateDateMemberFields(fields, "Members") != nil || id < 1 || a.Version != 1 || !mbid.MatchString(a.Release) || !validDateMembers(a.Members) || !itunesAlbumRefreshOrderValid(a.Order) || a.ConsentedAt.IsZero() || len(a.Response) > maxCollectionWireBytes || len(a.Failure) > 2000 || a.CollectionID <= 0 || !slices.ContainsFunc(Stores, func(x struct{ Code, Name string }) bool { return x.Code == a.Store }) {
+	if json.Unmarshal(raw, &fields) != nil || validateDateMemberFields(fields, "Members") != nil || id < 1 || a.Version != 1 || !mbid.MatchString(a.Release) || !validDateMembers(a.Members) || !orderValid(a.Order) || a.ConsentedAt.IsZero() || len(a.Response) > maxCollectionWireBytes || len(a.Failure) > 2000 || a.CollectionID <= 0 || !slices.ContainsFunc(Stores, func(x struct{ Code, Name string }) bool { return x.Code == a.Store }) {
 		return a, bad
 	}
 	switch a.Status {

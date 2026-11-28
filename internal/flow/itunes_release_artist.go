@@ -17,19 +17,28 @@ import (
 // ErrITunesReleaseArtistStorage marks a database failure, not a refusal of the request.
 var ErrITunesReleaseArtistStorage = errors.New("iTunes album artist evidence could not be read or saved")
 
-func artistStorageError(err error) error {
+func isStorageError(err error) bool {
 	var sqliteErr *sqlite.Error
-	if errors.As(err, &sqliteErr) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone) {
+	return errors.As(err, &sqliteErr) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone)
+}
+
+func artistStorageError(err error) error {
+	if isStorageError(err) {
 		return errors.Join(ErrITunesReleaseArtistStorage, err)
 	}
 	return err
 }
 
-// Count and size all retained artist observations of one release in SQL.
+// releaseEvidenceUsage counts and sizes all retained rows of one release in SQL.
 // The sum is bounded because admission refuses rows beyond these limits.
-func itunesArtistObservationUsage(q albumReadQuery, release int64) (int, int, error) {
+func releaseEvidenceUsage(q albumReadQuery, table string, release int64) (int, int, error) {
 	var count, bytes int
-	err := q.QueryRow(`SELECT count(*),coalesce(sum(octet_length(body)),0) FROM release_itunes_artist_observations WHERE release=?`, release).Scan(&count, &bytes)
+	err := q.QueryRow(`SELECT count(*),coalesce(sum(octet_length(body)),0) FROM `+table+` WHERE release=?`, release).Scan(&count, &bytes)
+	return count, bytes, err
+}
+
+func itunesArtistObservationUsage(q albumReadQuery, release int64) (int, int, error) {
+	count, bytes, err := releaseEvidenceUsage(q, "release_itunes_artist_observations", release)
 	return count, bytes, artistStorageError(err)
 }
 
