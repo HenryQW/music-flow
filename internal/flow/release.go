@@ -3,11 +3,13 @@ package flow
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -696,11 +698,13 @@ func (s *Store) PreviewLeave(ctx context.Context, id int64) (Job, []Job, error) 
 // Leave removes a track from its release after the administrator confirmed
 // it on the version rev. Only the membership changes, with one history
 // event; approval, state, skip, owned files and the job message stay. The
-// release keeps its number, which is never used again.
+// release keeps its number, which is never used again. The write refuses a
+// track, or an approved track's destination folder group, that changed after
+// these checks.
 func (s *Store) Leave(id int64, rev int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, e := s.get(id)
+	j, body, e := s.getWithBody(id)
 	if e != nil {
 		return e
 	}
@@ -710,17 +714,23 @@ func (s *Store) Leave(id int64, rev int) error {
 	if e = j.CanLeave(); e != nil {
 		return e
 	}
+	folder := filepath.Dir(j.Source)
+	var bodies map[int64]reviewJobBody
 	if j.Approved != nil {
-		jobs, err := s.list()
+		jobs, snapshot, err := s.listWithBodies(0, folder, id)
 		if err != nil {
 			return err
 		}
+		if own := snapshot[id]; own.hash != sha256.Sum256([]byte(body)) || own.source != j.Source {
+			return errors.New("a track changed during review; reload and try again")
+		}
+		bodies = snapshot
 		prospective := j
 		prospective.Release = nil
 		prospective.DraftDate = nil
 		// Leaving keeps the saved approval even when a new identity is under review.
 		prospective.NewIdentity = ""
-		if err := s.checkReviewedDateGroup(jobs, prospective, *j.Approved); err != nil {
+		if err := s.checkReviewedDateGroupSnapshot(jobs, prospective, *j.Approved, bodies); err != nil {
 			return err
 		}
 	}
@@ -731,7 +741,11 @@ func (s *Store) Leave(id int64, rev int) error {
 	j.Release, j.DraftRelease = nil, nil
 	j.DraftEditionReuse = nil
 	j.DraftDate = nil
-	return s.save(&j)
+	if bodies == nil {
+		// An unapproved track has no destination date group to check.
+		return s.saveIfBody(&j, body)
+	}
+	return s.update(func(tx *sql.Tx) error { return checkJobBodies(tx, bodies, 0, folder, id) }, &j)
 }
 
 // Completeness describes how many positions of a release have approved
