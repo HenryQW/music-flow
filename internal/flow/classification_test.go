@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"go.senan.xyz/taglib"
 )
@@ -235,7 +236,7 @@ func TestClassificationDraftLifecycleAndRollback(t *testing.T) {
 			}
 		})
 	}
-	for _, action := range []string{"save", "discard"} {
+	for _, action := range []string{"save", "discard", "accept"} {
 		for _, table := range []string{"jobs", "history"} {
 			t.Run(action+"/"+table, func(t *testing.T) {
 				s, _ := testStore(t)
@@ -243,6 +244,9 @@ func TestClassificationDraftLifecycleAndRollback(t *testing.T) {
 				j, _, _ := reviewedRelationships(t, s, "manual")
 				if action == "discard" {
 					j = saveClassification(t, s, j, "Uncertain")
+				}
+				if action == "accept" {
+					j = saveClassification(t, s, j, "Non-classical")
 				}
 				history, _ := s.History(j.ID)
 				op := "UPDATE"
@@ -252,7 +256,12 @@ func TestClassificationDraftLifecycleAndRollback(t *testing.T) {
 				if _, err := s.db.Exec(fmt.Sprintf("CREATE TRIGGER refuse_classification BEFORE %s ON %s BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END", op, table)); err != nil {
 					t.Fatal(err)
 				}
-				err := s.SetClassificationDraft(j.ID, j.Revision, j.SourceHash, form(j), action == "save", "Uncertain", "Catalogue", "Reasoning", true)
+				var err error
+				if action == "accept" {
+					err = s.AcceptClassificationDraft(j.ID, j.Revision, j.SourceHash, form(j), true)
+				} else {
+					err = s.SetClassificationDraft(j.ID, j.Revision, j.SourceHash, form(j), action == "save", "Uncertain", "Catalogue", "Reasoning", true)
+				}
 				after, _ := s.History(j.ID)
 				if err == nil || !strings.Contains(err.Error(), "synthetic failure") || !reflect.DeepEqual(j, jobAt(t, s, j.Source)) || !reflect.DeepEqual(history, after) {
 					t.Fatal("draft save was not atomic", err)
@@ -324,5 +333,189 @@ func TestClassificationDraftLinkAndFrozenInitial(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(s.OutputPath, "library/unrelated.txt")); err != nil || string(b) != "unrelated" {
 		t.Fatal("unrelated output changed", err)
+	}
+}
+
+func acceptClassification(t *testing.T, s *Store, j Job) Job {
+	t.Helper()
+	if err := s.AcceptClassificationDraft(j.ID, j.Revision, j.SourceHash, form(j), true); err != nil {
+		t.Fatal(err)
+	}
+	return jobAt(t, s, j.Source)
+}
+
+// forceAcceptConsent bypasses the consent gate to prove the final recheck.
+func forceAcceptConsent(t *testing.T, s *Store, j Job) Job {
+	t.Helper()
+	d := *j.DraftClassification
+	d.AcceptConsent = time.Now().UTC()
+	j.DraftClassification = &d
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	return jobAt(t, s, j.Source)
+}
+
+func TestClassificationAcceptanceRebuildAndRestart(t *testing.T) {
+	s, reopen := testStore(t)
+	defer func() { s.Close() }()
+	j, _, f := reviewedRelationships(t, s, "manual")
+	calls := f.count()
+	j = saveClassification(t, s, j, "Non-classical")
+	for _, refused := range []struct {
+		name    string
+		rev     int
+		hash    string
+		consent bool
+	}{{"consent", j.Revision, j.SourceHash, false}, {"revision", j.Revision - 1, j.SourceHash, true}, {"source", j.Revision, "wrong", true}} {
+		if err := s.AcceptClassificationDraft(j.ID, refused.rev, refused.hash, form(j), refused.consent); err == nil || !reflect.DeepEqual(j, jobAt(t, s, j.Source)) {
+			t.Fatal("stale or unconsented acceptance saved", refused.name, err)
+		}
+	}
+	draft := *j.DraftClassification
+	j = acceptClassification(t, s, j)
+	if err := s.AcceptClassificationDraft(j.ID, j.Revision, j.SourceHash, form(j), true); err == nil {
+		t.Fatal("repeated acceptance replaced consent")
+	}
+	if err := s.PrepareInitial(j.ID, j.Revision, j.SourceHash, s.Settings().Priority, initialInput(j), true); err == nil || !strings.Contains(err.Error(), "explicitly discard") {
+		t.Fatal("accepted draft entered the initial library", err)
+	}
+	s.Close()
+	s = reopen()
+	if got := jobAt(t, s, j.Source); !reflect.DeepEqual(got, j) || got.Approved != nil || got.Classification != nil {
+		t.Fatal("acceptance consent changed approval or did not survive restart")
+	}
+	j = approveMapping(t, s, j)
+	c := j.Classification
+	if c == nil {
+		t.Fatal("missing accepted classification")
+	}
+	draft.AcceptConsent, draft.AcceptedAt = c.AcceptConsent, c.AcceptedAt
+	if j.DraftClassification != nil || c.AcceptConsent.IsZero() || c.AcceptedAt.IsZero() || !reflect.DeepEqual(*c, draft) || j.Classical != nil {
+		t.Fatal("approval did not record the exact accepted classification", c)
+	}
+	for _, key := range []string{"GENRE", "COMPOSER", "WORK"} {
+		if !reflect.DeepEqual(j.Approved.Tags[key], j.Proposed.Tags[key]) {
+			t.Fatal("classification changed imported field", key, j.Approved.Tags[key])
+		}
+	}
+	j = publishMapping(t, s, j)
+	if err := s.Action(j.ID, j.Revision, "rebuild"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = reopen()
+	j = publishMapping(t, s, jobAt(t, s, j.Source))
+	if !reflect.DeepEqual(j.Classification, c) || f.count() != calls {
+		t.Fatal("ordinary rebuild did not reuse accepted classification or asked a provider")
+	}
+}
+
+func TestClassificationAcceptanceGates(t *testing.T) {
+	t.Run("uncertain", func(t *testing.T) {
+		s, _ := testStore(t)
+		defer s.Close()
+		j, _, _ := reviewedRelationships(t, s, "manual")
+		j = saveClassification(t, s, j, "Uncertain")
+		if err := s.AcceptClassificationDraft(j.ID, j.Revision, j.SourceHash, form(j), true); err == nil || !strings.Contains(err.Error(), "Uncertain") {
+			t.Fatal("uncertain classification accepted", err)
+		}
+		if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Identity", false, false, false, true, j.Profile); err == nil || !reflect.DeepEqual(j, jobAt(t, s, j.Source)) {
+			t.Fatal("uncertain draft left review", err)
+		}
+	})
+	t.Run("classical-without-mapping", func(t *testing.T) {
+		s, _ := testStore(t)
+		defer s.Close()
+		j, _, _ := reviewedRelationships(t, s, "manual")
+		j = saveClassification(t, s, j, "Classical")
+		if err := s.AcceptClassificationDraft(j.ID, j.Revision, j.SourceHash, form(j), true); err == nil || !strings.Contains(err.Error(), "classical mapping") || !reflect.DeepEqual(j, jobAt(t, s, j.Source)) {
+			t.Fatal("Classical consent offered where no mapping is possible", err)
+		}
+		if p := s.ClassificationAcceptProblem(j); !strings.Contains(p, "classical mapping") {
+			t.Fatal("review would offer an acceptance the server refuses", p)
+		}
+		j = forceAcceptConsent(t, s, j)
+		if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Identity", false, false, false, true, j.Profile); err == nil || !strings.Contains(err.Error(), "classical mapping") || !reflect.DeepEqual(j, jobAt(t, s, j.Source)) {
+			t.Fatal("final approval did not recheck Classical mapping", err)
+		}
+	})
+	t.Run("different-identity-audit", func(t *testing.T) {
+		s, _ := testStore(t)
+		defer s.Close()
+		j, _, _ := differentRelationshipReview(t, s, true)
+		j.Classification = &ClassificationDraft{Source: j.Source, SourceHash: "earlier-version", Result: "Classical", Reference: "Earlier <catalogue>", Note: "Earlier reasoning", AcceptedAt: time.Now().UTC()}
+		if err := s.save(&j); err != nil {
+			t.Fatal(err)
+		}
+		j = saveClassification(t, s, jobAt(t, s, j.Source), "Classical")
+		if err := s.AcceptClassificationDraft(j.ID, j.Revision, j.SourceHash, form(j), true); err == nil || !strings.Contains(err.Error(), "different-identity") {
+			t.Fatal("Classical consent offered in a different-identity review", err)
+		}
+		if err := s.SetClassificationDraft(j.ID, j.Revision, j.SourceHash, form(j), false, "", "", "", true); err != nil {
+			t.Fatal(err)
+		}
+		j = acceptClassification(t, s, saveClassification(t, s, jobAt(t, s, j.Source), "Non-classical"))
+		if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Identity", false, false, false, true, j.Profile); err != nil {
+			t.Fatal(err)
+		}
+		history, err := s.History(j.ID)
+		if err != nil || len(history) == 0 {
+			t.Fatal(err)
+		}
+		message := history[len(history)-1].Message
+		for _, want := range []string{"Earlier accepted classification Classical for source version earlier-version", `"Earlier <catalogue>"`, "Manual classification Non-classical accepted", `"Catalogue <edition> page 3"`} {
+			if !strings.Contains(message, want) {
+				t.Fatal("approval History lacks classification audit", want, message)
+			}
+		}
+		if c := jobAt(t, s, j.Source).Classification; c == nil || c.Result != "Non-classical" {
+			t.Fatal("different-identity approval did not replace the accepted classification", c)
+		}
+	})
+	t.Run("identity-changed", func(t *testing.T) {
+		s, _ := testStore(t)
+		defer s.Close()
+		j, _, _ := reviewedRelationships(t, s, "manual")
+		j = acceptClassification(t, s, saveClassification(t, s, j, "Non-classical"))
+		// Simulate a stale stored draft that no longer matches the reviewed identity.
+		if _, err := s.db.Exec(`UPDATE jobs SET body = json_set(body, '$.DraftClassification.Identity.Note', 'Older identity') WHERE id = ?`, j.ID); err != nil {
+			t.Fatal(err)
+		}
+		j = jobAt(t, s, j.Source)
+		if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Identity", false, false, false, true, j.Profile); err == nil || !strings.Contains(err.Error(), "identity changed") {
+			t.Fatal("stale accepted draft was promoted", err)
+		}
+	})
+	for _, result := range []string{"Classical", "Non-classical"} {
+		t.Run("mapping/"+result, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			j := composerFixture(t, s)
+			acceptMappingAuthority(t, s, j)
+			j = saveClassification(t, s, jobAt(t, s, j.Source), result)
+			if result == "Non-classical" {
+				// Accepted release authority requires a mapping, which contradicts Non-classical.
+				if err := s.AcceptClassificationDraft(j.ID, j.Revision, j.SourceHash, form(j), true); err == nil || !strings.Contains(err.Error(), "composer authority") || !reflect.DeepEqual(j, jobAt(t, s, j.Source)) {
+					t.Fatal("Non-classical dead end offered acceptance", err)
+				}
+				if p := s.ClassificationAcceptProblem(j); !strings.Contains(p, "composer authority") {
+					t.Fatal("review would offer an acceptance the server refuses", p)
+				}
+				j = saveMapping(t, s, forceAcceptConsent(t, s, j))
+				if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Identity", false, false, false, true, j.Profile); err == nil || !strings.Contains(err.Error(), "contradicts") {
+					t.Fatal("Non-classical accepted beside a classical mapping", err)
+				}
+				return
+			}
+			if p := s.ClassificationAcceptProblem(j); p != "" {
+				t.Fatal("possible mapping hid Classical acceptance", p)
+			}
+			j = saveMapping(t, s, acceptClassification(t, s, j))
+			j = approveMapping(t, s, j)
+			if j.Classification == nil || j.Classification.Result != "Classical" || j.Classical == nil {
+				t.Fatal("Classical acceptance did not accompany its mapping")
+			}
+		})
 	}
 }

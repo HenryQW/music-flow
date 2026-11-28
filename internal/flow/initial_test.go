@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -485,5 +486,64 @@ func TestInitialPrepareRollbackAndSourceInvalidation(t *testing.T) {
 	}
 	if err = s.ApplyInitial(number, true); err == nil {
 		t.Fatal("changed scanned source approved")
+	}
+}
+
+// Initial requests read sources before the store lock. The locked path reuses
+// a digest only while the file is unchanged.
+func TestInitialSourceHashesOutsideStoreLock(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	a, b := initialPair(t, s)
+	a = prepareInitial(t, s, a, initialInput(a))
+	b = prepareInitial(t, s, b, initialInput(b))
+	number, err := s.PreviewInitial(revisions(a, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	done := make(chan [2]context.Context, 1)
+	go func() {
+		done <- [2]context.Context{
+			s.initialSourceHashes(initialSourcesByID, MaxInitialRecordBytes, initialIDs(revisions(a, b)), MaxInitialTracks),
+			s.initialSourceHashes(initialSourcesByPreview, MaxInitialRecordBytes, number, MaxInitialPreviewBytes, MaxInitialTracks),
+		}
+	}()
+	var ctxs [2]context.Context
+	select {
+	case ctxs = <-done:
+	case <-time.After(10 * time.Second):
+	}
+	s.mu.Unlock()
+	if ctxs[0] == nil {
+		t.Fatal("source hashing waited for the store lock")
+	}
+	for _, ctx := range ctxs {
+		hashes, _ := ctx.Value(earlyHashesKey{}).(earlyHashes)
+		for _, j := range []Job{a, b} {
+			if got := hashes.files[j.Source].hash; got != j.SourceHash {
+				t.Fatalf("early digest for %s = %q, want %q", j.Source, got, j.SourceHash)
+			}
+		}
+	}
+	// A same-size rewrite after the early read must be hashed again.
+	data, err := s.input.ReadFile(b.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-1] ^= 1
+	if err = s.input.WriteFile(b.Source, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := rootHashContext(ctxs[1], s.input, b.Source); err != nil || h == b.SourceHash {
+		t.Fatalf("changed source reused its early digest: %v", err)
+	}
+	if err = s.ApplyInitial(number, true); err == nil || !strings.Contains(err.Error(), "source changed") {
+		t.Fatalf("apply after source change = %v", err)
+	}
+	for _, j := range []Job{a, b} {
+		if got := jobAt(t, s, j.Source); got.Approved != nil || got.State != "review" {
+			t.Fatalf("%s approved after a source change", j.Source)
+		}
 	}
 }
