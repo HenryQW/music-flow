@@ -15,6 +15,9 @@ import (
 func TestReviewJobsPreservesListBehavior(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
+	if err := s.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
 	first := recordingSearchJob(t, s)
 	other := Job{Source: "other.flac", State: "published", Message: strings.Repeat("x", 2<<20)}
 	if err := s.save(&other); err != nil {
@@ -218,6 +221,9 @@ func TestQQMusicHistoryConcurrentOversizedSnapshot(t *testing.T) {
 func TestReviewListLegacyHoldAndReplacement(t *testing.T) {
 	s, reopen := testStore(t)
 	defer func() { s.Close() }()
+	if err := s.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
 	j := recordingSearchJob(t, s)
 	if _, err := s.db.Exec(`DROP TRIGGER review_list_insert; DROP TRIGGER review_list_update;
  DROP TRIGGER review_list_delete; DROP TABLE review_list`); err != nil {
