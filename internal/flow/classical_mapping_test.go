@@ -2,6 +2,7 @@ package flow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -165,6 +166,26 @@ func TestClassicalMappingPublicationAndSameIdentityLifecycle(t *testing.T) {
 	}
 }
 
+// leaveOffered reports whether the Releases listing and the removal preview
+// offer removal of j; they must agree.
+func leaveOffered(t *testing.T, s *Store, j Job) bool {
+	t.Helper()
+	l, err := s.ReleasePage(t.Context(), 1, j.Release.ID, nil, func(Job) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(l.Groups, func(g ReleaseGroup) bool { return g.Member && g.Release == j.Release.ID })
+	got, _, blocked, err := s.PreviewLeave(t.Context(), j.ID)
+	if i < 0 || err != nil {
+		t.Fatal("release listing or removal preview failed", err)
+	}
+	listed := !l.Groups[i].Fixed && got.CanLeave() == nil
+	if listed != (blocked == nil) {
+		t.Fatal("release listing and removal preview disagree")
+	}
+	return listed
+}
+
 func TestClassicalMappingAuthorityConsentAndStaleness(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
@@ -172,6 +193,9 @@ func TestClassicalMappingAuthorityConsentAndStaleness(t *testing.T) {
 	p, _ := s.ClassicalMappingPreview(j.ID)
 	if err := s.SaveClassicalMapping(j.ID, j.Revision, j.SourceHash, p.Hash, principalCredits(), true, true); err == nil {
 		t.Fatal("unaccepted authority used")
+	}
+	if !leaveOffered(t, s, j) {
+		t.Fatal("unaccepted composer draft hid ordinary removal")
 	}
 	acceptMappingAuthority(t, s, j)
 	p, _ = s.ClassicalMappingPreview(j.ID)
@@ -207,6 +231,9 @@ func TestClassicalMappingAuthorityConsentAndStaleness(t *testing.T) {
 	}
 	if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Independent identity", false, false, false, true, 0); err == nil {
 		t.Fatal("first approval bypassed mapping without a draft")
+	}
+	if leaveOffered(t, s, j) {
+		t.Fatal("removal offered that the accepted Classical release refuses")
 	}
 	if err := s.Leave(j.ID, j.Revision); err == nil {
 		t.Fatal("membership bypassed required mapping")
@@ -347,7 +374,12 @@ func TestClassicalMappingBypassAndRollback(t *testing.T) {
 		{"track artist", func() error {
 			return s.CorrectTrack(j.ID, j.Revision, map[string][]string{"ARTIST": {"Override"}}, "New original credit", true, true)
 		}},
-		{"membership", func() error { return s.Leave(j.ID, j.Revision) }},
+		{"membership", func() error {
+			if !errors.Is(j.CanLeave(), errClassicalMembership) {
+				t.Error("mapped track offered removal")
+			}
+			return s.Leave(j.ID, j.Revision)
+		}},
 		{"optional composer", func() error {
 			return s.VerifyIdentifiers(j.ID, j.Revision, nil, map[string]string{"COMPOSER": "uncertain"})
 		}},

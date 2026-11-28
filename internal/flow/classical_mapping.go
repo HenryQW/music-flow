@@ -432,7 +432,7 @@ func guardClassicalSave(tx holdQuery, jobs ...*Job) error {
 					}
 				}
 				if !moved {
-					return errors.New("accepted Classical release membership cannot be removed; different-identity conversion is not supported")
+					return errClassicalMembership
 				}
 			}
 		}
@@ -475,6 +475,26 @@ func guardClassicalSave(tx holdQuery, jobs ...*Job) error {
 		}
 	}
 	return nil
+}
+
+var errClassicalMembership = errors.New("accepted Classical release membership cannot be removed; different-identity conversion is not supported")
+
+// classicalLeaveBlock explains why guardClassicalSave refuses every member
+// leaving release: an accepted composer authority or an unusable composer
+// record. It reads one record per release. A database error is returned as err.
+func classicalLeaveBlock(q interface{ QueryRow(string, ...any) *sql.Row }, release int64) (blocked, err error) {
+	p, err := composerRecordFrom(q, release)
+	var decode composerDecodeError
+	var invalid composerInvalidError
+	switch {
+	case errors.As(err, &decode) || errors.As(err, &invalid) || errors.Is(err, errComposerRecordTooLarge):
+		return err, nil
+	case err != nil:
+		return nil, err
+	case !p.AcceptedAt.IsZero():
+		return errClassicalMembership, nil
+	}
+	return nil, nil
 }
 
 func (s *Store) checkClassicalPublication(j Job) error {
