@@ -168,6 +168,9 @@ func TestReviewOversizedOrdinaryApprovalAdmission(t *testing.T) {
 	for _, size := range []int{flow.MaxInitialRecordBytes + 1, flow.MaxInitialJobBytes + 1} {
 		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			f := recordingIdentityWebFixtureWithTransport(t, false)
+			if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := f.db.Exec("UPDATE jobs SET body=json_remove(body,'$.RecordingSearch') || ? WHERE id=?", strings.Repeat(" ", size), f.job.ID); err != nil {
 				t.Fatal(err)
 			}

@@ -152,6 +152,22 @@ func TestAutoQueueDurableRouting(t *testing.T) {
 	if got := autoQueueStatus(t, s, first.ID); got.Status != "" {
 		t.Fatal(got)
 	}
+	s.Close()
+	s = reopen()
+	if enabled, revision, err := s.AutoMatchPolicy(); err != nil || enabled || revision != 2 {
+		t.Fatalf("restart after stop: enabled=%v revision=%d error=%v", enabled, revision, err)
+	}
+	if got := autoQueueVisible(t, s); len(got) != 3 {
+		t.Fatalf("stopped review list: %v", got)
+	}
+	called := false
+	s.autoMatchSearch = func(context.Context, Job) (AutoMatchResult, error) {
+		called = true
+		return AutoMatchResult{}, nil
+	}
+	if err := s.autoMatchOne(t.Context()); err != nil || called {
+		t.Fatalf("stopped matcher dispatched: called=%v error=%v", called, err)
+	}
 }
 
 func TestAutoQueueRetriesAndFairness(t *testing.T) {

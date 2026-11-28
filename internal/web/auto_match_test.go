@@ -21,6 +21,9 @@ func TestAutoMatchSettingsAndReview(t *testing.T) {
 	if w := f.request("GET", "/review", "", ""); w.Code != 200 || strings.Contains(w.Body.String(), `href="/review?id=1"`) {
 		t.Fatal("default matching did not defer manual review", w.Code)
 	}
+	if w := f.request("GET", "/jobs", "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "View matching progress") {
+		t.Fatal("jobs did not show default matching progress", w.Code)
+	}
 	form.Add("mode", "stop")
 	if w := f.request("POST", route, form.Encode(), ""); w.Code != http.StatusBadRequest {
 		t.Fatal("ambiguous matching policy accepted", w.Code)
@@ -42,6 +45,9 @@ func TestAutoMatchSettingsAndReview(t *testing.T) {
 	}
 	if w := f.request("GET", "/review", "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `href="/review?id=1"`) {
 		t.Fatal("manual review did not resume", w.Code)
+	}
+	if w := f.request("GET", "/jobs", "", ""); w.Code != 200 || strings.Contains(w.Body.String(), "View matching progress") {
+		t.Fatal("jobs retained matching progress after stop", w.Code)
 	}
 	form.Set("revision", "0")
 	form.Set("mode", "start")
