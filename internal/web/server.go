@@ -2546,7 +2546,11 @@ func (s *Server) releases(w http.ResponseWriter, r *http.Request, csrf string) {
 	p := Page{Title: "Releases", CSRF: csrf, ReleaseList: listing, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, ITunesArtistRefreshReleases: itunesArtists, AlbumTitleFallbackReleases: fallbacks, ReleasesUnavailable: e != nil, Notice: query.Get("notice")}
 	if e == nil {
 		for _, g := range listing.Groups {
-			p.ReleaseGroups = append(p.ReleaseGroups, releaseGroup{g, rows[:g.Shown]})
+			shown := rows[:g.Shown]
+			for i := range shown {
+				shown[i].Leavable = shown[i].Leavable && !g.Fixed
+			}
+			p.ReleaseGroups = append(p.ReleaseGroups, releaseGroup{g, shown})
 			rows = rows[g.Shown:]
 		}
 	}
@@ -2627,13 +2631,13 @@ func (s *Server) associate(w http.ResponseWriter, r *http.Request, csrf string) 
 
 // leaveView shows a member with its release, or why it cannot leave.
 func (s *Server) leaveView(ctx context.Context, csrf string, n int64) (Page, error) {
-	j, group, err := s.store.PreviewLeave(ctx, n)
+	j, group, blocked, err := s.store.PreviewLeave(ctx, n)
 	if err != nil {
 		return Page{}, err
 	}
 	p := Page{Title: "Leave", CSRF: csrf, Job: j}
-	if err := j.CanLeave(); err != nil {
-		p.Blocked = humanize(err.Error())
+	if blocked != nil {
+		p.Blocked = humanize(blocked.Error())
 	} else {
 		p.Association = flow.Association{Release: j.Release.ID, Tracks: group}
 	}
