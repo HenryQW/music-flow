@@ -68,6 +68,46 @@ func TestAlbumTitleFallbackWebEscapingAndAuthentication(t *testing.T) {
 	if releases := f.request("GET", "/releases", "", ""); releases.Code != 200 || !strings.Contains(releases.Body.String(), `href="/release/album-title-fallback?release=1"`) {
 		t.Fatal("saved fallback request is not reachable from releases", releases.Code)
 	}
+	// Each written decision needs its own affirmative consent; missing input is refused.
+	counts := func() (int, int) {
+		var observations, previews int
+		if err := f.db.QueryRow("SELECT (SELECT count(*) FROM release_album_fallback_observations),(SELECT count(*) FROM release_album_fallback_previews)").Scan(&observations, &previews); err != nil {
+			t.Fatal(err)
+		}
+		return observations, previews
+	}
+	preview := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "attempt": {"1"}, "title_note": {"Booklet identifies the original title"}, "nonmixed_note": {"Booklet confirms a single language"}}
+	for _, consent := range []string{"", "title_consent", "nonmixed_consent"} {
+		form := url.Values{}
+		for k, v := range preview {
+			form[k] = v
+		}
+		if consent != "" {
+			form.Set(consent, "yes")
+		}
+		if w := f.request("POST", "/release/album-title-fallback/preview", form.Encode(), ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "separate consents") {
+			t.Fatal("preview without both consents was not refused", consent, w.Code, w.Body.String())
+		}
+	}
+	missing := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "attempt": {"1"}, "nonmixed_note": {"Booklet confirms a single language"}, "title_consent": {"yes"}, "nonmixed_consent": {"yes"}}
+	if w := f.request("POST", "/release/album-title-fallback/preview", missing.Encode(), ""); w.Code != http.StatusBadRequest {
+		t.Fatal("preview without title evidence was accepted", w.Code)
+	}
+	observe := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "snapshot": {"token"}}
+	if w := f.request("POST", "/release/album-title-fallback/observe", observe.Encode(), ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "consent") {
+		t.Fatal("request without consent was not refused", w.Code)
+	}
+	if observations, previews := counts(); observations != 1 || previews != 0 {
+		t.Fatal("refused form changed saved evidence", observations, previews)
+	}
+	// A storage failure names no database detail.
+	if _, err := f.db.Exec("ALTER TABLE release_album_fallback_applications RENAME TO hidden_fallback_applications"); err != nil {
+		t.Fatal(err)
+	}
+	broken := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "preview": {"1"}, "apply_consent": {"yes"}}
+	if w := f.request("POST", "/release/album-title-fallback/apply", broken.Encode(), ""); w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "no such table") || strings.Contains(w.Body.String(), "fallback_applications") {
+		t.Fatal("storage failure exposed internal detail", w.Code, w.Body.String())
+	}
 	apply := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "preview": {"1"}}
 	f.cookies = nil
 	if w := f.request("GET", "/release/album-title-fallback?release=1", "", ""); w.Code != 303 {

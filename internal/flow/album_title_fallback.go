@@ -22,8 +22,37 @@ import (
 
 var ErrAlbumTitleFallbackOutcomeNotSaved = errors.New("iTunes album fallback outcome could not be saved; the pending request was preserved")
 
+// ErrAlbumTitleFallbackStorage marks a database failure, not a refusal of the request.
+var ErrAlbumTitleFallbackStorage = errors.New("iTunes album fallback evidence could not be read or saved")
+
+func fallbackStorageError(err error) error {
+	if isStorageError(err) && !errors.Is(err, ErrAlbumTitleFallbackStorage) {
+		return errors.Join(ErrAlbumTitleFallbackStorage, err)
+	}
+	return err
+}
+
+// albumTitleFallbackWrite takes the database writer lock before fn reads, so
+// capacity admission and its insert cannot interleave with an independent
+// writer. A refusal rolls back and changes nothing.
+func (s *Store) albumTitleFallbackWrite(fn func(*sql.Tx) error) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM release_album_fallback_observations WHERE 0"); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // AlbumTitleFallbackAttempt binds one iTunes request to the MusicBrainz request
-// that found no title. BasisHash is the SHA-256 of that saved request body.
+// that found no title. BasisHash is the SHA-256 of the canonical JSON encoding
+// of that parsed request, including its native response, not of the stored row text.
 type AlbumTitleFallbackAttempt struct {
 	Number    int64 `json:"-"`
 	Version   int
@@ -177,7 +206,8 @@ func albumTitleFallbackAttemptBytes(a AlbumTitleFallbackAttempt) ([]byte, error)
 
 // ObserveAlbumTitleFallback requests the accepted iTunes collection again. The
 // token binds members, source order and the absent MusicBrainz request.
-func (s *Store) ObserveAlbumTitleFallback(ctx context.Context, release int64, token string, consent bool) error {
+func (s *Store) ObserveAlbumTitleFallback(ctx context.Context, release int64, token string, consent bool) (err error) {
+	defer func() { err = fallbackStorageError(err) }()
 	if !consent {
 		return errors.New("separate iTunes request consent is required")
 	}
@@ -199,11 +229,7 @@ func (s *Store) ObserveAlbumTitleFallback(ctx context.Context, release int64, to
 	if err == nil && s.albumRequests[release] != 0 {
 		err = errors.New("a release album request is already in progress")
 	}
-	var attempts []AlbumTitleFallbackAttempt
-	var total int
-	if err == nil {
-		attempts, total, err = s.loadAlbumTitleFallbackAttemptsUsing(s.db, release)
-	}
+	// Decisions validate every retained request and preview of this release.
 	if err == nil {
 		_, _, err = s.loadAlbumTitleFallbackDecisionsUsing(s.db, release)
 	}
@@ -212,9 +238,6 @@ func (s *Store) ObserveAlbumTitleFallback(ctx context.Context, release int64, to
 	}
 	if err == nil {
 		_, _, err = s.loadProviderAlbumDecisionsUsing(s.db, release)
-	}
-	if err == nil && len(attempts) >= maxLayoutMembers {
-		err = errors.New("iTunes album fallback request history is full")
 	}
 	var store string
 	var collection int64
@@ -236,19 +259,29 @@ func (s *Store) ObserveAlbumTitleFallback(ctx context.Context, release int64, to
 	worst.ITunes.Failure = strings.Repeat("\x00", 2000)
 	worst.ITunes.ObservedAt = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
 	reserve, err := albumTitleFallbackAttemptBytes(worst)
-	if err == nil && total+len(reserve) > maxProviderAlbumBytes {
-		err = errors.New("iTunes album fallback request history cannot retain another bounded response")
-	}
 	var b []byte
 	if err == nil {
 		b, err = albumTitleFallbackAttemptBytes(a)
 	}
-	var result sql.Result
 	if err == nil {
-		result, err = s.db.Exec("INSERT INTO release_album_fallback_observations(release,body) VALUES(?,?)", release, string(b))
-	}
-	if err == nil {
-		a.Number, err = result.LastInsertId()
+		// Count and size the history under the writer lock that also inserts.
+		err = s.albumTitleFallbackWrite(func(tx *sql.Tx) error {
+			count, used, err := releaseEvidenceUsage(tx, albumTitleFallbackTables[0], release)
+			if err != nil {
+				return err
+			}
+			if count >= maxLayoutMembers {
+				return errors.New("iTunes album fallback request history is full")
+			}
+			if used+len(reserve) > maxProviderAlbumBytes {
+				return errors.New("iTunes album fallback request history cannot retain another bounded response")
+			}
+			result, err := tx.Exec("INSERT INTO release_album_fallback_observations(release,body) VALUES(?,?)", release, string(b))
+			if err == nil {
+				a.Number, err = result.LastInsertId()
+			}
+			return err
+		})
 	}
 	if err != nil {
 		s.mu.Unlock()
@@ -555,7 +588,8 @@ func prepareAlbumTitleFallback(rows []CorrectionRow, title string) ([]*Job, []IT
 	return prepareITunesAlbumTitle(rows, title, "iTunes ALBUM applied after MusicBrainz found no release title, with separate consent. Existing output stays until validated replacement.")
 }
 
-func (s *Store) PreviewAlbumTitleFallback(release, attempt int64, titleNote, nonMixedNote string, titleConsent, nonMixedConsent bool) (int64, error) {
+func (s *Store) PreviewAlbumTitleFallback(release, attempt int64, titleNote, nonMixedNote string, titleConsent, nonMixedConsent bool) (id int64, err error) {
+	defer func() { err = fallbackStorageError(err) }()
 	if !titleConsent || !nonMixedConsent {
 		return 0, errors.New("original album title and non-mixed release require separate consents")
 	}
@@ -567,58 +601,66 @@ func (s *Store) PreviewAlbumTitleFallback(release, attempt int64, titleNote, non
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	attempts, _, err := s.loadAlbumTitleFallbackAttemptsUsing(s.db, release)
+	// All reads, capacity admission and the insert share one writer-locked
+	// transaction, as for the iTunes album artist review.
+	err = s.albumTitleFallbackWrite(func(tx *sql.Tx) error {
+		attempts, _, err := s.loadAlbumTitleFallbackAttemptsUsing(tx, release)
+		if err != nil {
+			return err
+		}
+		if len(attempts) == 0 || attempts[len(attempts)-1].Number != attempt || attempts[len(attempts)-1].ITunes.Status != "observed" {
+			return errors.New("the latest iTunes album fallback request has no successful title observation")
+		}
+		a := attempts[len(attempts)-1]
+		rows, err := s.checkAlbumTitleFallbackApplicationUsing(tx, release, a)
+		if err != nil {
+			return err
+		}
+		previewCount, previewBytes, err := releaseEvidenceUsage(tx, albumTitleFallbackTables[1], release)
+		if err != nil {
+			return err
+		}
+		if previewCount >= maxLayoutMembers {
+			return errors.New("iTunes album fallback preview history is full")
+		}
+		decisionCount, decisionBytes, err := releaseEvidenceUsage(tx, albumTitleFallbackTables[2], release)
+		if err != nil {
+			return err
+		}
+		if decisionCount >= maxLayoutMembers {
+			return errors.New("iTunes album fallback application history is full")
+		}
+		now := time.Now().UTC()
+		if now.Before(a.ITunes.ObservedAt) {
+			return errors.New("system time precedes the retained observation")
+		}
+		p := AlbumTitleFallbackPreview{Version: 1, AttemptID: attempt, Attempt: a, TitleNote: titleNote, NonMixedNote: nonMixedNote, TitleAt: now, NonMixedAt: now, At: now}
+		_, effects, err := prepareAlbumTitleFallback(rows, a.ITunes.Title)
+		if err != nil {
+			return err
+		}
+		reservation := AlbumTitleFallbackDecision{Version: 1, Preview: math.MaxInt64, Review: p, ConsentedAt: time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC), Members: effects}
+		reserved, err := json.Marshal(reservation)
+		if err != nil {
+			return err
+		}
+		if decisionBytes+len(reserved) > maxProviderAlbumBytes {
+			return errors.New("iTunes album fallback application history cannot retain this decision")
+		}
+		b, err := json.Marshal(p)
+		if err != nil || previewBytes+len(b) > maxProviderAlbumBytes {
+			return errors.New("iTunes album fallback preview history is full")
+		}
+		result, err := tx.Exec("INSERT INTO release_album_fallback_previews(release,body) VALUES(?,?)", release, string(b))
+		if err == nil {
+			id, err = result.LastInsertId()
+		}
+		return err
+	})
 	if err != nil {
 		return 0, err
 	}
-	if len(attempts) == 0 || attempts[len(attempts)-1].Number != attempt || attempts[len(attempts)-1].ITunes.Status != "observed" {
-		return 0, errors.New("the latest iTunes album fallback request has no successful title observation")
-	}
-	a := attempts[len(attempts)-1]
-	rows, err := s.checkAlbumTitleFallbackApplicationUsing(s.db, release, a)
-	if err != nil {
-		return 0, err
-	}
-	previews, previewBytes, err := s.loadAlbumTitleFallbackPreviewsUsing(s.db, release)
-	if err != nil {
-		return 0, err
-	}
-	if len(previews) >= maxLayoutMembers {
-		return 0, errors.New("iTunes album fallback preview history is full")
-	}
-	decisions, total, err := s.loadAlbumTitleFallbackDecisionsUsing(s.db, release)
-	if err != nil {
-		return 0, err
-	}
-	if len(decisions) >= maxLayoutMembers {
-		return 0, errors.New("iTunes album fallback application history is full")
-	}
-	now := time.Now().UTC()
-	if now.Before(a.ITunes.ObservedAt) {
-		return 0, errors.New("system time precedes the retained observation")
-	}
-	p := AlbumTitleFallbackPreview{Version: 1, AttemptID: attempt, Attempt: a, TitleNote: titleNote, NonMixedNote: nonMixedNote, TitleAt: now, NonMixedAt: now, At: now}
-	_, effects, err := prepareAlbumTitleFallback(rows, a.ITunes.Title)
-	if err != nil {
-		return 0, err
-	}
-	reservation := AlbumTitleFallbackDecision{Version: 1, Preview: math.MaxInt64, Review: p, ConsentedAt: time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC), Members: effects}
-	reserved, err := json.Marshal(reservation)
-	if err != nil {
-		return 0, err
-	}
-	if total+len(reserved) > maxProviderAlbumBytes {
-		return 0, errors.New("iTunes album fallback application history cannot retain this decision")
-	}
-	b, err := json.Marshal(p)
-	if err != nil || previewBytes+len(b) > maxProviderAlbumBytes {
-		return 0, errors.New("iTunes album fallback preview history is full")
-	}
-	result, err := s.db.Exec("INSERT INTO release_album_fallback_previews(release,body) VALUES(?,?)", release, string(b))
-	if err != nil {
-		return 0, err
-	}
-	return result.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) AlbumTitleFallback(release int64) (AlbumTitleFallbackPage, error) {
@@ -684,7 +726,8 @@ func (s *Store) AlbumTitleFallbackReleases() ([]int64, error) {
 	return s.itunesObservationReleases("SELECT DISTINCT release FROM release_album_fallback_observations ORDER BY release")
 }
 
-func (s *Store) ApplyAlbumTitleFallback(release, number int64, consent bool) error {
+func (s *Store) ApplyAlbumTitleFallback(release, number int64, consent bool) (err error) {
+	defer func() { err = fallbackStorageError(err) }()
 	if !consent {
 		return errors.New("separate iTunes album fallback application consent is required")
 	}

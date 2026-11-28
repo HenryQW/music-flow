@@ -27,8 +27,10 @@
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="attempt" value="{{.Number}}">
     <label for="fallback-title-note">Written evidence for the original release title</label>
     <textarea class="form-control" id="fallback-title-note" name="title_note" maxlength="2000" required></textarea>
+    <label><input type="checkbox" name="title_consent" value="yes" required> I confirm this is the original release title.</label>
     <label for="fallback-nonmixed-note">Written evidence that this is not a mixed-language release</label>
     <textarea class="form-control" id="fallback-nonmixed-note" name="nonmixed_note" maxlength="2000" required></textarea>
+    <label><input type="checkbox" name="nonmixed_consent" value="yes" required> I confirm the release is not mixed-language.</label>
     <button type="submit" class="btn btn-secondary">Preview ALBUM changes</button>
   </form>
   {{end}}
@@ -39,6 +41,7 @@
   <h2>Request a fresh iTunes observation</h2>
   <p>iTunes receives the accepted store and collection identifier. This request changes no metadata.</p>
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="snapshot" value="{{$page.Token}}">
+  <label><input type="checkbox" name="request_consent" value="yes" required> Send the accepted collection identifier and storefront to iTunes for a fresh observation.</label>
   <button type="submit" class="btn btn-primary">Request iTunes release title</button>
 </form>
 {{end}}
@@ -54,11 +57,17 @@
   </tbody></table>
   <form method="post" action="/release/album-title-fallback/apply">
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="preview" value="{{.Number}}">
+    <label><input type="checkbox" name="apply_consent" value="yes" required> Apply this ALBUM and queue the changed published members for validated replacement.</label>
     <button type="submit" class="btn btn-primary">Apply this ALBUM</button>
   </form>
   {{end}}
 </section>
 {{else}}<section class="panel"><h2>ALBUM application preview</h2><p>No current preview.</p></section>{{end}}
+{{with $page.Previews}}
+<section class="panel" aria-labelledby="fallback-previews"><h2 id="fallback-previews">Saved preview evidence</h2>
+  {{range .}}<article><h3>Preview {{.Number}} · request {{.AttemptID}} · MusicBrainz request {{.Attempt.Basis}}</h3><p>Proposed title: <span class="value">{{.Attempt.ITunes.Title}}</span> · previewed {{.At}}.</p><p>Original title evidence: {{.TitleNote}} · consent {{.TitleAt}}.</p><p>Non-mixed evidence: {{.NonMixedNote}} · consent {{.NonMixedAt}}.</p></article>{{end}}
+</section>
+{{end}}
 <section class="panel" aria-labelledby="fallback-decisions">
   <h2 id="fallback-decisions">Saved application decisions</h2>
   {{range $page.Decisions}}
