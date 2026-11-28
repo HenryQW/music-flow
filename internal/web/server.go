@@ -369,6 +369,7 @@ type Page struct {
 	ProviderDateReleases        []int64
 	ProviderAlbumReleases       []int64
 	ITunesAlbumRefreshReleases  []int64
+	AlbumTitleFallbackReleases  []int64
 	ITunesArtistRefreshReleases []int64
 	ReleasesUnavailable         bool
 	Association                 flow.Association
@@ -385,6 +386,7 @@ type Page struct {
 	ProviderAlbum           flow.ProviderAlbumPage
 	ITunesReleaseArtist     flow.ITunesReleaseArtistPage
 	ITunesAlbumRefresh      flow.ITunesAlbumRefreshPage
+	AlbumTitleFallback      flow.AlbumTitleFallbackPage
 	ProviderAlbumArtist     flow.ProviderAlbumArtistPage
 	Proposed                map[string]string
 	CorrectionInputs        map[string][]string
@@ -498,6 +500,10 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /release/itunes-album-refresh/observe", s.auth(s.observeITunesAlbumRefresh))
 	mux.HandleFunc("POST /release/itunes-album-refresh/preview", s.auth(s.previewITunesAlbumRefresh))
 	mux.HandleFunc("POST /release/itunes-album-refresh/apply", s.auth(s.applyITunesAlbumRefresh))
+	mux.HandleFunc("GET /release/album-title-fallback", s.auth(s.albumTitleFallback))
+	mux.HandleFunc("POST /release/album-title-fallback/observe", s.auth(s.observeAlbumTitleFallback))
+	mux.HandleFunc("POST /release/album-title-fallback/preview", s.auth(s.previewAlbumTitleFallback))
+	mux.HandleFunc("POST /release/album-title-fallback/apply", s.auth(s.applyAlbumTitleFallback))
 	mux.HandleFunc("GET /release/album-artist-refresh", s.auth(s.providerAlbumArtist))
 	mux.HandleFunc("POST /release/album-artist-refresh/preview", s.auth(s.previewProviderAlbumArtist))
 	mux.HandleFunc("POST /release/album-artist-refresh/apply", s.auth(s.applyProviderAlbumArtist))
@@ -2475,11 +2481,12 @@ func (s *Server) releases(w http.ResponseWriter, r *http.Request, csrf string) {
 	albumReleases, albumErr := s.store.ProviderAlbumReleases()
 	itunesAlbums, itunesErr := s.store.ITunesAlbumRefreshReleases()
 	itunesArtists, artistErr := s.store.ITunesAlbumArtistRefreshReleases()
-	if dateErr != nil || albumErr != nil || itunesErr != nil || artistErr != nil || e != nil && len(dateReleases) == 0 && len(albumReleases) == 0 && len(itunesAlbums) == 0 && len(itunesArtists) == 0 {
+	fallbacks, fallbackErr := s.store.AlbumTitleFallbackReleases()
+	if dateErr != nil || albumErr != nil || itunesErr != nil || artistErr != nil || fallbackErr != nil || e != nil && len(dateReleases) == 0 && len(albumReleases) == 0 && len(itunesAlbums) == 0 && len(itunesArtists) == 0 && len(fallbacks) == 0 {
 		http.Error(w, "Cannot read releases.", 500)
 		return
 	}
-	p := Page{Title: "Releases", CSRF: csrf, Releases: groups, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, ITunesArtistRefreshReleases: itunesArtists, Jobs: jobs, ReleasesUnavailable: e != nil, Notice: r.URL.Query().Get("notice")}
+	p := Page{Title: "Releases", CSRF: csrf, Releases: groups, ProviderDateReleases: dateReleases, ProviderAlbumReleases: albumReleases, ITunesAlbumRefreshReleases: itunesAlbums, AlbumTitleFallbackReleases: fallbacks, ITunesArtistRefreshReleases: itunesArtists, Jobs: jobs, ReleasesUnavailable: e != nil, Notice: r.URL.Query().Get("notice")}
 	s.render(w, p, 200, "")
 }
 

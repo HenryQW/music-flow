@@ -1,0 +1,80 @@
+{{define "album-title-fallback"}}
+{{$page := .AlbumTitleFallback}}
+<section class="panel">
+  <h1>Use the iTunes title when MusicBrainz has none</h1>
+  <details class="panel-details"><summary>Details</summary><p>Observation supplies evidence only. Identity, import and processing require separate approval.</p></details>
+  <p>This fallback needs MusicBrainz first and iTunes immediately second in the saved source order. The latest MusicBrainz album request must have found no release title on the complete accepted edition layout.</p>
+  <p>Every approved member must have the same accepted iTunes digital edition, linked from the MusicBrainz release. Only imported ALBUM values change. Manual, reviewed and earlier provider values stay protected.</p>
+  <p>Applying a preview queues changed published members. Existing output stays until a validated replacement is ready.</p>
+  <p>Current source order: {{if $page.Order}}{{range $page.Order}}<span class="value">{{.}}</span> {{end}}{{else}}unavailable{{end}}</p>
+  {{with $page.Basis}}<p>MusicBrainz request {{.Number}} for release <span class="value">{{.Release}}</span> found no title · completed {{.ObservedAt}} · evidence hash <span class="value">{{$page.BasisHash}}</span>. <a href="/release/album-refresh?release={{$page.Release}}">Review MusicBrainz requests</a></p>{{end}}
+  <h2>Current members</h2>
+  {{if $page.Members}}<ul>{{range $page.Members}}<li><span class="value">{{.Source}}</span> · revision {{.Revision}} · {{if .Approved}}approved{{else}}not approved{{end}}</li>{{end}}</ul>{{else}}<p>Current membership is unavailable or empty.</p>{{end}}
+  {{if $page.RequestBlocked}}<p role="alert">A new request is blocked: {{$page.RequestBlocked}}</p>{{end}}
+</section>
+{{if not $page.Latest}}<section class="panel"><h2>Latest request</h2><p>iTunes is unqueried for this release by this fallback.</p></section>{{end}}
+{{with $page.Latest}}
+<section class="panel" aria-labelledby="fallback-latest">
+  <h2 id="fallback-latest">Latest request</h2>
+  <p>Request {{.Number}} · MusicBrainz request {{.Basis}} · {{if $page.Interrupted}}interrupted by restart or incomplete save{{else if eq .ITunes.Status "pending"}}in progress{{else}}{{.ITunes.Status}}{{end}}.</p>
+  {{if .ITunes.Failure}}<p>Reason: {{.ITunes.Failure}}</p>{{end}}
+  {{if eq .ITunes.Status "observed"}}<p>iTunes store <span class="value">{{.ITunes.Store}}</span> · collection <span class="value">{{.ITunes.CollectionID}}</span> · title <span class="value">{{.ITunes.Title}}</span>.</p>{{end}}
+  <p>Request consent: {{.ITunes.ConsentedAt}}{{if .ITunes.ObservedAt.IsZero}}{{else}} · completed: {{.ITunes.ObservedAt}}{{end}}.</p>
+  {{if .ITunes.Response}}<details><summary>Retained native response</summary><pre>{{.ITunes.NativeResponse}}</pre></details>{{end}}
+  {{if and (eq .ITunes.Status "observed") (not $page.RequestBlocked)}}
+  <form method="post" action="/release/album-title-fallback/preview">
+    <h3>Review this title before preview</h3>
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="attempt" value="{{.Number}}">
+    <label for="fallback-title-note">Written evidence for the original release title</label>
+    <textarea class="form-control" id="fallback-title-note" name="title_note" maxlength="2000" required></textarea>
+    <label for="fallback-nonmixed-note">Written evidence that this is not a mixed-language release</label>
+    <textarea class="form-control" id="fallback-nonmixed-note" name="nonmixed_note" maxlength="2000" required></textarea>
+    <button type="submit" class="btn btn-secondary">Preview ALBUM changes</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+{{if and (not $page.RequestBlocked) (or (not $page.Latest) (ne $page.Latest.ITunes.Status "pending") $page.Interrupted)}}
+<form class="panel" method="post" action="/release/album-title-fallback/observe">
+  <h2>Request a fresh iTunes observation</h2>
+  <p>iTunes receives the accepted store and collection identifier. This request changes no metadata.</p>
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="snapshot" value="{{$page.Token}}">
+  <button type="submit" class="btn btn-primary">Request iTunes release title</button>
+</form>
+{{end}}
+{{with $page.Preview}}
+<section class="panel" id="preview" aria-labelledby="fallback-preview">
+  <h2 id="fallback-preview">ALBUM application preview</h2>
+  <p>Proposed title: <span class="value">{{.Attempt.ITunes.Title}}</span> · request {{.AttemptID}} · MusicBrainz request {{.Attempt.Basis}} · previewed {{.At}}.</p>
+  <p>Original title evidence: {{.TitleNote}} · consent {{.TitleAt}}.</p>
+  <p>Non-mixed evidence: {{.NonMixedNote}} · consent {{.NonMixedAt}}.</p>
+  {{if $page.Blocked}}<p role="alert">This preview cannot be applied: {{$page.Blocked}}</p>{{else}}
+  <table class="table"><caption>Current ALBUM and effect for every member</caption><thead><tr><th scope="col">Member</th><th scope="col">Current ALBUM</th><th scope="col">Current source</th><th scope="col">Effect</th></tr></thead><tbody>
+    {{range $page.Rows}}<tr><th scope="row">{{.Job.Source}}</th><td>{{index .Current "ALBUM"}}</td><td>{{index .Sources "ALBUM"}}</td><td>{{.Effect}}</td></tr>{{end}}
+  </tbody></table>
+  <form method="post" action="/release/album-title-fallback/apply">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="preview" value="{{.Number}}">
+    <button type="submit" class="btn btn-primary">Apply this ALBUM</button>
+  </form>
+  {{end}}
+</section>
+{{else}}<section class="panel"><h2>ALBUM application preview</h2><p>No current preview.</p></section>{{end}}
+<section class="panel" aria-labelledby="fallback-decisions">
+  <h2 id="fallback-decisions">Saved application decisions</h2>
+  {{range $page.Decisions}}
+  <article>
+    <h3>iTunes ALBUM <span class="value">{{.Review.Attempt.ITunes.Title}}</span></h3>
+    <p>Request {{.Review.AttemptID}} · MusicBrainz request {{.Review.Attempt.Basis}} (hash <span class="value">{{.Review.Attempt.BasisHash}}</span>) · preview {{.Preview}} · application consent {{.ConsentedAt}}.</p>
+    <p>Original title evidence: {{.Review.TitleNote}} · consent {{.Review.TitleAt}}.</p>
+    <p>Non-mixed evidence: {{.Review.NonMixedNote}} · consent {{.Review.NonMixedAt}}.</p>
+    <ul>{{range .Members}}<li>Member {{.ID}} · prior ALBUM {{if .Before}}{{range .Before}}<span class="value">{{.}}</span> {{end}}{{else}}empty{{end}} · prior source {{if .Source}}{{.Source}}{{else}}not recorded{{end}} · {{if .Applied}}applied{{else}}unchanged{{end}}</li>{{end}}</ul>
+    <details><summary>Retained native response</summary><pre>{{.Review.Attempt.ITunes.NativeResponse}}</pre></details>
+  </article>
+  {{else}}<p>No ALBUM has been applied by this fallback.</p>{{end}}
+</section>
+{{with $page.Attempts}}
+<section class="panel" aria-labelledby="fallback-attempts"><h2 id="fallback-attempts">Saved request history</h2>
+  {{range .}}<article><h3>Request {{.Number}} · MusicBrainz request {{.Basis}} · {{.ITunes.Status}}</h3><p>Consent {{.ITunes.ConsentedAt}} · {{if .ITunes.Failure}}{{.ITunes.Failure}}{{else if .ITunes.Title}}title <span class="value">{{.ITunes.Title}}</span>{{else}}no title saved{{end}}.</p></article>{{end}}
+</section>
+{{end}}
+{{end}}

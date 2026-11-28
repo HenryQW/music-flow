@@ -44,6 +44,29 @@ The refresh rejects an invalid saved output profile before it can queue a member
 
 Failed, absent and interrupted observations do not authorize a title change. Other providers and ordinary folder groups remain open. Production use and content rights require the separate checks in [provider entry](PROVIDER-ENTRY.md).
 
+## iTunes album fallback
+
+This separate action uses the accepted iTunes album title when MusicBrainz has none. It does not change the named MusicBrainz or iTunes refresh actions.
+
+| Condition | Rule |
+| --- | --- |
+| Source order | The saved order is complete, puts MusicBrainz first and iTunes immediately second, and equals the current settings. Other directions are refused. |
+| MusicBrainz basis | The latest MusicBrainz album request is `absent`: its fresh response has no release title, and its complete layout matches the accepted edition of every approved member. The request binds the same members, order and order version. |
+| iTunes edition | Every approved member has the same current-source accepted iTunes digital edition. The edition is linked from the saved MusicBrainz purchase relationship and shares one store and collection. |
+| iTunes response | A fresh native collection response may differ from the accepted response only in the collection title. The response is limited to 128 KiB. |
+| Replaced values | Only `imported` ALBUM values change. Manual corrections, reviewed titles and earlier provider values stay protected. |
+
+The request, the original-title review, the non-mixed-language review and the application need separate consent. Both reviews need written evidence. The request token binds the members, source order and MusicBrainz request. Each retained iTunes request names that MusicBrainz request and the SHA-256 hash of its saved body. A newer MusicBrainz request, a changed order or order version, or a changed member, source or output makes the request or preview stale.
+
+The application takes the database writer lock first. It then compares all saved MusicBrainz, iTunes and fallback album evidence and rechecks the basis, settings, members, layout and protections. It saves the decision and member updates in that transaction. The decision retains the preview, which contains the MusicBrainz request reference and the native iTunes response. The field source becomes `iTunes`. Published members enter the validated replacement queue; their existing output stays until the replacement succeeds.
+
+Limitations:
+
+- An applied value is no longer `imported`. A later fallback, MusicBrainz refresh or iTunes refresh refuses it, because none of them has its own decision for that value. A later change needs a manual correction.
+- The fallback does not query MusicBrainz. Request the MusicBrainz album title first on its own page.
+- Failed, interrupted and observed MusicBrainz requests do not authorize the fallback. Other providers and orders are not supported.
+- An external process can still change an output file after the final file check.
+
 ## Album-artist refresh
 
 A separate review can use the retained MusicBrainz release observation for ALBUMARTIST. Each name in the ordered credit becomes one tag value. Join phrases remain review evidence. Written original-credit, non-mixed-language and non-classical evidence each need separate consent. Application needs another consent.
@@ -67,5 +90,7 @@ A later local browser test submitted the separate request, review and applicatio
 Separate synthetic tests covered ordered album-artist credits, independent reviews, manual protection, repeated refresh and restart. A generated-audio transaction-boundary test first saved a stale decision after a source or output change. The integrated check refused both changes and preserved the edited bytes. Relevant album, album-artist, date and genre tests and scoped Go static analysis passed in `/tmp/music-flow-artist-integrated.r7qm9gk5/check.log`. A browser rendered a saved synthetic handler response with separate unchecked consents. It did not submit a live album-artist form. See `/tmp/music-flow-albumartist-language-browser.NJCHtibq/evidence/snapshot.log`.
 
 A later local browser submitted the artist request, three reviews and application using a fake provider. Five separate requests without consent returned status `400`. The approved member received the ordered names; the unapproved member remained unchanged. Other tags and decoded audio stayed unchanged. Saved evidence and output survived two graceful restarts. The 565-file input comparison used sequential reads. The generated sources had `.flac` names but contained Advanced Audio Coding audio in the container used by `.m4a` files. This test did not check Free Lossless Audio Codec decoding or transcoding. The confirmation build reused the original build cache. One help command omitted the required browser session; it did not open a browser. All browser interactions used the named session and it closed. See `/tmp/music-flow-albumartist-browser.1dJyjArg/REPORT.md` and the independent audio check `/tmp/music-flow-artist-audio-independent.xwVczi52/check.log`.
+
+Synthetic offline Linux tests cover the iTunes album fallback with fake providers and generated audio. They check consent, publication with the previous output kept until replacement, references to both providers, a newer MusicBrainz request, a changed order version, a changed source, an unsupported order, a MusicBrainz title, and a different iTunes edition. A handler test checks escaping and authentication.
 
 These checks used synthetic data and a fake provider. They do not establish live-provider, real-media, player, production, power-loss or complete-suite acceptance. Two earlier journal fairness and concurrency tests remain failing; see [operations](OPERATIONS.md).
