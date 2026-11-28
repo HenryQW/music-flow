@@ -56,6 +56,6 @@ The full web check remains incomplete. The runner lacks `/usr/bin/opencc`. The e
 
 The baseline worker published the saved stage after the input changed. It did so without a capacity hold. The fix retains the journal and keeps the publication writer lock across file changes.
 
-The full run reported missing OpenCC and `TestReviewOversizedJobDoesNotMaskOlderDecodeError`. Both failures reproduce on `origin/main`. The flow package also reached its eight-minute limit during the discovery test. That test passed alone. The full suite remains incomplete.
+The full run reported missing OpenCC and `TestReviewOversizedJobDoesNotMaskOlderDecodeError`. Both reproduced on the baseline. Pull request [#14](https://github.com/HenryQW/music-flow/pull/14) corrected the web test. Later Linux checks used an image with OpenCC installed. The flow package also reached its eight-minute limit during the discovery test. That test passed alone. That run did not complete the full suite. See the [current validation record](DELIVERY-PLAN.md#pending-checks).
 
 The logs are in `/tmp/claude-1001/-tmp-magpie-claude-work-1001/ae0ae1da-b725-4512-8384-cb0df4a682d8/scratchpad/`.

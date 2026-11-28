@@ -10,10 +10,11 @@
 - Discovery reuses a source digest when no inspection copy or owned-output check intervenes. File witnesses, copy checks and publication guards remain required.
 - See [Operations](docs/OPERATIONS.md#sqlite-and-bounded-reads) for the limits and storage decisions.
 
+- Synthetic tests cover release-wide iTunes album-artist refresh and direct musical work review for a changed source. See the [implementation record](docs/DELIVERY-PLAN.md#remaining-implementation-after-the-november-28-audit).
+
 ## Open gaps
 
 - Live provider access, content rights, verified import completion, automatic matching, player behavior and production acceptance remain open. See [Milestones](docs/MILESTONES.md#not-delivered).
-- Release-wide iTunes album-artist refresh and direct musical work review for a changed source still need evidence checks. See [Milestones](docs/MILESTONES.md#not-delivered).
 - Changed hold records can still block startup. Pending journals can delay unrelated work. See [publication recovery](docs/OPERATIONS.md#publication-holds-and-recovery) and the [remaining implementation](docs/DELIVERY-PLAN.md#remaining-implementation-after-the-november-28-audit).
 - Same-name staging cleanup races and scan recovery checks remain open. See the [intake safety gap](docs/DELIVERY-PLAN.md#active-intake-safety-gap).
 - The Review list can retain large individual records. See the [Review limits](docs/BOUNDED-REVIEW-PLAN.md).

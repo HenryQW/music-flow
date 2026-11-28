@@ -2,13 +2,13 @@
 
 ## Goal
 
-[PROPOSAL.md](PROPOSAL.md#provider-scope) asks the service to cache provider results and respect provider limits. Only iTunes and MusicBrainz have caches (`itunes_cache`, `musicbrainz_cache`, one-hour TTL, 256 entries). Cover Art Archive (CAA) listings and LRCLIB searches send one request each time. For example, a 12-track album sends 12 identical CAA listing requests at one per second.
+[PROPOSAL.md](PROPOSAL.md#provider-scope) asks the service to cache provider results and respect provider limits. Before this change, only iTunes and MusicBrainz had caches (`itunes_cache`, `musicbrainz_cache`, one-hour TTL, 256 entries). Cover Art Archive (CAA) listings and LRCLIB searches sent one request each time. Twelve tracks on one album could generate twelve identical CAA listing requests.
 
 ## Design
 
 - Add `cover_art_cache` and `lrclib_cache` tables with the same shape and the same `cached`/`keep` helpers: one-hour TTL, 256 newest unexpired entries.
 - Keys: the canonical CAA release identifier; the LRCLIB request query (exact title and artist after the existing validation).
-- Cache only a complete, validated success, including a valid empty LRCLIB result. Never cache a failure, a cooldown, a refusal or a partial response.
+- Cache only a complete, validated success, including an empty artwork listing. LRCLIB saves only nonempty results with an observation time. Never cache a failure, a cooldown, a refusal or a partial response.
 - A cache hit sends no request. It does not reserve the cooldown, write `pending`, or change pacing.
 - Saved evidence must stay truthful. The cache entry keeps the time of the real provider request. A hit saves that time as the observation time (`CoverArtPreview.At`, `LRCLIBSearch.ResultAt`), never the time of the cache read. `AttemptedAt` stays the time of the user action.
 - No new saved evidence fields, so the strict saved-evidence readers do not change.
@@ -29,7 +29,7 @@
 
 ## Status
 
-Built on 26 November 2026 in an isolated checkout; not committed, deployed or tried against a live provider.
+Commit `ee717f5` included both caches. Validation used synthetic provider responses.
 
 | Part | Change |
 | --- | --- |
