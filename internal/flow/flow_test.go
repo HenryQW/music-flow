@@ -341,7 +341,7 @@ func TestRetainExternalOutputChanges(t *testing.T) {
 	}
 	seen := func() (Job, []string) {
 		t.Helper()
-		current, checks, e := s.Outputs(j.ID)
+		current, checks, e := s.Outputs(t.Context(), j.ID)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -3258,7 +3258,7 @@ func TestRetainKeepsUnapprovedSourceInReview(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			j, checks, e := s.Outputs(j.ID)
+			j, checks, e := s.Outputs(t.Context(), j.ID)
 			if e != nil || j.State != "held" {
 				t.Fatalf("%s: %v", j.State, e)
 			}

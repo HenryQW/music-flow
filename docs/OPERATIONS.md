@@ -177,7 +177,7 @@ Open `http://localhost:8080`. The final image runs as user and group `10001`. Ne
 | Password file | Read-only, outside Git; at least 16 characters after surrounding whitespace is removed. |
 | AcoustID key file | Optional, read-only, outside Git; one key of 1 to 128 visible ASCII characters after surrounding whitespace is removed. |
 
-Only one process may own the state and output roots. Staging and library must share a filesystem with Linux atomic rename-exchange and no-replace support. The service checks filesystem identity and fails safely if publication operations are unsupported. Input symbolic links and symbolic links in managed output paths are rejected.
+Only one process may own the state and output roots. Staging and library must share a filesystem that supports Linux no-replace renames. Music Flow tries atomic exchange first for a same-name replacement. When the filesystem lacks exchange, a new journal can move the previous copy into private staging, then install the corrected copy. The library path is absent between these moves. Recovery checks both copies by hash and preserves an intervening file. Older pending journals still require exchange. The service checks filesystem identity and fails safely if publication operations are unsupported. Input symbolic links and symbolic links in managed output paths are rejected.
 
 Source, lyric-file and owned-output reads use Linux `openat2` with `RESOLVE_BENEATH` and `RESOLVE_NO_SYMLINKS`: the open refuses a symbolic link in any path component, even if the path changes after an earlier check. On Linux 5.6 or later the seccomp profile (the kernel system-call filter of the container runtime) must permit `openat2`; older kernels use the walk described below. Docker 29.8.2 with its built-in profile on kernel 7.0.14 does. At startup the service opens the input root this way, read-only, and decides once which method it uses:
 
@@ -1067,7 +1067,7 @@ All final written identity, completed-import, profile, identifier and publicatio
 
 ## Published title and artist correction
 
-Open **Correct title and artists** from a published row in Jobs. This ordinary protected form needs approval of the current source and owned published output. It does not ask a provider or infer metadata.
+Open a published output path in **Jobs** to see its linked source and available correction or refresh actions. Choose **Correct title and artists** to edit a track credit. Music Flow rebuilds from the original using the saved approval and output profile. This ordinary protected form needs approval of the current source and owned published output. It does not ask a provider or infer metadata.
 
 1. Compare the exact saved values with your proposed values. Select Title, Artists, or both independently. Enter one title and one nonempty artist per line, in credit order. Do not put whitespace before or after the title, before the first artist or after the last artist: ordinary Review would remove it on later approval. Internal whitespace and artist order stay exact. Unselected edits are not saved. No text conversion or translation occurs.
 2. Write original-credit evidence for every selected field: 1–2000 bytes after surrounding whitespace removal. For an instrumental title, establish the imported-edition title.

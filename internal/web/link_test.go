@@ -113,7 +113,7 @@ func TestLinkWithoutSavedApproval(t *testing.T) {
 			server := &Server{store: s}
 			for _, operation := range []string{"comparison", "mutation"} {
 				if operation == "comparison" {
-					p, e := server.linkView("", jobs[0].ID, jobs[1].ID)
+					p, e := server.linkView(t.Context(), "", jobs[0].ID, jobs[1].ID)
 					if e != nil || p.Blocked != "The published track has no saved approval to transfer" || len(p.Fields) != 0 {
 						t.Fatalf("comparison did not refuse missing approval: %+v %v", p, e)
 					}

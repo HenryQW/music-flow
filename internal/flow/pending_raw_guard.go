@@ -66,8 +66,8 @@ func checkJournalEvidence(raw []byte) error {
 		return err
 	}
 	var journal struct {
-		Old, New  []json.RawMessage
-		Directory json.RawMessage
+		Old, New                     []json.RawMessage
+		Directory, ParkedReplacement json.RawMessage
 	}
 	if err := json.Unmarshal(raw, &journal); err != nil {
 		return err
@@ -77,6 +77,9 @@ func checkJournalEvidence(raw []byte) error {
 	}
 	if isNull(journal.Directory) {
 		return errors.New("null journal directory")
+	}
+	if isNull(journal.ParkedReplacement) {
+		return errors.New("null journal replacement mode")
 	}
 	for index, entries := range [][]json.RawMessage{journal.Old, journal.New} {
 		for _, entry := range entries {

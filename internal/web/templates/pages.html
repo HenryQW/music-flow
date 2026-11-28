@@ -214,7 +214,7 @@
     <p class="group-note">A newer source took over the published copy and saved metadata of these tracks. Their source files and history are kept; scans no longer process their paths.</p>
     {{- end}}
     <ul class="items">
-      {{- range .Jobs}}{{$t := .Track}}
+      {{- range .Jobs}}{{$t := .Track}}{{$job := .}}
       <li class="item" id="job-{{.ID}}">
         {{template "status-icon" .State}}
         <div class="item-main">
@@ -233,7 +233,7 @@
           <p class="item-message">Identifiers without verification are omitted from new listening copies: {{join . ", "}}. A copy published before identifier verification can still hold them.</p>
           {{- end}}
           {{- if .Owned}}
-          <p class="item-output">Output {{range $i, $f := .Owned}}{{if $i}}, {{end}}<span class="path">{{$f}}</span>{{end}}</p>
+          <p class="item-output">Output {{range $i, $f := .Owned}}{{if $i}}, {{end}}{{if and (eq $job.State "published") (not $job.CapacityHold)}}<a class="path" href="/outputs?id={{$job.ID}}">{{$f}}</a>{{else}}<span class="path">{{$f}}</span>{{end}}{{end}}</p>
           {{- end}}
         </div>
         <div class="item-actions">
@@ -1208,7 +1208,7 @@ state back, so a file that changes again before submission is not retained. */}}
 <section class="track-head" aria-labelledby="track-title">
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">{{$t.Title}}</h1>
-  <p class="path">{{.Job.Source}}</p>
+  <p>Linked source <span class="path">{{.Job.Source}}</span></p>
   <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
@@ -1235,9 +1235,16 @@ state back, so a file that changes again before submission is not retained. */}}
   <div class="empty">{{template "icon" "jobs"}}<h3>No owned files</h3><p>This track has no published files to check.</p></div>
   {{- end}}
 </section>
+{{- if or .OutputCorrectTrack .OutputCorrectGenre .OutputRefresh}}
+<section class="panel" aria-labelledby="output-metadata-title">
+  <h2 id="output-metadata-title">Edit published metadata</h2>
+  <p>Music Flow uses the linked original and your saved approval to rebuild this copy at the same library path.</p>
+  <p class="track-links">{{if .OutputCorrectTrack}}<a href="/correct-track?id={{.Job.ID}}">Correct title and artists</a>{{end}} {{if .OutputCorrectGenre}}<a href="/correct-genre?id={{.Job.ID}}">Correct genre</a>{{end}} {{if .OutputRefresh}}<a href="/refresh?id={{.Job.ID}}">Preview metadata refresh</a>{{end}}</p>
+</section>
+{{- end}}
 {{- if .Blocked}}
 <div class="callout">{{template "icon" "info"}}<p>{{.Blocked}}</p></div>
-{{- else}}
+{{- else if eq .Job.State "held"}}
 <form method="post" action="/outputs/retain" class="panel approve-panel" aria-labelledby="retain-title">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   {{- range .Outputs}}<input type="hidden" name="seen" value="{{.Current}}">{{end}}

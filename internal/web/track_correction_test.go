@@ -89,6 +89,14 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 		t.Fatal("login", w.Code)
 	}
 	cookies = w.Result().Cookies()
+	w = request("GET", "/jobs", nil, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `href="/outputs?id=1">`+j.Owned[0].Path+`</a>`) {
+		t.Fatal("published copy does not link to its owning job's output page", w.Code)
+	}
+	w = request("GET", "/outputs?id=1", nil, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), j.Source) || !strings.Contains(w.Body.String(), `href="/correct-track?id=1"`) || strings.Contains(w.Body.String(), `action="/outputs/retain"`) {
+		t.Fatal("published output does not offer correction through the linked source", w.Code)
+	}
 	w = request("GET", "/correct-track?id=1", nil, "")
 	page := w.Body.String()
 	if w.Code != 200 || !strings.Contains(page, "Saved &lt;title&gt;") || strings.Index(page, "Credit B") > strings.Index(page, "Credit A") || !strings.Contains(page, `method="post" action="/correct-track"`) {
