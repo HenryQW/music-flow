@@ -280,6 +280,9 @@ func classicalApprovalForm(t *testing.T, page string) url.Values {
 		values.Add(a["name"], strings.ReplaceAll(value, "\n", "\r\n"))
 	}
 	for _, m := range regexp.MustCompile(`(?s)(<select\b[^>]*>)(.*?)</select>`).FindAllStringSubmatch(form, -1) {
+		if attrs(m[1])["name"] == "" {
+			continue
+		}
 		options := regexp.MustCompile(`<option\b[^>]*>`).FindAllString(m[2], -1)
 		value := attrs(options[0])["value"]
 		for _, option := range options {

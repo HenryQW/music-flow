@@ -42,6 +42,14 @@ type Query struct {
 	Fresh     bool `json:"-"`
 }
 
+// searchTerm preserves the draft fallback when a classic form omits an input.
+func searchTerm(terms map[string]string, key, fallback string) string {
+	if value, ok := terms[key]; ok {
+		return value
+	}
+	return fallback
+}
+
 // These explicit, bounded search hints do not classify the language of
 // imported or returned text, and never change the search text.
 const (
@@ -66,8 +74,8 @@ func lookupField(store, by string) (string, error) {
 // saved first, the request runs without the store lock, and the result is
 // saved only if the review and source version are unchanged. A provider
 // failure is saved beside earlier results and returns no error.
-func (s *Store) Lookup(ctx context.Context, id int64, rev int, draft map[string]string, q Query) error {
-	return s.lookup(ctx, id, rev, draft, q, false, false)
+func (s *Store) Lookup(ctx context.Context, id int64, rev int, draft map[string]string, q Query, terms ...map[string]string) error {
+	return s.lookup(ctx, id, rev, draft, q, false, false, terms...)
 }
 
 // LookupSearchVariant consumes the current matching preview after explicit confirmation.
@@ -75,7 +83,7 @@ func (s *Store) LookupSearchVariant(ctx context.Context, id int64, rev int, draf
 	return s.lookup(ctx, id, rev, draft, q, true, confirmed)
 }
 
-func (s *Store) lookup(ctx context.Context, id int64, rev int, draft map[string]string, q Query, variant, confirmed bool) error {
+func (s *Store) lookup(ctx context.Context, id int64, rev int, draft map[string]string, q Query, variant, confirmed bool, terms ...map[string]string) error {
 	other, e := lookupField(q.Store, q.By)
 	if e != nil {
 		return e
@@ -115,6 +123,9 @@ func (s *Store) lookup(ctx context.Context, id int64, rev int, draft map[string]
 		}
 		j.Query = &Query{Store: q.Store, By: q.By}
 		title, with := j.Shown("TITLE"), j.Shown(other)
+		if !variant && len(terms) > 0 {
+			title, with = searchTerm(terms[0], "TITLE", title), searchTerm(terms[0], other, with)
+		}
 		if variant {
 			p := j.SearchVariantPreview
 			if p == nil || p.Revision != rev || p.Source != j.Source || p.SourceHash != j.SourceHash || p.Store != q.Store || p.By != q.By || !reflect.DeepEqual(p.Draft, draft) || len(p.Fields) == 0 || len(p.Fields) > 2 {

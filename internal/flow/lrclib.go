@@ -331,7 +331,7 @@ func readLRCLIB(body []byte) ([]LRCLIBResult, error) {
 }
 
 // SearchLRCLIB asks only with explicit consent and saves unapproved evidence.
-func (s *Store) SearchLRCLIB(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string, consent bool) (int, error) {
+func (s *Store) SearchLRCLIB(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string, consent bool, terms ...map[string]string) (int, error) {
 	if !consent {
 		return rev, errors.New("confirm the LRCLIB search before sending title and artist")
 	}
@@ -343,7 +343,11 @@ func (s *Store) SearchLRCLIB(ctx context.Context, id int64, rev int, sourceHash 
 		if err := s.checkTitleSource(*j); err != nil {
 			return err
 		}
-		title, artist = words(j.Shown("TITLE")), words(j.Shown("ARTIST"))
+		title, artist = j.Shown("TITLE"), j.Shown("ARTIST")
+		if len(terms) > 0 {
+			title, artist = searchTerm(terms[0], "TITLE", title), searchTerm(terms[0], "ARTIST", artist)
+		}
+		title, artist = words(title), words(artist)
 		if len(title) > 300 || len(artist) > 300 || !text(title) || !text(artist) {
 			return errors.New("LRCLIB search needs title and artist of 1 to 300 bytes each")
 		}

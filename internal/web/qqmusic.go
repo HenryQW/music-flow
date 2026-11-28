@@ -21,7 +21,7 @@ func (s *Server) qqmusicSearch(w http.ResponseWriter, r *http.Request, csrf stri
 		if _, _, err = decisions(r, j, &Page{}); err != nil {
 			return rev, fmt.Errorf("tag choices cannot be retained safely: %w", err)
 		}
-		next, err := s.store.SearchQQMusic(r.Context(), id, rev, r.PostForm.Get("qqmusic_search"), draft, true)
+		next, err := s.store.SearchQQMusic(r.Context(), id, rev, r.PostForm.Get("qqmusic_search"), draft, true, matchTerms(r))
 		return next, qqMusicSearchError(err)
 	})
 }

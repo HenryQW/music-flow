@@ -270,6 +270,8 @@ type Page struct {
 	ITunesDateTimestamp, ITunesDateDay, ITunesDateNote, ITunesDateOrder                       string
 	AlbumTitle, AlbumArtist, AlbumOrder, AlbumNote, AlbumLanguageNote, AlbumApplicabilityNote string
 	Fields                                                                                    []Field
+	MatchTerms                                                                                map[string]string
+	MatchResult                                                                               string
 	Note                                                                                      string
 	GenreValue, GenreReviewNote                                                               string
 	ITunesGenre, ITunesGenreOrder                                                             string
@@ -577,6 +579,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /review/collection-observation", s.auth(s.itunesCollectionObservation))
 	mux.HandleFunc("POST /review/lookup", s.auth(s.lookup))
 	mux.HandleFunc("POST /review/search-variant/preview", s.auth(s.previewSearchVariant))
+	mux.HandleFunc("POST /review/match-term", s.auth(s.matchTerm))
 	mux.HandleFunc("POST /review/search-variant/search", s.auth(s.searchVariant))
 	mux.HandleFunc("POST /review/select", s.auth(s.choose))
 	mux.HandleFunc("POST /review/musicbrainz", s.auth(s.musicBrainz))
@@ -1548,11 +1551,16 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 	}
 	s.reviewStep(w, r, csrf, "/review?id=%d#lookup", func(n int64, rev int, draft map[string]string) error {
+		if hasMatchInputs(r) {
+			if err := recordingObservationFields(r, "lookup"); err != nil {
+				return err
+			}
+		}
 		if r.PostForm.Get("lookup") != "find" && r.PostForm.Get("lookup") != "retry" {
 			return errors.New("choose one storefront, search field and lookup action")
 		}
 		q := flow.Query{Store: r.PostForm.Get("store"), By: r.PostForm.Get("by"), Fresh: r.PostForm.Get("lookup") == "retry"}
-		return s.store.Lookup(r.Context(), n, rev, draft, q)
+		return s.store.Lookup(r.Context(), n, rev, draft, q, matchTerms(r))
 	})
 }
 
@@ -1703,9 +1711,19 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	instrumental := r.URL.Path == "/review/instrumental"
 	classification := r.URL.Path == "/review/classification"
 	artistDiscard := r.URL.Path == "/review/itunes-artist/discard"
+	matchResult := map[string]string{"/review/lookup": "itunes", "/review/recordings": "recording", "/review/lrclib": "lrclib", "/review/qqmusic": "qqmusic"}[r.URL.Path]
+	queryLookup := false
+	if r.URL.Path == "/review/lookup" {
+		for tag, input := range matchInputs {
+			if r.PostForm.Has(input) && r.PostForm.Get(input) != r.PostForm.Get(tag) {
+				queryLookup = true
+				break
+			}
+		}
+	}
 	recordingSearch := r.URL.Path == "/review/recordings" || (r.URL.Path == "/review/lrclib" || r.URL.Path == "/review/qqmusic") || recordingObservationRequest(r.URL.Path)
 	retainIdentity := recordingIdentityPending(r, before)
-	if e == nil && !relationship && !release && !instrumental && !classification && !artistDiscard && !recordingSearch && !retainIdentity {
+	if e == nil && !relationship && !release && !instrumental && !classification && !artistDiscard && !recordingSearch && !queryLookup && !retainIdentity {
 		http.Redirect(w, r, fmt.Sprintf(next, n), 303)
 		return
 	}
@@ -1746,10 +1764,13 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	}
 	// Keep saved initial inputs for GET. These POST responses use the saved
 	// core fields without replacing the rest of the submitted form.
-	if e == nil && (release || artistDiscard || recordingSearch) {
+	if e == nil && (release || artistDiscard || recordingSearch || queryLookup) {
 		draft = map[string]string{}
 	}
 	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.PostForm.Get("note"), TitleNote: r.PostForm.Get("title_note"), ITunesTitleNote: r.PostForm.Get("itunes_title_note"), ITunesArtistNote: r.PostForm.Get("itunes_artist_note"), InstrumentalNote: r.PostForm.Get("instrumental_note"), RelationshipNote: r.PostForm.Get("relationship_note")}, draft)
+	if matchResult != "" {
+		p.MatchTerms, p.MatchResult = matchTerms(r), matchResult
+	}
 	p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note")
 	p.RecordingRelease = r.PostForm.Get("recording_release")
 	s.recordingIdentityInputs(r, before, &p, resultRevision)
@@ -1774,6 +1795,9 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 		}
 		if artistDiscard {
 			p.Notice = "Unapproved iTunes artist decision discarded. Core edits saved unapproved. Other form choices remain unsaved below; review the current proposal before separate approval."
+		}
+		if queryLookup {
+			p.Notice = "iTunes search attempt saved. Results remain unapproved."
 		}
 		if recordingSearch {
 			p.Notice = "MusicBrainz recording search attempt saved. Results are unapproved discovery evidence only. Other form choices remain unsaved below."

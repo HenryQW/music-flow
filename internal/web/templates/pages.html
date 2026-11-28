@@ -348,7 +348,7 @@
   <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}{{if .Job.Duration}}<span>Source {{clock (seconds .Job.Duration)}}</span>{{end}}</p>
   {{- end}}
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="/history?id={{.Job.ID}}">History</a>{{if .Job.Replaces}}<a href="/link/cancel?id={{.Job.ID}}">Cancel source link…</a>{{end}}</p>
+  <p class="track-links">{{if and (eq .Job.State "review") .Job.CanLookup}}<a href="#manual-match">Match manually</a><a href="#metadata">Edit metadata</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a>{{if .Job.Replaces}}<a href="/link/cancel?id={{.Job.ID}}">Cancel source link…</a>{{end}}</p>
 </section>
 {{template "track-correction-evidence" .Job}}
 {{if .Job.CanPrepareInitial}}<p><a href="/review/convert-album-title?id={{.Job.ID}}">Review Chinese conversion of an original album title</a>. Opening this page does not save Review edits.</p>{{end}}
@@ -435,7 +435,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 {{end}}
 <form method="post" action="/approve" class="approve">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
-  {{- if .Job.CanLookup}}<input type="hidden" name="title_order" value="{{join .Settings.Priority "|"}}">{{template "lookup" .}}{{template "recording-search" .}}{{template "lrclib-search" .}}{{template "qqmusic-search" .}}{{template "musicbrainz" .}}{{template "title-review" .}}{{template "itunes-title-review" .}}{{template "itunes-artist-review" .}}{{template "track-artist-review" .}}{{template "artist-priority" .}}{{template "title-priority" .}}{{template "acoustid" .}}{{end}}
+  {{- if .Job.CanLookup}}<input type="hidden" name="title_order" value="{{join .Settings.Priority "|"}}">{{template "manual-match" .}}{{template "lookup" .}}{{template "recording-search" .}}{{template "lrclib-search" .}}{{template "qqmusic-search" .}}{{template "musicbrainz" .}}{{template "title-review" .}}{{template "itunes-title-review" .}}{{template "itunes-artist-review" .}}{{template "track-artist-review" .}}{{template "artist-priority" .}}{{template "title-priority" .}}{{template "acoustid" .}}{{end}}
   <section class="panel compare" id="metadata" aria-labelledby="compare-title">
     <div class="panel-head">
       <h2 id="compare-title">Metadata</h2>
@@ -702,7 +702,7 @@ automatically. A failure keeps earlier results beside its message. */}}
 {{define "lookup"}}{{$l := .Job.Lookup}}{{$sel := .Job.Selection}}
 <section class="panel lookup" id="lookup" aria-labelledby="lookup-title">
   <div class="panel-head">
-    <h2 id="lookup-title">Find metadata</h2>
+    <h2 id="lookup-title">iTunes candidates</h2>
     <p>Search iTunes for candidates to review.</p>
     <p><a href="/review/collection?id={{.Job.ID}}">Discover candidates by collection identifier or Apple Music album link</a>. This separate page does not save unsaved Review fields.</p>
     {{if or $sel .Job.CollectionObservation}}<p><a href="/review/collection-observation?id={{.Job.ID}}">View or request the selected iTunes collection observation</a>. <a href="/review/itunes-edition?id={{.Job.ID}}">Review separate iTunes digital-edition eligibility</a>. <a href="/review/itunes-date?id={{.Job.ID}}">Review separate iTunes collection date</a>. <a href="/review/itunes-album?id={{.Job.ID}}">Review separate iTunes album title</a>. <a href="/review/itunes-album-artist?id={{.Job.ID}}">Review separate iTunes album artist</a>. Save Review fields first; opening the album page does not save them.</p>{{end}}
@@ -711,14 +711,8 @@ automatically. A failure keeps earlier results beside its message. */}}
     {{- if and .Missing (not $sel)}}
     <p class="lookup-missing">{{template "icon" "info"}}<span>{{join .Missing ", "}} {{if eq (len .Missing) 1}}is{{else}}are{{end}} missing. Compare iTunes candidates or enter values below. A title needs a manual correction or the separate MusicBrainz title review.</span></p>
     {{- end}}
-    <div class="lookup-form">
-      <div><label for="store" class="form-label">Storefront</label><select class="form-select" id="store" name="store" aria-describedby="store-help">{{range stores}}<option value="{{.Code}}" {{if eq .Code $.Store}}selected{{end}}>{{.Name}} ({{.Code}})</option>{{end}}<option value="simplified-chinese" {{if eq $.Store "simplified-chinese"}}selected{{end}}>Simplified Chinese: mainland China, Hong Kong, Taiwan</option><option value="traditional-chinese" {{if eq $.Store "traditional-chinese"}}selected{{end}}>Traditional Chinese search hint: Taiwan (TW), Hong Kong (HK), mainland China (CN)</option><option value="japanese" {{if eq $.Store "japanese"}}selected{{end}}>Japanese search hint: Japan (JP), United States (US), United Kingdom (GB)</option><option value="english" {{if eq $.Store "english"}}selected{{end}}>English search hint: United States (US), United Kingdom (GB)</option></select></div>
-      <div><label for="by" class="form-label">Search by</label><select class="form-select" id="by" name="by"><option value="artist" {{if eq $.By "artist"}}selected{{end}}>Title and artist</option><option value="album" {{if eq $.By "album"}}selected{{end}}>Title and album</option></select></div>
-      <button class="btn {{if or $l $sel}}btn-secondary{{else}}btn-primary{{end}}" id="lookup-button" name="lookup" value="{{if $l}}retry{{else}}find{{end}}" formaction="/review/lookup" formnovalidate data-busy="Searching iTunes…">{{if $l}}Retry lookup{{else}}Find metadata{{end}}</button>
-    </div>
     {{if .Job.InitialReview}}<p>A complete first-approval review is saved. Finish or change that review before previewing search terms.</p>{{else}}
-    <section class="panel" aria-labelledby="chinese-search-heading">
-      <h3 id="chinese-search-heading">Preview converted Chinese search terms</h3>
+    <details class="panel-details"><summary>Preview converted Chinese search terms with saved evidence</summary>
       <p>Choose a direction and add language evidence for each selected field.</p>
       <fieldset><legend>Conversion direction</legend>
         <div class="form-check"><input class="form-check-input" type="radio" id="variant-t2s" name="variant_direction" value="t2s"><label class="form-check-label" for="variant-t2s">Traditional Chinese to Simplified Chinese</label></div>
@@ -738,7 +732,7 @@ automatically. A failure keeps earlier results beside its message. */}}
         <label class="form-label" for="variant-album-evidence">Written language evidence for Album</label><textarea class="form-control" id="variant-album-evidence" name="variant_album_evidence" maxlength="2000" rows="2"></textarea>
       </fieldset>
       <button class="btn btn-secondary" formaction="/review/search-variant/preview" formnovalidate>Preview search terms</button>
-    </section>
+    </details>
     {{end}}
     <details class="panel-details"><summary>Details</summary><p class="hint" id="store-help">The storefront guides the search{{if not $l}}, suggested from the script of the title and artist{{end}}; it does not establish the language of any field. The Simplified Chinese choice searches mainland China, Hong Kong, then Taiwan. The Traditional Chinese choice searches Taiwan (TW), Hong Kong (HK), then mainland China (CN). Both Chinese choices require your selection. The Japanese search hint requires your selection. It searches Japan (JP), the United States (US), then the United Kingdom (GB). The English search hint requires your selection. It searches the United States (US), then the United Kingdom (GB). They do not alter search text or establish text, recording or edition language or identity. They continue only after a valid empty response and stop on candidates or failure. Earlier searches in mainland China returned no results; availability is not established. {{if $l}}Retry lookup asks iTunes again instead of using results from the last hour.{{end}}</p></details>
     {{with $sel}}{{if .SearchResult}}<details><summary>Saved converted search and chosen result</summary>{{with .SearchResult}}<p>The search returned <strong>{{.Title}}</strong> by {{.Artist}}, on {{.Album}}. Storefront {{.Store}}, collection {{.CollectionID}}, track {{.TrackID}}; disc {{.Disc}}/{{.Discs}}, track {{.Track}}/{{.Tracks}}; duration {{clock .Millis}}.</p>{{end}}{{with .SearchVariant}}<p>Conversion direction: {{.DirectionLabel}}. Search terms: <span class="value">{{searchTerm .Title.Search}}</span> / <span class="value">{{searchTerm .Other.Search}}</span>.</p>{{range $field, $value := .Fields}}<p>{{$field}} language evidence: <span class="value">{{$value.LanguageEvidence}}</span></p>{{end}}{{end}}<p>A separate release lookup confirmed the candidate. The saved search row and confirmed release are retained separately. Neither establishes identity.</p></details>{{end}}{{end}}

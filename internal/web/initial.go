@@ -51,7 +51,7 @@ func (s *Server) initialRefusal(w http.ResponseWriter, r *http.Request, err erro
 }
 
 var ordinaryReviewFields = slices.Concat(
-	[]string{"initial_source", "title_order", "profile", "identifier_note", "recording_release", "complete", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "itunes_artist_source", "instrumental_source", "instrumental_note", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "release_source", "release_token", "release_field", "classification_source", "classification_result", "classification_reference", "classification_note"},
+	[]string{"match_title", "match_artist", "match_album", "initial_source", "title_order", "profile", "identifier_note", "recording_release", "complete", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "itunes_artist_source", "instrumental_source", "instrumental_note", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "release_source", "release_token", "release_field", "classification_source", "classification_result", "classification_reference", "classification_note"},
 	searchVariantOrdinaryFields, recordingIdentityOrdinaryFields, recordingTitleOrdinaryFields, artistOrdinaryFields, recordingRelationshipOrdinaryFields,
 )
 

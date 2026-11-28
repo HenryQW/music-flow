@@ -17,6 +17,6 @@ func (s *Server) lrclibSearch(w http.ResponseWriter, r *http.Request, csrf strin
 		if _, _, err = decisions(r, j, &Page{}); err != nil {
 			return rev, fmt.Errorf("tag choices cannot be retained safely: %w", err)
 		}
-		return s.store.SearchLRCLIB(r.Context(), id, rev, r.PostForm.Get("lrclib_search"), draft, true)
+		return s.store.SearchLRCLIB(r.Context(), id, rev, r.PostForm.Get("lrclib_search"), draft, true, matchTerms(r))
 	})
 }

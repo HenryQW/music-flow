@@ -4,7 +4,7 @@
 <p>Send the title and artist to LRCLIB.</p>
 <details class="panel-details"><summary>Details</summary><p>Up to 20 summaries show track details and lyric availability. The search does not fetch lyrics. Results give no identity, metadata, processing or content-use authority. Provider and third-party rights remain unverified.</p></details></div>
 <div class="lookup-body">
-<button class="btn btn-secondary" name="lrclib_search" value="{{.Job.SourceHash}}" formaction="/review/lrclib" formnovalidate>Search LRCLIB</button>
+
 <p>Search saves only core Review edits as unapproved.</p>
 {{with .Job.LRCLIBSearch}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash)}}
 <p role="status">Attempt {{.Number}}: {{.Status}}. Title: {{.Title}}. Artist: {{.Artist}}.</p>
