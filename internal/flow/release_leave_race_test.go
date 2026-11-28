@@ -56,6 +56,9 @@ func TestLeaveRefusesWriteAfterPreflight(t *testing.T) {
 					changed, update = leaving.ID, `UPDATE jobs SET body=json_set(body,'$.Message','Synthetic concurrent decision') WHERE id=?`
 				}
 			}
+			if (leaving.Approved == nil) != (action == "own_unapproved") {
+				t.Fatal("fixture has the wrong approval state")
+			}
 			if leaving.Release == nil {
 				t.Fatal("fixture track is not a release member")
 			}
@@ -115,8 +118,8 @@ func TestLeaveRefusesWriteAfterPreflight(t *testing.T) {
 			}
 			if action == "peer_date" || action == "peer_enters_folder" {
 				fresh := jobAt(t, s, leaving.Source)
-				if err := s.Leave(fresh.ID, fresh.Revision); err == nil {
-					t.Fatal("the concurrent change did not make removal unsafe")
+				if err := s.Leave(fresh.ID, fresh.Revision); err == nil || !strings.Contains(err.Error(), "conflicts with approved track") {
+					t.Fatalf("expected a release date conflict after reload, got %v", err)
 				}
 			}
 		})
