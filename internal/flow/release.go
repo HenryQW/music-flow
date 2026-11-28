@@ -3,10 +3,13 @@ package flow
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -285,17 +288,64 @@ func associate(jobs []Job, chosen []int64) (Association, error) {
 	return a, nil
 }
 
-// Associate plans the association of the chosen tracks for comparison.
+// associationSnapshot reads the chosen tracks and, when one is a member, every
+// member of its release from one read transaction. Every job is decoded, but
+// only those jobs and the hashes of their saved bodies are retained.
+func (s *Store) associationSnapshot(chosen []int64) ([]Job, map[int64]reviewJobBody, error) {
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	jobs, bodies, err := listWithGroupBodiesQuery(tx, 0, "", false, chosen...)
+	if err != nil {
+		return nil, nil, err
+	}
+	if i := slices.IndexFunc(jobs, func(j Job) bool { return j.Release != nil }); i >= 0 {
+		if jobs, bodies, err = listWithGroupBodiesQuery(tx, jobs[i].Release.ID, "", false, chosen...); err != nil {
+			return nil, nil, err
+		}
+	}
+	return jobs, bodies, tx.Commit()
+}
+
+// usedReleaseNumber is the highest release number saved in any job, including
+// older memberships that the releases table does not record.
+func usedReleaseNumber(tx *sql.Tx) (int64, error) {
+	rows, err := tx.Query("SELECT body FROM jobs")
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var used int64
+	for rows.Next() {
+		var body []byte
+		if err = rows.Scan(&body); err != nil {
+			return 0, err
+		}
+		var j struct{ Release *Membership }
+		if err = json.Unmarshal(body, &j); err != nil {
+			return 0, err
+		}
+		if j.Release != nil {
+			used = max(used, j.Release.ID)
+		}
+	}
+	return used, rows.Err()
+}
+
+// Associate plans the association of the chosen tracks for comparison from
+// one snapshot.
 func (s *Store) Associate(chosen []int64) (Association, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	jobs, e := s.list()
+	jobs, bodies, e := s.associationSnapshot(chosen)
 	if e != nil {
 		return Association{}, e
 	}
 	a, e := associate(jobs, chosen)
 	if e == nil && a.Blocked == nil {
-		a.Blocked = s.checkReviewedDateEvidence(a.Tracks, 0)
+		a.Blocked = s.checkReviewedDateEvidenceSnapshot(a.Tracks, 0, bodies)
 		if a.Blocked == nil {
 			a.Blocked = checkReviewedDateMembers(a.Tracks)
 		}
@@ -517,6 +567,9 @@ func readListedJob(ctx context.Context, tx *sql.Tx, id int64) (Job, error) {
 // Unapproved tracks need confirmed identity and an unchanged source. Only the
 // joining tracks change, and only their membership; their state, approved
 // metadata, skips and files stay, and nothing is queued.
+// The checks use one snapshot. Under the writer lock, the saved bytes of every
+// covered track, the release membership and the release numbers are checked
+// again, so an independent SQLite writer cannot change the group unseen.
 func (s *Store) Join(chosen []int64, seen map[int64]int, confirmed bool, note string) error {
 	note = strings.TrimSpace(note)
 	if note == "" || len(note) > 2000 {
@@ -524,7 +577,7 @@ func (s *Store) Join(chosen []int64, seen map[int64]int, confirmed bool, note st
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	jobs, e := s.list()
+	jobs, bodies, e := s.associationSnapshot(chosen)
 	if e != nil {
 		return e
 	}
@@ -544,7 +597,7 @@ func (s *Store) Join(chosen []int64, seen map[int64]int, confirmed bool, note st
 	if a.Blocked != nil {
 		return a.Blocked
 	}
-	if e = s.checkReviewedDateEvidence(a.Tracks, 0); e != nil {
+	if e = s.checkReviewedDateEvidenceSnapshot(a.Tracks, 0, bodies); e != nil {
 		return e
 	}
 	if e = checkReviewedDateMembers(a.Tracks); e != nil {
@@ -570,14 +623,16 @@ func (s *Store) Join(chosen []int64, seen map[int64]int, confirmed bool, note st
 		}
 		joining = append(joining, j)
 	}
-	used := 0
-	for _, j := range jobs {
-		if j.Release != nil {
-			used = max(used, int(j.Release.ID))
-		}
-	}
 	return s.update(func(tx *sql.Tx) error {
+		// Unchanged bytes keep the comparison and date evidence valid.
+		if e := checkGroupBodies(tx, bodies, a.Release, "", false, chosen...); e != nil {
+			return e
+		}
 		if a.Release == 0 {
+			used, e := usedReleaseNumber(tx)
+			if e != nil {
+				return e
+			}
 			// Rows are never deleted, so a number is never used twice.
 			if e := tx.QueryRow("INSERT INTO releases(id) SELECT max(coalesce(max(id), 0), ?) + 1 FROM releases RETURNING id", used).Scan(&a.Release); e != nil {
 				return e
@@ -643,11 +698,13 @@ func (s *Store) PreviewLeave(ctx context.Context, id int64) (Job, []Job, error) 
 // Leave removes a track from its release after the administrator confirmed
 // it on the version rev. Only the membership changes, with one history
 // event; approval, state, skip, owned files and the job message stay. The
-// release keeps its number, which is never used again.
+// release keeps its number, which is never used again. The write refuses a
+// track, or an approved track's destination folder group, that changed after
+// these checks.
 func (s *Store) Leave(id int64, rev int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, e := s.get(id)
+	j, body, e := s.getWithBody(id)
 	if e != nil {
 		return e
 	}
@@ -657,17 +714,23 @@ func (s *Store) Leave(id int64, rev int) error {
 	if e = j.CanLeave(); e != nil {
 		return e
 	}
+	folder := filepath.Dir(j.Source)
+	var bodies map[int64]reviewJobBody
 	if j.Approved != nil {
-		jobs, err := s.list()
+		jobs, snapshot, err := s.listWithBodies(0, folder, id)
 		if err != nil {
 			return err
 		}
+		if own := snapshot[id]; own.hash != sha256.Sum256([]byte(body)) || own.source != j.Source {
+			return errors.New("a track changed during review; reload and try again")
+		}
+		bodies = snapshot
 		prospective := j
 		prospective.Release = nil
 		prospective.DraftDate = nil
 		// Leaving keeps the saved approval even when a new identity is under review.
 		prospective.NewIdentity = ""
-		if err := s.checkReviewedDateGroup(jobs, prospective, *j.Approved); err != nil {
+		if err := s.checkReviewedDateGroupSnapshot(jobs, prospective, *j.Approved, bodies); err != nil {
 			return err
 		}
 	}
@@ -678,7 +741,11 @@ func (s *Store) Leave(id int64, rev int) error {
 	j.Release, j.DraftRelease = nil, nil
 	j.DraftEditionReuse = nil
 	j.DraftDate = nil
-	return s.save(&j)
+	if bodies == nil {
+		// An unapproved track has no destination date group to check.
+		return s.saveIfBody(&j, body)
+	}
+	return s.update(func(tx *sql.Tx) error { return checkJobBodies(tx, bodies, 0, folder, id) }, &j)
 }
 
 // Completeness describes how many positions of a release have approved
