@@ -462,6 +462,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("GET /jobs/capacity-hold", s.auth(s.capacityHold))
 	mux.HandleFunc("POST /jobs/capacity-hold", s.auth(s.capacityHold))
 	mux.HandleFunc("GET /review", s.auth(s.review))
+	mux.HandleFunc("GET /review/next", s.auth(s.nextReview))
 	mux.HandleFunc("GET /review/edition", s.auth(s.editionReuse))
 	mux.HandleFunc("POST /review/edition", s.auth(s.editionReuse))
 	mux.HandleFunc("GET /settings", s.auth(s.settings))
@@ -559,6 +560,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /providers/cooldown/recover", s.auth(s.recoverProviderCooldown))
 	mux.HandleFunc("POST /notifications/lidarr/action", s.auth(s.lidarrAction))
 	mux.HandleFunc("POST /approve", s.auth(s.approve))
+	mux.HandleFunc("POST /approve/next", s.auth(s.approve))
 	mux.HandleFunc("POST /review/initial", s.auth(s.initialRequest(s.prepareInitial)))
 	mux.HandleFunc("GET /initial", s.auth(s.initialRequest(s.initialPage)))
 	mux.HandleFunc("GET /initial/member", s.auth(s.initialRequest(s.initialPage)))
@@ -672,7 +674,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 				// Each decoded principal byte can need three encoded bytes.
 				// The remaining exact fields fit within 4096 encoded bytes.
 				limit = 3*32768 + 4096
-			case "/review/search-variant/preview", "/approve", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/album-title", "/review/recordings/album-artist", "/review/recordings/date", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
+			case "/review/search-variant/preview", "/approve", "/approve/next", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/album-title", "/review/recordings/album-artist", "/review/recordings/date", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
 				"/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles",
 				"/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships",
 				"/review/classification", "/review/instrumental", "/review/initial":
@@ -1323,7 +1325,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 	}
 	values := submitted(r)
-	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.FormValue("note"), InstrumentalNote: r.PostForm.Get("instrumental_note"), RelationshipNote: r.PostForm.Get("relationship_note"), ImportComplete: r.FormValue("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
+	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.FormValue("note"), InstrumentalNote: r.PostForm.Get("instrumental_note"), RelationshipNote: r.PostForm.Get("relationship_note"), ImportComplete: len(r.PostForm["complete"]) == 1 && r.PostForm.Get("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
 	p.ApprovalProfile = r.PostForm.Get("profile")
 	p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note")
 	profile, profileErr := strconv.Atoi(p.ApprovalProfile)
@@ -1336,6 +1338,8 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 	rev, revErr := strconv.Atoi(r.FormValue("revision"))
 	s.recordingIdentityInputs(r, j, &p, rev)
 	recordingTitleInputs(r, &p)
+	release := r.PostForm["recording_release"]
+	pendingRelease := len(release) > 1 || (len(release) == 1 && release[0] != "" && release[0] != p.RecordingRelease)
 	if releases, ok := r.PostForm["recording_release"]; ok {
 		if len(releases) == 1 && len(r.PostForm["id"]) == 1 && len(r.PostForm["revision"]) == 1 &&
 			revErr == nil && rev == j.Revision && j.RecordingObservation() != nil {
@@ -1365,19 +1369,58 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, p, 400, "")
 		return
 	}
-	if recordingIdentityPending(r, j) {
+	reviewNext := r.URL.Path == "/approve/next"
+	if pendingRelease || recordingIdentityPending(r, j) {
 		inputs := map[string][]string{}
 		for _, key := range recordingPendingTextFields() {
 			if values, ok := r.PostForm[key]; ok {
 				inputs[key] = values
 			}
 		}
+		if pendingRelease {
+			inputs["recording_release"] = release
+		}
 		// Approval already committed. Retain text without reloading a review,
 		// restoring consent or suggesting that processing approval failed.
-		s.render(w, Page{Job: j, RelationshipInputs: inputs}, 200, "recording-identity-approved")
+		receipt := Page{Job: j, RelationshipInputs: inputs}
+		if reviewNext {
+			receipt.ReviewNext = fmt.Sprintf("/review/next?id=%d", n)
+		}
+		s.render(w, receipt, 200, "recording-identity-approved")
+		return
+	}
+	if reviewNext {
+		s.redirectToNextReview(w, r, n, fmt.Sprintf("Approved and queued track %d.", n))
 		return
 	}
 	http.Redirect(w, r, jobURL(n), http.StatusSeeOther)
+}
+
+// Resolve a receipt's continuation when followed, since the queue can change.
+func (s *Server) nextReview(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, err := id(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.redirectToNextReview(w, r, n, "")
+}
+
+func (s *Server) redirectToNextReview(w http.ResponseWriter, r *http.Request, n int64, notice string) {
+	next, err := s.store.NextReviewID(r.Context(), n)
+	if err != nil || next == 0 {
+		message := "No further track is available for ordinary review."
+		if err != nil {
+			message = "Could not read the next review."
+		}
+		http.Redirect(w, r, jobURLWithNotice(n, strings.TrimSpace(notice+" "+message)), http.StatusSeeOther)
+		return
+	}
+	path := fmt.Sprintf("/review?id=%d", next)
+	if notice != "" {
+		path += "&notice=" + url.QueryEscape(notice)
+	}
+	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
 // decisions reads one explicit choice, verify or omit, for each identifier

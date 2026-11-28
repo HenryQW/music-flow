@@ -525,7 +525,12 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
     {{- end}}
     <div class="form-check consent"><input class="form-check-input" id="complete" name="complete" value="yes" type="checkbox" {{if .ImportComplete}}checked{{end}} required><label class="form-check-label" for="complete">This source has completed importing. No downloader is still writing it.</label></div>
     {{template "initial-prepare" .}}
-    <div class="form-actions"><button class="btn btn-primary" id="approve-button">{{if $different}}Approve different identity and queue{{else if .Job.Approved}}Approve same identity and queue{{else}}Approve track and queue{{end}}</button><a class="btn btn-secondary" href="/review">Back to review</a></div>
+    <div class="form-actions">
+      {{$approval := "Approve track and queue"}}{{if $different}}{{$approval = "Approve different identity and queue"}}{{else if .Job.Approved}}{{$approval = "Approve same identity and queue"}}{{end}}
+      <button class="btn btn-primary" formaction="/approve/next">{{$approval}}, then review next</button>
+      <button class="btn btn-secondary" id="approve-button">{{$approval}}</button>
+      <a class="btn btn-ghost" href="/review">Back to review</a>
+    </div>
     <details class="panel-details">
       <summary>Details</summary>
       <p>Approval saves the selected profile. The copy mirrors the imported path. Rebuilds keep the saved filename.</p>

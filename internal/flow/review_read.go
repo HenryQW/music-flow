@@ -110,6 +110,43 @@ const reviewListSchema = `
  INSERT INTO review_list(job) SELECT id FROM jobs;
  COMMIT;`
 
+// NextReviewID returns the newest waiting track outside capacity recovery. Read
+// uncached states from the same snapshot, without loading cached display data.
+func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refreshReviewList(); err != nil {
+		return 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT r.job, r.waiting, CASE WHEN r.waiting IS NULL THEN j.body END
+ FROM (SELECT job,waiting FROM review_list WHERE waiting=1 UNION ALL SELECT job,waiting FROM review_list WHERE waiting IS NULL) r
+ JOIN jobs j ON j.id=r.job WHERE r.job<>? AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job)
+ ORDER BY r.job DESC`, afterApproval)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var waiting sql.NullBool
+		var body []byte
+		if err := rows.Scan(&id, &waiting, &body); err != nil {
+			return 0, err
+		}
+		if !waiting.Valid {
+			var j Job
+			if err := unmarshalJob(body, &j); err != nil {
+				return 0, err
+			}
+			if j.State != "review" {
+				continue
+			}
+		}
+		return id, nil
+	}
+	return 0, rows.Err()
+}
+
 // VisitReviewPage visits up to 100 tracks awaiting review, newest first. A zero
 // cursor starts at the newest track. The next cursor is the first omitted row key.
 // The caller must discard visited rows on failure and must not call Store methods.

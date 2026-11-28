@@ -439,8 +439,15 @@ func TestRecordingIdentityApprovalRetainsPending(t *testing.T) {
 			if got, _ := f.store.Get(1); !reflect.DeepEqual(got, before) {
 				t.Fatal("unauthorized approval changed state")
 			}
-			w := f.request("POST", "/approve", v.Encode(), "")
+			path := "/approve"
+			if trial == "current" {
+				path = "/approve/next"
+			}
+			w := f.request("POST", path, v.Encode(), "")
 			body := w.Body.String()
+			if trial == "current" && !strings.Contains(body, "Continue after approval") {
+				t.Fatal("pending identity inputs lost the requested continuation")
+			}
 			got, err := f.store.Get(1)
 			if err != nil {
 				t.Fatal(err)
@@ -462,7 +469,7 @@ func TestRecordingIdentityApprovalRetainsPending(t *testing.T) {
 						t.Fatal("ordinary successful redirect without pending text changed", w.Code)
 					}
 				} else {
-					if w.Code != 200 || !strings.Contains(body, "Processing approval succeeded") || !strings.Contains(body, "queued") || !strings.Contains(body, "not saved") || !strings.Contains(body, fmt.Sprintf(`href="/jobs?at=%d#job-%d"`, before.ID, before.ID)) || strings.Contains(body, "Action not completed") {
+					if w.Code != 200 || !strings.Contains(body, "Processing approval succeeded") || !strings.Contains(body, "queued") || !strings.Contains(body, "not saved") || (trial != "current" && !strings.Contains(body, fmt.Sprintf(`href="/jobs?at=%d#job-%d"`, before.ID, before.ID))) || strings.Contains(body, "Action not completed") {
 						t.Error("successful approval lost pending inputs or gave a false failure response", w.Code)
 					}
 					assertInputs(t, body, v)
