@@ -207,7 +207,8 @@ func (s *Store) albumSnapshotUsing(q albumReadQuery, ctx context.Context, releas
 }
 
 // albumNative distinguishes a genuinely absent title from malformed data.
-// An absent or invalid response never authorizes application.
+// An absent or invalid response never authorizes the MusicBrainz application.
+// The separate iTunes album fallback uses only an absent response as its basis.
 func albumNative(body []byte, release string) (string, string, error) {
 	if len(body) == 0 || len(body) > maxReleaseInspectionWireBytes || !utf8.Valid(body) || !json.Valid(body) || !validJSONUnicode(body) {
 		return "", "", errors.New("MusicBrainz release response is invalid or exceeds the retained evidence limit")

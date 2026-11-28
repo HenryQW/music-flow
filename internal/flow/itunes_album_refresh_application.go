@@ -192,47 +192,53 @@ func (s *Store) loadITunesAlbumRefreshDecisionsUsing(q albumReadQuery, release i
 // Capture the exact retained evidence rows, including IDs and raw bytes. The
 // existing parsers still validate them before any decision is saved.
 func itunesAlbumRefreshEvidenceSnapshot(q albumReadQuery, release int64) ([3][]albumEvidenceRow, error) {
+	return releaseEvidenceSnapshot(q, release, "iTunes ALBUM", [3]string{"release_itunes_album_observations", "release_itunes_album_previews", "release_itunes_album_applications"})
+}
+
+func releaseEvidenceSnapshot(q albumReadQuery, release int64, label string, tables [3]string) ([3][]albumEvidenceRow, error) {
 	var snapshot [3][]albumEvidenceRow
-	queries := [...]string{
-		"SELECT id, CASE WHEN octet_length(body) <= ? THEN body END FROM release_itunes_album_observations WHERE release=? ORDER BY id LIMIT ?",
-		"SELECT id, CASE WHEN octet_length(body) <= ? THEN body END FROM release_itunes_album_previews WHERE release=? ORDER BY id LIMIT ?",
-		"SELECT id, CASE WHEN octet_length(body) <= ? THEN body END FROM release_itunes_album_applications WHERE release=? ORDER BY id LIMIT ?",
-	}
-	for i, query := range queries {
-		rows, err := q.Query(query, maxProviderAlbumBytes, release, maxLayoutMembers+1)
-		if err != nil {
-			return snapshot, err
-		}
-		total := 0
-		for rows.Next() {
-			var row albumEvidenceRow
-			var body sql.NullString
-			if err = rows.Scan(&row.ID, &body); err != nil {
-				break
-			}
-			if !body.Valid || len(snapshot[i]) >= maxLayoutMembers {
-				err = errors.New("iTunes ALBUM evidence history exceeds capacity; it was preserved")
-				break
-			}
-			total += len(body.String)
-			if total > maxProviderAlbumBytes {
-				err = errors.New("iTunes ALBUM evidence history exceeds capacity; it was preserved")
-				break
-			}
-			row.Body = body.String
-			snapshot[i] = append(snapshot[i], row)
-		}
-		if err == nil {
-			err = rows.Err()
-		}
-		if closeErr := rows.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
+	for i, table := range tables {
+		var err error
+		if snapshot[i], err = releaseEvidenceRows(q, release, label, table); err != nil {
 			return snapshot, err
 		}
 	}
 	return snapshot, nil
+}
+
+// releaseEvidenceRows reads one bounded per-release history table.
+func releaseEvidenceRows(q albumReadQuery, release int64, label, table string) ([]albumEvidenceRow, error) {
+	rows, err := q.Query("SELECT id, CASE WHEN octet_length(body) <= ? THEN body END FROM "+table+" WHERE release=? ORDER BY id LIMIT ?", maxProviderAlbumBytes, release, maxLayoutMembers+1)
+	if err != nil {
+		return nil, err
+	}
+	var saved []albumEvidenceRow
+	total := 0
+	for rows.Next() {
+		var row albumEvidenceRow
+		var body sql.NullString
+		if err = rows.Scan(&row.ID, &body); err != nil {
+			break
+		}
+		if !body.Valid || len(saved) >= maxLayoutMembers {
+			err = errors.New(label + " evidence history exceeds capacity; it was preserved")
+			break
+		}
+		total += len(body.String)
+		if total > maxProviderAlbumBytes {
+			err = errors.New(label + " evidence history exceeds capacity; it was preserved")
+			break
+		}
+		row.Body = body.String
+		saved = append(saved, row)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	if closeErr := rows.Close(); err == nil {
+		err = closeErr
+	}
+	return saved, err
 }
 
 // A previous provider value is replaceable only when this slice's retained,
@@ -308,11 +314,8 @@ func (s *Store) checkITunesAlbumRefreshApplicationUsing(q albumReadQuery, releas
 			continue
 		}
 		j := row.Job
-		if _, ok := j.TrackCorrections["ALBUM"]; ok || j.FieldSources["ALBUM"] == "manual" || j.Correction != nil && slices.Contains(j.Correction.Fields, "ALBUM") {
-			return nil, fmt.Errorf("%s: manual ALBUM correction is protected", j.Source)
-		}
-		if j.AcceptedAlbumTitle != nil || j.AcceptedChineseAlbumTitle != nil || j.FirstChineseAlbumTitle != nil || j.RecordingAlbumTitleChoice() != nil || j.ITunesAlbumReview() != nil || j.AcceptedITunesEdition != nil && j.AcceptedITunesEdition.AlbumReview != nil {
-			return nil, fmt.Errorf("%s: earlier reviewed ALBUM evidence is protected", j.Source)
+		if err := albumTitleProtection(j); err != nil {
+			return nil, err
 		}
 		source := j.FieldSources["ALBUM"]
 		if source != "imported" && !(source == "iTunes" && priorITunesAlbumRefreshApplication(j, decisions)) {
@@ -329,7 +332,22 @@ func (s *Store) checkITunesAlbumRefreshApplicationUsing(q albumReadQuery, releas
 	return rows, nil
 }
 
+// albumTitleProtection refuses manual and earlier reviewed ALBUM values.
+func albumTitleProtection(j Job) error {
+	if _, ok := j.TrackCorrections["ALBUM"]; ok || j.FieldSources["ALBUM"] == "manual" || j.Correction != nil && slices.Contains(j.Correction.Fields, "ALBUM") {
+		return fmt.Errorf("%s: manual ALBUM correction is protected", j.Source)
+	}
+	if j.AcceptedAlbumTitle != nil || j.AcceptedChineseAlbumTitle != nil || j.FirstChineseAlbumTitle != nil || j.RecordingAlbumTitleChoice() != nil || j.ITunesAlbumReview() != nil || j.AcceptedITunesEdition != nil && j.AcceptedITunesEdition.AlbumReview != nil {
+		return fmt.Errorf("%s: earlier reviewed ALBUM evidence is protected", j.Source)
+	}
+	return nil
+}
+
 func prepareITunesAlbumRefreshApplication(rows []CorrectionRow, title string) ([]*Job, []ITunesAlbumRefreshEffect, error) {
+	return prepareITunesAlbumTitle(rows, title, "iTunes release ALBUM applied with separate consent. Existing output stays until validated replacement.")
+}
+
+func prepareITunesAlbumTitle(rows []CorrectionRow, title, message string) ([]*Job, []ITunesAlbumRefreshEffect, error) {
 	var updated []*Job
 	var effects []ITunesAlbumRefreshEffect
 	var after []Job
@@ -362,7 +380,7 @@ func prepareITunesAlbumRefreshApplication(rows []CorrectionRow, title string) ([
 				}
 				j.queue()
 			}
-			j.Message = "iTunes release ALBUM applied with separate consent. Existing output stays until validated replacement."
+			j.Message = message
 			if err := checkRecordingObservationSize(j); err != nil {
 				return nil, nil, err
 			}
