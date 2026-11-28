@@ -281,6 +281,7 @@ type Page struct {
 	ClassificationResult                                                                      string
 	ClassificationReference                                                                   string
 	ClassificationNote                                                                        string
+	ClassificationAcceptProblem                                                               string
 	RelationshipNote                                                                          string
 	RecordingRelease                                                                          string
 	PartialIdentifierCandidates                                                               *flow.PartialIdentifierCandidates
@@ -1117,6 +1118,10 @@ func (s *Server) reviewFields(p Page, submitted map[string]string) Page {
 		profile = j.Profile
 	}
 	p.ApprovalProfile = strconv.Itoa(profile)
+	if d := j.DraftClassification; d != nil && d.AcceptConsent.IsZero() && j.CanLookup() {
+		// The consent button follows the same authority rules as the server.
+		p.ClassificationAcceptProblem = s.store.ClassificationAcceptProblem(j)
+	}
 	p.Fields = fields(j, submitted)
 	for _, f := range p.Fields {
 		if f.Proposed == "" {
@@ -1296,7 +1301,12 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 	// Keep legacy no-draft manual approval behavior unchanged.
 	_, relationshipAction := r.PostForm["recording_relationship_observe"]
 	_, creditAction := r.PostForm["recording_track_credit_observe"]
-	if len(j.DraftEditionReuse) > 0 || j.RecordingIdentityDraft() != nil || j.RecordingRelationshipChoice() != nil || relationshipAction || creditAction || recordingRelationshipRequestPresent(r) || artistRequestPresent(r) || j.DraftArtistResolution != nil {
+	acceptClassification := j.DraftClassification != nil && !j.DraftClassification.AcceptConsent.IsZero()
+	if acceptClassification && r.PostForm.Get("classification_source") != j.SourceHash {
+		s.recordingObservationRefusal(w, r, "Classification source changed. Reload Review before approval.", http.StatusBadRequest)
+		return
+	}
+	if acceptClassification || len(j.DraftEditionReuse) > 0 || j.RecordingIdentityDraft() != nil || j.RecordingRelationshipChoice() != nil || relationshipAction || creditAction || recordingRelationshipRequestPresent(r) || artistRequestPresent(r) || j.DraftArtistResolution != nil {
 		if err := recordingObservationFields(r, ""); err != nil {
 			s.recordingObservationRefusal(w, r, err.Error(), http.StatusBadRequest)
 			return

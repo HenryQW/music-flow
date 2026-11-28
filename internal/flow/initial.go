@@ -525,6 +525,10 @@ func (s *Store) constructInitial(ctx context.Context, j *Job, input ApprovalInpu
 	if !j.CanPrepareInitial() {
 		return errors.New("this track is not eligible for first-approval processing")
 	}
+	// Accepted classification is individual-approval only.
+	if j.DraftClassification != nil {
+		return errClassificationDraft
+	}
 	if err := s.constructApprovalObserved(ctx, j, j.Revision, input.Metadata, input.Note, input.SameIdentity, input.KeepEvidence, input.KeepFingerprint, input.ImportComplete, input.Profile, jobs, composers, deferDateGroupCheck, nil, observations, nil); err != nil {
 		return err
 	}

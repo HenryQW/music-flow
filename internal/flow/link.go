@@ -282,7 +282,7 @@ func restoreLink(j, old Job) (Job, Job, error) {
 	j.Instrumental, j.DraftInstrumental = nil, prior.DraftInstrumental
 	j.DraftGenre = prior.DraftGenre
 	j.DraftDate = prior.DraftDate
-	j.DraftClassification = prior.DraftClassification
+	j.Classification, j.DraftClassification = nil, prior.DraftClassification
 	j.Classical, j.DraftClassical = nil, prior.DraftClassical
 	j.RelationshipPreview, j.DraftRelationships = prior.RelationshipPreview, prior.DraftRelationships
 	j.AcceptedRelease, j.DraftRelease = nil, prior.DraftRelease
