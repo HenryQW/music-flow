@@ -264,6 +264,7 @@ type Page struct {
 	ReviewTotal                                                                               int
 	JobRows                                                                                   []jobRow
 	Job                                                                                       flow.Job
+	OutputCorrectTrack, OutputCorrectGenre, OutputRefresh                                     bool
 	TracklistEvidence                                                                         flow.TracklistEvidence
 	ITunesEditionToken                                                                        string
 	ITunesDateTimestamp, ITunesDateDay, ITunesDateNote, ITunesDateOrder                       string
@@ -2021,10 +2022,20 @@ func slug(name string) string {
 }
 
 // outputPage checks each owned file of a job as recorded and as found now.
-func (s *Server) outputPage(csrf string, n int64) (Page, error) {
-	j, checks, e := s.store.Outputs(n)
+func (s *Server) outputPage(ctx context.Context, csrf string, n int64) (Page, error) {
+	j, checks, e := s.store.Outputs(ctx, n)
 	p := Page{Title: "Outputs", CSRF: csrf, Job: j, Outputs: checks}
-	if e == nil {
+	if e == nil && j.State == "published" && !j.CapacityHold && len(checks) > 0 {
+		for _, c := range checks {
+			if c.Problem != "" || c.Current == "" || c.Current != c.Hash {
+				p.Blocked = "An output changed or cannot be checked. Scan completed files to review this track before correcting it."
+				return p, nil
+			}
+		}
+		p.OutputCorrectTrack = j.CanCorrectTrack() == nil
+		p.OutputCorrectGenre = j.CanCorrectGenre() == nil
+		p.OutputRefresh = j.Refreshable()
+	} else if e == nil {
 		if err := j.CanRetain(checks); err != nil {
 			p.Blocked = humanize(err.Error())
 		}
@@ -2037,7 +2048,7 @@ func (s *Server) outputs(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, e.Error(), 400)
 		return
 	}
-	p, e := s.outputPage(csrf, n)
+	p, e := s.outputPage(r.Context(), csrf, n)
 	if e != nil {
 		jobReadError(w, r, e)
 		return
@@ -2059,7 +2070,7 @@ func (s *Server) retain(w http.ResponseWriter, r *http.Request, csrf string) {
 		e = s.store.Retain(n, rev, r.PostForm["seen"])
 	}
 	if e != nil {
-		p, err := s.outputPage(csrf, n)
+		p, err := s.outputPage(r.Context(), csrf, n)
 		if err != nil {
 			jobReadError(w, r, err)
 			return
@@ -2073,12 +2084,12 @@ func (s *Server) retain(w http.ResponseWriter, r *http.Request, csrf string) {
 
 // linkView compares a reviewed track with a published track and observes the
 // published track's owned files. Blocked says why the link is refused.
-func (s *Server) linkView(csrf string, n, target int64) (Page, error) {
+func (s *Server) linkView(ctx context.Context, csrf string, n, target int64) (Page, error) {
 	j, e := s.store.Get(n)
 	if e != nil {
 		return Page{}, e
 	}
-	old, checks, e := s.store.Outputs(target)
+	old, checks, e := s.store.Outputs(ctx, target)
 	if e != nil {
 		return Page{}, e
 	}
@@ -2102,7 +2113,7 @@ func (s *Server) linkPage(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, "Choose a published track to compare.", 400)
 		return
 	}
-	p, e := s.linkView(csrf, n, target)
+	p, e := s.linkView(r.Context(), csrf, n, target)
 	if e != nil {
 		jobReadError(w, r, e)
 		return
@@ -2128,7 +2139,7 @@ func (s *Server) link(w http.ResponseWriter, r *http.Request, csrf string) {
 		e = s.store.Link(n, rev, target, targetRev, r.FormValue("note"))
 	}
 	if e != nil {
-		p, err := s.linkView(csrf, n, target)
+		p, err := s.linkView(r.Context(), csrf, n, target)
 		if err != nil {
 			jobReadError(w, r, err)
 			return

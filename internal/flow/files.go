@@ -25,6 +25,8 @@ type Journal struct {
 	Old       []OwnedFile
 	New       []NewFile
 	Directory string
+	// New replacement journals reserve a private backup name before any file move.
+	ParkedReplacement bool `json:",omitempty"`
 }
 
 var errFileChangedDuringScan = errors.New("file changed during scan")
@@ -339,10 +341,14 @@ type OutputCheck struct {
 }
 
 func observe(root *os.Root, files []OwnedFile) []OutputCheck {
+	return observeContext(context.Background(), root, files)
+}
+
+func observeContext(ctx context.Context, root *os.Root, files []OwnedFile) []OutputCheck {
 	var out []OutputCheck
 	for _, f := range files {
 		c := OutputCheck{OwnedFile: f}
-		h, e := rootHash(root, f.Path)
+		h, e := rootHashContext(ctx, root, f.Path)
 		switch {
 		case e == nil:
 			c.Current = h
@@ -371,6 +377,11 @@ func preflightContext(ctx context.Context, root *os.Root, j Journal) error {
 		}
 		if e := regularPath(root, f.Path); e != nil {
 			return e
+		}
+		if j.ParkedReplacement {
+			if err := absent(root, f.Stage+".previous"); err != nil {
+				return err
+			}
 		}
 		if old[f.Path] != "" {
 			continue
@@ -460,7 +471,7 @@ func publish(root *os.Root, j Journal) error {
 	next := map[string]bool{}
 	for _, f := range j.New {
 		next[f.Path] = true
-		if err := publishFile(root, f, old[f.Path]); err != nil {
+		if err := publishFile(root, f, old[f.Path], j.ParkedReplacement); err != nil {
 			return err
 		}
 	}
@@ -482,7 +493,7 @@ func publish(root *os.Root, j Journal) error {
 	return nil
 }
 
-func publishFile(root *os.Root, f NewFile, old string) error {
+func publishFile(root *os.Root, f NewFile, old string, parkedReplacement bool) error {
 	if err := regularPath(root, f.Path); err != nil {
 		return err
 	}
@@ -494,6 +505,26 @@ func publishFile(root *os.Root, f NewFile, old string) error {
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
+	}
+	if parkedReplacement {
+		stage, stageErr := openPublicationEntry(root, f.Stage)
+		if stageErr == nil {
+			defer stage.parent.Close()
+			parked := publicationEntry{path: f.Stage + ".previous", parent: stage.parent}
+			var st unix.Stat_t
+			parkedErr := unix.Fstatat(int(stage.parent.Fd()), filepath.Base(parked.path), &st, unix.AT_SYMLINK_NOFOLLOW)
+			if parkedErr == nil {
+				if old == "" || old == f.Hash || dest.parent == nil {
+					return safetyHold{fmt.Errorf("unexpected replacement backup: %s", parked.path)}
+				}
+				return publishParked(root, f, old, dest, stage, parked)
+			}
+			if !errors.Is(parkedErr, fs.ErrNotExist) {
+				return parkedErr
+			}
+		} else if !errors.Is(stageErr, fs.ErrNotExist) {
+			return stageErr
+		}
 	}
 	if current != f.Hash {
 		if old != "" && current != old {
@@ -550,7 +581,17 @@ func publishFile(root *os.Root, f NewFile, old string) error {
 	}
 	if current != f.Hash {
 		if old != "" {
-			if err := movePublicationEntries(root, stage, dest, unix.RENAME_EXCHANGE); err != nil {
+			if err := stage.checkParent(root); err != nil {
+				return err
+			}
+			if err := dest.checkParent(root); err != nil {
+				return err
+			}
+			if err := unix.Renameat2(int(stage.parent.Fd()), filepath.Base(stage.path), int(dest.parent.Fd()), filepath.Base(dest.path), unix.RENAME_EXCHANGE); err != nil {
+				if parkedReplacement && (errors.Is(err, unix.EINVAL) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.ENOSYS)) {
+					parked := publicationEntry{path: f.Stage + ".previous", parent: stage.parent}
+					return publishParked(root, f, old, dest, stage, parked)
+				}
 				return holdMissing(err)
 			}
 			if err := stage.checkHash(old, fmt.Sprintf("output changed during replacement: %s; previous bytes remain in staging", f.Path)); err != nil {
@@ -565,6 +606,50 @@ func publishFile(root *os.Root, f NewFile, old string) error {
 		}
 	}
 	return syncPublicationEntries(root, dest, stage)
+}
+
+// publishParked advances only through arrangements containing both known copies.
+// Each observed arrangement is synced before the next move, including retries.
+func publishParked(root *os.Root, f NewFile, old string, dest, stage, parked publicationEntry) error {
+	if err := syncDirAncestors(root, filepath.Dir(filepath.Dir(f.Path))); err != nil {
+		return err
+	}
+	for {
+		hashes := make([]string, 3)
+		for i, entry := range []publicationEntry{dest, stage, parked} {
+			hash, err := entry.hash()
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			hashes[i] = hash
+		}
+		var from, to publicationEntry
+		done := false
+		switch {
+		case hashes[0] == old && hashes[1] == f.Hash && hashes[2] == "":
+			from, to = dest, parked
+		case hashes[0] == "" && hashes[1] == f.Hash && hashes[2] == old:
+			from, to = stage, dest
+		case hashes[0] == f.Hash && hashes[1] == "" && hashes[2] == old:
+			from, to = parked, stage
+		case hashes[0] == f.Hash && hashes[1] == old && hashes[2] == "":
+			done = true
+		default:
+			return safetyHold{fmt.Errorf("replacement copies changed, missing or collided: %s", f.Path)}
+		}
+		if err := syncPublicationEntries(root, dest, stage); err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+		if err := movePublicationEntries(root, from, to, unix.RENAME_NOREPLACE); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return safetyHold{fmt.Errorf("replacement backup collision: %w", err)}
+			}
+			return holdMissing(err)
+		}
+	}
 }
 
 func retireFile(root *os.Root, f OwnedFile, backup string) error {

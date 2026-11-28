@@ -172,7 +172,7 @@ Checked on 2026-11-26 with `ssh nas` probes (temporary files in the administrato
 | --- | --- | --- |
 | `openat2` | `ENOSYS` | The service uses the component walk described in `docs/OPERATIONS.md`. |
 | `renameat2` with `RENAME_NOREPLACE` | Works | First publication of a new file works. |
-| `renameat2` with `RENAME_EXCHANGE` on btrfs | `EINVAL` | Replacing an already-published file fails with `invalid argument` (job state `failed`); nothing is moved. The cause is the kernel: btrfs gained exchange support in Linux 4.7 *(inferred from kernel history, not tested)*. A dry-run publishes nothing; a manual approval that replaces a published file fails the same way, and active mode on this NAS needs a separate decision. |
+| `renameat2` with `RENAME_EXCHANGE` on btrfs | `EINVAL` | Older pending journals require exchange. New replacement journals support no-replace moves through private staging. A synthetic native test on the media volume verified replacement, restart after parking, and refusal of a collision. Active intake still requires separate approval. |
 
 A local Linux x86-64 image built and started with a read-only synthetic source. The service created one Review job and preserved the source hash. `/healthz` returned 200, and `/review` and `/automation` redirected to sign-in.
 

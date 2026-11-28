@@ -76,7 +76,7 @@ func TestLinkComparisonRejectsMissingTargetAlbumHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := (&Server{store: s}).linkView("", 2, 1); err == nil {
+	if _, err := (&Server{store: s}).linkView(t.Context(), "", 2, 1); err == nil {
 		t.Fatal("link comparison accepted target with missing conversion snapshot")
 	}
 }

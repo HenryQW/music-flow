@@ -3163,14 +3163,15 @@ func (j Job) CanRetain(checks []OutputCheck) error {
 }
 
 // Outputs observes each owned file of a job for the retain decision.
-func (s *Store) Outputs(id int64) (Job, []OutputCheck, error) {
+func (s *Store) Outputs(ctx context.Context, id int64) (Job, []OutputCheck, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	j, e := s.get(id)
+	s.mu.Unlock()
 	if e != nil {
 		return j, nil, e
 	}
-	return j, observe(s.output, j.Owned), nil
+	checks := observeContext(ctx, s.output, j.Owned)
+	return j, checks, ctx.Err()
 }
 
 // Retain saves the observed state of a held job's owned files as its owned
@@ -3452,6 +3453,11 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 			h, e := rootHashContext(ctx, s.output, stage)
 			if e != nil {
 				return e
+			}
+			for _, previous := range journal.Old {
+				if previous.Path == dest && previous.Hash != h {
+					journal.ParkedReplacement = true
+				}
 			}
 			journal.New = append(journal.New, NewFile{dest, h, stage})
 			return nil
