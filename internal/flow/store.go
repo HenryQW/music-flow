@@ -507,6 +507,10 @@ type Store struct {
 	startupErr            error // Published before startupDone closes.
 	mu                    sync.Mutex
 	automationDispatch    sync.RWMutex
+	autoMatchCancel       context.CancelFunc
+	autoMatchWake         chan struct{}
+	autoMatchSearch       func(context.Context, Job) (AutoMatchResult, error)
+	autoMatchCursor       int64
 	scanMu                sync.Mutex
 	scanWake              chan struct{}  // Wakes scheduled discovery after a scan intent acknowledgement.
 	activeScanIntent      atomic.Int64   // Intent of the scan copy that this process is inspecting now.
@@ -598,7 +602,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 			}
 		}
 	}
-	s := &Store{InputPath: paths[1], OutputPath: paths[2], settings: Settings{Priority: slices.Clone(defaultPriorityOrder)}, scanWake: make(chan struct{}, 1)}
+	s := &Store{InputPath: paths[1], OutputPath: paths[2], settings: Settings{Priority: slices.Clone(defaultPriorityOrder)}, scanWake: make(chan struct{}, 1), autoMatchWake: make(chan struct{}, 1)}
 	fail := func(e error) (*Store, error) { s.Close(); return nil, e }
 	var e error
 	s.input, e = os.OpenRoot(paths[1])
@@ -718,6 +722,9 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 		return fail(e)
 	}
 	if _, e = s.db.Exec(reviewListSchema); e != nil {
+		return fail(e)
+	}
+	if _, e = s.db.Exec(autoMatchSchema); e != nil {
 		return fail(e)
 	}
 	if _, e = s.db.Exec(correctionLedgerSchema); e != nil {
@@ -1534,21 +1541,24 @@ func (s *Store) LinkTargets() ([]LinkTarget, error) {
 // The locked visitor must not call Store methods or retain jobs. A later decode
 // error can follow earlier visits; callers must discard their results on failure.
 func (s *Store) VisitJobs(visit func(Job, string)) error {
-	_, err := s.visitJobs(0, 0, visit)
+	_, err := s.visitJobs(0, 0, func(j Job, stage, _ string) { visit(j, stage) })
 	return err
 }
 
 // VisitJobsPage visits up to 100 jobs, starting at or below the given row key.
 // A zero key starts at the newest row. A nonzero result starts the next page.
 // The same visitor and error rules as VisitJobs apply.
-func (s *Store) VisitJobsPage(at int64, visit func(Job, string)) (int64, error) {
+func (s *Store) VisitJobsPage(at int64, visit func(Job, string, string)) (int64, error) {
 	return s.visitJobs(at, 100, visit)
 }
 
-func (s *Store) visitJobs(at int64, limit int, visit func(Job, string)) (int64, error) {
+func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	query := "SELECT j.id, j.body, h.body_hash, h.cause FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id"
+	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness
+ FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
+ LEFT JOIN auto_match_policy policy ON policy.id=1
+ LEFT JOIN auto_match_results a ON policy.enabled=1 AND a.job=j.id`
 	var args []any
 	if at != 0 {
 		query += " WHERE j.id<=?"
@@ -1569,7 +1579,11 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string)) (int64, 
 	for ; rows.Next(); count++ {
 		var b string
 		var hold, cause sql.NullString
-		if e = rows.Scan(&id, &b, &hold, &cause); e != nil {
+		var enabled bool
+		var token, status, witness sql.NullString
+		var source string
+		var stopped sql.NullBool
+		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness); e != nil {
 			return 0, e
 		}
 		matchingHold := false
@@ -1599,7 +1613,18 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string)) (int64, 
 		if p, ok := s.processing[j.ID]; ok && j.State == "active" && p.attempt == j.Attempt {
 			stage = p.name
 		}
-		visit(j, stage)
+		matchState := ""
+		if enabled && autoMatchEligible(j) {
+			matchState = "pending"
+			if token.Valid && j.ID == id && j.Source == source && token.String == autoMatchToken(j) {
+				if s.autoMatchWitnessCurrent(source, witness.String, status.String) {
+					matchState = autoMatchActionState(status.String, stopped.Bool)
+				} else {
+					matchState = ""
+				}
+			}
+		}
+		visit(j, stage, matchState)
 	}
 	if e = rows.Err(); e != nil || limit == 0 || count < limit {
 		return 0, e
@@ -3246,6 +3271,10 @@ func (s *Store) Run(ctx context.Context) error {
 	if !s.awaitStartup(ctx) {
 		return nil
 	}
+	laneCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); s.runAutoMatch(laneCtx) }()
+	defer func() { cancel(); <-done }()
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()
 	for {

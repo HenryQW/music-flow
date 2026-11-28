@@ -58,7 +58,7 @@ func TestLookupTraditionalChineseProtectedFormAndAttempts(t *testing.T) {
 	form.Set("store", flow.TraditionalChineseStores)
 	form.Set("by", "artist")
 	form.Set("lookup", "find")
-	form.Set("TITLE", "臺灣 台湾 <script>カナ")
+	form.Set("match_title", "臺灣 台湾 <script>カナ")
 	cookies := f.cookies
 	f.cookies = nil
 	if w := f.request("POST", "/review/lookup", form.Encode(), ""); w.Code != 401 {
@@ -79,10 +79,11 @@ func TestLookupTraditionalChineseProtectedFormAndAttempts(t *testing.T) {
 	if got, _ := f.store.Get(1); calls.Load() != 0 || !reflect.DeepEqual(got, before) {
 		t.Fatal("rejected form changed review or sent requests")
 	}
-	if w := f.request("POST", "/review/lookup", form.Encode(), ""); w.Code != 303 {
-		t.Fatal("lookup", w.Code, w.Body.String())
+	response := f.request("POST", "/review/lookup", form.Encode(), "")
+	if response.Code != http.StatusOK {
+		t.Fatal("lookup", response.Code, response.Body.String())
 	}
-	page = f.request("GET", "/review?id=1", "", "").Body.String()
+	page = response.Body.String()
 	for _, want := range []string{`value="traditional-chinese" selected`, "TW — empty; HK — candidates returned; CN — not attempted", "iTunes HK storefront · title and artist", "Title &lt;provider&gt;", `id="choose-30"`, "臺灣 台湾 &lt;script&gt;カナ"} {
 		if !strings.Contains(page, want) {
 			t.Fatal("attempt, identity or escaped text missing", want)
@@ -96,11 +97,13 @@ func TestLookupTraditionalChineseProtectedFormAndAttempts(t *testing.T) {
 	selected, _ := f.store.Get(1)
 	fail.Store(true)
 	form = classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
+	form.Set("match_title", "臺灣 台湾 <script>カナ")
 	form.Set("lookup", "retry")
-	if w := f.request("POST", "/review/lookup", form.Encode(), ""); w.Code != 303 {
-		t.Fatal("failed retry", w.Code, w.Body.String())
+	retry := f.request("POST", "/review/lookup", form.Encode(), "")
+	if retry.Code != http.StatusOK {
+		t.Fatal("failed retry", retry.Code, retry.Body.String())
 	}
-	page = f.request("GET", "/review?id=1", "", "").Body.String()
+	page = retry.Body.String()
 	for _, want := range []string{"TW — empty; HK — failed; CN — not attempted", "iTunes HK storefront · title and artist", "refused the request (HTTP 403)", "Chosen</span>", `value="traditional-chinese" selected`} {
 		if !strings.Contains(page, want) {
 			t.Fatal("failed attempt hid retained identity", want)

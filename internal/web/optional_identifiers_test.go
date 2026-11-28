@@ -88,6 +88,23 @@ func TestOptionalIdentifierForms(t *testing.T) {
 	for _, k := range flow.Core {
 		form.Set(k, j.Proposed.Value(k))
 	}
+	// Both ordinary endpoints require exactly one completion value. A previous
+	// client that sends the original complete=yes value remains valid below.
+	for _, path := range []string{"/approve", "/approve/next"} {
+		for _, values := range [][]string{nil, {"yes", "yes"}} {
+			trial, _ := url.ParseQuery(form.Encode())
+			trial.Set("identifier_note", "Exact address evidence")
+			if values == nil {
+				trial.Del("complete")
+			} else {
+				trial["complete"] = values
+			}
+			w := request("POST", path, trial)
+			if w.Code != 400 || !strings.Contains(w.Body.String(), "Confirm that this source has completed importing") || !reflect.DeepEqual(get(), j) {
+				t.Fatalf("%s accepted missing or repeated completion: %d", path, w.Code)
+			}
+		}
+	}
 	// The ordinary approval endpoint rejects evidence-free, forged and stale
 	// decisions without saving any part of the requested approval.
 	for _, change := range []struct{ key, value, want string }{

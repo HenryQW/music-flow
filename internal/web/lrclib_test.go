@@ -48,6 +48,9 @@ func TestLRCLIBProtectedReviewForm(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `<dt class="path">recording_date_note</dt><dd class="value">Pending &lt;date evidence&gt;</dd>`) || !strings.Contains(w.Body.String(), `<dt class="path">conditional_relationship_field</dt><dd class="value">WORK</dd><dd class="value">COMPOSER</dd>`) {
 		t.Fatal("pending review fields were lost", w.Body.String())
 	}
+	if strings.Contains(w.Body.String(), `<details class="panel"><summary>Search LRCLIB summaries</summary>`) {
+		t.Fatal("active LRCLIB results were folded")
+	}
 	if strings.Contains(w.Body.String(), "<script>bad</script>") || !strings.Contains(w.Body.String(), "&lt;script&gt;bad&lt;/script&gt;") {
 		t.Fatal("provider data escaped incorrectly")
 	}

@@ -64,6 +64,18 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 		t.Fatal("login failed")
 	}
 	page = request("GET", "/review?id=1", nil).Body.String()
+	for _, control := range []string{
+		`name="complete" value="yes" formaction="/review/initial" formnovalidate>Confirm import complete and save review unapproved</button>`,
+		`name="complete" value="yes" formaction="/approve/next">Confirm import complete, approve track and queue, then review next</button>`,
+		`name="complete" value="yes" id="approve-button">Confirm import complete, approve track and queue</button>`,
+	} {
+		if !strings.Contains(page, control) {
+			t.Fatalf("missing explicit completion submitter %q", control)
+		}
+	}
+	if strings.Count(page, `name="complete"`) != 3 || !strings.Contains(page, `<details class="panel"><summary>Search LRCLIB summaries</summary>`) || !strings.Contains(page, `<details class="panel"><summary>Search QQ Music candidates</summary>`) {
+		t.Fatal("completion must only come from the chosen submitter; inactive searches must be folded")
+	}
 	csrf := token.FindStringSubmatch(page)[1]
 	form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {j.SourceHash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "note": {"Identity <script>private</script>"}, "profile": {"7"}, "complete": {"yes"}, "identifier_note": {"Identifier <evidence>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsubmitted <instrumental> evidence"}, "relationship_note": {"Unsubmitted <relationship> evidence"}}
 	for _, key := range flow.Core {
@@ -82,7 +94,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 		values []string
 	}{
 		{"id", []string{"invalid"}}, {"id", []string{"999999"}},
-		{"complete", nil}, {"profile", nil}, {"profile", []string{"7", "0"}},
+		{"complete", nil}, {"complete", []string{"yes", "yes"}}, {"profile", nil}, {"profile", []string{"7", "0"}},
 		{"initial_source", []string{"wrong"}}, {"title_order", []string{"wrong"}}, {"TITLE", []string{"One", "Two"}}, {"note", []string{"One", "Two"}},
 		{"designation:COMMENT", nil}, {"designation:COMMENT", []string{""}}, {"designation:COMMENT", []string{"uncertain", "verify"}}, {"keep_musicbrainz", []string{"maybe"}}, {"unexpected", []string{"<unsafe>"}},
 	} {

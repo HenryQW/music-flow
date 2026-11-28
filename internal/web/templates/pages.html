@@ -238,7 +238,7 @@
         </div>
         <div class="item-actions">
           {{- if .Review}}
-          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}">Review<span class="visually-hidden"> {{$t.Title}}</span></a>
+          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if eq .MatchState "matched"}}#auto-match-outcome{{end}}">{{template "auto-match-action" .MatchState}}<span class="visually-hidden"> {{$t.Title}}</span></a>
           {{- end}}
           {{- if .Skip}}
           <p class="hint">Skip retires any unapproved recording genre observation for this review.</p>
@@ -308,25 +308,16 @@
 {{define "lookup-record-note"}}{{if lookupRecord .}}<p class="warn">This saved lookup or selection message is not verified against the retained candidates.</p>{{if ne (lookupMessage .) .}}<details><summary>Original saved lookup message</summary><pre class="value">{{.}}</pre></details>{{end}}{{end}}{{end}}
 
 {{define "review"}}<p><a href="/initial">Reviewed initial library</a> — save complete track reviews, then select an exact set for separate processing consent.</p>{{if .Job.ID}}{{template "review-track" .}}{{else}}
-<p class="lede">Each new or changed track waits here for your decision. Open a track to search iTunes, discover MusicBrainz recordings, check imported identifiers, request fingerprint evidence, or enter metadata manually. No check runs automatically.</p>
+<p class="lede">Open a track to check its evidence and approve processing. When automatic catalogue matching is enabled, eligible tracks appear here after the search finishes or needs attention.</p>
+{{if .MatchedRows}}<section aria-labelledby="matched-title"><h2 id="matched-title">Matched recordings awaiting processing approval</h2>
+{{template "review-items" .MatchedRows}}</section>{{end}}
+{{if .InterruptedRows}}<section aria-labelledby="interrupted-matches"><h2 id="interrupted-matches">Interrupted catalogue searches</h2>
+<p>Check the source or provider. Restart automatic matching in Settings to retry interrupted searches.</p>
+{{template "review-items" .InterruptedRows}}</section>{{end}}
 {{- if .JobRows}}
-<ul class="items items-cards">
-  {{- range .JobRows}}{{$t := .Track}}
-  <li class="item">
-    {{template "status-icon" .State}}
-    <div class="item-main">
-      <p class="item-title"><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
-      <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}<span class="path">{{.Source}}</span></p>
-      {{- if .ShowMessage}}
-      <p class="item-message">{{lookupMessage .Message}}</p>
-      {{template "lookup-record-note" .Message}}
-      {{- end}}
-    </div>
-    <div class="item-actions"><a href="/review?id={{.ID}}" class="btn btn-sm btn-secondary">Review<span class="visually-hidden"> {{$t.Title}}</span></a></div>
-  </li>
-  {{- end}}
-</ul>
-{{- else}}
+{{if or .MatchedRows .InterruptedRows}}<h2>Tracks needing manual review</h2>{{end}}
+{{template "review-items" .JobRows}}
+{{- else if not (or .MatchedRows .InterruptedRows)}}
 <div class="empty">
   {{template "icon" "review"}}
   <h3>{{if .JobCursor}}No reviews on this page{{else}}Nothing to review{{end}}</h3>
@@ -340,6 +331,23 @@
 </nav>{{end}}
 {{end}}{{end}}
 
+{{define "review-items"}}<ul class="items items-cards">
+  {{- range .}}{{$t := .Track}}
+  <li class="item">
+    {{template "status-icon" .State}}
+    <div class="item-main">
+      <p class="item-title"><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
+      <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}<span class="path">{{.Source}}</span></p>
+      {{- if .ShowMessage}}
+      <p class="item-message">{{lookupMessage .Message}}</p>
+      {{template "lookup-record-note" .Message}}
+      {{- end}}
+    </div>
+    <div class="item-actions"><a href="/review?id={{.ID}}{{if eq .MatchState "matched"}}#auto-match-outcome{{end}}" class="btn btn-sm btn-secondary">{{template "auto-match-action" .MatchState}}<span class="visually-hidden"> {{$t.Title}}</span></a></div>
+  </li>
+  {{- end}}
+</ul>{{end}}
+
 {{define "review-track"}}{{$t := track .Job}}{{$sel := .Job.Selection}}{{$different := and .Job.Approved .Job.Fresh}}
 <section class="track-head" aria-labelledby="track-title">
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
@@ -350,6 +358,7 @@
   <p class="path">{{.Job.Source}}</p>
   <p class="track-links">{{if and (eq .Job.State "review") .Job.CanLookup}}<a href="#manual-match">Match manually</a><a href="#metadata">Edit metadata</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a>{{if .Job.Replaces}}<a href="/link/cancel?id={{.Job.ID}}">Cancel source link…</a>{{end}}</p>
 </section>
+{{template "auto-match-result" .}}
 {{template "track-correction-evidence" .Job}}
 {{if .Job.CanPrepareInitial}}<p><a href="/review/convert-album-title?id={{.Job.ID}}">Review Chinese conversion of an original album title</a>. Opening this page does not save Review edits.</p>{{end}}
 {{template "instrumental-status" .Job}}
@@ -435,7 +444,14 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 {{end}}
 <form method="post" action="/approve" class="approve">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
-  {{- if .Job.CanLookup}}<input type="hidden" name="title_order" value="{{join .Settings.Priority "|"}}">{{template "manual-match" .}}{{template "lookup" .}}{{template "recording-search" .}}{{template "lrclib-search" .}}{{template "qqmusic-search" .}}{{template "musicbrainz" .}}{{template "title-review" .}}{{template "itunes-title-review" .}}{{template "itunes-artist-review" .}}{{template "track-artist-review" .}}{{template "artist-priority" .}}{{template "title-priority" .}}{{template "acoustid" .}}{{end}}
+  {{- if .Job.CanLookup}}
+  <input type="hidden" name="title_order" value="{{join .Settings.Priority "|"}}">
+  {{if eq .AutoMatch.Status "matched"}}<details class="panel"><summary>Search for a different recording</summary>{{template "manual-match" .}}</details>{{else}}{{template "manual-match" .}}{{end}}
+  {{if or .Job.Lookup .Job.Selection .Job.SearchAttempt .Job.CollectionObservation .Missing}}{{template "lookup" .}}{{else}}<details class="panel"><summary>iTunes candidates</summary>{{template "lookup" .}}</details>{{end}}
+  {{if or .Job.RecordingSearch .Job.FingerprintRecordingIDs .Job.ImportedRecordingID .Job.AcoustID}}{{template "recording-search" .}}{{else}}<details class="panel"><summary>Discover MusicBrainz recordings</summary>{{template "recording-search" .}}</details>{{end}}
+  {{if .Job.LRCLIBSearch}}{{template "lrclib-search" .}}{{else if not .Job.Approved}}<details class="panel"><summary>Search LRCLIB summaries</summary>{{template "lrclib-search" .}}</details>{{end}}
+  {{if .Job.QQMusicSearch}}{{template "qqmusic-search" .}}{{else if not .Job.Approved}}<details class="panel"><summary>Search QQ Music candidates</summary>{{template "qqmusic-search" .}}</details>{{end}}
+  {{template "musicbrainz" .}}{{template "title-review" .}}{{template "itunes-title-review" .}}{{template "itunes-artist-review" .}}{{template "track-artist-review" .}}{{template "artist-priority" .}}{{template "title-priority" .}}{{template "acoustid" .}}{{end}}
   <section class="panel compare" id="metadata" aria-labelledby="compare-title">
     <div class="panel-head">
       <h2 id="compare-title">Metadata</h2>
@@ -495,9 +511,9 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
     {{with .Job.DraftRecordingGenre}}<p>Saved unapproved MusicBrainz genre: {{.Genre.Name}}. Evidence: {{.Note}}. {{with $.Job.DraftGenreResolution}}Reviewed genre source: {{.Winner}}.{{else}}Review source priority before approval.{{end}}</p>{{end}}
     {{with .Job.DraftDate}}<p>Saved unapproved manual release date: {{range .Correction.Values}}<span class="value">{{.}}</span>{{end}}. Evidence: <span class="value">{{.Correction.Note}}</span>. This date replaces the imported DATE on approval.</p>{{end}}
     <div>
-      <label for="note" class="form-label">{{if $different}}Evidence for the different recording or edition{{else}}Manual identity evidence{{end}}</label>
+      <label for="note" class="form-label">{{if $different}}Evidence for the different recording or edition{{else if eq .AutoMatch.Status "matched"}}Edition, original credits and track position{{else}}Manual identity evidence{{end}}</label>
       <textarea class="form-control" name="note" id="note" rows="3" maxlength="2000" aria-describedby="note-help" required>{{.Note}}</textarea>
-      <p id="note-help" class="hint">{{if $different}}Record how you confirmed the new identity, original credits and track position.{{else}}Record how you confirmed the recording, edition, original credits and track position. Check optional tags and artwork.{{end}}</p>
+      <p id="note-help" class="hint">{{if $different}}Record how you confirmed the new identity, original credits and track position.{{else if eq .AutoMatch.Status "matched"}}The recording has a catalogue match. Record how you checked its edition, original credits and position.{{else}}Record how you confirmed the recording, edition, original credits and track position. Check optional tags and artwork.{{end}}</p>
     </div>
     <div>
       <label for="approval-profile" class="form-label">Output profile for this approval</label>
@@ -523,12 +539,12 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
     {{- if and $different .Job.Release}}
     <p class="warn">{{template "icon" "warning"}}<span>This approval removes the track from release {{.Job.Release.ID}}: a different recording or edition is not assumed to be on the same release. Associate it again afterwards if it is.</span></p>
     {{- end}}
-    <div class="form-check consent"><input class="form-check-input" id="complete" name="complete" value="yes" type="checkbox" {{if .ImportComplete}}checked{{end}} required><label class="form-check-label" for="complete">This source has completed importing. No downloader is still writing it.</label></div>
+    <p id="complete">Confirm that this source has completed importing and no downloader is still writing it.</p>
     {{template "initial-prepare" .}}
     <div class="form-actions">
-      {{$approval := "Approve track and queue"}}{{if $different}}{{$approval = "Approve different identity and queue"}}{{else if .Job.Approved}}{{$approval = "Approve same identity and queue"}}{{end}}
-      <button class="btn btn-primary" formaction="/approve/next">{{$approval}}, then review next</button>
-      <button class="btn btn-secondary" id="approve-button">{{$approval}}</button>
+      {{$approval := "Confirm import complete, approve track and queue"}}{{if $different}}{{$approval = "Confirm import complete, approve different identity and queue"}}{{else if .Job.Approved}}{{$approval = "Confirm import complete, approve same identity and queue"}}{{end}}
+      <button class="btn btn-primary" type="submit" name="complete" value="yes" formaction="/approve/next">{{$approval}}, then review next</button>
+      <button class="btn btn-secondary" type="submit" name="complete" value="yes" id="approve-button">{{$approval}}</button>
       <a class="btn btn-ghost" href="/review">Back to review</a>
     </div>
     <details class="panel-details">
@@ -987,6 +1003,7 @@ result lists recording identifiers as evidence; it proposes no value. */}}
   </section>
 
   {{end}}
+  {{template "auto-match-settings" .}}
   <section aria-labelledby="automation-title">
     <h2 id="automation-title">Automatic intake</h2>
     {{if .AutomationUnavailable}}<p class="alert alert-danger" role="alert">{{.AutomationError}}</p>{{else}}

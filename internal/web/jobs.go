@@ -12,6 +12,7 @@ type jobRow struct {
 	ID                           int64
 	Revision                     int
 	Source, State, Message       string
+	MatchState                   string
 	Track                        Track
 	HasRelease                   bool
 	ReleaseID                    int64

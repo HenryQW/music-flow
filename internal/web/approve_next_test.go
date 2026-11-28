@@ -12,6 +12,10 @@ import (
 
 func TestApproveAndReviewNext(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
+	// Exercise ordinary manual review with catalogue matching stopped.
+	if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
 	next := f.job
 	next.ID, next.Source, next.RecordingSearch = 2, "second/Next.flac", nil
 	if err := os.Mkdir(filepath.Join(f.store.InputPath, "second"), 0700); err != nil {
@@ -86,6 +90,10 @@ func TestApproveAndReviewNext(t *testing.T) {
 
 func TestReviewNextAfterReadingPendingRelease(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
+	// Exercise ordinary manual review with catalogue matching stopped.
+	if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
 	page := f.request("GET", "/review?id=1", "", "").Body.String()
 	form := classicalApprovalForm(t, page)
 	form.Set("note", "Confirmed from synthetic evidence")

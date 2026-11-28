@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -334,6 +335,12 @@ type Page struct {
 	PriorityError                                                                             string
 	// Automation is the saved automatic-intake policy. AutomationError says why
 	// it cannot be read or why a change was refused.
+	MatchedRows           []jobRow
+	InterruptedRows       []jobRow
+	AutoMatch             flow.AutoMatchResult
+	AutoMatchEnabled      bool
+	AutoMatchRevision     int64
+	AutoMatchUnavailable  bool
 	Automation            flow.AutomationPolicy
 	AutomationError       string
 	AutomationUnavailable bool
@@ -630,6 +637,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /action", s.auth(s.action))
 	mux.HandleFunc("POST /settings", s.auth(s.saveSettings))
 	mux.HandleFunc("POST /settings/priority", s.auth(s.savePriority))
+	mux.HandleFunc("POST /settings/auto-match", s.auth(s.saveAutoMatch))
 	mux.HandleFunc("POST /settings/automation", s.auth(s.saveAutomation))
 	mux.HandleFunc("POST /logout", s.auth(s.logout))
 	return startupGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -879,8 +887,9 @@ func (s *Server) jobPage(csrf string, at int64) (Page, error) {
 	// A completion during the list read must remain visible to the next poll.
 	progress := s.store.JobsProgress()
 	var rows []jobRow
-	next, e := s.store.VisitJobsPage(at, func(j flow.Job, stage string) {
+	next, e := s.store.VisitJobsPage(at, func(j flow.Job, stage, matchState string) {
 		row := compactJob(j)
+		row.MatchState = matchState
 		if row.State == "active" && stage != "" {
 			row.Message = stage
 		}
@@ -1101,6 +1110,11 @@ func submitted(r *http.Request) map[string]string {
 // the kept candidates name their own storefront separately.
 func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 	j := p.Job
+	if j.State == "review" && j.Approved == nil && j.Pending == nil {
+		var err error
+		p.AutoMatch, err = s.store.AutoMatchStatus(j.ID)
+		p.AutoMatchUnavailable = err != nil
+	}
 	if selected := j.RecordingObservation(); selected != nil {
 		p.RecordingRelease = selected.Inspection.Release
 	}
@@ -1238,13 +1252,20 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 		p.JobNext, p.ReviewTotal, err = s.store.VisitReviewPage(p.JobCursor, func(item flow.ReviewListItem) {
 			row := jobRow{
-				ID: item.ID, State: "review", Source: item.Source, ShowMessage: item.Message != nil,
+				ID: item.ID, State: "review", Source: item.Source, MatchState: item.MatchState, ShowMessage: item.Message != nil,
 				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album},
 			}
 			if item.Message != nil {
 				row.Message = *item.Message
 			}
-			p.JobRows = append(p.JobRows, row)
+			switch row.MatchState {
+			case "matched":
+				p.MatchedRows = append(p.MatchedRows, row)
+			case "interrupted":
+				p.InterruptedRows = append(p.InterruptedRows, row)
+			default:
+				p.JobRows = append(p.JobRows, row)
+			}
 		})
 		if err != nil {
 			http.Error(w, "Cannot read review jobs.", http.StatusInternalServerError)
@@ -1952,6 +1973,8 @@ func (s *Server) settingsPage(csrf string) Page {
 		p.Error = err.Error()
 		p.SettingsUnavailable = true
 	}
+	p.AutoMatchEnabled, p.AutoMatchRevision, err = s.store.AutoMatchPolicy()
+	p.AutoMatchUnavailable = err != nil
 	if p.Automation, err = s.store.AutomationPolicy(); err != nil {
 		p.AutomationError = err.Error()
 		p.AutomationUnavailable = true
@@ -1976,6 +1999,26 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, csrf strin
 		return
 	}
 	http.Redirect(w, r, "/settings", 303)
+}
+
+// saveAutoMatch records consent for the provider requests shown in Settings.
+func (s *Server) saveAutoMatch(w http.ResponseWriter, r *http.Request, _ string) {
+	mode := r.PostForm.Get("mode")
+	revision, err := strconv.ParseInt(r.PostForm.Get("revision"), 10, 64)
+	if err != nil || revision < 0 || len(r.PostForm["revision"]) != 1 || r.URL.RawQuery != "" || len(r.PostForm) != 3 || len(r.PostForm["csrf"]) != 1 || len(r.PostForm["mode"]) != 1 || (mode != "start" && mode != "stop") {
+		http.Error(w, "Invalid catalogue matching form. Reload Settings.", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.SetAutoMatchEnabled(mode == "start", revision); err != nil {
+		if errors.Is(err, flow.ErrAutoMatchPolicyChanged) {
+			http.Error(w, "The matching setting changed. Reload Settings before trying again.", http.StatusConflict)
+			return
+		}
+		log.Printf("change automatic catalogue matching: %v", err)
+		http.Error(w, "Cannot save the catalogue matching setting.", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/settings#auto-match-title", http.StatusSeeOther)
 }
 
 // saveAutomation changes the automatic-intake mode. The form names the policy

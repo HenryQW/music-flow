@@ -55,7 +55,7 @@ func TestLookupJapaneseProtectedFormAndNumericEvidence(t *testing.T) {
 	form.Set("store", flow.JapaneseStores)
 	form.Set("by", "artist")
 	form.Set("lookup", "find")
-	form.Set("TITLE", "カナ 漢字 臺灣 台湾 <script>café")
+	form.Set("match_title", "カナ 漢字 臺灣 台湾 <script>café")
 	cookies := f.cookies
 	f.cookies = nil
 	if w := f.request("POST", "/review/lookup", form.Encode(), ""); w.Code != 401 {
@@ -104,12 +104,13 @@ func TestLookupJapaneseProtectedFormAndNumericEvidence(t *testing.T) {
 	form.Set("store", flow.JapaneseStores)
 	form.Set("by", "artist")
 	form.Set("lookup", "find")
-	form.Set("TITLE", "カナ 漢字 臺灣 台湾 <script>café")
-	form.Set("ARTIST", "Artist")
-	if w := f.request("POST", "/review/lookup", form.Encode(), ""); w.Code != 303 {
-		t.Fatal("guided search", w.Code, w.Body.String())
+	form.Set("match_title", "カナ 漢字 臺灣 台湾 <script>café")
+	form.Set("match_artist", "Artist")
+	response := f.request("POST", "/review/lookup", form.Encode(), "")
+	if response.Code != http.StatusOK {
+		t.Fatal("guided search", response.Code, response.Body.String())
 	}
-	page = f.request("GET", "/review?id=1", "", "").Body.String()
+	page = response.Body.String()
 	for _, want := range []string{`value="japanese" selected`, "JP — empty; US — candidates returned; GB — not attempted", "iTunes US storefront · title and artist", `id="choose-30"`, "Latest numeric collection attempt 1: HK storefront, collection 20", "カナ 漢字 臺灣 台湾 &lt;script&gt;café"} {
 		if !strings.Contains(page, want) {
 			t.Fatal("attempt, retained numeric identity or escaped text missing", want)
@@ -118,10 +119,11 @@ func TestLookupJapaneseProtectedFormAndNumericEvidence(t *testing.T) {
 	fail.Store(true)
 	form = classicalApprovalForm(t, page)
 	form.Set("lookup", "retry")
-	if w := f.request("POST", "/review/lookup", form.Encode(), ""); w.Code != 303 {
-		t.Fatal("failed retry", w.Code, w.Body.String())
+	retry := f.request("POST", "/review/lookup", form.Encode(), "")
+	if retry.Code != http.StatusOK {
+		t.Fatal("failed retry", retry.Code, retry.Body.String())
 	}
-	page = f.request("GET", "/review?id=1", "", "").Body.String()
+	page = retry.Body.String()
 	for _, want := range []string{"JP — empty; US — failed; GB — not attempted", "iTunes US storefront · title and artist", "refused the request (HTTP 403)", "Latest numeric collection attempt 1: HK storefront, collection 20", `value="japanese" selected`} {
 		if !strings.Contains(page, want) {
 			t.Fatal("failure hid attempts or retained provenance", want)

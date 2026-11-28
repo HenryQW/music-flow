@@ -23,13 +23,13 @@
 {{with .Job.InitialReview}}<p><strong>Complete review saved UNAPPROVED</strong> at revision {{.Revision}}, source version <span class="path">{{.SourceHash}}</span>. Profile: {{profileSummary .Input.Profile}}. Completed import was explicitly confirmed. <a href="/initial">Select saved reviews</a> for separate processing consent.</p>{{end}}
 {{with .Job.DraftClassical}}{{template "initial-mapping" .}}{{end}}
 <input type="hidden" name="initial_source" value="{{.Job.SourceHash}}">
-<button class="btn btn-secondary" formaction="/review/initial" formnovalidate>Save complete review unapproved</button>
+<button class="btn btn-secondary" type="submit" name="complete" value="yes" formaction="/review/initial" formnovalidate>Confirm import complete and save review unapproved</button>
 
 </section>
 {{end}}{{end}}
 
 {{define "initial"}}
-<p class="lede">One final consent for an exact saved set of individually reviewed first-approval tracks. No automatic matching, future-import approval or inferred import completion. Selected tracks publish independently through the normal worker; pause prevents starts. A conflict refuses the whole approval set, not individual publication after approval.</p>
+<p class="lede">One final consent for an exact saved set of individually reviewed first-approval tracks. This consent does not change automatic matching or authorize future-import approval. Import completion is not inferred. Selected tracks publish independently through the normal worker; pause prevents starts. A conflict refuses the whole approval set, not individual publication after approval.</p>
 {{with .Initial.Preview}}<p id="initial-frozen-count"><strong>Frozen selection: {{len .Members}} tracks.</strong> Selection {{.Number}}. These are the saved revisions, not new arrivals.</p>{{end}}
 {{if .Initial.Problem}}<div id="initial-blocked" class="alert alert-danger" role="alert"><p>{{.Initial.Problem}}</p><p>Processing is blocked. The saved selection has not been changed. Save changed reviews and create a new preview.</p></div>{{end}}
 <section class="panel"><h2>Discovery limits</h2><p>Current traversal: {{.Initial.Discovery.State}}. Visited {{.Initial.Discovery.Visited}}; errors {{.Initial.Discovery.Errors}}. {{.Initial.Discovery.Problem}}</p><p>Last successful full traversal: {{if .Initial.Discovery.LastComplete.IsZero}}None{{else}}{{.Initial.Discovery.LastComplete}}{{end}}. A complete traversal does not prove that imports are complete or that all files are supported. Partial, failed and not-started discovery can omit files. New arrivals never join a saved selection.</p></section>

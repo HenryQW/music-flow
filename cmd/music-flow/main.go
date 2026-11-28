@@ -160,7 +160,7 @@ loop:
 			go func() { workerCh <- store.Run(ctx) }()
 			go func() { discoveryCh <- store.Discover(ctx) }()
 			status.Activate(result.handler)
-			log.Print("Music Flow started; manual approval required; provider lookups run only on request")
+			log.Print("Music Flow started; catalogue matching follows Settings; publication requires approval")
 		case resultErr = <-worker:
 			worker = nil
 			break loop

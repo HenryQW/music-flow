@@ -37,12 +37,13 @@ func TestEnglishReviewSearch(t *testing.T) {
 	form.Set("store", "english")
 	form.Set("by", "artist")
 	form.Set("lookup", "find")
-	form.Set("TITLE", "漢字 café")
-	form.Set("ARTIST", "Artist")
-	if w := f.request("POST", "/review/lookup", form.Encode(), ""); w.Code != 303 {
-		t.Fatalf("search rejected: %d %s", w.Code, w.Body.String())
+	form.Set("match_title", "漢字 café")
+	form.Set("match_artist", "Artist")
+	response := f.request("POST", "/review/lookup", form.Encode(), "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("search rejected: %d %s", response.Code, response.Body.String())
 	}
-	page = f.request("GET", "/review?id=1", "", "").Body.String()
+	page = response.Body.String()
 	if !reflect.DeepEqual(stores, []string{"US", "GB"}) || !strings.Contains(page, "US — empty; GB — candidates returned") || !strings.Contains(page, `value="english" selected`) {
 		t.Fatal("search order or outcomes missing", stores)
 	}
