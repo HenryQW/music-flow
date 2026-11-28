@@ -2,6 +2,7 @@ package flow
 
 import (
 	"database/sql"
+	"errors"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -190,6 +191,48 @@ func TestAlbumTitleFallbackAdmissionCountsUnderWriterLock(t *testing.T) {
 		}
 		if n := fallbackRows(t, s, "release_album_fallback_previews"); n != maxLayoutMembers {
 			t.Fatalf("refusal changed preview history: %d", n)
+		}
+	})
+}
+
+// A database fault is not a refusal or an iTunes failure. The page and the
+// saved evidence name no SQL; the returned error keeps the cause for the log.
+func TestAlbumTitleFallbackStorageFaultIsNotARefusal(t *testing.T) {
+	hide := func(t *testing.T, s *Store) {
+		t.Helper()
+		if _, err := s.db.Exec("ALTER TABLE release_album_observations RENAME TO hidden_album_observations"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("page", func(t *testing.T) {
+		s, j, _, _, _ := albumTitleFallbackFixture(t)
+		hide(t, s)
+		page, err := s.AlbumTitleFallback(j.Release.ID)
+		if !errors.Is(err, ErrAlbumTitleFallbackStorage) || !strings.Contains(err.Error(), "no such table") {
+			t.Fatalf("storage fault shown as a refusal: %v %v %v", err, page.RequestBlocked, page.Blocked)
+		}
+	})
+	t.Run("outstanding request", func(t *testing.T) {
+		s, j, fresh, _, _ := albumTitleFallbackFixture(t)
+		page, err := s.AlbumTitleFallback(j.Release.ID)
+		if err != nil || page.RequestBlocked != nil {
+			t.Fatal(err, page.RequestBlocked)
+		}
+		// The fault appears while iTunes answers, so the final check finds it.
+		s.Catalogue.client.Transport = dispatchTransport(func(*http.Request) (*http.Response, error) {
+			hide(t, s)
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(fresh)), Header: make(http.Header)}, nil
+		})
+		err = s.ObserveAlbumTitleFallback(t.Context(), j.Release.ID, page.Token, true)
+		if !errors.Is(err, ErrAlbumTitleFallbackStorage) || !strings.Contains(err.Error(), "no such table") {
+			t.Fatalf("storage fault not reported as storage: %v", err)
+		}
+		attempts, _, err := s.loadAlbumTitleFallbackAttemptsUsing(s.db, j.Release.ID)
+		if err != nil || len(attempts) != 1 {
+			t.Fatal(err, len(attempts))
+		}
+		if got := attempts[0].ITunes; got.Status != "failed" || got.Failure == "" || strings.Contains(got.Failure, "no such table") || strings.Contains(got.Failure, "album_observations") || strings.Contains(got.Failure, "iTunes request failed") {
+			t.Fatalf("saved evidence blames iTunes or discloses SQL: %q %q", got.Status, got.Failure)
 		}
 	})
 }

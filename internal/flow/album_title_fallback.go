@@ -381,7 +381,11 @@ func (s *Store) ObserveAlbumTitleFallback(ctx context.Context, release int64, to
 	}
 	if requestErr != nil {
 		message := requestErr.Error()
-		if len(message) > 2000 || !utf8.ValidString(message) {
+		if isStorageError(requestErr) {
+			// A local database fault is not an iTunes failure. The returned
+			// error keeps the cause for the server log.
+			message = "a local storage error stopped this request; the server log has the details"
+		} else if len(message) > 2000 || !utf8.ValidString(message) {
 			message = "iTunes request failed; earlier evidence was preserved"
 		}
 		a.ITunes.Status, a.ITunes.Failure, a.ITunes.Title = "failed", message, ""
@@ -663,7 +667,10 @@ func (s *Store) PreviewAlbumTitleFallback(release, attempt int64, titleNote, non
 	return id, nil
 }
 
-func (s *Store) AlbumTitleFallback(release int64) (AlbumTitleFallbackPage, error) {
+// AlbumTitleFallback returns refusals in RequestBlocked and Blocked. A storage
+// error is returned instead, so the page never prints database detail.
+func (s *Store) AlbumTitleFallback(release int64) (_ AlbumTitleFallbackPage, err error) {
+	defer func() { err = fallbackStorageError(err) }()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	page := AlbumTitleFallbackPage{Release: release}
@@ -674,7 +681,6 @@ func (s *Store) AlbumTitleFallback(release int64) (AlbumTitleFallbackPage, error
 	if settingsErr == nil && reflect.DeepEqual(saved, s.settings) {
 		page.Order = slices.Clone(saved.Priority)
 	}
-	var err error
 	page.Attempts, _, err = s.loadAlbumTitleFallbackAttemptsUsing(s.db, release)
 	if err != nil {
 		return page, err
@@ -711,12 +717,18 @@ func (s *Store) AlbumTitleFallback(release int64) (AlbumTitleFallbackPage, error
 	if page.RequestBlocked == nil {
 		_, _, _, page.RequestBlocked = itunesAlbumRefreshTarget(jobs)
 	}
+	if isStorageError(page.RequestBlocked) {
+		return page, page.RequestBlocked
+	}
 	if page.Preview != nil {
 		if slices.ContainsFunc(page.Decisions, func(d AlbumTitleFallbackDecision) bool { return d.Preview == page.Preview.Number }) {
 			page.Blocked = errors.New("this preview was already applied")
 		} else {
 			page.Rows, page.Blocked = s.checkAlbumTitleFallbackApplicationUsing(s.db, release, page.Preview.Attempt)
 		}
+	}
+	if isStorageError(page.Blocked) {
+		return page, page.Blocked
 	}
 	return page, nil
 }
