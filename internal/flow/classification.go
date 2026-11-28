@@ -2,7 +2,9 @@ package flow
 
 import (
 	"errors"
+	"fmt"
 	"maps"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -10,14 +12,146 @@ import (
 
 // ClassificationDraft is a manual, unapproved statement about one reviewed
 // source and release identity. It never supplies tags or another member's authority.
+// AcceptConsent is a separate later consent; only individual final approval
+// promotes the draft, which then records AcceptedAt as Job.Classification.
 type ClassificationDraft struct {
 	Source, SourceHash      string
 	Identity                TitleChoice
 	Result, Reference, Note string
 	At                      time.Time
+	AcceptConsent           time.Time `json:",omitzero"`
+	AcceptedAt              time.Time `json:",omitzero"`
 }
 
-var errClassificationDraft = errors.New("classification draft is unapproved: review its saved evidence and explicitly discard it in Review before approval; this per-track draft grants no accepted edition or mapping authority")
+var errClassificationDraft = errors.New("classification draft is unapproved: explicitly discard it, or give a definite result its separate acceptance consent before individual approval; initial-library processing accepts no draft")
+
+// classificationAcceptProblem applies the authority rules of final approval
+// before consent, so consent and its button appear only for a result that this
+// review can still approve. Final approval rechecks everything.
+func (s *Store) classificationAcceptProblem(j Job) error {
+	d := j.DraftClassification
+	if d == nil {
+		return errors.New("save a classification draft before accepting it")
+	}
+	switch d.Result {
+	case "Classical":
+		// A mapping is saved only before the first approval, from accepted
+		// release composer authority at this exact position.
+		if j.Approved != nil {
+			return errors.New("Classical classification cannot be accepted in a different-identity review: its own classical mapping is first-approval only; discard the draft")
+		}
+		if _, err := s.classicalPage(j); err != nil {
+			return fmt.Errorf("Classical classification needs this approval's own classical mapping, which is unavailable: %w", err)
+		}
+	case "Non-classical":
+		if j.DraftClassical != nil || j.Classical != nil {
+			return errors.New("Non-classical classification contradicts the classical mapping for this review; resolve one decision separately")
+		}
+		if j.Release != nil {
+			record, err := s.composerRecord(j.Release.ID)
+			if err != nil {
+				return err
+			}
+			if !record.AcceptedAt.IsZero() {
+				return errors.New("Non-classical classification cannot be accepted: the release has accepted composer authority, so approval needs this track's own classical mapping")
+			}
+		}
+	default:
+		return errors.New("an Uncertain classification stays held for review and cannot be accepted")
+	}
+	return nil
+}
+
+// ClassificationAcceptProblem explains why the saved draft cannot receive
+// acceptance consent, or returns "" when the consent action is available.
+func (s *Store) ClassificationAcceptProblem(j Job) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.classificationAcceptProblem(j); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// checkClassificationAcceptance runs during individual final approval, after
+// the classical mapping check. An accepted draft must still describe this exact
+// source and reviewed identity. Classical acceptance needs this approval's own
+// mapping from accepted release composer authority; Non-classical cannot accompany
+// any mapping. Uncertain is never accepted.
+func (j Job) checkClassificationAcceptance(base Metadata) error {
+	d := j.DraftClassification
+	if d == nil {
+		return nil
+	}
+	if err := d.checkIdentity(j, base.Value); err != nil {
+		return err
+	}
+	switch d.Result {
+	case "Classical":
+		if j.DraftClassical == nil {
+			return errors.New("Classical classification can be accepted only with this approval's own classical mapping from accepted release composer authority; discard the draft or complete that mapping")
+		}
+	case "Non-classical":
+		if j.DraftClassical != nil || j.Classical != nil {
+			return errors.New("Non-classical classification contradicts the classical mapping for this approval; resolve one decision separately")
+		}
+	default:
+		return errors.New("an Uncertain classification stays held for review and cannot be accepted; discard it before approval")
+	}
+	return nil
+}
+
+func (d ClassificationDraft) checkIdentity(j Job, value func(string) string) error {
+	identity, err := j.relationshipDraftIdentity(value)
+	if err != nil {
+		return err
+	}
+	if d.Source != j.Source || d.SourceHash != j.SourceHash || !reflect.DeepEqual(*identity, d.Identity) {
+		return errors.New("classification source or reviewed identity changed; discard the draft and review again")
+	}
+	return nil
+}
+
+// AcceptClassificationDraft records a separate acceptance consent on the exact
+// saved draft. It changes no metadata, approval, file or queue; final approval
+// rechecks everything before promotion.
+func (s *Store) AcceptClassificationDraft(id int64, rev int, sourceHash string, draft map[string]string, confirmed bool) error {
+	if !confirmed {
+		return errors.New("classification acceptance consent is required for this separate action")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, err := s.get(id)
+	if err != nil {
+		return err
+	}
+	if err = s.checkRelationshipSource(j, rev, sourceHash, true); err != nil {
+		return err
+	}
+	d := j.DraftClassification
+	if d == nil {
+		return errors.New("save a classification draft before accepting it")
+	}
+	if !d.AcceptConsent.IsZero() {
+		return errors.New("classification acceptance consent is already saved; discard the draft to change it")
+	}
+	review := j
+	review.Draft = maps.Clone(j.Draft)
+	if err = review.setDraft(draft); err != nil {
+		return err
+	}
+	if err = d.checkIdentity(review, review.Shown); err != nil {
+		return err
+	}
+	if err = s.classificationAcceptProblem(review); err != nil {
+		return err
+	}
+	accepted := *d
+	accepted.AcceptConsent = time.Now().UTC()
+	j.DraftClassification = &accepted
+	j.decision = "Classification acceptance consent saved, still UNAPPROVED. Final approval rechecks the exact source, identity and classical mapping before recording it; no metadata, files or queue changed."
+	return s.save(&j)
+}
 
 func (j Job) ClassificationDraftProblem() string {
 	_, err := j.relationshipDraftIdentity(j.Shown)
@@ -75,7 +209,7 @@ func (s *Store) SetClassificationDraft(id int64, rev int, sourceHash string, dra
 		}
 		j.DraftClassification = &ClassificationDraft{Source: j.Source, SourceHash: j.SourceHash, Identity: *identity,
 			Result: result, Reference: reference, Note: note, At: time.Now().UTC()}
-		j.decision = "Manual classification draft saved UNAPPROVED with separate catalogue reference, reasoning and consent. Final approval is blocked until explicit discard; no metadata, files or queue changed."
+		j.decision = "Manual classification draft saved UNAPPROVED with separate catalogue reference, reasoning and consent. Final approval is blocked until explicit discard or separate acceptance consent; no metadata, files or queue changed."
 	}
 	return s.save(&j)
 }

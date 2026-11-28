@@ -271,7 +271,57 @@ func TestClassificationProtectedOrdinaryForm(t *testing.T) {
 			for _, key := range flow.Core {
 				m.Tags[key] = strings.Split(j.Shown(key), "\n")
 			}
-			if err = s.Approve(j.ID, j.Revision, m, "Separate final approval", false, false, false, true, j.Profile); err != nil {
+			if !different {
+				if w = request("POST", "/review/title", form, ""); w.Code != 303 {
+					t.Fatal("identity review after Skip", w.Code)
+				}
+				// Review offers acceptance only where the server would allow it.
+				form.Set("classification_result", "Classical")
+				for _, action := range []string{"save", "discard"} {
+					j, _ = s.Get(1)
+					form.Set("revision", strconv.Itoa(j.Revision))
+					form.Set("classification_action", action)
+					if w = request("POST", "/review/classification", form, ""); w.Code != 200 {
+						t.Fatal(action, w.Code)
+					}
+					if action == "save" && (!strings.Contains(w.Body.String(), "Acceptance unavailable: Classical classification needs") || strings.Contains(w.Body.String(), `value="accept"`)) {
+						t.Fatal("Classical acceptance offered without a possible mapping")
+					}
+				}
+				form.Set("classification_result", "Non-classical")
+				for _, action := range []string{"save", "accept"} {
+					j, _ = s.Get(1)
+					form.Set("revision", strconv.Itoa(j.Revision))
+					form.Set("classification_action", action)
+					if w = request("POST", "/review/classification", form, ""); w.Code != 200 {
+						t.Fatal(action, w.Code)
+					}
+				}
+				j, _ = s.Get(1)
+				form.Set("revision", strconv.Itoa(j.Revision))
+				form.Del("classification_action")
+				for _, tag := range j.OptionalTags() {
+					if tag.Blocked == "" {
+						form.Set("designation:"+tag.Key, "keep")
+					}
+				}
+				stale := clone()
+				stale.Set("classification_source", "earlier source")
+				if w = request("POST", "/approve", stale, ""); w.Code != 400 {
+					t.Fatal("accepted classification promoted from stale form", w.Code)
+				}
+				if w = request("POST", "/approve", form, ""); w.Code != 303 {
+					t.Fatal("individual classification approval", w.Code, regexp.MustCompile(`(?s)role="alert".{0,400}`).FindString(w.Body.String()))
+				}
+				got, _ = s.Get(1)
+				if c := got.Classification; c == nil || c.Result != "Non-classical" || c.Reference != form.Get("classification_reference") || c.AcceptedAt.IsZero() {
+					t.Fatal("missing approved classification", c)
+				}
+				page = request("GET", "/review?id=1", nil, "").Body.String()
+				if !strings.Contains(page, `id="classification-accepted"`) || !strings.Contains(page, "Catalogue &lt;script&gt;reference&lt;/script&gt;") {
+					t.Fatal("approval hid the accepted evidence")
+				}
+			} else if err = s.Approve(j.ID, j.Revision, m, "Separate final approval", false, false, false, true, j.Profile); err != nil {
 				t.Fatal(err)
 			}
 			w = request("POST", "/review/classification", form, "")

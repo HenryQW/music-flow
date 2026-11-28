@@ -4,7 +4,7 @@
     <h2 id="classification-heading">Manual classification draft — UNAPPROVED</h2>
     <p>Record classification evidence for this track.</p><details class="panel-details"><summary>Details</summary><p>Imported tags, catalogue names and earlier approvals give no classification authority. Accepted composer authority requires a separate individual mapping.</p></details>
     <p>Leaving or reloading can discard other edits.</p>
-    <p class="warn">You must explicitly discard this draft before either approval path, even for a Non-classical result.</p>
+    <p class="warn">Before approval, explicitly discard this draft or give its separate acceptance consent. Only individual approval records an accepted result; Reviewed initial library still needs a discard. Uncertain stays held, and Classical needs this approval's own classical mapping.</p>
   </div>
   <div class="lookup-body">
     <input type="hidden" name="classification_source" value="{{.Job.SourceHash}}">
@@ -19,6 +19,8 @@
       <p>Source {{.Source}}, version {{.SourceHash}}. Release {{.Identity.Evidence.Release}}; release track {{.Identity.Evidence.ReleaseTrack}}; recording {{.Identity.Evidence.Recording}}.</p>
       <p class="value">Catalogue reference: {{.Reference}}</p><p class="value">Reasoning: {{.Note}}</p>
       <p>Separate classification consent: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+      {{if not .AcceptConsent.IsZero}}<p>Separate acceptance consent: {{.AcceptConsent.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time. Not accepted until individual approval.</p>{{end}}
+      {{if .AcceptConsent.IsZero}}{{with $.ClassificationAcceptProblem}}<p class="warn">Acceptance unavailable: {{.}}</p>{{else}}<button class="btn btn-secondary" name="classification_action" value="accept" formaction="/review/classification" formnovalidate>Accept saved classification at individual approval</button>{{end}}{{end}}
     {{end}}
     {{if .Job.Approved}}<p>The earlier approval is for source version {{.Job.ApprovedSourceHash}}, not this new identity. Its evidence and output stay unchanged.</p>{{end}}
     <label for="classification-result" class="form-label">Explicit classification result</label>
@@ -40,3 +42,12 @@
   </div>
 </section>
 {{end}}
+{{define "classification-accepted"}}{{with .Job.Classification}}
+<section class="panel" id="classification-accepted" aria-labelledby="classification-accepted-heading">
+  <h2 id="classification-accepted-heading">Accepted classification — read only: {{.Result}}{{if $.Job.CanLookup}}{{if $.Job.Approved}} (earlier identity){{end}}{{end}}</h2>
+  {{if $.Job.CanLookup}}{{if $.Job.Approved}}<p class="warn">This belongs to the earlier approved identity and grants no authority to the different-identity review. Approval of the new identity removes it or replaces it with an accepted draft, and History records the removal.</p>{{end}}{{end}}
+  <p>Source {{.Source}}, version {{.SourceHash}}. Release {{.Identity.Evidence.Release}}; release track {{.Identity.Evidence.ReleaseTrack}}; recording {{.Identity.Evidence.Recording}}.</p>
+  <p class="value">Catalogue reference: {{.Reference}}</p><p class="value">Reasoning: {{.Note}}</p>
+  <p>Acceptance consent {{.AcceptConsent.UTC.Format "2006-01-02 15:04"}}; accepted at approval {{.AcceptedAt.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time. Rebuilds keep it unchanged; a different-identity approval replaces or clears it. It changes no tags.</p>
+</section>
+{{end}}{{end}}
