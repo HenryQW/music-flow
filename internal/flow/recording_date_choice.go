@@ -397,10 +397,6 @@ func dateGroupKey(j Job) reviewedDateGroupKey {
 }
 
 // Check an approval against its resulting group when either side carries a reviewed date.
-func (s *Store) checkReviewedDateGroup(jobs []Job, j Job, base Metadata) error {
-	return s.checkReviewedDateGroupSnapshot(jobs, j, base, nil)
-}
-
 func (s *Store) checkReviewedDateGroupSnapshot(jobs []Job, j Job, base Metadata, bodies map[int64]reviewJobBody) error {
 	return checkReviewedDateGroupUsing(jobs, j, base, s.reviewedDateBody(bodies, 0))
 }
