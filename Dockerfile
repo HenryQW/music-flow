@@ -4,13 +4,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     opencc=1.1.6+ds1-1 libopencc1.1=1.1.6+ds1-1 libopencc-data=1.1.6+ds1-1 libmarisa0=0.2.6-13+b1 \
     ca-certificates=20250419~deb12u2 && rm -rf /var/lib/apt/lists/*
 
-FROM golang:1.27.3-bookworm@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5 AS build
+FROM golang:1.27.3-bookworm@sha256:972b4110ba0f47539a975c31e52c64765e1ff19f2d74469ae4a595c6676e80a5 AS go
+
+FROM go AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -o /music-flow ./cmd/music-flow
+
+FROM tools AS ci
+COPY --from=go /usr/local/go /usr/local/go
+ENV PATH="/usr/local/go/bin:${PATH}" HOME=/tmp CGO_ENABLED=0
+WORKDIR /src
 
 FROM tools AS runtime
 RUN groupadd --gid 10001 music-flow && useradd --uid 10001 --gid 10001 --no-create-home music-flow \
