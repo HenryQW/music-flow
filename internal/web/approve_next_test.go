@@ -52,8 +52,8 @@ func TestApproveAndReviewNext(t *testing.T) {
 	saveArrivalWebJob(t, f, skip, false)
 	for _, id := range []int64{1, 2} {
 		page := f.request("GET", fmt.Sprintf("/review?id=%d", id), "", "").Body.String()
-		if !strings.Contains(page, `formaction="/approve/next"`) {
-			t.Fatal("next button missing")
+		if !strings.Contains(page, `formaction="/approve/next"`) || strings.Contains(page, `name="accept"`) {
+			t.Fatal("approval button missing or retired checkbox rendered")
 		}
 		form := classicalApprovalForm(t, page)
 		form.Set("note", "Confirmed against the synthetic source")
@@ -62,6 +62,11 @@ func TestApproveAndReviewNext(t *testing.T) {
 			t.Fatal("advanced without import confirmation", w.Code)
 		}
 		form.Set("complete", "yes")
+		if id == 2 { // An older form can still contain the retired checkboxes.
+			for _, key := range []string{"accept", "classification_accept", "confirm_itunes_artist", "lrclib_consent"} {
+				form.Set(key, "yes")
+			}
+		}
 		w := f.request("POST", "/approve/next", form.Encode(), "")
 		dest, err := url.Parse(w.Header().Get("Location"))
 		if err != nil {

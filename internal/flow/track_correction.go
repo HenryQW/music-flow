@@ -304,6 +304,9 @@ func (s *Store) correctTrack(id int64, rev int, tags map[string][]string, note s
 			j.TrackCorrections[key] = c
 		}
 		m.Tags[key], j.FieldSources[key] = slices.Clone(values), "manual"
+		if conversion == nil && artistConversion == nil && genreConversion == nil {
+			j.repinManualField(m, key)
+		}
 		fields = append(fields, key)
 	}
 	if err = m.Validate(); err != nil {

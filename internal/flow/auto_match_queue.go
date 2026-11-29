@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -81,14 +82,22 @@ func autoMatchToken(j Job) string {
 			audio.Results = append(audio.Results, audioMatch{match.Score, match.Recordings})
 		}
 	}
+	var excluded []string
+	for key, policy := range j.FieldPolicies {
+		if policy.ExcludeMatch {
+			excluded = append(excluded, key)
+		}
+	}
+	slices.Sort(excluded)
 	b, err := json.Marshal(struct {
 		Source, SourceHash string
 		Duration           float64
 		Tags               map[string][]string
+		Excluded           []string `json:",omitempty"`
 		Hints              map[string]hint
 		Evidence           *catalogueEvidence
 		Audio              *audioEvidence
-	}{j.Source, j.SourceHash, j.Duration, tags, hints, evidence, audio})
+	}{j.Source, j.SourceHash, j.Duration, tags, excluded, hints, evidence, audio})
 	if err != nil {
 		return ""
 	}
@@ -317,9 +326,9 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 		return err
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, autoMatchTimeout)
-	s.autoMatchCancel = cancel
+	s.autoMatchCancel, s.autoMatchJob = cancel, id
 	s.mu.Unlock()
-	defer func() { cancel(); s.mu.Lock(); s.autoMatchCancel = nil; s.mu.Unlock() }()
+	defer func() { cancel(); s.mu.Lock(); s.autoMatchCancel, s.autoMatchJob = nil, 0; s.mu.Unlock() }()
 
 	witness, err := s.automationFileWitness(j.Source)
 	if err == nil {

@@ -19,6 +19,9 @@ func (s *Server) firstDatePage(w http.ResponseWriter, r *http.Request, csrf stri
 		return
 	}
 	p := Page{Title: "Review first date", CSRF: csrf, Job: j}
+	if tags := j.FirstDateTags(); len(tags) == 1 && len(tags["DATE"]) == 1 {
+		p.DateValue = tags["DATE"][0]
+	}
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
 		p.DateValue, p.Note = r.PostForm.Get("date"), r.PostForm.Get("rationale")

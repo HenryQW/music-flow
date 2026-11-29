@@ -29,9 +29,10 @@ type PartialIdentifierPosition struct {
 func partialIdentifierChecks(j Job, release mbRelease, p LayoutPosition, millis int64) []Check {
 	values := map[string]string{}
 	shown := map[string]string{}
+	metadata := j.matchFields(j.Proposed)
 	for _, key := range []string{"DISCNUMBER", "TRACKNUMBER"} {
 		aliasOK := true
-		value, display, single := arrivalValue(j.Proposed, func(k string) bool {
+		value, display, single := arrivalValue(metadata, func(k string) bool {
 			if normalized(k) != key {
 				return false
 			}
@@ -54,6 +55,9 @@ func partialIdentifierChecks(j Job, release mbRelease, p LayoutPosition, millis 
 		shown[key] = display
 	}
 	seconds := j.Duration
+	if j.MatchExcluded("DURATION") {
+		seconds = 0
+	}
 	if seconds <= 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds >= float64(math.MaxInt64-3000)/1000 {
 		seconds = 0
 	}
@@ -124,7 +128,7 @@ func partialIdentifiers(m Metadata) (Identifiers, error) {
 
 // PartialIdentifierInput displays the exact identifiers that a request would use.
 func (j Job) PartialIdentifierInput() Identifiers {
-	ids, err := partialIdentifiers(j.Proposed)
+	ids, err := partialIdentifiers(j.matchFields(j.Proposed))
 	if err != nil {
 		return Identifiers{Problem: err.Error()}
 	}
@@ -148,7 +152,7 @@ func (s *Store) ReviewPartialIdentifiers(ctx context.Context, id int64, rev int,
 	}
 	var ids Identifiers
 	if err == nil {
-		ids, err = partialIdentifiers(j.Proposed)
+		ids, err = partialIdentifiers(j.matchFields(j.Proposed))
 	}
 	s.mu.Unlock()
 	if err != nil {

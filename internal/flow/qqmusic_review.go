@@ -31,8 +31,14 @@ func (s *Store) SearchQQMusic(ctx context.Context, id int64, rev int, sourceHash
 		if len(terms) > 0 {
 			title, artist = searchTerm(terms[0], "TITLE", title), searchTerm(terms[0], "ARTIST", artist)
 		}
+		if j.MatchExcluded("TITLE") {
+			title = ""
+		}
+		if j.MatchExcluded("ARTIST") {
+			artist = ""
+		}
 		title, artist = words(title), words(artist)
-		if len(title) > 300 || len(artist) > 300 || !text(title) || !text(artist) {
+		if len(title) > 300 || len(artist) > 300 || (title != "" && !text(title)) || (artist != "" && !text(artist)) || (title == "" && artist == "") || (!j.MatchExcluded("TITLE") && title == "") || (!j.MatchExcluded("ARTIST") && artist == "") {
 			return errors.New("QQ Music search needs title and artist of 1 to 300 bytes each")
 		}
 		p := QQMusicSearch{Source: j.Source, SourceHash: j.SourceHash}

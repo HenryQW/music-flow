@@ -118,7 +118,7 @@ func TestRecordingSearchProtectedOrdinaryForm(t *testing.T) {
 			if calls.Load() != 0 {
 				t.Fatal("opening Review sent a request")
 			}
-			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "recording_search": {j.SourceHash}, "note": {"Unsaved <identity>"}, "profile": {"1"}, "identifier_note": {"Unsaved <identifier>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsaved <instrumental>"}, "relationship_note": {"Unsaved <relationship>"}, "classification_result": {"Uncertain"}, "classification_reference": {"Unsaved <reference>"}, "classification_note": {"Unsaved <reason>"}, "complete": {"yes"}}
+			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "recording_search": {j.SourceHash}, "note": {"Unsaved <identity>"}, "profile": {"1"}, "identifier_note": {"Unsaved <identifier>"}, "designation:COMMENT": {"uncertain"}, "relationship_note": {"Unsaved <relationship>"}, "classification_result": {"Uncertain"}, "classification_reference": {"Unsaved <reference>"}, "classification_note": {"Unsaved <reason>"}, "complete": {"yes"}}
 			for _, key := range flow.Core {
 				form.Set(key, j.Shown(key))
 			}
@@ -207,7 +207,7 @@ func TestRecordingSearchProtectedOrdinaryForm(t *testing.T) {
 				if status == 2 && (!strings.Contains(body, "Search failed") || !strings.Contains(body, "Retained older results")) {
 					t.Fatal("failure concealed old list")
 				}
-				for _, pending := range []string{`value="uncertain" selected`, "Unsaved &lt;identifier&gt;", "Unsaved &lt;instrumental&gt;", "Unsaved &lt;relationship&gt;", "Unsaved &lt;reason&gt;"} {
+				for _, pending := range []string{`value="uncertain" selected`, "Unsaved &lt;identifier&gt;", "Unsaved &lt;relationship&gt;", "Unsaved &lt;reason&gt;"} {
 					if !strings.Contains(body, pending) {
 						t.Fatal("lost pending form input", pending)
 					}

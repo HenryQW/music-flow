@@ -343,6 +343,9 @@ func (s *Store) SearchLRCLIB(ctx context.Context, id int64, rev int, sourceHash 
 		if err := s.checkTitleSource(*j); err != nil {
 			return err
 		}
+		if j.MatchExcluded("TITLE") || j.MatchExcluded("ARTIST") {
+			return errors.New("LRCLIB search requires title and artist; an excluded field cannot be sent")
+		}
 		title, artist = j.Shown("TITLE"), j.Shown("ARTIST")
 		if len(terms) > 0 {
 			title, artist = searchTerm(terms[0], "TITLE", title), searchTerm(terms[0], "ARTIST", artist)

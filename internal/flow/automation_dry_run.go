@@ -286,6 +286,15 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 			s.automationDispatch.RUnlock()
 			return nil, err
 		}
+		var current int64
+		if err := s.db.QueryRowContext(requestCtx, automationMembershipRevision).Scan(&current); err != nil {
+			s.automationDispatch.RUnlock()
+			return nil, err
+		}
+		if current != basis.membership {
+			s.automationDispatch.RUnlock()
+			return nil, errAutomationBasisChanged
+		}
 		return s.automationDispatch.RUnlock, nil
 	})
 	n := 0
@@ -367,7 +376,7 @@ func (s *Store) automationJob(ctx context.Context, id int64) (Job, error) {
 func (s *Store) evaluateAutomationJob(ctx context.Context, j Job, settings Settings, membership int64, queue *automationQueue, group *automationGroup, membershipErr error) (AutomationResult, *sourceWitness, error) {
 	run := AutomationResult{Job: j.ID, Source: j.Source, JobRevision: j.Revision, SourceHash: j.SourceHash, At: time.Now().UTC()}
 	quiet, witness := s.quietPeriod(ctx, j, run.At)
-	tagged := j.identifierMetadata()
+	tagged := j.matchFields(j.identifierMetadata())
 	ids := tagged.Identifiers()
 	identifiers := identifierRule(j, ids)
 	// Ask MusicBrainz only for well-formed identifiers. The client keeps its
@@ -405,7 +414,7 @@ func (s *Store) evaluateAutomationJob(ctx context.Context, j Job, settings Setti
 		s.exclusionsRule(ctx, j, members, memberErr),
 	}
 	fingerprint := j.AcoustID
-	if !currentFingerprint(j) && s.AcoustID.Ready() {
+	if !j.fingerprintExcluded() && !currentFingerprint(j) && s.AcoustID.Ready() {
 		ready := true
 		for _, rule := range run.Results {
 			ready = ready && (rule.Pass || rule.Rule == RuleAudio)
@@ -650,7 +659,7 @@ func (s *Store) lidarrRule(ctx context.Context, j Job, queue *automationQueue) A
 // report gave for these source bytes.
 func (s *Store) releaseGroup(ctx context.Context, j Job) (string, string) {
 	for _, t := range j.IdentifierTags() {
-		if t.Family != "MusicBrainz release group" {
+		if t.Family != "MusicBrainz release group" || j.MatchExcluded(t.Key) {
 			continue
 		}
 		if t.Conflict != "" {
@@ -688,6 +697,9 @@ func identifierRule(j Job, ids Identifiers) AutomationRuleResult {
 	}
 	var conflicts []string
 	for _, t := range j.IdentifierTags() {
+		if j.MatchExcluded(t.Key) {
+			continue
+		}
 		switch t.Family {
 		case "MusicBrainz release", "MusicBrainz release track", "MusicBrainz recording":
 			if t.Conflict != "" {
@@ -727,6 +739,8 @@ func durationRule(j Job, ids Identifiers, r *mbRelease, err error) AutomationRul
 	}
 	e := evidence(*r, ids)
 	switch {
+	case j.MatchExcluded("DURATION"):
+		return fail(RuleDuration, "Duration is excluded from matching.")
 	case j.Duration <= 0:
 		return fail(RuleDuration, "no measured duration is saved for this source")
 	case !e.Listed || e.Millis <= 0:
@@ -743,6 +757,9 @@ func currentFingerprint(j Job) bool {
 
 // audioRule compares fingerprint evidence bound to this source version.
 func audioRule(j Job, ids Identifiers) AutomationRuleResult {
+	if j.fingerprintExcluded() {
+		return fail(RuleAudio, "Fingerprint or duration is excluded from matching.")
+	}
 	f := j.AcoustID
 	switch {
 	case !currentFingerprint(j):
@@ -788,7 +805,7 @@ func editionRule(r *mbRelease, releaseErr error, members []Job, memberErr error)
 	})
 	byTrack := map[string][]Job{}
 	for _, m := range members {
-		track := m.identifierMetadata().Identifiers().ReleaseTrack
+		track := m.matchFields(m.identifierMetadata()).Identifiers().ReleaseTrack
 		byTrack[track] = append(byTrack[track], m)
 	}
 	var problems []string
@@ -802,7 +819,7 @@ func editionRule(r *mbRelease, releaseErr error, members []Job, memberErr error)
 				problems = append(problems, fmt.Sprintf("%s: %d jobs, need exactly one", where, len(found)))
 				continue
 			}
-			m := found[0].identifierMetadata()
+			m := found[0].matchFields(found[0].identifierMetadata())
 			disc, _, okDisc := position(m.Value("DISCNUMBER"))
 			track, _, okTrack := position(m.Value("TRACKNUMBER"))
 			switch {
@@ -810,7 +827,7 @@ func editionRule(r *mbRelease, releaseErr error, members []Job, memberErr error)
 				problems = append(problems, fmt.Sprintf("%s: %s is tagged with another release", where, found[0].Source))
 			case !okDisc || !okTrack || disc != medium.Position || track != t.Position:
 				problems = append(problems, fmt.Sprintf("%s: %s is tagged at disc %q track %q", where, found[0].Source, m.Value("DISCNUMBER"), m.Value("TRACKNUMBER")))
-			case t.Length == nil || *t.Length <= 0 || found[0].Duration <= 0:
+			case found[0].MatchExcluded("DURATION") || t.Length == nil || *t.Length <= 0 || found[0].Duration <= 0:
 				problems = append(problems, fmt.Sprintf("%s: no length to compare", where))
 			case !durationWithin(*t.Length, found[0].Duration, automationDurationLimit):
 				problems = append(problems, fmt.Sprintf("%s: %s is %.1f s, MusicBrainz %.1f s", where, found[0].Source, found[0].Duration, float64(*t.Length)/1000))
@@ -818,7 +835,7 @@ func editionRule(r *mbRelease, releaseErr error, members []Job, memberErr error)
 		}
 	}
 	for _, m := range members {
-		if !listed[m.identifierMetadata().Identifiers().ReleaseTrack] {
+		if !listed[m.matchFields(m.identifierMetadata()).Identifiers().ReleaseTrack] {
 			problems = append(problems, fmt.Sprintf("%s is not a track of this release", m.Source))
 		}
 	}

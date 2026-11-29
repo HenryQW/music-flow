@@ -9,7 +9,7 @@
   {{else}}
   <p>Unknown — not verified instrumental. Missing lyrics, tags, file absence and provider failures do not establish instrumental status.</p>
   {{end}}
-  <details class="panel-details"><summary>Details</summary><p class="hint">Player support is unverified. Review can save an unapproved draft for a first approval or different identity. A different-identity approval clears earlier instrumental evidence and uses its own draft.</p></details>
+  <details class="panel-details"><summary>Details</summary><p class="hint">A different-identity approval clears earlier instrumental verification.</p></details>
 </section>
 {{end}}
 
@@ -45,21 +45,20 @@
 {{end}}
 
 {{define "instrumental-draft"}}
-<section class="panel lookup" id="instrumental-draft" aria-labelledby="instrumental-draft-title">
-  <h2 id="instrumental-draft-title">Optional instrumental draft — not approved</h2>
-  <input type="hidden" name="instrumental_source" value="{{.Job.SourceHash}}">
-  <p id="instrumental-draft-help">This separate draft action saves your current review edits and identity note, but approves nothing. It changes no profile, output, files or queue. Final explicit approval checks the source and outgoing lyrics again before saving this exact decision with the approval. Missing lyrics, imported tags and failed lookups are not evidence. Stop other source writers before submitting.</p>
-  {{if .Job.Approved}}<p>This draft is for the explicitly different recording or edition at source version <span class="path">{{.Job.SourceHash}}</span>. The earlier approval is version <span class="path">{{.Job.ApprovedSourceHash}}</span>. Its instrumental evidence and lyrics are not new-source evidence. Only imported or selected lyrics for the new source block this draft. Earlier output stays until a validated replacement.</p>{{end}}
-  {{with .Job.DraftInstrumental}}
-  <p>Unapproved instrumental draft. The saved approval status is not verified by this draft.</p>
-  <p class="value">Draft evidence: {{.Note}}</p>
+{{with .Job.DraftInstrumental}}
+<section class="panel" aria-labelledby="instrumental-draft-title">
+  <h2 id="instrumental-draft-title">Unapproved instrumental draft</h2>
+  <p class="value">Saved evidence: {{.Note}}</p>
   <p class="path">Evidence source: {{.Source}} · version {{.SourceHash}}</p>
-  <p class="hint">Draft consent saved {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time. Discard explicitly before replacing this evidence or choosing lyrics.</p>
+  <p class="hint">Saved {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+  {{if and (eq $.Job.State "review") (not $.Job.Pending)}}
+  <p>Discard this earlier draft before approval. Discard it before editing other fields on this page.</p>
+  {{if $.Job.Replaces}}<p>Discarding the draft closes any remaining opportunity to cancel the source link.</p>{{end}}
+  <form method="post" action="/review/instrumental/discard">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="source" value="{{$.Job.SourceHash}}">
+    <button type="submit" class="btn btn-secondary" name="action" value="discard">Discard instrumental draft</button>
+  </form>
   {{end}}
-  <label class="form-label" for="instrumental-draft-note">Separate evidence that this exact recording is instrumental</label>
-  <textarea class="form-control" id="instrumental-draft-note" name="instrumental_note" rows="3" aria-describedby="instrumental-draft-note-help{{if fieldError .Error "instrumental draft evidence"}} instrumental-draft-note-error{{end}}" {{if fieldError .Error "instrumental draft evidence"}}aria-invalid="true"{{end}}>{{.InstrumentalNote}}</textarea>
-  <p class="hint" id="instrumental-draft-note-help">Optional. Use 1 to 2000 bytes after surrounding whitespace removal. This evidence is separate from the required identity evidence. Imported or selected lyrics block this action; no lyrics are removed. To replace a saved draft, discard it first. Submitted evidence stays visible after a rejected action but is not saved.</p>
-  {{with fieldError .Error "instrumental draft evidence"}}<p id="instrumental-draft-note-error" class="field-error">{{.}}</p>{{end}}
-  <button class="btn btn-secondary" id="instrumental-draft-save" name="instrumental_action" value="{{if .Job.DraftInstrumental}}discard{{else}}save{{end}}" formaction="/review/instrumental" formnovalidate>{{if .Job.DraftInstrumental}}Discard instrumental draft{{else}}Save instrumental draft{{end}}</button>
 </section>
+{{end}}
 {{end}}

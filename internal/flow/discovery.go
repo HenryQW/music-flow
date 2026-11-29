@@ -706,7 +706,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	j.FirstChineseArtist, j.FirstChineseArtistPreview = nil, nil
 	j.FirstChineseAlbumArtist, j.FirstChineseAlbumArtistPreview, j.FirstChineseAlbumArtistRequest = nil, nil, nil
 	j.retireRecordingAlbumTitleConversion()
-	j.DraftITunesArtist, j.DraftInstrumental = nil, nil
+	j.DraftITunesArtist = nil
 	j.DraftGenre = nil
 	j.DraftDate = nil
 	j.DraftArtistResolution = nil

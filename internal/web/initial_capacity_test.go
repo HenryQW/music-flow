@@ -366,7 +366,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 				t.Fatal(err)
 			}
 		}
-		submitted := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(first, 10)}, "revision": {strconv.Itoa(math.MaxInt64 - 1)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "profile": {"7"}, "note": {"Submitted <identity>"}, "identifier_note": {"Submitted <identifier>"}, "instrumental_note": {"Submitted <instrumental>"}, "relationship_note": {"Submitted <relationship>"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}}
+		submitted := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(first, 10)}, "revision": {strconv.Itoa(math.MaxInt64 - 1)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "profile": {"7"}, "note": {"Submitted <identity>"}, "identifier_note": {"Submitted <identifier>"}, "relationship_note": {"Submitted <relationship>"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}}
 		for _, key := range flow.Core {
 			submitted.Set(key, "Submitted <"+key+">")
 		}

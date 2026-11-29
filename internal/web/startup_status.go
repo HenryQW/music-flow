@@ -19,11 +19,15 @@ type StartupStatus struct {
 }
 
 func NewStartupStatus(password, origin string) (*StartupStatus, error) {
+	return NewStartupStatusWithAnonymousAccess(password, origin, false)
+}
+
+func NewStartupStatusWithAnonymousAccess(password, origin string, noSignIn bool) (*StartupStatus, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return nil, fmt.Errorf("origin must be an exact http or https origin without a trailing slash")
 	}
-	if len(password) < 16 {
+	if !noSignIn && len(password) < 16 {
 		return nil, fmt.Errorf("administrator password must have at least 16 characters")
 	}
 	t, err := template.New("page").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Music Flow</title></head><body><main><h1>Sign in to Music Flow</h1>{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}<form method="post" action="/login"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>Password <input type="password" name="password" autocomplete="current-password" required></label><button>Sign in</button></form></main></body></html>`)
@@ -31,6 +35,10 @@ func NewStartupStatus(password, origin string) (*StartupStatus, error) {
 		return nil, err
 	}
 	s := &Server{templates: t, password: sha256.Sum256([]byte(password)), origin: origin, secure: u.Scheme == "https"}
+	s.noSignIn = noSignIn
+	if noSignIn {
+		s.session.CSRF = token()
+	}
 	return &StartupStatus{server: s}, nil
 }
 
@@ -93,7 +101,11 @@ func (s *StartupStatus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if failure != "" {
 				msg = "Startup failed. All service operations are held. " + failure
 			}
-			fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Startup hold · Music Flow</title></head><body><main><h1>Startup hold</h1><p>%s</p><p>Scan evidence cannot be acknowledged until startup succeeds. Repair the startup problem and restart the service.</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="%s"><button>Sign out</button></form></main></body></html>`, template.HTMLEscapeString(msg), template.HTMLEscapeString(csrf))
+			signout := ""
+			if !s.server.noSignIn {
+				signout = fmt.Sprintf(`<form method="post" action="/logout"><input type="hidden" name="csrf" value="%s"><button>Sign out</button></form>`, template.HTMLEscapeString(csrf))
+			}
+			fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Startup hold · Music Flow</title></head><body><main><h1>Startup hold</h1><p>%s</p><p>Scan evidence cannot be acknowledged until startup succeeds. Repair the startup problem and restart the service.</p>%s</main></body></html>`, template.HTMLEscapeString(msg), signout)
 		})(w, r)
 	default:
 		http.Error(w, "Startup is held; service operations are unavailable.", http.StatusServiceUnavailable)

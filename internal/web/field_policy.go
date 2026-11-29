@@ -1,0 +1,79 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"unicode/utf8"
+
+	"github.com/HenryQW/music-flow/internal/flow"
+)
+
+// PolicyField supplies the same controls beside a single-field correction.
+func (p Page) PolicyField(key string) Field {
+	return Field{Key: key, Label: key, Policy: p.Job.FieldPolicies[key]}
+}
+
+// Busy songs and replaced sources cannot change field policies.
+func canEditFieldPolicies(j flow.Job) bool {
+	return (j.State == "review" || j.Approved != nil) && j.State != "queued" && j.State != "active" && j.ReplacedBy == 0 && j.Pending == nil && !j.CapacityHold
+}
+
+func (s *Server) setFieldPolicy(w http.ResponseWriter, r *http.Request, _ string) {
+	form := r.PostForm
+	key, flag, enabled := form.Get("field"), form.Get("flag"), form.Get("enabled")
+	required := []string{"csrf", "id", "revision", "field", "flag", "enabled"}
+	if slices.Contains(flow.Core, key) && flag == "lock" && enabled == "true" && form.Has(key) {
+		required = append(required, key)
+	}
+	if r.URL.RawQuery != "" || len(form) != len(required) || (flag != "lock" && flag != "exclude") || (enabled != "true" && enabled != "false") {
+		http.Error(w, "Choose one field and one control.", http.StatusBadRequest)
+		return
+	}
+	for _, name := range required {
+		if len(form[name]) != 1 || !utf8.ValidString(form.Get(name)) {
+			http.Error(w, "A field is missing, repeated or invalid.", http.StatusBadRequest)
+			return
+		}
+	}
+	songID, err := id(r)
+	rev, revErr := strconv.Atoi(form.Get("revision"))
+	if err != nil || revErr != nil || rev < 0 {
+		http.Error(w, "Invalid song or revision.", http.StatusBadRequest)
+		return
+	}
+	j, err := s.store.ReviewJob(songID)
+	if err != nil {
+		jobReadError(w, r, err)
+		return
+	}
+	if j.Revision != rev || !canEditFieldPolicies(j) {
+		http.Error(w, "This song changed or is busy. Copy your unsaved edits before reloading.", http.StatusConflict)
+		return
+	}
+	if !slices.Contains(j.PolicyFields(), key) {
+		http.Error(w, "Unknown song field.", http.StatusBadRequest)
+		return
+	}
+	if j.FieldPolicies == nil {
+		j.FieldPolicies = make(map[string]flow.FieldPolicy)
+	}
+	policy := j.FieldPolicies[key]
+	if flag == "lock" {
+		policy.Locked = enabled == "true"
+	} else {
+		policy.ExcludeMatch = enabled == "true"
+	}
+	j.FieldPolicies[key] = policy
+	if err := s.store.SetFieldPolicies(songID, rev, j.FieldPolicies, submitted(r)); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	// Return this write's revision. A fresh read could bind the open form to a later writer.
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		Revision int  `json:"revision"`
+		Excluded bool `json:"excluded"`
+	}{rev + 1, j.MatchExcluded(key)})
+}

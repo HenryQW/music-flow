@@ -77,7 +77,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 		t.Fatal("completion must only come from the chosen submitter; inactive searches must be folded")
 	}
 	csrf := token.FindStringSubmatch(page)[1]
-	form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {j.SourceHash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "note": {"Identity <script>private</script>"}, "profile": {"7"}, "complete": {"yes"}, "identifier_note": {"Identifier <evidence>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsubmitted <instrumental> evidence"}, "relationship_note": {"Unsubmitted <relationship> evidence"}}
+	form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {j.SourceHash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "note": {"Identity <script>private</script>"}, "profile": {"7"}, "complete": {"yes"}, "identifier_note": {"Identifier <evidence>"}, "designation:COMMENT": {"uncertain"}, "relationship_note": {"Unsubmitted <relationship> evidence"}}
 	for _, key := range flow.Core {
 		form[key] = []string{j.Proposed.Value(key)}
 	}
@@ -109,7 +109,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 			t.Fatal(trial.key, w.Code, w.Body.String())
 		}
 		body := w.Body.String()
-		if !strings.Contains(body, `href="#initial-submitted"`) || !strings.Contains(body, html.EscapeString(form.Get("instrumental_note"))) || strings.Contains(body, "<script>private</script>") {
+		if !strings.Contains(body, `href="#initial-submitted"`) || !strings.Contains(body, html.EscapeString(form.Get("relationship_note"))) || strings.Contains(body, "<script>private</script>") {
 			t.Fatal("lost or unescaped rejected inputs", trial.key)
 		}
 		got, _ := s.Get(j.ID)

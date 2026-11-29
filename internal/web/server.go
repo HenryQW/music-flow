@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,7 @@ type Server struct {
 	lidarr                            LidarrConfig
 	origin                            string
 	secure                            bool
+	noSignIn                          bool
 	mu                                sync.Mutex
 	initialMu                         sync.Mutex // Held through the complete initial-library response.
 	session                           session
@@ -55,7 +57,8 @@ type Field struct {
 	Rows, MaxLength                     int
 	// Origin says where an unapproved proposal came from; Catalogue is the
 	// chosen candidate's value when a manual edit replaces it.
-	Origin, Catalogue string
+	Origin, Catalogue, SearchValue string
+	Policy                         flow.FieldPolicy
 }
 
 // Readable labels and entry hints for the six editable core tags.
@@ -257,6 +260,7 @@ func entries(events []flow.Event) []Entry {
 }
 
 type Page struct {
+	NoSignIn                                                                                  bool
 	CapacityHold                                                                              flow.CapacityHoldReview
 	Title, CSRF, Error, Notice                                                                string
 	Store, By                                                                                 string
@@ -270,6 +274,8 @@ type Page struct {
 	ITunesEditionToken                                                                        string
 	ITunesDateTimestamp, ITunesDateDay, ITunesDateNote, ITunesDateOrder                       string
 	AlbumTitle, AlbumArtist, AlbumOrder, AlbumNote, AlbumLanguageNote, AlbumApplicabilityNote string
+	ExtraPolicyFields                                                                         []Field
+	CanEditFieldPolicies                                                                      bool
 	Fields                                                                                    []Field
 	MatchTerms                                                                                map[string]string
 	MatchResult                                                                               string
@@ -281,7 +287,6 @@ type Page struct {
 	TitleNote                                                                                 string
 	ITunesTitleNote                                                                           string
 	ITunesArtistNote                                                                          string
-	InstrumentalNote                                                                          string
 	ClassificationResult                                                                      string
 	ClassificationReference                                                                   string
 	ClassificationNote                                                                        string
@@ -418,11 +423,16 @@ func optionalWarning(message string) string {
 }
 
 func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.Handler, error) {
+	return NewWithAnonymousAccess(store, password, origin, lidarr, false)
+}
+
+// NewWithAnonymousAccess permits explicit operation without interactive sign-in.
+func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr LidarrConfig, noSignIn bool) (http.Handler, error) {
 	u, e := url.Parse(origin)
 	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return nil, fmt.Errorf("origin must be an exact http or https origin without a trailing slash")
 	}
-	if len(password) < 16 {
+	if !noSignIn && len(password) < 16 {
 		return nil, fmt.Errorf("administrator password must have at least 16 characters")
 	}
 	t, e := template.New("pages").Funcs(template.FuncMap{"join": strings.Join, "searchTerm": flow.NormalizedSearchTerm, "lookupMessage": lookupMessage, "lookupRecord": lookupRecord, "optionalWarning": optionalWarning, "fieldError": func(message, key string) string {
@@ -451,8 +461,12 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 		return nil, e
 	}
 	s := &Server{store: store, templates: t, password: sha256.Sum256([]byte(password)), origin: origin, secure: u.Scheme == "https", lidarr: lidarr}
-	if lidarr.prefix != "" && subtle.ConstantTimeCompare(s.password[:], lidarr.password[:]) == 1 {
+	if !noSignIn && lidarr.prefix != "" && subtle.ConstantTimeCompare(s.password[:], lidarr.password[:]) == 1 {
 		return nil, errors.New("Lidarr notification password must differ from the administrator password")
+	}
+	s.noSignIn = noSignIn
+	if noSignIn {
+		s.session.CSRF = token()
 	}
 	static, e := fs.Sub(assets, "static")
 	if e != nil {
@@ -588,6 +602,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /review/collection-observation", s.auth(s.itunesCollectionObservation))
 	mux.HandleFunc("POST /review/lookup", s.auth(s.lookup))
 	mux.HandleFunc("POST /review/search-variant/preview", s.auth(s.previewSearchVariant))
+	mux.HandleFunc("POST /review/field-policy", s.auth(s.setFieldPolicy))
 	mux.HandleFunc("POST /review/match-term", s.auth(s.matchTerm))
 	mux.HandleFunc("POST /review/search-variant/search", s.auth(s.searchVariant))
 	mux.HandleFunc("POST /review/select", s.auth(s.choose))
@@ -630,7 +645,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 	mux.HandleFunc("POST /review/date", s.auth(s.firstDatePage))
 	mux.HandleFunc("GET /review/genre", s.auth(s.firstGenrePage))
 	mux.HandleFunc("POST /review/genre", s.auth(s.firstGenrePage))
-	mux.HandleFunc("POST /review/instrumental", s.auth(s.instrumentalDraft))
+	mux.HandleFunc("POST /review/instrumental/discard", s.auth(s.discardInstrumentalDraft))
 	mux.HandleFunc("POST /review/relationships", s.auth(s.relationshipDraft))
 	mux.HandleFunc("POST /review/classification", s.auth(s.classificationDraft))
 	mux.HandleFunc("POST /review/release-values", s.auth(s.releaseValues))
@@ -664,13 +679,15 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 			}
 			limit := int64(128 << 10)
 			switch r.URL.Path {
+			case "/review/field-policy":
+				limit = 3*(64*1024+63) + 4096 // One percent-encoded artist field and control keys.
 			case "/review/itunes-edition", "/review/itunes-date":
 				limit = 3*2000 + 4096
 			case "/review/itunes-album":
 				limit = 3*(2*2000) + 4096
 			case "/review/itunes-album-artist":
 				limit = 3*(3*2000) + 4096
-			case "/review/collection", "/review/collection-observation", "/review/recordings/links", "/review/recordings/cover-art":
+			case "/review/instrumental/discard", "/review/collection", "/review/collection-observation", "/review/recordings/links", "/review/recordings/cover-art":
 				limit = 4096
 			case "/correct-genre", "/review/genre":
 				// Percent encoding can triple each genre and rationale byte.
@@ -685,7 +702,7 @@ func New(store *flow.Store, password, origin string, lidarr LidarrConfig) (http.
 			case "/review/search-variant/preview", "/approve", "/approve/next", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/album-title", "/review/recordings/album-artist", "/review/recordings/date", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
 				"/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles",
 				"/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships",
-				"/review/classification", "/review/instrumental", "/review/initial":
+				"/review/classification", "/review/initial":
 				// Every button in the main approval form sends all its fields.
 				// Keep the existing allowance for other controls, plus two
 				// 64-name fields with 512-byte names and two-byte line separators.
@@ -736,7 +753,7 @@ func startupGate(next http.Handler, check func() error) http.Handler {
 				w.Header().Set("X-Content-Type-Options", "nosniff")
 				w.Header().Set("Referrer-Policy", "same-origin")
 				w.Header().Set("Cache-Control", "no-store")
-				http.Error(w, "Startup validation is incomplete. Sign in and open /scan-recovery.", http.StatusServiceUnavailable)
+				http.Error(w, "Startup validation is incomplete. Open /scan-recovery.", http.StatusServiceUnavailable)
 				return
 			}
 		}
@@ -762,6 +779,7 @@ func partial(r *http.Request) bool {
 
 // render writes the full page, or the named fragment for an enhanced request.
 func (s *Server) render(w http.ResponseWriter, p Page, status int, fragment string) {
+	p.NoSignIn = s.noSignIn
 	if len(p.Job.ChineseAlbumHistory) != 0 {
 		if err := s.store.ResolveChineseAlbumHistory(&p.Job); err != nil {
 			http.Error(w, "Cannot read album conversion history.", http.StatusInternalServerError)
@@ -784,11 +802,19 @@ func (s *Server) render(w http.ResponseWriter, p Page, status int, fragment stri
 	_, _ = w.Write(page.Bytes())
 }
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
+	if s.noSignIn {
+		http.Redirect(w, r, "/jobs", http.StatusSeeOther)
+		return
+	}
 	t := token()
 	s.cookie(w, "login_csrf", t, 600)
 	s.render(w, Page{Title: "Sign in", CSRF: t}, 200, "")
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if s.noSignIn {
+		http.NotFound(w, r)
+		return
+	}
 	c, e := r.Cookie("login_csrf")
 	csrf := r.PostForm["csrf"]
 	if e != nil || c.Value == "" || len(csrf) != 1 || !equal(c.Value, csrf[0]) {
@@ -830,7 +856,7 @@ func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) htt
 		} else if r.Method == "POST" && searchVariantPreviewRequest(r.URL.Path) {
 			warning = " " + searchVariantPreviewWarning
 		}
-		if e != nil || ss.Token == "" || time.Now().After(ss.Expires) || !equal(c.Value, ss.Token) {
+		if !s.noSignIn && (e != nil || ss.Token == "" || time.Now().After(ss.Expires) || !equal(c.Value, ss.Token)) {
 			if r.Method == "GET" {
 				if r.Header.Get("HX-Request") == "true" {
 					w.Header().Set("HX-Redirect", "/login")
@@ -851,6 +877,10 @@ func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) htt
 	}
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, csrf string) {
+	if s.noSignIn {
+		http.NotFound(w, r)
+		return
+	}
 	s.mu.Lock()
 	s.session = session{}
 	s.scanPreview, s.reportPreview, s.scanPreviewToken, s.scanPreviewCSRF = nil, nil, "", ""
@@ -1023,9 +1053,33 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 		if !ok {
 			shown = j.Shown(k)
 		}
+		drafted, hasDraft := j.Draft[k]
+		filenameTitle := false
+		if k == "TITLE" && shown == "" && !ok && !hasDraft && !j.FieldPolicies[k].Locked && j.CanLookup() && j.Source != "" {
+			name := strings.TrimSpace(trackTitle("", j.Source))
+			if name != "" && len(name) <= 4096 && utf8.ValidString(name) && strings.IndexFunc(name, unicode.IsControl) < 0 {
+				shown, filenameTitle = name, true
+			}
+		}
 		f := field(k, j.Proposed.Value(k), shown)
+		f.Policy = j.FieldPolicies[k]
 		if chosen != nil {
 			f.Catalogue = chosen.Value(k)
+		}
+		f.SearchValue = shown
+		if _, searchable := matchInputs[k]; searchable && !ok && !hasDraft && (shown == "" || filenameTitle) {
+			hint := f.Catalogue
+			if observed := j.RecordingObservation(); hint == "" && observed != nil {
+				switch k {
+				case "TITLE":
+					hint = observed.Result.Title
+				case "ARTIST":
+					hint = observed.Result.Artist
+				}
+			}
+			if hint != "" && len(hint) <= 1024 {
+				f.SearchValue = hint
+			}
 		}
 		var mapping *flow.ClassicalMapping
 		if k == "ARTIST" || k == "ALBUMARTIST" {
@@ -1041,10 +1095,11 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 		if mapping != nil {
 			f.MaxLength = 64*512 + 63 // Names and one textarea line break per separator.
 		}
-		drafted, ok := j.Draft[k]
 		if j.Fresh() {
 			switch {
-			case ok && shown == drafted:
+			case filenameTitle:
+				f.Origin = "Source filename"
+			case hasDraft && shown == drafted:
 				f.Origin = "Your edit"
 			case mapping != nil && shown == strings.Join(mapping.Tags[k], "\n"):
 				f.Origin = "Classical mapping — unapproved"
@@ -1149,6 +1204,14 @@ func (s *Server) reviewFields(p Page, submitted map[string]string) Page {
 		p.ClassificationAcceptProblem = s.store.ClassificationAcceptProblem(j)
 	}
 	p.Fields = fields(j, submitted)
+	p.CanEditFieldPolicies = canEditFieldPolicies(j)
+	if p.CanEditFieldPolicies {
+		for _, key := range j.PolicyFields() {
+			if !slices.Contains(flow.Core, key) {
+				p.ExtraPolicyFields = append(p.ExtraPolicyFields, Field{Key: key, Label: key, Policy: j.FieldPolicies[key]})
+			}
+		}
+	}
 	for _, f := range p.Fields {
 		if f.Proposed == "" {
 			p.Missing = append(p.Missing, f.Label)
@@ -1165,9 +1228,38 @@ func (s *Server) reviewFields(p Page, submitted map[string]string) Page {
 		}
 	}
 	if submitted == nil {
+		p.Note = j.DraftNote
+		if !j.Fresh() {
+			p.Note = cmp.Or(j.DraftNote, j.ApprovalNote)
+		}
 		savedInitialInputs(j, &p)
 	}
 	return p
+}
+
+// Restore evidence only for the exact source and decision shown on this form.
+func prefillReviewEvidence(p *Page) {
+	j := p.Job
+	if d := j.DraftTitle; d != nil && j.MusicBrainz != nil && d.Evidence.SourceHash == j.SourceHash && d.Evidence == *j.MusicBrainz {
+		p.TitleNote = d.Note
+		if j.Approved == nil && j.TitleProblem() == "" && p.Note == "" {
+			p.Note = d.Note
+		}
+	}
+	if c := j.Selection(); c != nil {
+		if d := j.DraftITunesTitle; d != nil && reflect.DeepEqual(d.Selection, *c) {
+			p.ITunesTitleNote = d.Note
+		}
+		if d := j.DraftITunesArtist; d != nil && reflect.DeepEqual(d.Selection, *c) {
+			p.ITunesArtistNote = d.Note
+		}
+	}
+	if d := j.DraftClassification; d != nil && d.Source == j.Source && d.SourceHash == j.SourceHash && j.DraftTitle != nil && d.Identity == *j.DraftTitle {
+		p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = d.Result, d.Reference, d.Note
+	}
+	if d := j.DraftRelationships; d != nil && d.Source == j.Source && d.SourceHash == j.SourceHash && j.DraftTitle != nil && d.Identity == *j.DraftTitle && j.RecordingIdentityDraft() == nil && j.RecordingRelationshipObservation() == nil {
+		p.RelationshipNote = d.Note
+	}
 }
 
 // identity compares the saved approval with a changed source: the core
@@ -1291,10 +1383,8 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			previewDraft = p.Job.SearchVariantPreview.Draft
 		}
 		p = s.reviewPage(p, previewDraft)
-		// A fresh review never offers the note of the approval it replaces.
-		p.Note = p.Job.DraftNote
-		if !p.Job.Fresh() {
-			p.Note = cmp.Or(p.Job.DraftNote, p.Job.ApprovalNote)
+		if p.Job.CanLookup() && previewDraft == nil {
+			prefillReviewEvidence(&p)
 		}
 		if previewDraft != nil {
 			p.Note = previewDraft[flow.NoteField]
@@ -1346,8 +1436,12 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 	}
 	values := submitted(r)
-	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.FormValue("note"), InstrumentalNote: r.PostForm.Get("instrumental_note"), RelationshipNote: r.PostForm.Get("relationship_note"), ImportComplete: len(r.PostForm["complete"]) == 1 && r.PostForm.Get("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
+	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.FormValue("note"), RelationshipNote: r.PostForm.Get("relationship_note"), ImportComplete: len(r.PostForm["complete"]) == 1 && r.PostForm.Get("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
 	p.ApprovalProfile = r.PostForm.Get("profile")
+	if r.PostForm.Get("revision") == strconv.Itoa(j.Revision) {
+		p.MatchTerms = matchTerms(r)
+		p.TitleNote, p.ITunesTitleNote, p.ITunesArtistNote = r.PostForm.Get("title_note"), r.PostForm.Get("itunes_title_note"), r.PostForm.Get("itunes_artist_note")
+	}
 	p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note")
 	profile, profileErr := strconv.Atoi(p.ApprovalProfile)
 	m := flow.Metadata{Tags: map[string][]string{}}
@@ -1772,7 +1866,6 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	}
 	relationship := r.URL.Path == "/review/relationships"
 	release := r.URL.Path == "/review/release-values"
-	instrumental := r.URL.Path == "/review/instrumental"
 	classification := r.URL.Path == "/review/classification"
 	artistDiscard := r.URL.Path == "/review/itunes-artist/discard"
 	matchResult := map[string]string{"/review/lookup": "itunes", "/review/recordings": "recording", "/review/lrclib": "lrclib", "/review/qqmusic": "qqmusic"}[r.URL.Path]
@@ -1787,7 +1880,7 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	}
 	recordingSearch := r.URL.Path == "/review/recordings" || (r.URL.Path == "/review/lrclib" || r.URL.Path == "/review/qqmusic") || recordingObservationRequest(r.URL.Path)
 	retainIdentity := recordingIdentityPending(r, before)
-	if e == nil && !relationship && !release && !instrumental && !classification && !artistDiscard && !recordingSearch && !queryLookup && !retainIdentity {
+	if e == nil && !relationship && !release && !classification && !artistDiscard && !recordingSearch && !queryLookup && !retainIdentity {
 		http.Redirect(w, r, fmt.Sprintf(next, n), 303)
 		return
 	}
@@ -1831,7 +1924,7 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	if e == nil && (release || artistDiscard || recordingSearch || queryLookup) {
 		draft = map[string]string{}
 	}
-	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.PostForm.Get("note"), TitleNote: r.PostForm.Get("title_note"), ITunesTitleNote: r.PostForm.Get("itunes_title_note"), ITunesArtistNote: r.PostForm.Get("itunes_artist_note"), InstrumentalNote: r.PostForm.Get("instrumental_note"), RelationshipNote: r.PostForm.Get("relationship_note")}, draft)
+	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.PostForm.Get("note"), TitleNote: r.PostForm.Get("title_note"), ITunesTitleNote: r.PostForm.Get("itunes_title_note"), ITunesArtistNote: r.PostForm.Get("itunes_artist_note"), RelationshipNote: r.PostForm.Get("relationship_note")}, draft)
 	if matchResult != "" {
 		p.MatchTerms, p.MatchResult = matchTerms(r), matchResult
 	}
@@ -1844,15 +1937,12 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	} else {
 		status = http.StatusOK
 		p.Notice = "Relationship action saved. Tag decisions remain unapproved; review the inputs below before final approval."
-		if retainIdentity && !relationship && !release && !instrumental && !classification && !artistDiscard && !recordingSearch {
+		if retainIdentity && !relationship && !release && !classification && !artistDiscard && !recordingSearch {
 			p.Notice = "Review action saved unapproved. Submitted identity draft choices remain unsaved and read-only below. Continuing can lose unsaved fields."
 			p.ReviewNext = fmt.Sprintf(next, n)
 		}
 		if classification {
 			p.Notice = "Manual classification draft action saved UNAPPROVED. No metadata, files or queue changed. Other form edits remain unsaved below."
-		}
-		if instrumental {
-			p.Notice = "Instrumental draft action saved. Nothing was approved or queued; review the inputs below before separate final approval."
 		}
 		if release {
 			p.Notice = "Release action saved UNAPPROVED. Tag decisions remain unsaved; review the inputs below before final approval."
@@ -1885,10 +1975,10 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			}
 		}
 	}
-	if _, submitted := r.PostForm["profile"]; submitted || release || instrumental || classification || artistDiscard || recordingSearch {
+	if _, submitted := r.PostForm["profile"]; submitted || release || classification || artistDiscard || recordingSearch {
 		p.ApprovalProfile = r.PostForm.Get("profile")
 	}
-	if relationship || release || instrumental || classification || artistDiscard || recordingSearch || retainIdentity {
+	if relationship || release || classification || artistDiscard || recordingSearch || retainIdentity {
 		s.relationshipInputs(r, before, &p, resultRevision, e == nil)
 	}
 	recordingTitleInputs(r, &p)

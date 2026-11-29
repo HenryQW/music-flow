@@ -120,6 +120,17 @@ func (j Job) Refreshable() bool {
 
 // RefreshFields compares the approved values with the current preview.
 func (j Job) RefreshFields() []RefreshField {
+	fields := j.refreshCandidates()
+	for i, f := range fields {
+		if j.FieldPolicies[f.Key].Locked {
+			fields[i].Offered = false
+			fields[i].Reason = "Locked for this song."
+		}
+	}
+	return fields
+}
+
+func (j Job) refreshCandidates() []RefreshField {
 	if j.Approved == nil || j.Refresh == nil || j.Refresh.Failure != "" || j.Refresh.Conflict != "" || j.Refresh.Revision != j.Revision {
 		return nil
 	}

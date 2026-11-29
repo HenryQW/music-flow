@@ -35,7 +35,7 @@ func recordingTitleReviewFields(r *http.Request, j flow.Job) error {
 		"/review/lookup": "lookup", "/review/select": "candidate", "/review/musicbrainz": "musicbrainz",
 		"/review/acoustid": "acoustid", "/review/lrclib": "lrclib_search", "/review/qqmusic": "qqmusic_search",
 		"/review/relationships": "relationship_action", "/review/release-values": "release_action",
-		"/review/classification": "classification_action", "/review/instrumental": "instrumental_action",
+		"/review/classification": "classification_action",
 	}[r.URL.Path]
 	return recordingObservationFields(r, action)
 }

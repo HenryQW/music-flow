@@ -77,8 +77,6 @@ func (s *Server) relationshipInputs(r *http.Request, before flow.Job, p *Page, e
 	} else if r.URL.Path == "/review/release-values" {
 		sourceKey = "release_source"
 		checkReview = s.store.CheckRelationshipReview
-	} else if r.URL.Path == "/review/instrumental" {
-		sourceKey = "instrumental_source"
 	} else if r.URL.Path == "/review/classification" {
 		sourceKey = "classification_source"
 	} else if r.URL.Path == "/review/itunes-artist/discard" {
@@ -189,7 +187,7 @@ func (s *Server) relationshipInputs(r *http.Request, before flow.Job, p *Page, e
 				}
 			}
 		}
-		for _, key := range append([]string{"note", "title_note", "itunes_title_note", "itunes_artist_note", "instrumental_note", "relationship_note", "relationship_field", "release_field", "profile", "classification_result", "classification_reference", "classification_note", "recording_release", "recording_identity_track", "recording_identity_note", "recording_edition_reference", "recording_inventory_note"}, flow.Core...) {
+		for _, key := range append([]string{"note", "title_note", "itunes_title_note", "itunes_artist_note", "relationship_note", "relationship_field", "release_field", "profile", "classification_result", "classification_reference", "classification_note", "recording_release", "recording_identity_track", "recording_identity_note", "recording_edition_reference", "recording_inventory_note"}, flow.Core...) {
 			if values, ok := r.PostForm[key]; ok {
 				p.RelationshipInputs[key] = values
 			}
@@ -205,7 +203,7 @@ func (s *Server) relationshipInputs(r *http.Request, before flow.Job, p *Page, e
 		if p.Note == "" && !p.Job.Fresh() {
 			p.Note = p.Job.ApprovalNote
 		}
-		p.TitleNote, p.ITunesTitleNote, p.ITunesArtistNote, p.InstrumentalNote, p.RelationshipNote = "", "", "", "", ""
+		p.TitleNote, p.ITunesTitleNote, p.ITunesArtistNote, p.RelationshipNote = "", "", "", ""
 		if recording {
 			p.RecordingRelease = ""
 		}

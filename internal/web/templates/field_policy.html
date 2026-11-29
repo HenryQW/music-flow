@@ -1,0 +1,18 @@
+{{define "field-policy-help"}}<p>Lock keeps the current field value. Exclude omits this field from matching. Each change saves immediately.</p>
+<noscript><p>Enable JavaScript to change these controls.</p></noscript>{{end}}
+
+{{define "field-policy-controls"}}<div class="field-policy" data-policy-field="{{.Key}}">
+  <label><input type="checkbox" data-policy-flag="lock" disabled {{if .Policy.Locked}}checked{{end}}> Lock<span class="visually-hidden"> {{.Label}} for this song</span></label>
+  <label><input type="checkbox" data-policy-flag="exclude" disabled {{if .Policy.ExcludeMatch}}checked{{end}}> Exclude<span class="visually-hidden"> {{.Label}} from matching</span></label>
+  <span class="hint policy-status" role="status"></span>
+</div>{{end}}
+
+{{define "other-field-policies"}}<details class="panel-details other-field-policies"><summary>Other metadata fields</summary>
+  {{range .ExtraPolicyFields}}<div class="policy-row"><span>{{.Label}}</span>{{template "field-policy-controls" .}}</div>{{end}}
+</details>{{end}}
+
+{{define "approved-field-policies"}}<section id="metadata" class="panel" aria-labelledby="policy-title" data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}">
+  <div class="panel-head"><h2 id="policy-title">Metadata controls</h2>{{template "field-policy-help"}}</div>
+  {{range .Fields}}<div class="policy-row"><div><strong>{{.Label}}</strong><div class="value">{{or ($.Job.Approved.Value .Key) "Missing"}}</div></div>{{template "field-policy-controls" .}}</div>{{end}}
+  {{template "other-field-policies" .}}
+</section>{{end}}

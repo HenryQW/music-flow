@@ -1,15 +1,15 @@
 package flow
 
 import (
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
 	"time"
 )
 
-// InstrumentalDecision is explicit evidence, not a lyric lookup result. A
-// draft remains separate until approval. Its source stays exact through same-identity
-// upgrades and links; it is not rewritten as evidence for the newer bytes.
+// InstrumentalDecision is explicit evidence, not a lyric lookup result. Its
+// source stays exact through same-identity upgrades and links.
 type InstrumentalDecision struct {
 	Source, SourceHash, Note string
 	At                       time.Time
@@ -42,54 +42,50 @@ func hasInstrumentalLyrics(m Metadata) bool {
 	return false
 }
 
-// SetInstrumentalDraft saves or discards an unapproved identity decision with the
-// current review edits. All checks precede the single job and History save.
-func (s *Store) SetInstrumentalDraft(id int64, rev int, sourceHash string, draft map[string]string, save bool, note string, confirmed bool) error {
-	if !confirmed {
-		return errors.New("instrumental draft consent is required; confirm this separate draft action")
-	}
-	note = strings.TrimSpace(note)
-	if save && (note == "" || len(note) > 2000) {
-		return errors.New("instrumental draft evidence must contain 1 to 2000 bytes")
-	}
+// DiscardInstrumentalDraft removes an unresolved decision saved by earlier versions.
+func (s *Store) DiscardInstrumentalDraft(id int64, rev int, sourceHash string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, e := s.get(id)
-	if e != nil {
-		return e
+	j, body, err := s.getWithBody(id)
+	if err != nil {
+		return err
 	}
-	if j.Revision != rev || j.SourceHash != sourceHash {
-		return errors.New("review changed; reload before changing the instrumental draft")
+	if j.ID != id || j.State != "review" || j.Pending != nil || j.Revision != rev || sourceHash == "" || j.SourceHash != sourceHash {
+		return errors.New("review changed; reload before discarding the instrumental draft")
 	}
-	if !j.CanLookup() {
-		return errors.New("an instrumental draft needs a first approval or an explicitly different identity review with no pending work")
-	}
-	if save && j.DraftInstrumental != nil {
-		return errors.New("discard the instrumental draft explicitly before saving a replacement")
-	}
-	if !save && j.DraftInstrumental == nil {
+	if j.DraftInstrumental == nil {
 		return errors.New("no instrumental draft exists to discard")
 	}
-	if save && (hasInstrumentalLyrics(j.Proposed) || (j.ChosenLyrics != nil && j.ChosenLyrics.Text != "")) {
-		return errors.New("imported or selected lyrics exist; an instrumental draft cannot remove or change them")
+	if err = s.checkTitleSource(j); err != nil {
+		return err
 	}
-	if e = j.setDraft(draft); e != nil {
-		return e
-	}
-	h, e := rootHash(s.input, j.Source)
-	if e != nil {
-		return e
-	}
-	if h != j.SourceHash {
-		return errors.New("source changed; scan and review it before changing the instrumental draft")
-	}
-	j.DraftInstrumental = nil
-	j.decision = "Instrumental draft discarded. Review edits saved unapproved; no files changed or work queued."
-	if save {
-		j.DraftInstrumental = &InstrumentalDecision{Source: j.Source, SourceHash: h, Note: note, At: time.Now().UTC()}
-		j.decision = "Instrumental draft saved with separate evidence and consent. Review edits saved unapproved; no files changed or work queued."
-	}
-	return s.save(&j)
+	// Patch the stored record so even unmodeled fields in earlier approvals survive.
+	return s.update(func(tx *sql.Tx) error {
+		if err := checkNoEditionHold(tx, id); err != nil {
+			return err
+		}
+		var updated string
+		err := tx.QueryRow(`UPDATE jobs SET body=json_set(json_remove(body, '$.DraftInstrumental', '$.InitialReview'), '$.Revision', ?)
+			WHERE id=? AND source=? AND body=? RETURNING body`, rev+1, id, j.Source, body).Scan(&updated)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("review changed; reload before discarding the instrumental draft")
+		}
+		if err != nil {
+			return err
+		}
+		saved, err := decodeJob(id, updated)
+		if err != nil {
+			return err
+		}
+		if saved.DraftInstrumental != nil || saved.InitialReview != nil || saved.Revision != rev+1 {
+			return errors.New("ambiguous saved review fields prevent discarding the instrumental draft")
+		}
+		if err := checkNativeEditionSize(tx, id, updated); err != nil {
+			return err
+		}
+		saved.decision = "Unapproved instrumental draft discarded."
+		return record(tx, &saved)
+	})
 }
 
 // InstrumentalLyricConflict requires actual saved content, not verification-only

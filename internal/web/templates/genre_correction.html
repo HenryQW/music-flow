@@ -34,7 +34,7 @@
 {{if .Blocked}}<div class="callout callout-warn"><p>{{.Blocked}}</p></div>{{else}}
 {{$genreError := or (fieldError .Error "GENRE") (fieldError .Error "genre correction field GENRE") (fieldError .Error "select GENRE")}}
 {{$noteError := or (fieldError .Error "genre rationale") (fieldError .Error "genre correction field note")}}
-<form method="post" action="/correct-genre" class="panel approve-panel" aria-labelledby="genre-action-title">
+<form data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}" method="post" action="/correct-genre" class="panel approve-panel" aria-labelledby="genre-action-title">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   <h2 id="genre-action-title">Replace the complete canonical genre set with one exact value</h2>
   <p id="genre-consequences">Genre is your descriptive judgement or independently usable evidence, not an asserted original music credit. This changes only GENRE. A value of Classical creates no classification, composer or artist mapping, work or role evidence, or provider authority.</p>
@@ -42,7 +42,7 @@
   <p>All other approved tags, artwork, lyrics, identifiers, identity, source-specific evidence, classical mapping, profile, ownership and filename stem stay unchanged. Existing files stay until native tag read-back and normal validated replacement succeed. Metadata, lyric and relationship refresh previews are retired.</p>
   <p>Saved current canonical values, in exact order:</p><ol>{{range .Job.Approved.Tags.GENRE}}<li class="value">{{if .}}{{.}}{{else}}Empty value{{end}}</li>{{else}}<li>No canonical genre values</li>{{end}}</ol>
   <p class="hint">These are saved approval values, not a new read of published tags. Saved field source: {{with index .Job.FieldSources "GENRE"}}{{.}}{{else}}Unknown{{end}}</p>
-  <label class="form-label" for="genre-value">Exact new GENRE scalar: one nonempty value</label><input class="form-control" id="genre-value" name="GENRE" value="{{index .Proposed "GENRE"}}" required aria-describedby="genre-value-help{{if $genreError}} genre-value-error{{end}}" {{if $genreError}}aria-invalid="true"{{end}}>
+  <label class="form-label" for="genre-value">Exact new GENRE scalar: one nonempty value</label><div class="policy-input"><input class="form-control" id="genre-value" name="GENRE" value="{{index .Proposed "GENRE"}}" required aria-describedby="genre-value-help{{if $genreError}} genre-value-error{{end}}" {{if $genreError}}aria-invalid="true"{{end}}>{{template "field-policy-controls" (.PolicyField "GENRE")}}</div>
   <p class="hint" id="genre-value-help">Maximum 65536 bytes. No surrounding whitespace, line breaks, control characters or invalid Unicode. Empty and unchanged exact sets are refused. Punctuation stays literal.</p>
   {{with $genreError}}<p class="field-error" id="genre-value-error">{{.}}</p>{{end}}
   <div class="form-check consent"><input class="form-check-input" id="genre-select" type="checkbox" name="genre" value="yes" required><label class="form-check-label" for="genre-select">Select GENRE only. Replace every displayed canonical genre value with the exact scalar above.</label></div>

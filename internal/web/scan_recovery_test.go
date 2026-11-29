@@ -57,6 +57,16 @@ func TestScanRecoveryPreviewAuthorizationAndAudit(t *testing.T) {
 		}
 		return m[1]
 	}
+	secured := handler
+	handler, err = NewWithAnonymousAccess(store, "", "http://localhost:8080", LidarrConfig{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := request("GET", "/scan-recovery?id=1", nil)
+	if preview.Code != 200 || field(preview, "preview") == "" {
+		t.Fatalf("preview without sign-in: %d", preview.Code)
+	}
+	handler = secured
 	if w := request("GET", "/scan-recovery", nil); w.Code != 303 {
 		t.Fatalf("unauthenticated GET %d", w.Code)
 	}

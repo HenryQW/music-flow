@@ -59,3 +59,30 @@ func TestLRCLIBProtectedReviewForm(t *testing.T) {
 		t.Fatal("search altered approval", e)
 	}
 }
+
+func TestLRCLIBOldSharedFormDoesNotApproveOtherActions(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	provider := &lrclibWebTransport{}
+	old := http.DefaultTransport
+	http.DefaultTransport = provider
+	defer func() { http.DefaultTransport = old }()
+	page := f.request("GET", "/review?id=1", "", "").Body.String()
+	form := classicalApprovalForm(t, page)
+	form.Set("lrclib_search", f.job.SourceHash)
+	for _, key := range []string{"accept", "classification_accept", "confirm_itunes_artist", "lrclib_consent", "complete"} {
+		form.Set(key, "yes")
+	}
+	form.Add("classification_accept", "yes")
+	if w := f.request("POST", "/review/lrclib", form.Encode(), ""); w.Code != 400 || provider.calls != 0 {
+		t.Fatal("repeated retired field was accepted", w.Code, provider.calls)
+	}
+	form.Set("classification_accept", "yes")
+	w := f.request("POST", "/review/lrclib", form.Encode(), "")
+	if w.Code != 200 || provider.calls != 1 {
+		t.Fatal("old search form failed", w.Code, provider.calls)
+	}
+	j, err := f.store.Get(f.job.ID)
+	if err != nil || j.LRCLIBSearch == nil || j.Approved != nil || j.DraftClassification != nil || j.DraftITunesArtist != nil {
+		t.Fatal("search granted unrelated authority", err)
+	}
+}

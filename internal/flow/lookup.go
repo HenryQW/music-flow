@@ -153,12 +153,18 @@ func (s *Store) lookup(ctx context.Context, id int64, rev int, draft map[string]
 			}
 			used = p
 		}
+		if j.MatchExcluded("TITLE") {
+			title = ""
+		}
+		if j.MatchExcluded(other) {
+			with = ""
+		}
 		title, with = words(title), words(with)
-		if title == "" || with == "" {
-			return fmt.Errorf("enter the title and %s to search by", strings.ToLower(fieldName[other]))
+		if title == "" && with == "" || !j.MatchExcluded("TITLE") && title == "" || !j.MatchExcluded(other) && with == "" {
+			return fmt.Errorf("enter the non-excluded title and %s search fields", strings.ToLower(fieldName[other]))
 		}
 		searchTitle, searchOther = title, with
-		term = title + " " + with
+		term = words(title + " " + with)
 		if len(term) > 300 {
 			return errors.New("the title and search field are too long to search")
 		}
@@ -688,6 +694,9 @@ func rank(found []Candidate, j Job, by string, seconds float64) {
 				n += 3
 			}
 		}
+		if j.MatchExcluded("DURATION") {
+			return n
+		}
 		// Discovery keeps its existing hints for unknown lengths. Separate
 		// identity gates require positive, known durations before comparison.
 		if durationWithin(c.Millis, seconds, 3000) {
@@ -700,11 +709,11 @@ func rank(found []Candidate, j Job, by string, seconds float64) {
 	artists := strings.Split(j.Shown("ARTIST"), "\n")
 	for i := range found {
 		c := &found[i]
-		c.TitleMatch = same(c.Title, j.Shown("TITLE"))
-		c.ArtistMatch = same(c.Artist, strings.Join(artists, ", ")) || slices.IndexFunc(artists, func(a string) bool {
+		c.TitleMatch = !j.MatchExcluded("TITLE") && same(c.Title, j.Shown("TITLE"))
+		c.ArtistMatch = !j.MatchExcluded("ARTIST") && (same(c.Artist, strings.Join(artists, ", ")) || slices.IndexFunc(artists, func(a string) bool {
 			return words(a) == "" || !strings.Contains(strings.ToLower(c.Artist), strings.ToLower(words(a)))
-		}) < 0
-		c.AlbumMatch = by == "album" && same(c.Album, j.Shown("ALBUM"))
+		}) < 0)
+		c.AlbumMatch = !j.MatchExcluded("ALBUM") && by == "album" && same(c.Album, j.Shown("ALBUM"))
 	}
 	slices.SortStableFunc(found, func(a, b Candidate) int { return cmp.Compare(score(b), score(a)) })
 }

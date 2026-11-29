@@ -180,7 +180,7 @@ func relationshipDraftForm(t *testing.T, different bool) {
 	if strings.Contains(page, `formaction="/review/relationships"`) {
 		t.Fatal("lookup alone offered relationship authority")
 	}
-	if different && (!strings.Contains(page, "earlier approval") || strings.Contains(page, `name="release_source"`) || !strings.Contains(page, `name="instrumental_source"`)) {
+	if different && (!strings.Contains(page, "earlier approval") || strings.Contains(page, `name="release_source"`)) {
 		t.Fatal("different-identity scope is missing or extended release reuse")
 	}
 	form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "relationship_source": {j.SourceHash}, "relationship_action": {"preview"}, "note": {"Identity <note>"}, "title_note": {"Exact edition <identity> and original title"}, flow.TitleOrderField: {strings.Join(s.Settings().Priority, "|")}}

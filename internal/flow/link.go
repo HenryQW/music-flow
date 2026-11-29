@@ -13,6 +13,7 @@ import (
 // LinkReview holds only the unapproved fields that Link replaces. Source
 // metadata and media stay on the job; no file or approved metadata is copied.
 type LinkReview struct {
+	FieldPolicies                  map[string]FieldPolicy          `json:",omitempty"`
 	DateCorrection                 *TrackCorrection                `json:",omitempty"`
 	DateCorrectionHistory          []TrackCorrection               `json:",omitempty"`
 	HistoricalReleaseDates         []ReleaseDateChoice             `json:",omitempty"`
@@ -233,6 +234,7 @@ func (s *Store) CancelLink(id int64, rev int, target int64, targetRev int, confi
 // restoreLink prepares the same pair for cancellation and its read-only preview.
 func restoreLink(j, old Job) (Job, Job, error) {
 	prior := j.LinkPrior.Review
+	j.FieldPolicies, j.fieldPolicyEdit = prior.FieldPolicies, true
 	old.Owned, old.PublishedStem, old.Release = j.Owned, j.PublishedStem, j.Release
 	old.State, old.ReplacedBy = "published", 0
 	old.Message = fmt.Sprintf("Source link to job %d cancelled before approval. Ownership, filename stem and original release membership restored; no file changed or work queued.", j.ID)

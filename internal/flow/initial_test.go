@@ -351,11 +351,18 @@ func TestInitialInstrumentalAndPreparationRefusals(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
 	a, _ := initialPair(t, s)
-	if err := s.SetInstrumentalDraft(a.ID, a.Revision, a.SourceHash, form(a), true, "Listened to the synthetic recording", true); err != nil {
+	a.DraftInstrumental = &InstrumentalDecision{Source: a.Source, SourceHash: a.SourceHash, Note: "Historic evidence"}
+	if err := s.save(&a); err != nil {
+		t.Fatal(err)
+	}
+	good := initialInput(a)
+	if err := s.PrepareInitial(a.ID, a.Revision, a.SourceHash, s.Settings().Priority, good, true); err == nil || !strings.Contains(err.Error(), "discard the existing instrumental draft") {
+		t.Fatal("prepared initial approval with an unresolved draft", err)
+	}
+	if err := s.DiscardInstrumentalDraft(a.ID, a.Revision, a.SourceHash); err != nil {
 		t.Fatal(err)
 	}
 	a = jobAt(t, s, a.Source)
-	good := initialInput(a)
 	for _, reason := range []string{"consent", "completion", "profile", "identity", "hash", "revision", "evidence-retention", "fingerprint-retention"} {
 		input := good
 		consent := true
@@ -395,8 +402,8 @@ func TestInitialInstrumentalAndPreparationRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	a = jobAt(t, s, a.Source)
-	if a.Instrumental == nil || a.DraftInstrumental != nil {
-		t.Fatal("instrumental draft not promoted")
+	if a.Instrumental != nil || a.DraftInstrumental != nil || a.State != "queued" {
+		t.Fatal("initial approval did not queue with unknown instrumental status")
 	}
 }
 

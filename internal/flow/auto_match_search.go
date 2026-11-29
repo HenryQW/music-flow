@@ -34,6 +34,9 @@ func autoMatchLanguage(j Job, title string, artists []string) (bool, bool) {
 			}
 		}
 	}
+	if j.MatchExcluded("LANGUAGE") {
+		return false, false
+	}
 	chinese, other := false, false
 	for key, values := range j.Proposed.Tags {
 		if !strings.EqualFold(key, "LANGUAGE") {
@@ -67,13 +70,19 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 		return result, err
 	}
 	titles := j.Proposed.Tags["TITLE"]
-	if len(titles) != 1 || !text(titles[0]) || strings.TrimSpace(titles[0]) == "" {
+	if !j.MatchExcluded("TITLE") && (len(titles) != 1 || !text(titles[0]) || strings.TrimSpace(titles[0]) == "") {
 		result.Summary = "The imported title is missing or ambiguous."
 		return result, nil
 	}
-	title := words(titles[0])
+	title := ""
+	if !j.MatchExcluded("TITLE") {
+		title = words(titles[0])
+	}
 	var artists []string
 	for _, a := range j.Proposed.Tags["ARTIST"] {
+		if j.MatchExcluded("ARTIST") {
+			break
+		}
 		a = words(a)
 		if a == "" || !text(a) {
 			result.Summary = "An imported artist is missing or invalid."
@@ -83,15 +92,19 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 			artists = append(artists, a)
 		}
 	}
-	if len(artists) == 0 {
+	if len(artists) == 0 && !j.MatchExcluded("ARTIST") {
 		result.Summary = "The imported artist is missing or invalid."
 		return result, nil
 	}
+	if title == "" && len(artists) == 0 {
+		result.Summary = "All search fields are excluded."
+		return result, nil
+	}
+	importedChinese, veto := autoMatchLanguage(j, title, artists)
 	limited := len(artists) > autoMatchArtistLimit
 	if limited {
 		artists = artists[:autoMatchArtistLimit]
 	}
-	importedChinese, veto := autoMatchLanguage(j, title, j.Proposed.Tags["ARTIST"])
 	chinese := func(field, value string) bool {
 		if veto {
 			return false
@@ -129,20 +142,26 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 	var conversionFailed bool
 	var terms []autoSearchTerms
 	add := func(t, a string) {
-		if t == "" || a == "" || slices.ContainsFunc(terms, func(v autoSearchTerms) bool {
-			return same(v.title, t) && same(v.artist, a)
+		if (t == "" && !j.MatchExcluded("TITLE")) || (a == "" && !j.MatchExcluded("ARTIST")) || (t == "" && a == "") || slices.ContainsFunc(terms, func(v autoSearchTerms) bool {
+			return strings.EqualFold(v.title, t) && strings.EqualFold(v.artist, a)
 		}) {
 			return
 		}
 		terms = append(terms, autoSearchTerms{t, a})
 	}
-	for _, artist := range artists {
+	searchArtists := artists
+	if len(searchArtists) == 0 {
+		searchArtists = []string{""}
+	}
+	for _, artist := range searchArtists {
 		for _, direction := range []string{"", "t2s", "s2t"} {
 			t, a := title, artist
 			if direction != "" {
 				var err error
-				t, err = convert("TITLE", title, direction)
-				if err == nil {
+				if title != "" {
+					t, err = convert("TITLE", title, direction)
+				}
+				if err == nil && artist != "" {
 					a, err = convert("ARTIST", artist, direction)
 				}
 				if err != nil {
@@ -183,8 +202,8 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		query, queryErr := literalRecordingQuery(term.title, term.artist)
-		itunesQuery := term.title + " " + term.artist
+		query, queryErr := partialRecordingQuery(term.title, term.artist)
+		itunesQuery := words(term.title + " " + term.artist)
 		queryKey := strings.ToLower(itunesQuery)
 		if !failed["iTunes"] {
 			found, seen := itunesQueries[queryKey]
@@ -209,7 +228,7 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 				if c.Title == "" {
 					incomplete = true
 				}
-				if autoPlausible(term.title, []string{term.artist}, c.Title, c.Artist) {
+				if autoPartialPlausible(term, c.Title, c.Artist) {
 					key := fmt.Sprintf("iTunes:%s:%d:%d", store, c.CollectionID, c.TrackID)
 					if old, ok := itunes[key]; !ok {
 						result.Candidates = append(result.Candidates, key)
@@ -239,10 +258,10 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 					incomplete = true
 				}
 				for _, c := range records {
-					if c.Artist == "" && autoTitlePlausible(term.title, c.Title) {
+					if term.artist != "" && c.Artist == "" && (term.title == "" || autoTitlePlausible(term.title, c.Title)) {
 						incomplete = true
 					}
-					if autoPlausible(term.title, []string{term.artist}, c.Title, c.Artist) {
+					if autoPartialPlausible(term, c.Title, c.Artist) {
 						key := "MusicBrainz:" + c.ID
 						if old, ok := brainz[key]; !ok {
 							result.Candidates = append(result.Candidates, key)
@@ -273,7 +292,7 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 	if limited || incomplete || len(failures) > 0 {
 		return result, nil
 	}
-	if len(itunes) != 1 || len(brainz) != 1 || len(artists) != 1 {
+	if j.MatchExcluded("DURATION") || j.MatchExcluded("TITLE") || j.MatchExcluded("ARTIST") || len(itunes) != 1 || len(brainz) != 1 || len(artists) != 1 {
 		return result, nil
 	}
 	var i Candidate
@@ -288,14 +307,14 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 	if !same(title, i.Title) || !same(title, m.Title) || !artistExact || m.Disambiguation != "" || j.Duration <= 0 || i.Millis <= 0 || m.Millis == nil || *m.Millis <= 0 || !durationWithin(i.Millis, j.Duration, 3000) || !durationWithin(*m.Millis, j.Duration, 3000) || !durationWithin(i.Millis, float64(*m.Millis)/1000, 3000) {
 		return result, nil
 	}
-	if album := j.Proposed.Value("ALBUM"); album != "" && !same(album, i.Album) {
+	if album := j.Proposed.Value("ALBUM"); !j.MatchExcluded("ALBUM") && album != "" && !same(album, i.Album) {
 		return result, nil
 	}
 	for _, p := range []struct {
-		raw string
-		got int
-	}{{j.Proposed.Value("DISCNUMBER"), i.Disc}, {j.Proposed.Value("TRACKNUMBER"), i.Track}} {
-		if p.raw != "" {
+		key, raw string
+		got      int
+	}{{"DISCNUMBER", j.Proposed.Value("DISCNUMBER"), i.Disc}, {"TRACKNUMBER", j.Proposed.Value("TRACKNUMBER"), i.Track}} {
+		if !j.MatchExcluded(p.key) && p.raw != "" {
 			n, err := strconv.Atoi(strings.SplitN(p.raw, "/", 2)[0])
 			if err != nil || n <= 0 || n != p.got {
 				return result, nil
@@ -328,4 +347,8 @@ func autoPlausible(title string, artists []string, candidateTitle, candidateArti
 		return false
 	}
 	return slices.ContainsFunc(artists, func(a string) bool { return same(stripMatchBrackets(a), stripMatchBrackets(candidateArtist)) })
+}
+
+func autoPartialPlausible(term autoSearchTerms, title, artist string) bool {
+	return (term.title == "" || autoTitlePlausible(term.title, title)) && (term.artist == "" || same(stripMatchBrackets(term.artist), stripMatchBrackets(artist)))
 }

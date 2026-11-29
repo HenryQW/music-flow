@@ -235,7 +235,7 @@ func TestAutoQueueRetriesAndFairness(t *testing.T) {
 }
 
 func TestAutoQueueStaleAndCancellation(t *testing.T) {
-	for _, scenario := range []string{"disable", "revision", "source", "source column", "capacity hold"} {
+	for _, scenario := range []string{"disable", "exclude", "revision", "source", "source column", "capacity hold"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, _ := testStore(t)
 			defer s.Close()
@@ -267,6 +267,10 @@ func TestAutoQueueStaleAndCancellation(t *testing.T) {
 				if err := s.SetAutoMatchEnabled(false, 1); err != nil {
 					t.Fatal(err)
 				}
+			case "exclude":
+				if err := s.SetFieldPolicies(j.ID, j.Revision, map[string]FieldPolicy{"TITLE": {ExcludeMatch: true}}, nil); err != nil {
+					t.Fatal(err)
+				}
 			case "revision":
 				j.Message = "human correction"
 				if err := s.save(&j); err != nil {
@@ -285,7 +289,11 @@ func TestAutoQueueStaleAndCancellation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			close(release)
+			if scenario != "exclude" {
+				close(release)
+			} else {
+				defer close(release)
+			}
 			select {
 			case err := <-finished:
 				if err != nil {

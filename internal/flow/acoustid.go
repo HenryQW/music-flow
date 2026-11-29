@@ -97,6 +97,9 @@ func (f Fingerprint) Recordings() []string {
 // RecordingFingerprintComparison compares saved discovery evidence only. It
 // does not read source bytes or establish the identity of a recording.
 func (j Job) RecordingFingerprintComparison(id string) string {
+	if j.fingerprintExcluded() {
+		return "Fingerprint comparison is excluded for this song."
+	}
 	f, p := j.AcoustID, j.RecordingSearch
 	if !j.CanLookup() || j.SourceHash == "" || f == nil || f.At.IsZero() || f.SourceHash != j.SourceHash || p == nil || p.Source != j.Source || p.SourceHash != j.SourceHash {
 		return "No saved fingerprint recording identifiers are available for comparison with this source."
@@ -140,6 +143,9 @@ func (j Job) ImportedRecording() string {
 // FingerprintSummary describes the current AcoustID evidence without
 // treating it as identity.
 func (j Job) FingerprintSummary() string {
+	if j.fingerprintExcluded() {
+		return "Fingerprint comparison is excluded for this song."
+	}
 	f := j.AcoustID
 	if f == nil || f.At.IsZero() {
 		return ""
@@ -178,7 +184,10 @@ func (j Job) FingerprintSummary() string {
 // review or source version changed. A provider failure is saved beside the
 // earlier result and returns no error.
 func (s *Store) CheckFingerprint(ctx context.Context, id int64, rev int, draft map[string]string) error {
-	j, e := s.beginReview(id, rev, draft, func(*Job) error {
+	j, e := s.beginReview(id, rev, draft, func(j *Job) error {
+		if j.fingerprintExcluded() {
+			return errors.New("fingerprint lookup requires the fingerprint and duration matching fields")
+		}
 		if !s.AcoustID.Ready() {
 			return errors.New("AcoustID is not set up: no application key is configured, so nothing was sent")
 		}

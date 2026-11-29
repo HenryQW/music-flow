@@ -186,7 +186,7 @@ func (s *Store) identifyAutoMatch(ctx context.Context, j Job) (AutoMatchResult, 
 		return nil
 	}
 	ctx = context.WithValue(ctx, providerRequestCheckKey{}, checkSource)
-	ids, idsErr := autoMatchIdentifiers(j.Proposed)
+	ids, idsErr := autoMatchIdentifiers(j.matchFields(j.Proposed))
 	blocked := idsErr != nil
 	if idsErr != nil {
 		attempts = append(attempts, "Embedded identifiers: "+idsErr.Error())
@@ -222,15 +222,15 @@ func (s *Store) identifyAutoMatch(ctx context.Context, j Job) (AutoMatchResult, 
 		attempts = append(attempts, "Embedded identifiers: the release, release track and recording tuple is incomplete")
 	}
 	var audioID string
-	audioAvailable := currentFingerprint(j)
+	audioAvailable := !j.fingerprintExcluded() && currentFingerprint(j)
 	f := j.AcoustID
-	if !audioAvailable && f != nil {
+	if !j.fingerprintExcluded() && !audioAvailable && f != nil {
 		attempts = append(attempts, "The saved fingerprint is missing or belongs to a different source version.")
 		if s.AcoustID == nil || !s.AcoustID.Ready() {
 			blocked = true
 		}
 	}
-	if (!audioAvailable || f.Failure != "") && s.AcoustID != nil && s.AcoustID.Ready() {
+	if !j.fingerprintExcluded() && (!audioAvailable || f.Failure != "") && s.AcoustID != nil && s.AcoustID.Ready() {
 		audioAvailable = false
 		f, err = s.autoMatchFingerprint(ctx, j)
 		if err != nil {

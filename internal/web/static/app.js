@@ -259,13 +259,14 @@ if (matchPanel) {
       button.hidden = button.dataset.matchOperation === 'strip-brackets' ? !brackets : !chinese;
     });
     undo.hidden = previous === null;
-    tools.hidden = !chinese && !brackets && undo.hidden;
+    tools.hidden = title.disabled || (!chinese && !brackets && undo.hidden);
   }
   title.addEventListener('input', function () {
     previous = null;
     status.textContent = '';
     refreshShortcuts();
   });
+  title.addEventListener('change', refreshShortcuts);
   window.addEventListener('pageshow', refreshShortcuts);
   refreshShortcuts();
   undo.addEventListener('click', function () {
@@ -325,4 +326,68 @@ if (matchPanel) {
       section.focus();
     }
   }
+}
+
+// Each click saves only its own field. Serialize clicks so each uses the previous write's revision.
+const policyEditor = document.querySelector('[data-policy-editor]');
+if (policyEditor) {
+  const form = policyEditor.closest('form');
+  const revision = form?.elements.namedItem('revision');
+  let queue = Promise.resolve();
+  let pending = 0;
+  policyEditor.querySelectorAll('[data-policy-flag]').forEach(control => { control.disabled = false; });
+
+  form?.addEventListener('submit', function (event) {
+    if (pending) {
+      event.preventDefault();
+      event.stopPropagation();
+      policyEditor.querySelector('[aria-busy="true"]')?.focus();
+    }
+  }, true);
+  policyEditor.addEventListener('click', function (event) {
+    if (event.target.matches('[data-policy-flag][aria-busy="true"]')) event.preventDefault();
+  });
+  policyEditor.addEventListener('change', function (event) {
+    const control = event.target;
+    if (!control.matches('[data-policy-flag]')) return;
+    const field = control.closest('[data-policy-field]');
+    const key = field.dataset.policyField;
+    const flag = control.dataset.policyFlag;
+    const enabled = control.checked;
+    const status = field.querySelector('[role="status"]');
+    const params = new URLSearchParams({csrf: policyEditor.dataset.csrf, id: policyEditor.dataset.job, field: key, flag, enabled});
+    const input = document.getElementById('field-' + key);
+    if (input && flag === 'lock' && enabled) params.set(key, input.value);
+    pending++;
+    control.setAttribute('aria-busy', 'true');
+    status.textContent = 'Saving…';
+    queue = queue.then(async function () {
+      params.set('revision', policyEditor.dataset.revision);
+      try {
+        const response = await fetch('/review/field-policy', {method: 'POST', redirect: 'error', body: params});
+        if (!response.ok) throw new Error((await response.text()).trim());
+        const saved = await response.json();
+        if (saved.revision !== Number(params.get('revision')) + 1) throw new Error('Unexpected revision. Copy unsaved edits before reloading.');
+        policyEditor.dataset.revision = String(saved.revision);
+        if (revision && revision.value === params.get('revision')) revision.value = String(saved.revision);
+        if (flag === 'exclude') {
+          const term = document.querySelectorAll('[data-match-field]');
+          for (const input of term) {
+            if (input.dataset.matchField === key.toUpperCase()) {
+              input.disabled = saved.excluded;
+              input.parentElement.querySelector('[data-excluded-hint]').hidden = !saved.excluded;
+              input.dispatchEvent(new Event('change'));
+            }
+          }
+        }
+        status.textContent = 'Saved.';
+      } catch (error) {
+        control.checked = !enabled;
+        status.textContent = error instanceof TypeError ? 'Save unconfirmed. Copy unsaved edits before reloading.' : error.message;
+      } finally {
+        control.removeAttribute('aria-busy');
+        pending--;
+      }
+    });
+  });
 }
