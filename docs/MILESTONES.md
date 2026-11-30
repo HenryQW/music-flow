@@ -240,7 +240,7 @@ The pinned Linux runtime passed `go vet ./...`, the startup tests, and focused t
 ## Automatic-intake dry-run evaluator (slice 1)
 
 With the policy in `dry-run`, a bounded pass records for each Review job `approve`, or `review` with each failed rule and its reason. Rules and limits: [AUTOMATIC-INTAKE-PLAN.md](AUTOMATIC-INTAKE-PLAN.md) section 5.
-A dry-run can report `approve` as an advisory result. It saves only the report and the source observation. Active mode is unavailable.
+A dry-run can report `approve` as an advisory result. It saves only the report and the source observation. Active approval arrived in the later slice below.
 Synthetic checks cover the disabled policy, missing or failed providers, stale reviews and rules, changes after a source scan, the AcoustID score threshold of 0.90, and sign-in.
 The evaluator shares one Lidarr queue snapshot per pass and retains blockers from both reads of a paginated queue.
 The evaluator checks current consent before dispatch. Results are available in pages of up to 1,000 jobs.
@@ -252,9 +252,13 @@ The combined audit passed the offline Go suite. After the later intake correctio
 
 Rules version 4 requires renewed consent. A passing dry-run constructs the proposed approval on a private copy and runs the ordinary read-only save guards. A refusal appears under Exclusions. The evaluator shares one group observation for edition inventory, approval peers and raw date evidence.
 
-An eligible source without current fingerprint evidence can use the configured AcoustID service. The evaluator reuses the client pacing and cooldown. It caches successful results in memory. A conflict keeps the job in Review. Dry-run saves only the report and its observations. Active mode remains unavailable.
+An eligible source without current fingerprint evidence can use the configured AcoustID service. The evaluator reuses the client pacing and cooldown. It caches successful results in memory. A conflict keeps the job in Review. Dry-run saves only the report and its observations. Active approval arrived in the later slice below.
 
 Synthetic checks cover an approval refusal, a passing approval observation, a source change during evaluation and fake AcoustID match and conflict responses. Live-provider and real-media acceptance remain open. See [the automatic-intake plan](AUTOMATIC-INTAKE-PLAN.md#approval-construction-before-active-mode).
+
+## Audited automatic intake
+
+Active mode can queue eligible first approvals after explicit consent in Settings. Song History retains the policy revision and the observed reasons. Scanned and approved versions can be searched by earlier credits. A wrong recording or edition can return to identity review while the existing published copy remains available. See [investigating a wrong song](OPERATIONS.md#investigate-a-wrong-song).
 
 ## Published artist-priority refresh
 

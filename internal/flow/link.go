@@ -240,6 +240,7 @@ func restoreLink(j, old Job) (Job, Job, error) {
 	old.Message = fmt.Sprintf("Source link to job %d cancelled before approval. Ownership, filename stem and original release membership restored; no file changed or work queued.", j.ID)
 	j.Approved, j.ApprovalNote, j.FieldSources, j.Correction = nil, "", nil, nil
 	j.AcceptedRecordingIdentity = nil
+	j.AutomaticIdentity = nil
 	j.AcceptedRecordingGenre = nil
 	j.HistoricalRecordingGenres = prior.HistoricalRecordingGenres
 	j.DraftRecordingGenre, j.DraftGenreResolution = prior.DraftRecordingGenre, prior.DraftGenreResolution

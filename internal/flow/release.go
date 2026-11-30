@@ -217,6 +217,8 @@ func checkRelease(jobs []Job, j Job, m Metadata) error {
 // queued, pending and replaced tracks are refused.
 func (j Job) CanJoin() error {
 	switch {
+	case j.WrongMatch:
+		return errors.New("resolve the disputed recording or edition before joining a release")
 	case j.Release != nil:
 		return fmt.Errorf("%s already belongs to release %d", j.Source, j.Release.ID)
 	case j.State == "replaced":

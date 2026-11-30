@@ -197,6 +197,9 @@ func TestAutoQueueRetriesAndFairness(t *testing.T) {
 	if got := autoQueueStatus(t, s, first.ID); got.Status != "retry" || !strings.Contains(got.Summary, "provider unavailable") {
 		t.Fatal(got)
 	}
+	if _, history, _, err := s.AutoMatchHistory(first.ID, 0); err != nil || len(history) != 0 {
+		t.Fatalf("retry saved completed history: %+v %v", history, err)
+	}
 	if got := autoQueueVisible(t, s); len(got) != 1 || got[0] != second.ID {
 		t.Fatalf("retry visible: %v", got)
 	}
@@ -305,6 +308,9 @@ func TestAutoQueueStaleAndCancellation(t *testing.T) {
 			var count int
 			if err := s.db.QueryRow("SELECT count(*) FROM auto_match_results WHERE job=?", j.ID).Scan(&count); err != nil || count != 0 {
 				t.Fatal(fmt.Sprint("stale result saved ", count, " ", err))
+			}
+			if err := s.db.QueryRow("SELECT count(*) FROM auto_match_history WHERE lifetime=(SELECT id FROM job_lifetimes WHERE job=?)", j.ID).Scan(&count); err != nil || count != 0 {
+				t.Fatal(fmt.Sprint("stale history saved ", count, " ", err))
 			}
 			if scenario == "disable" {
 				if err := s.SetAutoMatchEnabled(true, 2); err != nil {

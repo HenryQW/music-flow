@@ -64,6 +64,26 @@ func (s *Server) trackCorrectionPage(w http.ResponseWriter, r *http.Request, csr
 			p.Proposed[key] = j.Approved.Value(key)
 		}
 	}
+	if r.Method == http.MethodGet && r.URL.Query().Has("version") {
+		version, err := number(r, "version")
+		if err != nil || len(r.URL.Query()["version"]) != 1 {
+			http.Error(w, "Invalid song version.", 400)
+			return
+		}
+		v, err := s.store.TrackVersionByID(r.Context(), n, version)
+		if err != nil {
+			jobReadError(w, r, err)
+			return
+		}
+		if !v.Approved {
+			http.Error(w, "Choose a version with approved credits.", 400)
+			return
+		}
+		for _, key := range []string{"TITLE", "ARTIST"} {
+			p.Proposed[key] = strings.Join(v.Tags[key], "\n")
+		}
+		p.Notice = fmt.Sprintf("Proposed credits come from revision %d. Check them against the current recording and edition.", v.Revision)
+	}
 	status := 200
 	if r.Method == http.MethodPost {
 		rev, tags, e := trackCorrectionInput(r)

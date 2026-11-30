@@ -1,6 +1,6 @@
 # Automatic intake and matching plan
 
-Status: IN PROGRESS. Dry-run now checks approval construction and can request AcoustID matches for eligible sources. The policy still refuses active mode.
+Automatic intake supports dry runs and opt-in active approval. Active mode records each approval and its evidence with the queued job. See [investigating a wrong song](OPERATIONS.md#investigate-a-wrong-song).
 
 ## Goal
 
@@ -13,8 +13,8 @@ Delivery stage 4 in [DELIVERY-PLAN.md](DELIVERY-PLAN.md) asks for the same outco
 | Part | Today |
 | --- | --- |
 | Discovery and Lidarr receiver | Find supported files and create Review jobs. No approval, queue or provider request. |
-| Completion | Each approval needs the unchecked administrator confirmation **This source has completed importing**. Dry-run records a completion observation. |
-| Identity | Manual review, or a recording identity draft with written administrator evidence for recording and edition inventory. |
+| Completion | Manual approval requires confirmation of a completed import. Active intake rechecks the quiet source, edition files and Lidarr queue. |
+| Identity | Manual review or automatic agreement between embedded identifiers, MusicBrainz inventory and independent audio evidence. |
 | Evidence tools | Embedded identifier reads, MusicBrainz release inspection, AcoustID fingerprint check, duration measurement, provider priority. Manual evidence tools require an explicit request. Dry-run uses its own saved consent. |
 | Approval | Individual approval and reviewed initial-library selection recheck source integrity, revisions, holds and journals. Initial-library selection can hash selected sources before taking the shared store lock. |
 
@@ -28,7 +28,7 @@ Verified Lidarr constraints in [PROPOSAL.md](PROPOSAL.md#verified-lidarr-constra
 
 So automation needs a new, explicit evidence rule. The application cannot prove completion or edition without an administrator decision. The design below makes that decision one durable, reviewed policy instead of a per-track assertion.
 
-## Proposed design
+## Intake flow
 
 ```mermaid
 flowchart TD
@@ -124,11 +124,11 @@ Dry-run builds the proposed approval on a private job copy after the other rules
 
 The reviewed initial-library contract counts every saved job toward its 1,000-job limit, including unrelated and previously approved tracks. Preparation, preview creation and final consent can hash selected sources before taking the shared store lock. Approval reopens each source under the lock and checks its identity, size, modification time and change time before reusing the digest. Additional supplier checks and fallback reads can still hash under the lock. See the [initial-library operating limits](OPERATIONS.md#initial-library-capacity-and-offline-evidence).
 
-Dry-run uses the ordinary approval constructor and shared read-only guards. Active automatic approval still requires a separate implementation and owner consent.
+Active mode uses the same approval constructor. One passing approval ends the pass because the saved library revision changes. The next scan starts a new pass.
 
 ### 6. Upgrades
 
-A changed source on an approved track keeps the existing rule: it needs a new review. With an active policy, the new source version is evaluated like a new import. Approved metadata reuse for same-edition upgrades stays as it is today.
+A changed source on an approved track keeps the existing rule: it needs a new review. A person must review a previously approved track. Approved metadata reuse for same-edition upgrades stays as it is today.
 
 ### 7. Limits and load
 
