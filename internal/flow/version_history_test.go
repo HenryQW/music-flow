@@ -96,6 +96,7 @@ func TestTrackVersionsLegacyRollbackPaginationAndLifetime(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
 	j := Job{Source: "legacy.flac", SourceHash: "old", State: "review", Approved: ptrMetadata(metadata())}
+	j.Approved.Tags["ARTIST"] = []string{"Björk"}
 	if err := s.save(&j); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestTrackVersionsLegacyRollbackPaginationAndLifetime(t *testing.T) {
 	if _, err := s.db.Exec("DELETE FROM track_versions"); err != nil {
 		t.Fatal(err)
 	}
-	hits, next, err := s.SearchTrackVersions(t.Context(), "合成曲", 0)
+	hits, next, err := s.SearchTrackVersions(t.Context(), "BJÖRK", 0)
 	if err != nil || next != 0 || len(hits) != 1 || hits[0].Job != j.ID || hits[0].ID >= 0 {
 		t.Fatalf("untouched legacy song: %+v %d %v", hits, next, err)
 	}
@@ -114,6 +115,10 @@ func TestTrackVersionsLegacyRollbackPaginationAndLifetime(t *testing.T) {
 	baseline, err := s.TrackVersions(j.ID, 0)
 	if err != nil || len(baseline) != 1 || baseline[0].SourceHash != "old" {
 		t.Fatalf("legacy baseline: %+v, %v", baseline, err)
+	}
+	hits, next, err = s.SearchTrackVersions(t.Context(), "BJÖRK", 0)
+	if err != nil || next != 0 || len(hits) != 1 || hits[0].Job != j.ID || hits[0].ID != baseline[0].ID {
+		t.Fatalf("recorded version after first save: %+v %d %v", hits, next, err)
 	}
 	j.SourceHash = "new"
 	if err := s.save(&j); err != nil {

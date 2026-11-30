@@ -19,11 +19,10 @@ func (s *Store) SearchTrackVersions(ctx context.Context, term string, before int
 	if term == "" || len(term) > 256 {
 		return nil, 0, errors.New("invalid song history search")
 	}
+	term = strings.ToLower(term)
 	const pageSize = 25
 	rows, err := s.db.QueryContext(ctx, `SELECT l.job,v.id,v.body FROM track_versions v JOIN job_lifetimes l ON l.id=v.lifetime
- WHERE (?=0 OR v.id<?) AND (instr(lower(json_extract(v.body,'$.Source')),lower(?))>0 OR EXISTS (
- SELECT 1 FROM json_each(v.body,'$.Tags') t, json_each(t.value) a WHERE instr(lower(a.value),lower(?))>0) OR EXISTS (SELECT 1 FROM json_each(v.body,'$.Identity') i WHERE instr(lower(i.value), lower(?))>0))
- ORDER BY v.id DESC LIMIT ?`, before, before, term, term, term, pageSize+1)
+ WHERE (?=0 OR v.id<?) ORDER BY v.id DESC`, before, before)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -31,10 +30,6 @@ func (s *Store) SearchTrackVersions(ctx context.Context, term string, before int
 	var hits []TrackVersionHit
 	var next int64
 	for rows.Next() {
-		if len(hits) == pageSize {
-			next = hits[len(hits)-1].ID
-			break
-		}
 		var hit TrackVersionHit
 		var raw []byte
 		var id int64
@@ -43,6 +38,13 @@ func (s *Store) SearchTrackVersions(ctx context.Context, term string, before int
 		}
 		if err := json.Unmarshal(raw, &hit.TrackVersion); err != nil {
 			return nil, 0, err
+		}
+		if !hit.matchesVersionTerm(term) {
+			continue
+		}
+		if len(hits) == pageSize {
+			next = hits[len(hits)-1].ID
+			break
 		}
 		hit.ID = id
 		hits = append(hits, hit)
@@ -64,7 +66,6 @@ func (s *Store) SearchTrackVersions(ctx context.Context, term string, before int
 		return nil, 0, err
 	}
 	defer rows.Close()
-	term = strings.ToLower(term)
 	for rows.Next() {
 		var id int64
 		var body []byte
