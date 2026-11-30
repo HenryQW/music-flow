@@ -102,10 +102,8 @@ func TestCancelLinkExactReviewAndOwnership(t *testing.T) {
 	j, old := linkPair(t, s)
 	delete(j.Proposed.Tags, "LYRICS")
 	j.ChosenLyrics = nil
+	j.DraftInstrumental = &InstrumentalDecision{Source: j.Source, SourceHash: j.SourceHash, Note: "Prior unapproved instrumental evidence"}
 	if e := s.save(&j); e != nil {
-		t.Fatal(e)
-	}
-	if e := s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, nil, true, "Prior unapproved instrumental evidence", true); e != nil {
 		t.Fatal(e)
 	}
 	j = jobAt(t, s, j.Source)
@@ -183,7 +181,7 @@ func TestCancelLinkExactReviewAndOwnership(t *testing.T) {
 	if e != nil || blocked != nil {
 		t.Fatalf("cancellation blocked after restart: %v %v", e, blocked)
 	}
-	if linked.DraftInstrumental != nil || !reflect.DeepEqual(linked.Instrumental, old.Instrumental) || !reflect.DeepEqual(replaced.Instrumental, old.Instrumental) {
+	if !reflect.DeepEqual(linked.DraftInstrumental, j.DraftInstrumental) || !reflect.DeepEqual(linked.Instrumental, old.Instrumental) || !reflect.DeepEqual(replaced.Instrumental, old.Instrumental) {
 		t.Fatal("link changed the instrumental evidence or original approval")
 	}
 	if !reflect.DeepEqual(linked.ITunesArtist, old.ITunesArtist) || linked.DraftITunesArtist != nil {

@@ -107,7 +107,7 @@ func TestClassificationProtectedOrdinaryForm(t *testing.T) {
 			if strings.Contains(page, `formaction="/review/classification"`) {
 				t.Fatal("unreviewed catalogue check supplied authority")
 			}
-			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "classification_source": {j.SourceHash}, "classification_action": {"save"}, "classification_result": {"Uncertain"}, "classification_reference": {"Catalogue <script>reference</script>"}, "classification_note": {"Separate <reasoning>"}, "note": {"Unsaved <identity>"}, "profile": {"1"}, "identifier_note": {"Unsaved <identifier>"}, "designation:COMMENT": {"uncertain"}, "instrumental_note": {"Unsaved <instrumental>"}, "relationship_note": {"Unsaved <relationship>"}, "title_note": {"Reviewed <identity>"}, "complete": {"yes"}, "keep_musicbrainz": {"yes"}}
+			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "classification_source": {j.SourceHash}, "classification_action": {"save"}, "classification_result": {"Uncertain"}, "classification_reference": {"Catalogue <script>reference</script>"}, "classification_note": {"Separate <reasoning>"}, "note": {"Unsaved <identity>"}, "profile": {"1"}, "identifier_note": {"Unsaved <identifier>"}, "designation:COMMENT": {"uncertain"}, "relationship_note": {"Unsaved <relationship>"}, "title_note": {"Reviewed <identity>"}, "complete": {"yes"}, "keep_musicbrainz": {"yes"}}
 			for _, key := range flow.Core {
 				form.Set(key, j.Shown(key))
 			}
@@ -129,10 +129,15 @@ func TestClassificationProtectedOrdinaryForm(t *testing.T) {
 			form["relationship_field"] = []string{"WORK", "COMPOSER"}
 			page = request("GET", "/review?id=1", nil, "").Body.String()
 			ordinary := regexp.MustCompile(`(?s)<form method="post" action="/approve".*?</form>`).FindString(page)
-			if strings.Count(ordinary, "<form") != 1 || !strings.Contains(ordinary, `formaction="/review/classification"`) || regexp.MustCompile(`id="classification-accept"[^>]*\b(checked|required)\b`).MatchString(page) {
+			if strings.Count(ordinary, "<form") != 1 || !strings.Contains(ordinary, `formaction="/review/classification"`) || strings.Contains(ordinary, `name="classification_accept"`) {
 				t.Fatal("classification is not an independent unchecked ordinary action")
 			}
 			beforeCalls := calls.Load()
+			if different { // Older shared forms carried these fields into every action.
+				for _, key := range []string{"accept", "classification_accept", "confirm_itunes_artist", "lrclib_consent"} {
+					form.Set(key, "yes")
+				}
+			}
 			for _, trial := range []struct {
 				key     string
 				values  []string
@@ -155,9 +160,6 @@ func TestClassificationProtectedOrdinaryForm(t *testing.T) {
 				}
 				if trial.control != "" && (!strings.Contains(body, `href="#`+trial.control+`"`) || !strings.Contains(body, `aria-invalid="true"`)) {
 					t.Fatal("error has no control link", trial.key)
-				}
-				if trial.key == "classification_accept" && len(trial.values) == 0 && (!strings.Contains(body, "Still unsaved &lt;title&gt;") || !strings.Contains(body, `value="uncertain" selected`) || !strings.Contains(body, "Unsaved &lt;identifier&gt;") || !strings.Contains(body, "Catalogue &lt;script&gt;reference&lt;/script&gt;")) {
-					t.Fatal("rejection lost unsaved edits or escaping")
 				}
 				if trial.key == "classification_source" && (!strings.Contains(body, "Submitted classification reasoning — not saved") || strings.Contains(body, `value="uncertain" selected`)) {
 					t.Fatal("stale form attached inputs to current controls")
@@ -200,7 +202,7 @@ func TestClassificationProtectedOrdinaryForm(t *testing.T) {
 				t.Fatal("save", w.Code, w.Body.String())
 			}
 			body := w.Body.String()
-			for _, text := range []string{"Still unsaved &lt;title&gt;", "Unsaved &lt;identity&gt;", "Unsaved &lt;instrumental&gt;", "Unsaved &lt;relationship&gt;", "Unsaved &lt;identifier&gt;", "Catalogue &lt;script&gt;reference&lt;/script&gt;", `value="uncertain" selected`, `value="Uncertain" selected`, "explicitly discard", "relationship_field", "WORK", "COMPOSER"} {
+			for _, text := range []string{"Still unsaved &lt;title&gt;", "Unsaved &lt;identity&gt;", "Unsaved &lt;relationship&gt;", "Unsaved &lt;identifier&gt;", "Catalogue &lt;script&gt;reference&lt;/script&gt;", `value="uncertain" selected`, `value="Uncertain" selected`, "explicitly discard", "relationship_field", "WORK", "COMPOSER"} {
 				if !strings.Contains(body, text) {
 					t.Fatal("saved response lost inputs or limits", text)
 				}

@@ -227,6 +227,7 @@ func (s *Store) ApplyDateCorrection(release, number int64, value, note string, e
 			}
 			j.TrackCorrections["DATE"] = TrackCorrection{Before: slices.Clone(m.Tags["DATE"]), Values: []string{value}, Source: j.Source, SourceHash: j.SourceHash, Note: note, At: at}
 			m.Tags["DATE"] = []string{value}
+			j.repinManualField(m, "DATE")
 			j.FieldSources["DATE"] = "manual"
 			if err = m.Validate(); err != nil {
 				return err

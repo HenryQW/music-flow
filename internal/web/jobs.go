@@ -12,6 +12,7 @@ type jobRow struct {
 	ID                           int64
 	Revision                     int
 	Source, State, Message       string
+	MatchState                   string
 	Track                        Track
 	HasRelease                   bool
 	ReleaseID                    int64
@@ -25,6 +26,7 @@ type jobRow struct {
 	CheckOutputs, Rebuild        bool
 	InstrumentalAction, Lyrics   bool
 	CorrectTrack, Verifiable     bool
+	EditFieldPolicies            bool
 	Refreshable, LyricPolicy     bool
 }
 
@@ -37,7 +39,8 @@ func compactJob(j flow.Job) jobRow {
 		ReturnToReview: j.State == "skipped", Cancel: j.State == "queued" && j.Pending == nil,
 		CanRetry: (j.Approved != nil || j.SkippedSourceHash != "") && (j.State == "failed" || j.State == "held"),
 		Archive:  j.State == "held" && j.Pending != nil, CheckOutputs: j.State == "held" && len(j.Owned) > 0 && j.Pending == nil,
-		Rebuild: j.State == "published", InstrumentalAction: j.State == "published" && j.Pending == nil,
+		EditFieldPolicies: j.Approved != nil && canEditFieldPolicies(j),
+		Rebuild:           j.State == "published", InstrumentalAction: j.State == "published" && j.Pending == nil,
 		Lyrics:       j.State == "published" && j.Pending == nil && j.Instrumental == nil,
 		CorrectTrack: j.CanCorrectTrack() == nil, Verifiable: j.Verifiable(), Refreshable: j.Refreshable(), LyricPolicy: j.LyricPolicyConflict() != "",
 	}

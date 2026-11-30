@@ -405,486 +405,109 @@ func instrumentalDraftReview(t *testing.T, s *Store, different bool) Job {
 	return jobAt(t, s, j.Source)
 }
 
-func TestInstrumentalDraftRefusalsAndRollback(t *testing.T) {
+func TestHistoricInstrumentalDraftDiscard(t *testing.T) {
 	for _, different := range []bool{false, true} {
-		t.Run(fmt.Sprintf("different=%t", different), func(t *testing.T) {
-			for _, discard := range []bool{false, true} {
-				for _, reason := range []string{"consent", "evidence", "long-evidence", "stale", "version", "source", "missing-source", "review-edits", "approved", "identity-version", "queued", "active", "skipped", "journal", "lyrics", "embedded", "raw-lyrics", "qualified-lyrics", "unsynced", "synced", "selected", "repeat", "job-save", "history-save"} {
-					if discard && (reason == "evidence" || reason == "long-evidence" || reason == "lyrics" || reason == "embedded" || reason == "raw-lyrics" || reason == "qualified-lyrics" || reason == "unsynced" || reason == "synced" || reason == "selected") {
-						continue
-					}
-					t.Run(fmt.Sprintf("discard=%t/%s", discard, reason), func(t *testing.T) {
-						s, _ := testStore(t)
-						defer s.Close()
-						j := instrumentalDraftReview(t, s, different)
-						if discard || reason == "repeat" {
-							if e := s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, nil, true, "Original draft evidence", true); e != nil {
-								t.Fatal(e)
-							}
-							j = jobAt(t, s, j.Source)
-						}
-						note, consent := "Private replacement evidence", true
-						draft := map[string]string{"TITLE": "Current edited title", NoteField: "Current identity note"}
-						var e error
-						switch reason {
-						case "consent":
-							consent = false
-						case "evidence":
-							note = " \n "
-						case "long-evidence":
-							note = strings.Repeat("界", 667)
-						case "source":
-							e = os.WriteFile(filepath.Join(s.InputPath, j.Source), []byte("unscanned"), 0600)
-						case "missing-source":
-							e = os.Remove(filepath.Join(s.InputPath, j.Source))
-						case "review-edits":
-							draft["TITLE"] = "Invalid\x00title"
-						case "approved", "identity-version":
-							m := metadata()
-							j.Approved, j.NewIdentity = &m, ""
-							if reason == "identity-version" {
-								j.NewIdentity = "earlier source"
-							}
-						case "queued", "active", "skipped":
-							j.State = reason
-						case "journal":
-							j.Pending = &Journal{Directory: ".staging/keep"}
-						case "lyrics":
-							j.Proposed.Lyrics = "Imported text"
-						case "embedded":
-							j.Proposed.Tags["LYRICS"] = []string{"", "Later imported text"}
-						case "raw-lyrics", "qualified-lyrics", "unsynced", "synced":
-							key := map[string]string{"raw-lyrics": "Synced Lyrics", "qualified-lyrics": "LYRICS:eng", "unsynced": "USLT", "synced": "SYLT"}[reason]
-							j.Proposed.Tags[key] = []string{"", "Later raw lyric text"}
-						case "selected":
-							j.ChosenLyrics = &LyricChoice{LyricFile: LyricFile{Text: "Selected text"}, SourceHash: j.SourceHash}
-						case "repeat":
-							if discard {
-								j.DraftInstrumental = nil
-							}
-						}
-						if e != nil {
-							t.Fatal(e)
-						}
-						if e = s.save(&j); e != nil {
-							t.Fatal(e)
-						}
-						rev, hash := j.Revision, j.SourceHash
-						if reason == "stale" {
-							rev--
-						}
-						if reason == "version" {
-							hash = "wrong source version"
-						}
-						if reason == "job-save" || reason == "history-save" {
-							op, table := "UPDATE", "jobs"
-							if reason == "history-save" {
-								op, table = "INSERT", "history"
-							}
-							if _, e = s.db.Exec(fmt.Sprintf("CREATE TRIGGER refuse_draft BEFORE %s ON %s BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END", op, table)); e != nil {
-								t.Fatal(e)
-							}
-						}
-						before := jobAt(t, s, j.Source)
-						history, e := s.History(j.ID)
-						if e != nil {
-							t.Fatal(e)
-						}
-						if e = s.SetInstrumentalDraft(j.ID, rev, hash, draft, !discard, note, consent); e == nil {
-							t.Fatal("unsafe draft change accepted")
-						}
-						if (reason == "job-save" || reason == "history-save") && !strings.Contains(e.Error(), "synthetic failure") {
-							t.Fatal("did not reach the failed draft transaction", e)
-						}
-						after, e := s.History(j.ID)
-						if e != nil || !reflect.DeepEqual(before, jobAt(t, s, j.Source)) || !reflect.DeepEqual(history, after) {
-							t.Fatal("failed draft action changed job, edits or History", e)
-						}
-					})
-				}
-			}
-		})
-	}
-}
-
-func TestInstrumentalDraftPromotionAndSourceChanges(t *testing.T) {
-	for _, earlier := range []string{"none", "lyrics", "instrumental"} {
-		t.Run(earlier, func(t *testing.T) {
+		t.Run(fmt.Sprint(different), func(t *testing.T) {
 			s, reopen := testStore(t)
 			defer func() { s.Close() }()
-			src := source(t, s, "flac")
-			tags := metadata().Tags
-			delete(tags, "LYRICS")
-			tags["INSTRUMENTAL"] = []string{"1"}
-			tags["LYRICIST"], tags["ORIGINALLYRICIST"] = []string{"Credited writer"}, []string{"Original writer"}
-			if e := taglib.WriteTags(src, tags, taglib.Clear); e != nil {
-				t.Fatal(e)
+			j := instrumentalDraftReview(t, s, different)
+			j.DraftInstrumental = &InstrumentalDecision{Source: j.Source, SourceHash: "earlier source version", Note: "Private unresolved evidence"}
+			j.Draft = map[string]string{"TITLE": "Separate unsaved title"}
+			if different {
+				j.Instrumental = &InstrumentalDecision{Source: j.Source, SourceHash: j.ApprovedSourceHash, Note: "Earlier approved evidence"}
 			}
-			if _, e := s.Scan(t.Context()); e != nil {
-				t.Fatal(e)
+			if err := s.save(&j); err != nil {
+				t.Fatal(err)
 			}
-			j := mustJob(t, s)
-			if j.DraftInstrumental != nil || j.Instrumental != nil {
-				t.Fatal("imported tag or missing lyrics inferred a decision")
-			}
-			if earlier != "none" {
-				if earlier == "lyrics" {
-					if e := taglib.WriteTags(src, map[string][]string{"LYRICS": {"Earlier approved lyrics"}}, 0); e != nil {
-						t.Fatal(e)
-					}
-					if _, e := s.Scan(t.Context()); e != nil {
-						t.Fatal(e)
-					}
-					j = mustJob(t, s)
-				} else {
-					if e := s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, nil, true, "Earlier instrumental evidence", true); e != nil {
-						t.Fatal(e)
-					}
-					j = mustJob(t, s)
+			if different {
+				if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body, '$.Instrumental.Archived', 'keep', '$.Approved.Archived', 'keep') WHERE id=?`, j.ID); err != nil {
+					t.Fatal(err)
 				}
-				if e := s.Approve(j.ID, j.Revision, j.Proposed, "Earlier identity", false, false, false, true, j.Profile); e != nil {
-					t.Fatal(e)
-				}
-				j = runJob(t, s)
-				if j.State != "published" {
-					t.Fatal(j.Message)
-				}
-				tags["TITLE"] = []string{"Different recording"}
-				if e := taglib.WriteTags(src, tags, taglib.Clear); e != nil {
-					t.Fatal(e)
-				}
-				if _, e := s.Scan(t.Context()); e != nil {
-					t.Fatal(e)
-				}
-				j = mustJob(t, s)
-				if e := s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, nil, true, "No identity consent yet", true); e == nil {
-					t.Fatal("changed source without a different-identity decision accepted a draft")
-				}
-				if e := s.DecideIdentity(j.ID, j.Revision, true, nil, "Different recording and edition evidence"); e != nil {
-					t.Fatal(e)
-				}
-				j = mustJob(t, s)
-				if j.DraftInstrumental != nil {
-					t.Fatal("earlier evidence became a new draft")
-				}
-			}
-			before := j
-			// Draft save and discard must leave source, output and unrelated files exact.
-			if e := s.output.WriteFile("unrelated.txt", []byte("Keep this output"), 0600); e != nil {
-				t.Fatal(e)
-			}
-			files := func() map[string]string {
-				t.Helper()
-				out := map[string]string{}
-				for _, root := range []string{s.InputPath, s.OutputPath} {
-					if e := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-						if err != nil {
-							return err
-						}
-						info, err := d.Info()
-						if err != nil {
-							return err
-						}
-						h := "directory"
-						if !d.IsDir() {
-							h, err = fileHash(path)
-						}
-						out[path] = h + info.ModTime().String()
-						return err
-					}); e != nil {
-						t.Fatal(e)
-					}
-				}
-				return out
-			}
-			beforeFiles := files()
-			draft := map[string]string{"TITLE": "Reviewed instrumental", NoteField: "Separate identity evidence"}
-			note := strings.Repeat("界", 666) + "ab" // Exactly 2000 bytes after trimming.
-			if e := s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, draft, true, " \n"+note+"\n ", true); e != nil {
-				t.Fatal(e)
-			}
-			j = mustJob(t, s)
-			decision := j.DraftInstrumental
-			if decision == nil || decision.Note != note || decision.Source != j.Source || decision.SourceHash != j.SourceHash || decision.At.IsZero() {
-				t.Fatal("draft did not bind exact evidence and consent")
-			}
-			want := before
-			want.Revision, want.DraftInstrumental, want.Draft, want.DraftNote = j.Revision, decision, draft, draft[NoteField]
-			want.Draft = map[string]string{"TITLE": draft["TITLE"]}
-			if !reflect.DeepEqual(j, want) || !reflect.DeepEqual(beforeFiles, files()) {
-				t.Fatal("draft changed unrelated job state or files")
-			}
-			if ran, e := s.ProcessOne(t.Context()); ran || e != nil {
-				t.Fatal("draft queued work", e)
-			}
-			if e := os.WriteFile(strings.TrimSuffix(src, ".flac")+".txt", []byte("Synthetic lyric text"), 0600); e != nil {
-				t.Fatal(e)
-			}
-			_, candidates, e := s.LyricFiles(j.ID)
-			if e != nil {
-				t.Fatal(e)
-			}
-			seen := []string{candidates[0].Seen(), candidates[1].Seen()}
-			if e = s.ChooseLyrics(j.ID, j.Revision, ".txt", seen, true, true); e == nil {
-				t.Fatal("draft allowed a conflicting lyric choice")
-			}
-			beforeFiles = files()
-			draft["TITLE"] = "Edits saved on discard"
-			if e = s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, draft, false, "", true); e != nil {
-				t.Fatal(e)
-			}
-			j = mustJob(t, s)
-			if j.DraftInstrumental != nil || j.Shown("TITLE") != draft["TITLE"] || j.DraftNote != draft[NoteField] || !reflect.DeepEqual(beforeFiles, files()) {
-				t.Fatal("discard lost review edits")
-			}
-			if e = s.ChooseLyrics(j.ID, j.Revision, ".txt", seen, true, true); e != nil {
-				t.Fatal("discard did not restore lyric choice", e)
-			}
-			j = mustJob(t, s)
-			if e = s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, draft, true, note, true); e == nil {
-				t.Fatal("selected lyrics allowed a conflicting draft")
-			}
-			if e = s.ChooseLyrics(j.ID, j.Revision, "", nil, false, false); e != nil {
-				t.Fatal(e)
-			}
-			j = mustJob(t, s)
-			if e = s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, draft, true, "New exact source evidence", true); e != nil {
-				t.Fatal(e)
 			}
 			s.Close()
 			s = reopen()
-			j = mustJob(t, s)
-			if j.DraftInstrumental == nil || !reflect.DeepEqual(j.Approved, before.Approved) {
-				t.Fatal("restart lost the unapproved draft")
+			j = jobAt(t, s, j.Source)
+			if err := s.Approve(j.ID, j.Revision, j.Proposed, "Reviewed identity", true, false, false, true, j.Profile); err == nil || !strings.Contains(err.Error(), "discard the existing instrumental draft") {
+				t.Fatal("approval did not block on retained draft", err)
 			}
-			if e = taglib.WriteTags(src, map[string][]string{"COMMENT": {"Changed before approval"}}, 0); e != nil {
-				t.Fatal(e)
+			if err := s.DiscardInstrumentalDraft(j.ID, j.Revision-1, j.SourceHash); err == nil {
+				t.Fatal("stale revision accepted")
 			}
-			if e = s.Approve(j.ID, j.Revision, j.Proposed, "Identity", false, false, false, true, j.Profile); e == nil {
-				t.Fatal("unscanned source change approved")
+			if err := s.DiscardInstrumentalDraft(j.ID, j.Revision, j.DraftInstrumental.SourceHash); err == nil {
+				t.Fatal("stale review source accepted")
 			}
-			if _, e = s.Scan(t.Context()); e != nil {
-				t.Fatal(e)
+			if got := jobAt(t, s, j.Source); !reflect.DeepEqual(j, got) {
+				t.Fatal("rejected action changed job")
 			}
-			j = mustJob(t, s)
-			if j.DraftInstrumental != nil || !reflect.DeepEqual(j.Instrumental, before.Instrumental) {
-				t.Fatal("new source inherited a draft or changed earlier authority")
+			raw := recoveryBody(t, s, j.ID)
+			if _, err := s.db.Exec(`CREATE TRIGGER refuse_discard BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT, 'history unavailable'); END`); err != nil {
+				t.Fatal(err)
 			}
-			if earlier != "none" {
-				if e = s.DecideIdentity(j.ID, j.Revision, true, nil, "Reviewed changed source as different again"); e != nil {
-					t.Fatal(e)
-				}
-				j = mustJob(t, s)
+			if err := s.DiscardInstrumentalDraft(j.ID, j.Revision, j.SourceHash); err == nil || !strings.Contains(err.Error(), "history unavailable") || recoveryBody(t, s, j.ID) != raw {
+				t.Fatal("failed history write did not roll back discard", err)
 			}
-			if e = s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, nil, true, "Final private evidence", true); e != nil {
-				t.Fatal(e)
+			if _, err := s.db.Exec("DROP TRIGGER refuse_discard"); err != nil {
+				t.Fatal(err)
 			}
-			j = mustJob(t, s)
-			decision = j.DraftInstrumental
-			if e = s.Approve(j.ID, j.Revision, j.Proposed, "Final identity evidence", false, false, false, true, j.Profile); e != nil {
-				t.Fatal(e)
+			if err := s.DiscardInstrumentalDraft(j.ID, j.Revision, j.SourceHash); err != nil {
+				t.Fatal(err)
 			}
-			j = mustJob(t, s)
-			if j.Approved.Value("LYRICIST") != "Credited writer" || j.Approved.Value("ORIGINALLYRICIST") != "Original writer" {
-				t.Fatal("draft or approval lost lyricist credits")
+			got := jobAt(t, s, j.Source)
+			if different && strings.Count(recoveryBody(t, s, j.ID), `"Archived":"keep"`) != 2 {
+				t.Fatal("discard lost historic approval fields")
 			}
-			if j.DraftInstrumental != nil || !reflect.DeepEqual(j.Instrumental, decision) || j.State != "queued" {
-				t.Fatal("first approval did not promote the exact draft")
+			j.DraftInstrumental = nil
+			j.Revision++
+			if !reflect.DeepEqual(j, got) {
+				t.Fatal("discard changed other review inputs, approved metadata, or ownership")
 			}
-			if e = checkOwned(s.output, before.Owned); e != nil {
-				t.Fatal("approval changed earlier output", e)
-			}
-			if earlier != "none" {
-				path := os.Getenv("PATH")
-				t.Setenv("PATH", t.TempDir())
-				j = runJob(t, s)
-				if j.State != "failed" {
-					t.Fatal("missing tool did not stop publication", j.State, j.Message)
-				}
-				if e = checkOwned(s.output, before.Owned); e != nil {
-					t.Fatal("failed replacement changed earlier output", e)
-				}
-				t.Setenv("PATH", path)
-				if e = s.Action(j.ID, j.Revision, "retry"); e != nil {
-					t.Fatal(e)
-				}
-			}
-			j = runJob(t, s)
-			if j.State != "published" || !reflect.DeepEqual(j.Instrumental, decision) {
-				t.Fatal("publication lost the promoted decision", j.Message)
-			}
-			if j.ApprovedSourceHash != decision.SourceHash || j.Instrumental.SourceHash != j.SourceHash {
-				t.Fatal("publication used the wrong source")
-			}
-			if h, err := fileHash(src); err != nil || h != decision.SourceHash {
-				t.Fatal("publication changed source bytes", err)
-			}
-			if len(j.Owned) != 1 {
-				t.Fatal("instrumental replacement retained an old lyric sidecar", j.Owned)
-			}
-			outputTags, err := taglib.ReadTags(filepath.Join(s.OutputPath, j.Owned[0].Path))
-			if err != nil || hasInstrumentalLyrics(Metadata{Tags: outputTags}) || !reflect.DeepEqual(outputTags["TITLE"], j.Approved.Tags["TITLE"]) {
-				t.Fatal("published tags differ from the new lyric-free approval", err)
-			}
-			s.Close()
-			s = reopen()
-			j = mustJob(t, s)
-			if e = s.Action(j.ID, j.Revision, "rebuild"); e != nil {
-				t.Fatal(e)
-			}
-			j = runJob(t, s)
-			if j.State != "published" || !reflect.DeepEqual(j.Instrumental, decision) {
-				t.Fatal("restart or rebuild lost the promoted decision", j.Message)
-			}
-			events, e := s.History(j.ID)
-			if e != nil {
-				t.Fatal(e)
-			}
-			saves, discards := 0, 0
-			for _, event := range events {
-				if strings.Contains(event.Message, note) || strings.Contains(event.Message, "private evidence") {
-					t.Fatal("History exposed draft evidence")
-				}
-				if strings.HasPrefix(event.Message, "Instrumental draft saved") {
-					saves++
-				}
-				if strings.HasPrefix(event.Message, "Instrumental draft discarded") {
-					discards++
-				}
-			}
-			wantSaves := 3
-			if earlier == "instrumental" {
-				wantSaves++
-			}
-			if saves != wantSaves || discards != 1 {
-				t.Fatal("draft changes lost generic History events", saves, discards)
+			if err := s.DiscardInstrumentalDraft(j.ID, j.Revision, j.SourceHash); err == nil {
+				t.Fatal("repeated discard accepted")
 			}
 		})
 	}
 }
 
-func TestInstrumentalDraftApprovalRechecksAndRollback(t *testing.T) {
-	for _, different := range []bool{false, true} {
-		t.Run(fmt.Sprintf("different=%t", different), func(t *testing.T) {
-			for _, reason := range []string{"consent", "identity-note", "source", "stale", "identity-version", "imported", "embedded", "raw-lyrics", "synced-lyrics", "qualified-lyrics", "chosen", "draft-path", "draft-version", "job-save", "history-save"} {
-				t.Run(reason, func(t *testing.T) {
-					s, _ := testStore(t)
-					defer s.Close()
-					j := instrumentalDraftReview(t, s, different)
-					if e := s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, nil, true, "Exact draft evidence", true); e != nil {
-						t.Fatal(e)
-					}
-					j = jobAt(t, s, j.Source)
-					switch reason {
-					case "source":
-						if e := os.WriteFile(filepath.Join(s.InputPath, j.Source), []byte("Changed source"), 0600); e != nil {
-							t.Fatal(e)
-						}
-					case "identity-version":
-						if !different {
-							m := metadata()
-							j.Approved = &m
-						}
-						j.NewIdentity = "older source"
-
-					case "imported":
-						j.Proposed.Lyrics = "Conflicting lyrics"
-					case "embedded":
-						j.Proposed.Tags["LYRICS"] = []string{"", "Conflicting later lyrics"}
-					case "raw-lyrics", "synced-lyrics", "qualified-lyrics":
-						key := map[string]string{"raw-lyrics": "USLT", "synced-lyrics": "SYNCEDLYRICS", "qualified-lyrics": "LYRICS:eng"}[reason]
-						j.Proposed.Tags[key] = []string{"", "Conflicting later raw lyrics"}
-					case "chosen":
-						j.ChosenLyrics = &LyricChoice{LyricFile: LyricFile{Ext: ".txt", Text: "Conflicting lyrics"}, SourceHash: j.SourceHash}
-					case "draft-path":
-						j.DraftInstrumental.Source = "other.flac"
-					case "draft-version":
-						j.DraftInstrumental.SourceHash = "older version"
-					}
-					if e := s.save(&j); e != nil {
-						t.Fatal(e)
-					}
-					if reason == "job-save" || reason == "history-save" {
-						op, table := "UPDATE", "jobs"
-						if reason == "history-save" {
-							op, table = "INSERT", "history"
-						}
-						if _, e := s.db.Exec(fmt.Sprintf("CREATE TRIGGER refuse_promotion BEFORE %s ON %s BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END", op, table)); e != nil {
-							t.Fatal(e)
-						}
-					}
-					before := jobAt(t, s, j.Source)
-					history, e := s.History(j.ID)
-					if e != nil {
-						t.Fatal(e)
-					}
-					rev, note := j.Revision, "Identity"
-					if reason == "stale" {
-						rev--
-					}
-					if reason == "identity-note" {
-						note = ""
-					}
-					if e = s.Approve(j.ID, rev, j.Proposed, note, true, false, false, reason != "consent", j.Profile); e == nil {
-						t.Fatal("unsafe instrumental promotion accepted")
-					}
-					if (reason == "job-save" || reason == "history-save") && !strings.Contains(e.Error(), "synthetic failure") {
-						t.Fatal("did not reach the failed approval transaction", e)
-					}
-					after, e := s.History(j.ID)
-					if e != nil || !reflect.DeepEqual(before, jobAt(t, s, j.Source)) || !reflect.DeepEqual(history, after) {
-						t.Fatal("rejected approval changed the draft, job or History", e)
-					}
-				})
-			}
-		})
+func TestHistoricInstrumentalDraftAfterSourceChange(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	path := source(t, s, "flac")
+	if _, err := s.Scan(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestInstrumentalDraftIdentityReturnAndSkip(t *testing.T) {
-	for _, action := range []string{"same identity", "skip"} {
-		t.Run(action, func(t *testing.T) {
-			s, reopen := testStore(t)
-			defer func() { s.Close() }()
-			j := instrumentalDraftReview(t, s, true)
-			approved := j.Approved
-			if e := s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, nil, true, "Abandoned new evidence", true); e != nil {
-				t.Fatal(e)
-			}
-			j = jobAt(t, s, j.Source)
-			if action == "same identity" {
-				if e := s.DecideIdentity(j.ID, j.Revision, false, nil, ""); e != nil {
-					t.Fatal(e)
-				}
-			} else if e := s.Action(j.ID, j.Revision, "skip"); e != nil {
-				t.Fatal(e)
-			}
-			s.Close()
-			s = reopen()
-			j = jobAt(t, s, j.Source)
-			if j.DraftInstrumental != nil || !reflect.DeepEqual(j.Approved, approved) {
-				t.Fatal("abandoned draft or changed earlier approval survived restart")
-			}
-			if e := s.SetInstrumentalDraft(j.ID, j.Revision, j.SourceHash, nil, true, "Not a current review", true); e == nil {
-				t.Fatal("inactive identity or skipped state permitted a draft")
-			}
-			if action == "same identity" {
-				if e := s.DecideIdentity(j.ID, j.Revision, true, nil, "Review different identity again"); e != nil {
-					t.Fatal(e)
-				}
-			} else if e := s.Action(j.ID, j.Revision, "review"); e != nil {
-				t.Fatal(e)
-			}
-			j = jobAt(t, s, j.Source)
-			if j.DraftInstrumental != nil {
-				t.Fatal("returning to review revived abandoned evidence")
-			}
-			if e := s.CancelLink(j.ID, j.Revision, j.Replaces, j.LinkPrior.TargetRevision, true); e == nil {
-				t.Fatal("later identity decisions revived link cancellation")
-			}
-			if e := checkOwned(s.output, j.Owned); e != nil {
-				t.Fatal("identity or skip changed earlier output", e)
-			}
-		})
+	j := mustJob(t, s)
+	draft := &InstrumentalDecision{Source: j.Source, SourceHash: j.SourceHash, Note: "Historic evidence"}
+	j.DraftInstrumental = draft
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if err := taglib.WriteTags(path, map[string][]string{"TITLE": {"Changed recording"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DiscardInstrumentalDraft(j.ID, j.Revision, j.SourceHash); err == nil {
+		t.Fatal("discard accepted changed source bytes")
+	}
+	if _, err := s.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"skip", "review"} {
+		j = mustJob(t, s)
+		if err := s.Action(j.ID, j.Revision, action); err != nil {
+			t.Fatal(err)
+		}
+	}
+	j = mustJob(t, s)
+	if j.SourceHash == draft.SourceHash || !reflect.DeepEqual(j.DraftInstrumental, draft) {
+		t.Fatal("rescan or skip lost the original draft and source version")
+	}
+	if err := s.DiscardInstrumentalDraft(j.ID, j.Revision, j.SourceHash); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if err := s.Approve(j.ID, j.Revision, j.Proposed, "Checked updated recording", false, false, false, true, j.Profile); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustJob(t, s); got.State != "queued" || got.Instrumental != nil {
+		t.Fatal("historic draft blocked approval or granted verification")
 	}
 }

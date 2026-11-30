@@ -1,0 +1,335 @@
+package flow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestAutoMatchSearch(t *testing.T) {
+	for _, tc := range []struct {
+		name, sourceTitle, secondTitle, want string
+		track                                int
+	}{
+		{"corroborated", "Song", "", "matched", 3},
+		{"different position", "Song", "", "exhausted", 4},
+		{"live alternative", "Song (Live)", "Song", "exhausted", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			s.MusicBrainz.interval = 0
+			var queries []string
+			s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+				queries = append(queries, r.URL.Query().Get("term"))
+				body := fmt.Sprintf(`{"results":[{"wrapperType":"track","kind":"song","trackId":1,"collectionId":2,"trackName":%q,"artistName":"Artist","collectionName":"Album","discNumber":1,"trackNumber":%d,"trackTimeMillis":100000}]}`, tc.sourceTitle, tc.track)
+				if tc.secondTitle != "" && r.URL.Query().Get("term") == "Song Artist" {
+					body = strings.Replace(body, `]}`, fmt.Sprintf(`,{"wrapperType":"track","kind":"song","trackId":3,"collectionId":4,"trackName":%q,"artistName":"Artist","collectionName":"Album","discNumber":1,"trackNumber":3,"trackTimeMillis":100000}]}`, tc.secondTitle), 1)
+				}
+				return recordingSearchResponse(body), nil
+			})
+			s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+				body := fmt.Sprintf(`{"count":1,"offset":0,"recordings":[{"id":"11111111-1111-4111-8111-111111111111","title":%q,"length":100000,"artist-credit":[{"name":"Artist"}]}]}`, tc.sourceTitle)
+				return recordingSearchResponse(body), nil
+			})
+			j := Job{Duration: 100, Proposed: Metadata{Tags: map[string][]string{"TITLE": {tc.sourceTitle}, "ARTIST": {"Artist", "artist"}, "ALBUM": {"Album"}, "DISCNUMBER": {"1"}, "TRACKNUMBER": {"3/12"}}}}
+			before := j.Proposed.Value("TITLE")
+			got, err := s.searchAutoMatch(context.Background(), j)
+			if err != nil || got.Status != tc.want {
+				t.Fatalf("result %+v, error %v", got, err)
+			}
+			if len(got.Candidates) < 2 || j.Proposed.Value("TITLE") != before {
+				t.Fatalf("lost evidence or mutated job: %+v", got)
+			}
+			if tc.secondTitle != "" && (len(got.Candidates) != 3 || len(queries) != 2) {
+				t.Fatalf("variant ambiguity lost: %+v queries %v", got, queries)
+			}
+			if tc.secondTitle == "" && len(queries) != 1 {
+				t.Fatalf("duplicate artist searched: %v", queries)
+			}
+		})
+	}
+}
+
+func TestAutoMatchFailuresAndCancellation(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"日本語"}, "ARTIST": {"歌手"}}}}
+	s.MusicBrainz.interval = 0
+	brainzCalls := 0
+	s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		brainzCalls++
+		return recordingSearchResponse(`{"count":1,"offset":0,"recordings":[{"id":"11111111-1111-4111-8111-111111111111","title":"日本語","artist-credit":[{"name":"歌手"}]}]}`), nil
+	})
+	calls := 0
+	s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+	})
+	got, err := s.searchAutoMatch(context.Background(), j)
+	if err != nil || got.Status != "retry" || !strings.Contains(got.Summary, "403") || !strings.Contains(got.Summary, "iTunes") || calls != 1 || brainzCalls != 1 || len(got.Candidates) != 1 {
+		t.Fatalf("failure hidden: %+v %v calls %d", got, err, calls)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = s.searchAutoMatch(ctx, j)
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("cancellation ignored: %v calls %d", err, calls)
+	}
+}
+
+func TestAutoMatchBracketVariants(t *testing.T) {
+	if !autoPlausible("Song (Live)", []string{"Artist [Group]"}, "Song", "Artist") {
+		t.Fatal("bracket search did not retain plausible candidate")
+	}
+	if autoPlausible("Song (Live)", []string{"Artist"}, "Other", "Artist") {
+		t.Fatal("unrelated candidate retained")
+	}
+	if !autoPlausible("Song", []string{"Artist"}, "Song - Live", "Artist") {
+		t.Fatal("dash version alternative lost")
+	}
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Song", "Other"}, "ARTIST": {"Artist"}}}}
+	before := j.Proposed.Tags
+	got, err := (&Store{}).searchAutoMatch(context.Background(), j)
+	if err != nil || got.Status != "exhausted" || !reflect.DeepEqual(before, j.Proposed.Tags) {
+		t.Fatalf("ambiguous source: %+v %v", got, err)
+	}
+}
+
+func TestAutoMatchChineseVariantsRequireEvidence(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	s.MusicBrainz.interval = 0
+	var terms []string
+	s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		term := r.URL.Query().Get("term")
+		terms = append(terms, term)
+		if strings.Contains(term, "繁体") {
+			return recordingSearchResponse(`{"results":[{"wrapperType":"track","kind":"song","trackId":1,"collectionId":2,"trackName":"繁体 (Live)","artistName":"歌手 [甲]","collectionName":"Album"}]}`), nil
+		}
+		return recordingSearchResponse(`{"results":[]}`), nil
+	})
+	s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Query().Get("query"), "繁体") {
+			return recordingSearchResponse(`{"count":1,"offset":0,"recordings":[{"id":"11111111-1111-4111-8111-111111111111","title":"繁体 (Live)","artist-credit":[{"name":"歌手 [甲]"}]}]}`), nil
+		}
+		return recordingSearchResponse(`{"count":0,"offset":0,"recordings":[]}`), nil
+	})
+	j := Job{Source: "source", SourceHash: "hash", Proposed: Metadata{Tags: map[string][]string{"TITLE": {"繁體 (Live)"}, "ARTIST": {"歌手 [甲]"}}}}
+	j.SearchVariantPreview = &SearchVariantPreview{Source: j.Source, SourceHash: j.SourceHash, Fields: map[string]ChineseTitlePreview{
+		"TITLE":  {Original: "繁體 (Live)", LanguageEvidence: "Chinese title"},
+		"ARTIST": {Original: "歌手 [甲]", LanguageEvidence: "Chinese artist"},
+	}}
+	got, err := s.searchAutoMatch(context.Background(), j)
+	if err != nil || got.Status != "exhausted" {
+		t.Fatalf("conversion: %+v %v", got, err)
+	}
+	if !slices.Contains(terms, "繁体 歌手") || len(got.Candidates) != 2 {
+		t.Fatalf("missing converted composite or candidates: %v %+v", terms, got)
+	}
+	terms = nil
+	j.SourceHash = "changed"
+	got, err = s.searchAutoMatch(context.Background(), j)
+	if err != nil || got.Status != "exhausted" {
+		t.Fatalf("stale evidence: %+v %v", got, err)
+	}
+	for _, term := range terms {
+		if strings.Contains(term, "繁体") {
+			t.Fatalf("converted without language evidence: %v", terms)
+		}
+	}
+}
+
+func TestAutoMatchCancellationDuringRequest(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		return recordingSearchResponse(`{"results":[{"wrapperType":"track","kind":"song","trackId":1,"collectionId":2,"trackName":"Song","artistName":"Artist","collectionName":"Album"}]}`), nil
+	})
+	s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return nil, r.Context().Err()
+	})
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Song"}, "ARTIST": {"Artist"}}}}
+	result, err := s.searchAutoMatch(ctx, j)
+	if !errors.Is(err, context.Canceled) || !slices.Contains(result.Candidates, "iTunes:US:2:1") {
+		t.Fatalf("lost cancellation or earlier candidate: %+v, %v", result, err)
+	}
+}
+
+func TestAutoMatchFreshLanguageAndPairedVariants(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		language      []string
+		title, artist string
+		convert       bool
+	}{
+		{"Chinese language", []string{"zh-Hant-TW"}, "繁體 (Live)", "張藝 [組]", true},
+		{"Chinese extension", []string{"zh-Hant-TW-u-ca-chinese"}, "繁體 (Live)", "張藝 [組]", true},
+		{"Chinese name", []string{"Chinese"}, "繁體 (Live)", "張藝 [組]", true},
+		{"Japanese marker", []string{"zh", "ja-JP"}, "繁體 (Live)", "張藝 [組]", false},
+		{"Korean marker", []string{"ko-KR"}, "繁體 (Live)", "張藝 [組]", false},
+		{"kana veto", []string{"zh"}, "繁體かな (Live)", "張藝 [組]", false},
+		{"hangul veto", []string{"zh"}, "繁體 (Live)", "張藝한 [組]", false},
+		{"ambiguous language", []string{"zh", "en"}, "繁體 (Live)", "張藝 [組]", false},
+		{"no marker", nil, "繁體 (Live)", "張藝 [組]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			s.MusicBrainz.interval = 0
+			var terms []string
+			s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+				terms = append(terms, r.URL.Query().Get("term"))
+				return recordingSearchResponse(`{"results":[]}`), nil
+			})
+			s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+				return recordingSearchResponse(`{"count":0,"offset":0,"recordings":[]}`), nil
+			})
+			j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {tc.title}, "ARTIST": {tc.artist}, "LANGUAGE": tc.language}}}
+			got, err := s.searchAutoMatch(t.Context(), j)
+			if err != nil || got.Status != "exhausted" {
+				t.Fatalf("search: %+v %v", got, err)
+			}
+			if slices.Contains(terms, "繁体 张艺") != tc.convert {
+				t.Fatalf("combined converted and stripped pair: %v", terms)
+			}
+			if !tc.convert {
+				for _, term := range terms {
+					if strings.Contains(term, "繁体") || strings.Contains(term, "张艺") {
+						t.Fatalf("converted without eligible language: %v", terms)
+					}
+				}
+			}
+			if len(terms) != len(slices.Compact(slices.Sorted(slices.Values(terms)))) {
+				t.Fatalf("duplicate queries: %v", terms)
+			}
+		})
+	}
+}
+
+func TestAutoMatchDistinctArtistLimitAndProviderFallback(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	s.MusicBrainz.interval = 0
+	var itunes, brainz []string
+	s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		itunes = append(itunes, r.URL.Query().Get("term"))
+		return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+	})
+	s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		brainz = append(brainz, r.URL.Query().Get("query"))
+		return recordingSearchResponse(`{"count":1,"offset":0,"recordings":[{"id":"11111111-1111-4111-8111-111111111111","title":"Song","artist-credit":[{"name":"Artist 1"}]}]}`), nil
+	})
+	artists := []string{"Artist 1", "artist 1"}
+	for i := 2; i <= autoMatchArtistLimit+1; i++ {
+		artists = append(artists, fmt.Sprintf("Artist %d", i))
+	}
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Song"}, "ARTIST": artists}}}
+	got, err := s.searchAutoMatch(t.Context(), j)
+	if err != nil || got.Status != "retry" || !strings.Contains(got.Summary, "iTunes") || !strings.Contains(got.Summary, "403") || !strings.Contains(got.Summary, "first 16 distinct artists") {
+		t.Fatalf("missing failure or limit: %+v %v", got, err)
+	}
+	if len(itunes) != 1 || len(brainz) != autoMatchArtistLimit || len(got.Candidates) != 1 {
+		t.Fatalf("fallback lost evidence: iTunes %v, MusicBrainz %v, result %+v", itunes, brainz, got)
+	}
+}
+
+func TestAutoMatchStorageFailureIsReturned(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	storage := errors.New("synthetic storage failure")
+	ctx := context.WithValue(t.Context(), providerRequestCheckKey{}, func() error { return storage })
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Song"}, "ARTIST": {"Artist"}}}}
+	_, err := s.searchAutoMatch(ctx, j)
+	if !errors.Is(err, storage) {
+		t.Fatalf("storage failure hidden: %v", err)
+	}
+}
+
+func TestAutoMatchSimplifiedSearchesTraditional(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	s.MusicBrainz.interval = 0
+	var terms []string
+	s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		terms = append(terms, r.URL.Query().Get("term"))
+		return recordingSearchResponse(`{"results":[]}`), nil
+	})
+	s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		return recordingSearchResponse(`{"count":0,"offset":0,"recordings":[]}`), nil
+	})
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"繁体 (Live)"}, "ARTIST": {"张艺 [组]"}, "LANGUAGE": {"zh-Hans"}}}}
+	got, err := s.searchAutoMatch(t.Context(), j)
+	if err != nil || got.Status != "exhausted" || !slices.Contains(terms, "繁體 張藝") {
+		t.Fatalf("traditional paired variant missing: %+v %v, queries %v", got, err, terms)
+	}
+}
+
+func TestAutoMatchMusicBrainzFailureKeepsITunesVariants(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	s.MusicBrainz.interval = 0
+	var terms []string
+	s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		terms = append(terms, r.URL.Query().Get("term"))
+		return recordingSearchResponse(`{"results":[{"wrapperType":"track","kind":"song","trackId":1,"collectionId":2,"trackName":"Song","artistName":"Artist","collectionName":"Album"}]}`), nil
+	})
+	calls := 0
+	s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+	})
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Song (Live)"}, "ARTIST": {"Artist [Band]"}}}}
+	got, err := s.searchAutoMatch(t.Context(), j)
+	if err != nil || got.Status != "retry" || !strings.Contains(got.Summary, "MusicBrainz") || !strings.Contains(got.Summary, "403") || calls != 1 || len(terms) != 2 || !slices.Contains(terms, "Song Artist") || len(got.Candidates) != 1 {
+		t.Fatalf("fallback lost: %+v %v, queries %v, failures %d", got, err, terms, calls)
+	}
+}
+
+func TestAutoMatchReviewedLanguageVeto(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	s.MusicBrainz.interval = 0
+	var terms []string
+	s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		terms = append(terms, r.URL.Query().Get("term"))
+		return recordingSearchResponse(`{"results":[]}`), nil
+	})
+	s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		return recordingSearchResponse(`{"count":0,"offset":0,"recordings":[]}`), nil
+	})
+	j := Job{Source: "source", SourceHash: "hash", Proposed: Metadata{Tags: map[string][]string{"TITLE": {"繁體"}, "ARTIST": {"歌手"}, "LANGUAGE": {"ja_JP"}}}}
+	j.SearchVariantPreview = &SearchVariantPreview{Source: j.Source, SourceHash: j.SourceHash, Fields: map[string]ChineseTitlePreview{"TITLE": {Original: "繁體", LanguageEvidence: "Chinese"}}}
+	got, err := s.searchAutoMatch(t.Context(), j)
+	if err != nil || got.Status != "exhausted" || len(terms) != 1 || terms[0] != "繁體 歌手" {
+		t.Fatalf("Japanese veto lost: %+v %v, queries %v", got, err, terms)
+	}
+}
+
+func TestAutoMatchLongTitleStillTriesCleanVariant(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	var queries []string
+	s.MusicBrainz.interval = 0
+	s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		queries = append(queries, r.URL.Query().Get("query"))
+		return recordingSearchResponse(`{"count":0,"offset":0,"recordings":[]}`), nil
+	})
+	var itunes []string
+	s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		itunes = append(itunes, r.URL.Query().Get("term"))
+		return recordingSearchResponse(`{"results":[]}`), nil
+	})
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Song (" + strings.Repeat("x", 320) + ")"}, "ARTIST": {"Artist"}}}}
+	result, err := s.searchAutoMatch(t.Context(), j)
+	if err != nil || result.Status != "exhausted" || len(queries) != 1 || !strings.Contains(queries[0], `recording:"Song"`) || len(itunes) != 2 {
+		t.Fatalf("searches %v, %v, result %+v, error %v", queries, itunes, result, err)
+	}
+}

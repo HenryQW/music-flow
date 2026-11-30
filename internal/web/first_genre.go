@@ -22,6 +22,9 @@ func (s *Server) firstGenrePage(w http.ResponseWriter, r *http.Request, csrf str
 		return
 	}
 	p := Page{Title: "Review first genre", CSRF: csrf, Job: j}
+	if tags := j.FirstGenreTags(); len(tags) == 1 && len(tags["GENRE"]) == 1 {
+		p.GenreValue = tags["GENRE"][0]
+	}
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
 		p.GenreValue, p.Note = r.PostForm.Get("genre"), r.PostForm.Get("rationale")

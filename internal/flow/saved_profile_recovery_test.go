@@ -148,6 +148,9 @@ func TestProfileDamageSurvivesActualRestartWithPendingJournal(t *testing.T) {
 func TestProfileDamageDoesNotStopIndependentReadyJob(t *testing.T) {
 	s, _, j, _, _ := providerApplicationFixture(t)
 	defer s.Close()
+	if err := s.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Action(j.ID, j.Revision, "rebuild"); err != nil {
 		t.Fatal(err)
 	}

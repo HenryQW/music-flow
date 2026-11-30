@@ -151,18 +151,18 @@ func TestArtistInitialRejectedShapeStaysReadOnly(t *testing.T) {
 	base.Set("ARTIST", "Rejected <first artist>")
 	base.Set("ALBUM", "Rejected <album>")
 	base.Set("note", "Rejected <identity note>")
-	base.Set("instrumental_note", "Rejected <instrumental note>")
+
 	base.Set("classification_note", "Rejected <classification note>")
 	base.Set("itunes_artist_note", "Rejected <store note>")
 	base.Set("recording_identity_note", "Rejected <recording note>")
 	base.Set("recording_release", "Rejected <release>")
 	base.Set("identifier_note", "Rejected <identifier note>")
 	base.Set("profile", "7")
-	for _, key := range []string{"ARTIST", "id", "revision", "instrumental_note", "bad-utf8"} {
+	for _, key := range []string{"ARTIST", "id", "revision", "classification_note", "bad-utf8"} {
 		t.Run(key, func(t *testing.T) {
 			bad, _ := url.ParseQuery(base.Encode())
 			if key == "bad-utf8" {
-				bad.Set("instrumental_note", string([]byte{0xff}))
+				bad.Set("classification_note", string([]byte{0xff}))
 			} else {
 				bad.Add(key, "Rejected <second value>")
 			}
@@ -175,7 +175,7 @@ func TestArtistInitialRejectedShapeStaysReadOnly(t *testing.T) {
 			// any editable control is not, even when an unrelated field was repeated.
 			if strings.Contains(body, `<textarea`) {
 				returned := classicalApprovalForm(t, body)
-				for _, field := range []string{"ARTIST", "ALBUM", "note", "instrumental_note", "classification_note", "itunes_artist_note", "recording_identity_note", "recording_release", "identifier_note"} {
+				for _, field := range []string{"ARTIST", "ALBUM", "note", "classification_note", "itunes_artist_note", "recording_identity_note", "recording_release", "identifier_note"} {
 					if strings.Contains(returned.Get(field), "Rejected <") {
 						t.Fatalf("invalid %s transferred first value to editable %s", key, field)
 					}

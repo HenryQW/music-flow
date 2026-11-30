@@ -3,6 +3,8 @@ package flow
 import (
 	"encoding/json"
 	"reflect"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -41,18 +43,25 @@ func TestInitialClassicalSharedAuthorityCost(t *testing.T) {
 	a, b = prepareInitial(t, s, a, initialInput(a)), prepareInitial(t, s, b, initialInput(b))
 	measure := func(run func() error) int64 {
 		t.Helper()
-		var failure error
-		result := testing.Benchmark(func(bench *testing.B) {
-			for i := 0; i < bench.N; i++ {
-				if failure = run(); failure != nil {
-					bench.Fatal(failure)
-				}
-			}
-		})
-		if failure != nil {
-			t.Fatal(failure)
+		// Keep JSON encoder buffers warm on one processor. A collection or
+		// processor switch between samples can charge only one case for a
+		// fresh edition-sized buffer. Limit the window to three operations.
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+		runtime.GC()
+		defer debug.SetGCPercent(debug.SetGCPercent(-1))
+		if err := run(); err != nil {
+			t.Fatal(err)
 		}
-		return result.AllocedBytesPerOp()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		const samples = 3
+		for range samples {
+			if err := run(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		runtime.ReadMemStats(&after)
+		return int64((after.TotalAlloc - before.TotalAlloc) / samples)
 	}
 	candidateBytes := func(selected ...Job) int64 {
 		s.mu.Lock()

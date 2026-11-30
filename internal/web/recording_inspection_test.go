@@ -147,7 +147,7 @@ func TestRecordingInspectionProtectedOrdinaryForms(t *testing.T) {
 			form.Set("profile", "1")
 			form.Set("designation:COMMENT", "uncertain")
 			form.Set("identifier_note", "Unsaved <identifier>")
-			form.Set("instrumental_note", "Unsaved <instrumental>")
+
 			form.Set("relationship_note", "Unsaved <relationship>")
 			form.Set("classification_result", "Uncertain")
 			form.Set("classification_reference", "Unsaved <reference>")
@@ -284,7 +284,7 @@ func TestRecordingInspectionProtectedOrdinaryForms(t *testing.T) {
 			if strings.Count(body, "References selected recording</strong>") != 3 {
 				t.Fatal("did not highlight every matching position")
 			}
-			for _, text := range []string{`value="uncertain" selected`, "Unsaved &lt;identifier&gt;", "Unsaved &lt;instrumental&gt;", "Unsaved &lt;relationship&gt;", "Unsaved &lt;reason&gt;"} {
+			for _, text := range []string{`value="uncertain" selected`, "Unsaved &lt;identifier&gt;", "Unsaved &lt;relationship&gt;", "Unsaved &lt;reason&gt;"} {
 				if !strings.Contains(body, text) {
 					t.Fatal("pending input lost", text)
 				}

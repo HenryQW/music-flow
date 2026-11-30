@@ -1,0 +1,33 @@
+{{define "manual-match"}}{{$l := .Job.Lookup}}{{$sel := .Job.Selection}}
+<section class="panel lookup" id="manual-match" aria-labelledby="match-heading" data-match-result="{{.MatchResult}}">
+  <div class="panel-head"><h2 id="match-heading">Match manually</h2>
+    <p>Search using a title and artist, or <a href="#metadata">enter metadata yourself</a>.</p>
+  </div>
+  <div class="lookup-body">
+    <div class="match-fields">{{range .Fields}}{{if or (eq .Key "TITLE") (eq .Key "ARTIST") (eq .Key "ALBUM")}}
+      <div><label class="form-label" for="match-{{slug .Key}}">{{.Label}}</label>
+        <textarea class="form-control" rows="1" maxlength="1024" {{if and (not $.MatchTerms) (gt (len .SearchValue) 1024)}}placeholder="Enter a shorter search term" {{end}}id="match-{{slug .Key}}" name="match_{{slug .Key}}" data-match-field="{{.Key}}" {{if $.Job.MatchExcluded .Key}}disabled{{end}}>{{if $.MatchTerms}}{{index $.MatchTerms .Key}}{{else if le (len .SearchValue) 1024}}{{.SearchValue}}{{end}}</textarea><span class="hint" data-excluded-hint {{if not ($.Job.MatchExcluded .Key)}}hidden{{end}}>Excluded from matching</span></div>{{end}}{{end}}
+    </div>
+    <div class="match-tools" role="group" aria-label="Title shortcuts" hidden>
+      <button type="button" class="btn btn-sm btn-secondary" hidden data-match-operation="t2s">To Simplified Chinese</button>
+      <button type="button" class="btn btn-sm btn-secondary" hidden data-match-operation="s2t">To Traditional Chinese</button>
+      <button type="button" class="btn btn-sm btn-secondary" hidden data-match-operation="strip-brackets">Remove bracketed text</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="match-undo" hidden>Undo shortcut</button>
+    </div>
+    <p role="status" class="hint" id="match-status"></p>
+    <details class="panel-details" {{if eq .By "album"}}open{{end}}><summary>iTunes storefront and search fields</summary>
+    <div class="lookup-form">
+      <div><label for="store" class="form-label">iTunes storefront</label><select class="form-select" id="store" name="store" aria-describedby="store-help">{{range stores}}<option value="{{.Code}}" {{if eq .Code $.Store}}selected{{end}}>{{.Name}} ({{.Code}})</option>{{end}}<option value="simplified-chinese" {{if eq $.Store "simplified-chinese"}}selected{{end}}>Simplified Chinese: mainland China, Hong Kong, Taiwan</option><option value="traditional-chinese" {{if eq $.Store "traditional-chinese"}}selected{{end}}>Traditional Chinese search hint: Taiwan (TW), Hong Kong (HK), mainland China (CN)</option><option value="japanese" {{if eq $.Store "japanese"}}selected{{end}}>Japanese search hint: Japan (JP), United States (US), United Kingdom (GB)</option><option value="english" {{if eq $.Store "english"}}selected{{end}}>English search hint: United States (US), United Kingdom (GB)</option></select></div>
+      <div><label for="by" class="form-label">iTunes search by</label><select class="form-select" id="by" name="by"><option value="artist" {{if eq $.By "artist"}}selected{{end}}>Title and artist</option><option value="album" {{if eq $.By "album"}}selected{{end}}>Title and album</option></select></div>
+    </div>
+    </details>
+    <p class="hint">Search saves pending edits. A new MusicBrainz result clears earlier recording choices. <a href="#recording-search-limits">Review effects</a>.</p>
+    <div class="form-actions">
+      <button class="btn {{if or $l $sel}}btn-secondary{{else}}btn-primary{{end}}" id="lookup-button" name="lookup" value="{{if $l}}retry{{else}}find{{end}}" formaction="/review/lookup" formnovalidate data-busy="Searching iTunes…">{{if $l}}Retry iTunes{{else}}Search iTunes{{end}}</button>
+      <button class="btn btn-secondary" id="recording-search-button" name="recording_search" value="{{.Job.SourceHash}}" formaction="/review/recordings" formnovalidate aria-describedby="recording-search-help recording-search-limits" data-busy="Searching MusicBrainz…">Search MusicBrainz recordings</button>
+      {{if not .Job.Approved}}<button class="btn btn-secondary" name="lrclib_search" value="{{.Job.SourceHash}}" formaction="/review/lrclib" formnovalidate>Search LRCLIB</button>
+      <button class="btn btn-secondary" name="qqmusic_search" value="{{.Job.SourceHash}}" formaction="/review/qqmusic" formnovalidate>Search QQ Music</button>{{end}}
+    </div>
+    {{if .MatchResult}}<p class="hint"><a data-match-outcome href="{{if eq .MatchResult "itunes"}}#lookup{{else if eq .MatchResult "recording"}}#recording-search{{else if eq .MatchResult "qqmusic"}}#qqmusic{{else}}#lrclib{{end}}">View search outcome</a></p>{{end}}
+  </div>
+</section>{{end}}

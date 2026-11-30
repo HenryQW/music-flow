@@ -62,6 +62,10 @@ func TestReviewReleaseComparisonShowsIncomplete(t *testing.T) {
 
 func TestReviewPagesKeepOlderTracksReachable(t *testing.T) {
 	f := recordingIdentityWebFixtureWithTransport(t, false)
+	// Exercise ordinary manual review with catalogue matching stopped.
+	if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
 	_, err := f.db.Exec(`WITH RECURSIVE ids(id) AS (VALUES(2) UNION ALL SELECT id+2 FROM ids WHERE id<204)
 		INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Source',id||'.flac','State','review') FROM ids`)
 	if err != nil {
@@ -164,6 +168,9 @@ func TestReviewOversizedOrdinaryApprovalAdmission(t *testing.T) {
 	for _, size := range []int{flow.MaxInitialRecordBytes + 1, flow.MaxInitialJobBytes + 1} {
 		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			f := recordingIdentityWebFixtureWithTransport(t, false)
+			if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := f.db.Exec("UPDATE jobs SET body=json_remove(body,'$.RecordingSearch') || ? WHERE id=?", strings.Repeat(" ", size), f.job.ID); err != nil {
 				t.Fatal(err)
 			}

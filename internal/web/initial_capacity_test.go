@@ -122,6 +122,11 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 	if art.Len() != 0 {
 		artworkSHA256 = fmt.Sprintf("%x", sha256.Sum256(art.Bytes()))
 	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
 	for i := range n {
 		id := int64(math.MaxInt64 - n + i)
 		path := fmt.Sprintf("synthetic-%04d.flac", i)
@@ -145,10 +150,13 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", id, path, string(body)); err != nil {
+		if _, err = tx.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", id, path, string(body)); err != nil {
 			t.Fatal(err)
 		}
 		members.Add("member", fmt.Sprintf("%d:%d", id, j.Revision))
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	handler, err := New(s, "synthetic-password-for-tests", "http://localhost:8080", LidarrConfig{})
 	if err != nil {
@@ -366,7 +374,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 				t.Fatal(err)
 			}
 		}
-		submitted := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(first, 10)}, "revision": {strconv.Itoa(math.MaxInt64 - 1)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "profile": {"7"}, "note": {"Submitted <identity>"}, "identifier_note": {"Submitted <identifier>"}, "instrumental_note": {"Submitted <instrumental>"}, "relationship_note": {"Submitted <relationship>"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}}
+		submitted := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(first, 10)}, "revision": {strconv.Itoa(math.MaxInt64 - 1)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "profile": {"7"}, "note": {"Submitted <identity>"}, "identifier_note": {"Submitted <identifier>"}, "relationship_note": {"Submitted <relationship>"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}}
 		for _, key := range flow.Core {
 			submitted.Set(key, "Submitted <"+key+">")
 		}

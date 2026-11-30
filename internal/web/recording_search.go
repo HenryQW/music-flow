@@ -42,7 +42,7 @@ func (s *Server) recordingSearch(w http.ResponseWriter, r *http.Request, csrf st
 		case "recording_fingerprint":
 			return s.store.SearchFingerprintRecordings(r.Context(), n, rev, value, draft)
 		default:
-			return s.store.SearchMusicBrainzRecordings(r.Context(), n, rev, value, draft)
+			return s.store.SearchMusicBrainzRecordings(r.Context(), n, rev, value, draft, matchTerms(r))
 		}
 	})
 }

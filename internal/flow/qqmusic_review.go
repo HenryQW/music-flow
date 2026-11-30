@@ -15,7 +15,7 @@ func (e *QQMusicRecoveryError) Error() string { return e.ProviderError.Error() }
 func (e *QQMusicRecoveryError) Unwrap() error { return e.ProviderError }
 
 // SearchQQMusic asks only with explicit consent and saves unapproved evidence.
-func (s *Store) SearchQQMusic(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string, consent bool) (int, error) {
+func (s *Store) SearchQQMusic(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string, consent bool, terms ...map[string]string) (int, error) {
 	if !consent {
 		return rev, errors.New("confirm the QQ Music search before sending title and artist")
 	}
@@ -27,8 +27,18 @@ func (s *Store) SearchQQMusic(ctx context.Context, id int64, rev int, sourceHash
 		if err := s.checkTitleSource(*j); err != nil {
 			return err
 		}
-		title, artist = words(j.Shown("TITLE")), words(j.Shown("ARTIST"))
-		if len(title) > 300 || len(artist) > 300 || !text(title) || !text(artist) {
+		title, artist = j.Shown("TITLE"), j.Shown("ARTIST")
+		if len(terms) > 0 {
+			title, artist = searchTerm(terms[0], "TITLE", title), searchTerm(terms[0], "ARTIST", artist)
+		}
+		if j.MatchExcluded("TITLE") {
+			title = ""
+		}
+		if j.MatchExcluded("ARTIST") {
+			artist = ""
+		}
+		title, artist = words(title), words(artist)
+		if len(title) > 300 || len(artist) > 300 || (title != "" && !text(title)) || (artist != "" && !text(artist)) || (title == "" && artist == "") || (!j.MatchExcluded("TITLE") && title == "") || (!j.MatchExcluded("ARTIST") && artist == "") {
 			return errors.New("QQ Music search needs title and artist of 1 to 300 bytes each")
 		}
 		p := QQMusicSearch{Source: j.Source, SourceHash: j.SourceHash}

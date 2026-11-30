@@ -42,6 +42,7 @@ func startupFixture(t *testing.T, open storeOpener, release chan struct{}) (stri
 	}
 	addr := l.Addr().String()
 	l.Close()
+	t.Setenv("MUSIC_FLOW_DISABLE_WEB_SIGN_IN", "")
 	t.Setenv("MUSIC_FLOW_PASSWORD_FILE", password)
 	t.Setenv("MUSIC_FLOW_DATA", filepath.Join(base, "data"))
 	t.Setenv("MUSIC_FLOW_INPUT", filepath.Join(base, "missing", "input"))

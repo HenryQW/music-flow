@@ -221,3 +221,173 @@ function restore(form, text) {
   form.querySelector('.alert')?.remove();
   priorityStatus(text + ' The saved order is restored.');
 }
+
+const matchPanel = document.getElementById('manual-match');
+if (matchPanel) {
+  const title = document.getElementById('match-title');
+  const status = document.getElementById('match-status');
+  const undo = document.getElementById('match-undo');
+  const tools = matchPanel.querySelector('.match-tools');
+  const form = matchPanel.closest('form');
+  let previous = null;
+  let pending = false;
+
+  function hasBracketedText(value) {
+    const opening = '([（［【';
+    const closing = ')]）］】';
+    const stack = [];
+    let valid = true;
+    for (const char of value) {
+      const index = opening.indexOf(char);
+      if (index >= 0) {
+        if (!stack.length) valid = true;
+        stack.push(closing[index]);
+      } else if (stack.length && closing.includes(char)) {
+        if (stack[stack.length - 1] !== char) valid = false;
+        else {
+          stack.pop();
+          if (!stack.length && valid) return true;
+        }
+      }
+    }
+    return false;
+  }
+  function refreshShortcuts() {
+    const chinese = /\p{Script=Han}/u.test(title.value) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(title.value);
+    const brackets = hasBracketedText(title.value);
+    tools.querySelectorAll('[data-match-operation]').forEach(function (button) {
+      button.hidden = button.dataset.matchOperation === 'strip-brackets' ? !brackets : !chinese;
+    });
+    undo.hidden = previous === null;
+    tools.hidden = title.disabled || (!chinese && !brackets && undo.hidden);
+  }
+  title.addEventListener('input', function () {
+    previous = null;
+    status.textContent = '';
+    refreshShortcuts();
+  });
+  title.addEventListener('change', refreshShortcuts);
+  window.addEventListener('pageshow', refreshShortcuts);
+  refreshShortcuts();
+  undo.addEventListener('click', function () {
+    if (pending || previous === null) return;
+    title.value = previous;
+    previous = null;
+    refreshShortcuts();
+    title.focus();
+    status.textContent = 'Previous search title restored.';
+  });
+  form.addEventListener('submit', function (event) {
+    if (pending) {
+      event.preventDefault();
+      event.stopPropagation();
+      status.textContent = 'Wait for the shortcut to finish before submitting.';
+    }
+  });
+  matchPanel.addEventListener('click', async function (event) {
+    const button = event.target.closest('[data-match-operation]');
+    if (!button || button.hidden || pending) return;
+    const before = title.value;
+    const controls = matchPanel.querySelectorAll('.match-tools button');
+    pending = true;
+    controls.forEach(function (control) { control.disabled = true; });
+    status.textContent = 'Updating title…';
+    try {
+      const response = await fetch('/review/match-term', {
+        method: 'POST', redirect: 'error',
+        body: new URLSearchParams({ csrf: form.elements.csrf.value, value: before, operation: button.dataset.matchOperation })
+      });
+      if (!response.headers.get('Content-Type')?.startsWith('text/plain')) throw new Error('Reload Review and try again.');
+      const result = await response.text();
+      if (!response.ok) throw new Error(result.trim());
+      if (title.value !== before) {
+        status.textContent = 'Kept your newer title edit.';
+      } else if (result === before) {
+        status.textContent = 'The title already has this spelling.';
+      } else {
+        previous = before;
+        title.value = result;
+        status.textContent = 'Title updated. Check it before searching.';
+      }
+    } catch (error) {
+      status.textContent = error instanceof TypeError ? 'Could not apply the shortcut. Reload Review and try again.' : error.message;
+    } finally {
+      pending = false;
+      controls.forEach(function (control) { control.disabled = false; });
+      refreshShortcuts();
+      if (button.hidden && document.activeElement === document.body) title.focus();
+    }
+  });
+  const outcome = matchPanel.querySelector('[data-match-outcome]');
+  if (outcome && !document.querySelector('[role="alert"]') && !location.hash) {
+    const section = document.getElementById(outcome.hash.slice(1));
+    if (section) {
+      section.tabIndex = -1;
+      section.focus();
+    }
+  }
+}
+
+// Each click saves only its own field. Serialize clicks so each uses the previous write's revision.
+const policyEditor = document.querySelector('[data-policy-editor]');
+if (policyEditor) {
+  const form = policyEditor.closest('form');
+  const revision = form?.elements.namedItem('revision');
+  let queue = Promise.resolve();
+  let pending = 0;
+  policyEditor.querySelectorAll('[data-policy-flag]').forEach(control => { control.disabled = false; });
+
+  form?.addEventListener('submit', function (event) {
+    if (pending) {
+      event.preventDefault();
+      event.stopPropagation();
+      policyEditor.querySelector('[aria-busy="true"]')?.focus();
+    }
+  }, true);
+  policyEditor.addEventListener('click', function (event) {
+    if (event.target.matches('[data-policy-flag][aria-busy="true"]')) event.preventDefault();
+  });
+  policyEditor.addEventListener('change', function (event) {
+    const control = event.target;
+    if (!control.matches('[data-policy-flag]')) return;
+    const field = control.closest('[data-policy-field]');
+    const key = field.dataset.policyField;
+    const flag = control.dataset.policyFlag;
+    const enabled = control.checked;
+    const status = field.querySelector('[role="status"]');
+    const params = new URLSearchParams({csrf: policyEditor.dataset.csrf, id: policyEditor.dataset.job, field: key, flag, enabled});
+    const input = document.getElementById('field-' + key);
+    if (input && flag === 'lock' && enabled) params.set(key, input.value);
+    pending++;
+    control.setAttribute('aria-busy', 'true');
+    status.textContent = 'Saving…';
+    queue = queue.then(async function () {
+      params.set('revision', policyEditor.dataset.revision);
+      try {
+        const response = await fetch('/review/field-policy', {method: 'POST', redirect: 'error', body: params});
+        if (!response.ok) throw new Error((await response.text()).trim());
+        const saved = await response.json();
+        if (saved.revision !== Number(params.get('revision')) + 1) throw new Error('Unexpected revision. Copy unsaved edits before reloading.');
+        policyEditor.dataset.revision = String(saved.revision);
+        if (revision && revision.value === params.get('revision')) revision.value = String(saved.revision);
+        if (flag === 'exclude') {
+          const term = document.querySelectorAll('[data-match-field]');
+          for (const input of term) {
+            if (input.dataset.matchField === key.toUpperCase()) {
+              input.disabled = saved.excluded;
+              input.parentElement.querySelector('[data-excluded-hint]').hidden = !saved.excluded;
+              input.dispatchEvent(new Event('change'));
+            }
+          }
+        }
+        status.textContent = 'Saved.';
+      } catch (error) {
+        control.checked = !enabled;
+        status.textContent = error instanceof TypeError ? 'Save unconfirmed. Copy unsaved edits before reloading.' : error.message;
+      } finally {
+        control.removeAttribute('aria-busy');
+        pending--;
+      }
+    });
+  });
+}

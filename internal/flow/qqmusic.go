@@ -147,7 +147,7 @@ func (c *QQMusic) search(ctx context.Context, title, artist string) (results []Q
 	if err = checkProviderRequest(ctx); err != nil {
 		return nil, err
 	}
-	params := url.Values{"w": {title + " " + artist}, "format": {"json"}, "p": {"1"}, "n": {"10"}}
+	params := url.Values{"w": {words(title + " " + artist)}, "format": {"json"}, "p": {"1"}, "n": {"10"}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?"+params.Encode(), nil)
 	if err != nil {
 		return nil, &ProviderError{"QQ Music request could not be prepared."}

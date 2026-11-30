@@ -535,6 +535,9 @@ func (s *Store) applyCorrection(release, number int64, tags map[string][]string,
 			}
 			for _, k := range changed {
 				m.Tags[k] = slices.Clone(tags[k])
+				if !conversion {
+					j.repinManualField(m, k)
+				}
 				j.FieldSources[k] = "manual"
 			}
 			if e = m.Validate(); e != nil {

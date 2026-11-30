@@ -49,6 +49,9 @@ func TestQQMusicAuthenticatedReviewSearch(t *testing.T) {
 	if w.Code != 200 || provider.calls != 1 {
 		t.Fatal("search failed", w.Code, provider.calls, w.Body.String())
 	}
+	if strings.Contains(w.Body.String(), `<details class="panel"><summary>Search QQ Music candidates</summary>`) {
+		t.Fatal("active QQ Music results were folded")
+	}
 	if strings.Contains(w.Body.String(), "<script>bad</script>") || !strings.Contains(w.Body.String(), "&lt;script&gt;bad&lt;/script&gt;") || !strings.Contains(w.Body.String(), "play 1") {
 		t.Fatal("missing or unsafe candidate", w.Body.String())
 	}

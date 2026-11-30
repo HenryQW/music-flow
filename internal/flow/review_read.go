@@ -48,11 +48,20 @@ func (s *Store) ReviewJob(id int64) (Job, error) {
 	return j, nil
 }
 
+// A stopped retry needs attention even though the provider never completed the search.
+func autoMatchActionState(status string, stopped bool) string {
+	if status == "retry" && stopped {
+		return "interrupted"
+	}
+	return status
+}
+
 // ReviewListItem contains the fields the Review list displays. A nil Message
 // hides the message, including large diagnostics from an unsearched import.
 type ReviewListItem struct {
 	ID                            int64
 	Source, Title, Artists, Album string
+	MatchState                    string  `json:"-"`
 	Message                       *string `json:",omitempty"`
 }
 
@@ -110,6 +119,73 @@ const reviewListSchema = `
  INSERT INTO review_list(job) SELECT id FROM jobs;
  COMMIT;`
 
+// NextReviewID returns the newest waiting track outside capacity recovery. Read
+// uncached states from the same snapshot, without loading cached display data.
+func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refreshReviewList(); err != nil {
+		return 0, err
+	}
+	enabled, err := autoMatchEnabledQuery(s.db)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT r.job, r.waiting, CASE WHEN r.waiting IS NULL THEN j.body END, a.token, a.status, a.stopped, p.eligible, p.token, j.source, a.witness
+ FROM (SELECT job,waiting FROM review_list WHERE waiting=1 UNION ALL SELECT job,waiting FROM review_list WHERE waiting IS NULL) r
+ JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_results a ON a.job=r.job LEFT JOIN auto_match_projection p ON p.job=r.job WHERE r.job<>? AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job)
+ ORDER BY r.job DESC`, afterApproval)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var waiting sql.NullBool
+		var body []byte
+		var token, status sql.NullString
+		var stopped, eligible sql.NullBool
+		var projectionToken, witness sql.NullString
+		var source string
+		if err := rows.Scan(&id, &waiting, &body, &token, &status, &stopped, &eligible, &projectionToken, &source, &witness); err != nil {
+			return 0, err
+		}
+		if !waiting.Valid {
+			var j Job
+			if err := unmarshalJob(body, &j); err != nil {
+				return 0, err
+			}
+			if j.State != "review" {
+				continue
+			}
+			if enabled && autoMatchHidden(j, token.String, status.String, stopped.Bool) {
+				continue
+			}
+		} else if enabled {
+			if eligible.Bool && !autoMatchTerminal(projectionToken.String, token.String, status.String, stopped.Bool) {
+				continue
+			}
+		}
+		// A stale terminal result opens ordinary review after retiring its result.
+		if enabled && !s.autoMatchWitnessCurrent(source, witness.String, status.String) {
+			if err := rows.Close(); err != nil {
+				return 0, err
+			}
+			if _, err := s.db.Exec("DELETE FROM auto_match_results WHERE job=? AND token=? AND witness=?", id, token.String, witness.String); err != nil {
+				return 0, err
+			}
+			if s.autoMatchWake != nil {
+				select {
+				case s.autoMatchWake <- struct{}{}:
+				default:
+				}
+			}
+		}
+		return id, nil
+	}
+	return 0, rows.Err()
+}
+
 // VisitReviewPage visits up to 100 tracks awaiting review, newest first. A zero
 // cursor starts at the newest track. The next cursor is the first omitted row key.
 // The caller must discard visited rows on failure and must not call Store methods.
@@ -126,13 +202,17 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		return 0, 0, err
 	}
 	defer tx.Rollback()
+	enabled, err := autoMatchEnabledQuery(tx)
+	if err != nil {
+		return 0, 0, err
+	}
 	type entry struct {
 		id   int64
 		item *ReviewListItem // nil for a validated entry
 	}
 	var changed []entry
-	rows, err := tx.Query(`SELECT r.job, j.body FROM jobs j JOIN review_list r ON r.job=j.id
- WHERE r.waiting IS NULL ORDER BY r.job DESC`)
+	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness FROM jobs j JOIN review_list r ON r.job=j.id
+ LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IS NULL ORDER BY r.job DESC`)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -144,19 +224,25 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 	for rows.Next() {
 		var id int64
 		var body []byte
-		if err := rows.Scan(&id, &body); err != nil {
+		var token, status, witness sql.NullString
+		var source string
+		var stopped sql.NullBool
+		if err := rows.Scan(&id, &body, &token, &status, &stopped, &source, &witness); err != nil {
 			return 0, 0, err
 		}
 		var j Job
 		if err := unmarshalJob(body, &j); err != nil {
 			return 0, 0, err
 		}
-		if j.State != "review" {
+		if j.State != "review" || enabled && autoMatchHidden(j, token.String, status.String, stopped.Bool) {
 			continue
 		}
 		total++
 		if (at == 0 || id <= at) && len(changed) <= 100 {
 			item := reviewListItem(&j)
+			if enabled && autoMatchEligible(j) && token.String == autoMatchToken(j) && j.ID == id && j.Source == source && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
+				item.MatchState = autoMatchActionState(status.String, stopped.Bool)
+			}
 			changed = append(changed, entry{id, &item})
 		}
 	}
@@ -168,7 +254,10 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 	}
 	// REPLACE can implicitly delete a different source-conflicting job without
 	// firing its delete trigger. Only current job keys count or appear on a page.
-	const waiting = ` FROM review_list r JOIN jobs j ON j.id=r.job WHERE r.waiting=1`
+	waiting := ` FROM review_list r JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_projection p ON p.job=r.job LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting=1`
+	if enabled {
+		waiting += ` AND (COALESCE(p.eligible,0)=0 OR (a.token=p.token AND (a.status IN ('matched','exhausted') OR a.stopped=1)))`
+	}
 	var validated int
 	if err := tx.QueryRow(`SELECT count(*)` + waiting).Scan(&validated); err != nil {
 		return 0, 0, err
@@ -209,7 +298,7 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		// Validated entries between the oldest displayed key and the cursor are
 		// exactly the validated entries on this page.
 		args = append(args, page[len(page)-1].id)
-		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL THEN j.body END`+query+
+		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL THEN j.body END, CASE WHEN p.eligible=1 AND p.token=a.token THEN a.status END, a.stopped, j.source, a.witness`+query+
 			` AND r.job>=? ORDER BY r.job DESC`, args...); err != nil {
 			return 0, 0, err
 		}
@@ -226,7 +315,10 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 			}
 			return 0, 0, sql.ErrNoRows
 		}
-		if err := rows.Scan(&summary, &body); err != nil {
+		var status, witness sql.NullString
+		var source string
+		var stopped sql.NullBool
+		if err := rows.Scan(&summary, &body, &status, &stopped, &source, &witness); err != nil {
 			return 0, 0, err
 		}
 		var item ReviewListItem
@@ -238,6 +330,9 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 			item = reviewListItem(&j)
 		} else if err := json.Unmarshal(summary, &item); err != nil {
 			return 0, 0, err
+		}
+		if enabled && status.Valid && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
+			item.MatchState = autoMatchActionState(status.String, stopped.Bool)
 		}
 		visit(item)
 	}
@@ -255,8 +350,11 @@ const (
 
 type reviewProjection struct {
 	id         int64
+	source     string
 	body, item []byte
 	waiting    bool
+	eligible   bool
+	token      string
 }
 
 // refreshReviewList validates changed entries newest first. It reads bodies
@@ -286,7 +384,7 @@ func (s *Store) refreshReviewList() error {
 }
 
 func (s *Store) readReviewBatch(cursor *int64) (batch []reviewProjection, done bool, err error) {
-	rows, err := s.db.Query(`SELECT r.job, j.body FROM jobs j JOIN review_list r ON r.job=j.id
+	rows, err := s.db.Query(`SELECT r.job, j.body, j.source FROM jobs j JOIN review_list r ON r.job=j.id
  WHERE r.waiting IS NULL AND r.job<? ORDER BY r.job DESC`, *cursor)
 	if err != nil {
 		return nil, false, err
@@ -298,7 +396,7 @@ func (s *Store) readReviewBatch(cursor *int64) (batch []reviewProjection, done b
 			return batch, true, rows.Err()
 		}
 		var p reviewProjection
-		if err := rows.Scan(&p.id, &p.body); err != nil {
+		if err := rows.Scan(&p.id, &p.body, &p.source); err != nil {
 			return nil, false, err
 		}
 		*cursor = p.id
@@ -307,6 +405,8 @@ func (s *Store) readReviewBatch(cursor *int64) (batch []reviewProjection, done b
 			// The page snapshot reports the current error, if it remains.
 			return batch, true, nil
 		}
+		p.eligible = j.ID == p.id && j.Source == p.source && autoMatchEligible(j)
+		p.token = autoMatchToken(j)
 		if p.waiting = j.State == "review"; p.waiting {
 			if p.item, err = reviewListItem(&j).cacheBytes(); err != nil {
 				return nil, false, err
@@ -333,7 +433,10 @@ func (s *Store) installReviewBatch(batch []reviewProjection) error {
 	defer tx.Rollback()
 	for _, p := range batch {
 		if _, err := tx.Exec(`UPDATE review_list SET waiting=?, item=? WHERE job=? AND waiting IS NULL
- AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND CAST(body AS BLOB)=?)`, p.waiting, p.item, p.id, p.id, p.body); err != nil {
+ AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND source=? AND CAST(body AS BLOB)=?)`, p.waiting, p.item, p.id, p.id, p.source, p.body); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO auto_match_projection(job,token,eligible) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE id=? AND source=? AND CAST(body AS BLOB)=?) ON CONFLICT(job) DO UPDATE SET token=excluded.token,eligible=excluded.eligible`, p.id, p.token, p.eligible, p.id, p.source, p.body); err != nil {
 			return err
 		}
 	}

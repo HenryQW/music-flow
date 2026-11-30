@@ -177,7 +177,7 @@ func TestTrackCreditProtectedOrdinaryForm(t *testing.T) {
 }
 
 func TestTrackCreditOtherButtonsAndInitialCompatibility(t *testing.T) {
-	for _, path := range []string{"/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles", "/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships", "/review/classification", "/review/instrumental", "/review/initial", "/approve"} {
+	for _, path := range []string{"/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles", "/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships", "/review/classification", "/review/initial", "/approve"} {
 		t.Run(path, func(t *testing.T) {
 			f, provider := trackCreditWeb(t)
 			v := trackCreditForm(t, f)

@@ -28,10 +28,12 @@ import (
 )
 
 type Job struct {
-	reviewObservation                                          *reviewObservation // Read-only Review row observation; never saved.
-	observedBody                                               string             // Worker-only exact last committed job bytes.
-	reservedFrom                                               string             // Exact row bytes from which this attempt was reserved.
-	CapacityHold                                               bool               `json:"-"` // Display only; the saved body remains authoritative.
+	FieldPolicies                                              map[string]FieldPolicy `json:",omitempty"`
+	fieldPolicyEdit                                            bool                   // Set only by explicit local decisions.
+	reviewObservation                                          *reviewObservation     // Read-only Review row observation; never saved.
+	observedBody                                               string                 // Worker-only exact last committed job bytes.
+	reservedFrom                                               string                 // Exact row bytes from which this attempt was reserved.
+	CapacityHold                                               bool                   `json:"-"` // Display only; the saved body remains authoritative.
 	ID                                                         int64
 	Revision                                                   int
 	Source, SourceHash, State, Message, Warning, PublishedStem string
@@ -188,8 +190,7 @@ type Job struct {
 	// Instrumental is an explicit decision for the saved approved identity.
 	// Missing lyrics never create it; different-identity approval clears it.
 	Instrumental *InstrumentalDecision `json:",omitempty"`
-	// DraftInstrumental belongs to a first approval or an explicitly different
-	// identity review. Approval promotes it after source and outgoing lyric checks.
+	// DraftInstrumental retains an older unapproved decision until explicit discard.
 	DraftInstrumental   *InstrumentalDecision `json:",omitempty"`
 	DraftDate           *FirstDate            `json:",omitempty"`
 	DraftGenre          *FirstGenre           `json:",omitempty"`
@@ -352,6 +353,9 @@ func (j Job) Selection() *Selection {
 // approval unless the review is fresh, then reviewed title/artist choices,
 // then the imported tag. A candidate never establishes the imported edition.
 func (j Job) Default(k string) string {
+	if p := j.FieldPolicies[k]; p.Locked && slices.Contains(Core, k) {
+		return p.CoreValue
+	}
 	if !j.Fresh() {
 		return j.Approved.Value(k)
 	}
@@ -454,7 +458,8 @@ func (j *Job) setDraft(values map[string]string) error {
 		switch {
 		case !ok:
 		case drafted && v == old:
-		case v == j.Default(k):
+		// Preserve an explicitly cleared title when Review offers the filename for an untagged source.
+		case v == j.Default(k) && !(k == "TITLE" && v == "" && j.CanLookup()):
 			delete(j.Draft, k)
 		default:
 			if j.Draft == nil {
@@ -507,6 +512,11 @@ type Store struct {
 	startupErr            error // Published before startupDone closes.
 	mu                    sync.Mutex
 	automationDispatch    sync.RWMutex
+	autoMatchJob          int64
+	autoMatchCancel       context.CancelFunc
+	autoMatchWake         chan struct{}
+	autoMatchSearch       func(context.Context, Job) (AutoMatchResult, error)
+	autoMatchCursor       int64
 	scanMu                sync.Mutex
 	scanWake              chan struct{}  // Wakes scheduled discovery after a scan intent acknowledgement.
 	activeScanIntent      atomic.Int64   // Intent of the scan copy that this process is inspecting now.
@@ -598,7 +608,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 			}
 		}
 	}
-	s := &Store{InputPath: paths[1], OutputPath: paths[2], settings: Settings{Priority: slices.Clone(defaultPriorityOrder)}, scanWake: make(chan struct{}, 1)}
+	s := &Store{InputPath: paths[1], OutputPath: paths[2], settings: Settings{Priority: slices.Clone(defaultPriorityOrder)}, scanWake: make(chan struct{}, 1), autoMatchWake: make(chan struct{}, 1)}
 	fail := func(e error) (*Store, error) { s.Close(); return nil, e }
 	var e error
 	s.input, e = os.OpenRoot(paths[1])
@@ -718,6 +728,9 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 		return fail(e)
 	}
 	if _, e = s.db.Exec(reviewListSchema); e != nil {
+		return fail(e)
+	}
+	if _, e = s.db.Exec(autoMatchSchema); e != nil {
 		return fail(e)
 	}
 	if _, e = s.db.Exec(correctionLedgerSchema); e != nil {
@@ -1011,6 +1024,7 @@ func (s *Store) update(first func(*sql.Tx) error, jobs ...*Job) error {
 // Keep it free of mutations through pointers, maps or slices: initial admission
 // uses the same transformation without changing its retained snapshots.
 func jobForSave(j Job) Job {
+	j.fieldPolicyEdit = false
 	// Keep a changed imported review visible, but never revive it if a later
 	// edit restores an earlier identity, source, value or provider decision.
 	if d := j.FirstChineseAlbumTitle; d != nil && d.Imported != nil && !d.Imported.Stale && d.Imported.check(j, d.Preview) != nil {
@@ -1113,6 +1127,9 @@ func guardJobSaves(tx *sql.Tx, jobs ...*Job) error {
 
 func checkJobSaveGuards(tx holdQuery, captureCorrection func(Job) error, jobs ...*Job) error {
 	for _, j := range jobs {
+		if err := j.checkLockedMetadata(); err != nil {
+			return err
+		}
 		if err := checkPreviewRetirement(*j); err != nil {
 			return err
 		}
@@ -1534,21 +1551,24 @@ func (s *Store) LinkTargets() ([]LinkTarget, error) {
 // The locked visitor must not call Store methods or retain jobs. A later decode
 // error can follow earlier visits; callers must discard their results on failure.
 func (s *Store) VisitJobs(visit func(Job, string)) error {
-	_, err := s.visitJobs(0, 0, visit)
+	_, err := s.visitJobs(0, 0, func(j Job, stage, _ string) { visit(j, stage) })
 	return err
 }
 
 // VisitJobsPage visits up to 100 jobs, starting at or below the given row key.
 // A zero key starts at the newest row. A nonzero result starts the next page.
 // The same visitor and error rules as VisitJobs apply.
-func (s *Store) VisitJobsPage(at int64, visit func(Job, string)) (int64, error) {
+func (s *Store) VisitJobsPage(at int64, visit func(Job, string, string)) (int64, error) {
 	return s.visitJobs(at, 100, visit)
 }
 
-func (s *Store) visitJobs(at int64, limit int, visit func(Job, string)) (int64, error) {
+func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	query := "SELECT j.id, j.body, h.body_hash, h.cause FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id"
+	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness
+ FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
+ LEFT JOIN auto_match_policy policy ON policy.id=1
+ LEFT JOIN auto_match_results a ON policy.enabled=1 AND a.job=j.id`
 	var args []any
 	if at != 0 {
 		query += " WHERE j.id<=?"
@@ -1569,7 +1589,11 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string)) (int64, 
 	for ; rows.Next(); count++ {
 		var b string
 		var hold, cause sql.NullString
-		if e = rows.Scan(&id, &b, &hold, &cause); e != nil {
+		var enabled bool
+		var token, status, witness sql.NullString
+		var source string
+		var stopped sql.NullBool
+		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness); e != nil {
 			return 0, e
 		}
 		matchingHold := false
@@ -1599,7 +1623,18 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string)) (int64, 
 		if p, ok := s.processing[j.ID]; ok && j.State == "active" && p.attempt == j.Attempt {
 			stage = p.name
 		}
-		visit(j, stage)
+		matchState := ""
+		if enabled && autoMatchEligible(j) {
+			matchState = "pending"
+			if token.Valid && j.ID == id && j.Source == source && token.String == autoMatchToken(j) {
+				if s.autoMatchWitnessCurrent(source, witness.String, status.String) {
+					matchState = autoMatchActionState(status.String, stopped.Bool)
+				} else {
+					matchState = ""
+				}
+			}
+		}
+		visit(j, stage, matchState)
 	}
 	if e = rows.Err(); e != nil || limit == 0 || count < limit {
 		return 0, e
@@ -1876,13 +1911,13 @@ func (s *Store) DecideIdentity(id int64, rev int, different bool, carry []string
 	j.QQMusicSearch = nil
 	j.DraftEditionReuse = nil
 	j.DraftTitle, j.DraftITunesTitle, j.DraftResolution = nil, nil, nil
-	j.DraftITunesArtist, j.DraftInstrumental = nil, nil
+	j.DraftITunesArtist = nil
 	j.DraftGenre = nil
 	j.DraftDate = nil
 	j.DraftArtistResolution = nil
 	j.RelationshipPreview, j.DraftRelationships = nil, nil
 	j.DraftClassification = nil
-	j.Message = "Different-identity review discarded by the administrator; its note, edits, lookups, checks, instrumental and classification drafts and lyric file choice were removed. The saved approval is offered again: confirm the same recording and edition to carry it forward, or record a different identity. The published copy is unchanged."
+	j.Message = "Different-identity review discarded by the administrator; its note, edits, lookups, checks, classification draft and lyric file choice were removed. The saved approval is offered again: confirm the same recording and edition to carry it forward, or record a different identity. The published copy is unchanged."
 	if different {
 		j.Draft, j.DraftNote, j.NewIdentity = draft, note, j.SourceHash
 		j.Message = fmt.Sprintf("Different recording or edition recorded for this source; %d of %d saved manual corrections carried. Metadata starts from the new source; the saved identifiers, artwork, lyrics and other saved metadata are not used. Approve explicitly to replace the published copy, which stays until the replacement is validated.", len(draft), len(saved))
@@ -2013,6 +2048,9 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	}
 	if j.Revision != rev || j.State != "review" || j.Pending != nil {
 		return errors.New("review changed; reload before approval")
+	}
+	if j.DraftInstrumental != nil {
+		return errors.New("discard the existing instrumental draft in Review before approval")
 	}
 	if d := j.DraftClassification; d != nil && d.AcceptConsent.IsZero() {
 		return errClassificationDraft
@@ -2181,14 +2219,6 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	}
 	if e = j.checkClassificationAcceptance(base); e != nil {
 		return e
-	}
-	if d := j.DraftInstrumental; d != nil {
-		if !j.Fresh() || d.Source != j.Source || d.SourceHash != j.SourceHash {
-			return errors.New("instrumental draft does not belong to this unapproved identity and source; scan and review it again")
-		}
-		if hasInstrumentalLyrics(base) {
-			return errors.New("outgoing lyrics conflict with the instrumental draft; discard the draft before approval")
-		}
 	}
 	if e = s.checkReleaseReuse(ctx, *j, jobs, base); e != nil {
 		return e
@@ -2480,7 +2510,7 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	// trail of an accepted classification and of the earlier one it replaces.
 	var classificationAudit string
 	if j.Fresh() {
-		j.Instrumental = j.DraftInstrumental
+		j.Instrumental = nil
 		if old := j.Classification; old != nil {
 			classificationAudit = fmt.Sprintf(" Earlier accepted classification %s for source version %s (accepted %s) is removed by this different-identity approval; catalogue reference: %q.",
 				old.Result, old.SourceHash, old.AcceptedAt.UTC().Format(time.RFC3339), truncateOutputDiagnostic(old.Reference, 600))
@@ -2494,7 +2524,6 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 				d.Result, d.AcceptConsent.UTC().Format(time.RFC3339), truncateOutputDiagnostic(d.Reference, 600))
 		}
 	}
-	j.DraftInstrumental = nil
 	j.DraftClassification = nil
 	if d := j.DraftRelationships; d != nil {
 		for _, key := range d.Keys {
@@ -2592,6 +2621,9 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 				return err
 			}
 		}
+		if slices.Equal(base.Tags["DATE"], d.Correction.Values) {
+			j.repinManualField(base, "DATE")
+		}
 		j.TrackCorrections["DATE"] = d.Correction
 		j.FieldSources["DATE"] = "manual"
 		j.DraftDate = nil
@@ -2600,6 +2632,9 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 		j.TrackCorrections = maps.Clone(j.TrackCorrections)
 		if j.TrackCorrections == nil {
 			j.TrackCorrections = map[string]TrackCorrection{}
+		}
+		if slices.Equal(base.Tags["GENRE"], d.Correction.Values) {
+			j.repinManualField(base, "GENRE")
 		}
 		if !firstChineseGenre {
 			j.TrackCorrections["GENRE"] = d.Correction
@@ -2648,6 +2683,11 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 		j.RetiredEditionReuse = j.AcceptedEditionReuse
 	}
 	j.AcceptedEditionReuse, j.DraftEditionReuse = edition, nil
+	for _, key := range Core {
+		if observedCatalogue == nil && j.FieldPolicies[key].Locked && base.Value(key) == m.Value(key) && (j.FieldSources[key] == "manual" || base.Value(key) == j.Shown(key)) {
+			j.repinManualField(base, key)
+		}
+	}
 	j.Approved = &base
 	j.Profile = profile
 	j.ApprovedSourceHash = h
@@ -2745,7 +2785,7 @@ func (s *Store) Action(id int64, rev int, action string) error {
 		j.FirstChineseAlbumArtist, j.FirstChineseAlbumArtistPreview, j.FirstChineseAlbumArtistRequest = nil, nil, nil
 		j.FirstChineseAlbumTitle, j.FirstChineseAlbumTitlePreview, j.FirstChineseAlbumTitleRequest = nil, nil, nil
 		j.DraftClassical = nil
-		j.RelationshipPreview, j.DraftRelationships, j.DraftInstrumental = nil, nil, nil
+		j.RelationshipPreview, j.DraftRelationships = nil, nil
 		j.DraftGenre = nil
 		j.DraftDate = nil
 		j.Message = "Skipped by the administrator. Scans keep this decision until the source changes."
@@ -2911,7 +2951,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 		priorDateCorrection = &correction
 	}
 	j.LinkPrior = &LinkPrior{Target: old.ID, Revision: j.Revision + 1, TargetRevision: old.Revision + 1,
-		Review: LinkReview{PublishedChineseGenreHistory: slices.Clone(j.PublishedChineseGenreHistory), FirstChineseGenre: j.FirstChineseGenre, ChineseGenreHistory: slices.Clone(j.ChineseGenreHistory), DateCorrection: priorDateCorrection, DateCorrectionHistory: slices.Clone(j.DateCorrectionHistory), HistoricalRecordingGenres: slices.Clone(j.HistoricalRecordingGenres), DraftRecordingGenre: j.DraftRecordingGenre, DraftGenreResolution: j.DraftGenreResolution, HistoricalITunesEditions: slices.Clone(j.HistoricalITunesEditions), HistoricalReleaseDates: slices.Clone(j.HistoricalReleaseDates), Lookup: j.Lookup, Selected: j.Selected, Draft: j.Draft, DraftNote: j.DraftNote, Query: j.Query, SearchAttempt: j.SearchAttempt, SearchVariantPreview: j.SearchVariantPreview,
+		Review: LinkReview{FieldPolicies: j.FieldPolicies, PublishedChineseGenreHistory: slices.Clone(j.PublishedChineseGenreHistory), FirstChineseGenre: j.FirstChineseGenre, ChineseGenreHistory: slices.Clone(j.ChineseGenreHistory), DateCorrection: priorDateCorrection, DateCorrectionHistory: slices.Clone(j.DateCorrectionHistory), HistoricalRecordingGenres: slices.Clone(j.HistoricalRecordingGenres), DraftRecordingGenre: j.DraftRecordingGenre, DraftGenreResolution: j.DraftGenreResolution, HistoricalITunesEditions: slices.Clone(j.HistoricalITunesEditions), HistoricalReleaseDates: slices.Clone(j.HistoricalReleaseDates), Lookup: j.Lookup, Selected: j.Selected, Draft: j.Draft, DraftNote: j.DraftNote, Query: j.Query, SearchAttempt: j.SearchAttempt, SearchVariantPreview: j.SearchVariantPreview,
 			RecordingSearch: j.RecordingSearch, LRCLIBSearch: j.LRCLIBSearch, QQMusicSearch: j.QQMusicSearch, FirstChineseTitle: j.FirstChineseTitle, FirstChinesePreview: j.FirstChinesePreview, FirstChineseArtist: j.FirstChineseArtist, FirstChineseArtistPreview: j.FirstChineseArtistPreview, RetiredImportedArtists: slices.Clone(j.RetiredImportedArtists), RetiredImportedTitles: slices.Clone(j.RetiredImportedTitles), FirstChineseAlbumArtist: j.FirstChineseAlbumArtist, FirstChineseAlbumArtistPreview: j.FirstChineseAlbumArtistPreview, FirstChineseAlbumTitle: j.FirstChineseAlbumTitle, FirstChineseAlbumTitlePreview: j.FirstChineseAlbumTitlePreview, HistoricalAlbumTitles: slices.Clone(j.HistoricalAlbumTitles), MusicBrainz: j.MusicBrainz, AcoustID: j.AcoustID, ChosenLyrics: j.ChosenLyrics, DraftTitle: j.DraftTitle, DraftITunesTitle: j.DraftITunesTitle, DraftITunesArtist: j.DraftITunesArtist, DraftArtistResolution: j.DraftArtistResolution, DraftResolution: j.DraftResolution, DraftInstrumental: j.DraftInstrumental, DraftGenre: j.DraftGenre, DraftDate: j.DraftDate, DraftClassification: j.DraftClassification, DraftClassical: j.DraftClassical, RelationshipPreview: j.RelationshipPreview, DraftRelationships: j.DraftRelationships, DraftRelease: j.DraftRelease, DraftEditionReuse: j.DraftEditionReuse, ChineseTitleHistory: slices.Clone(j.ChineseTitleHistory), ChineseArtistHistory: slices.Clone(j.ChineseArtistHistory), HistoricalAlbumArtists: slices.Clone(j.HistoricalAlbumArtists), ChineseAlbumHistory: slices.Clone(j.ChineseAlbumHistory), Message: j.Message, Warning: j.Warning}}
 	if e = j.retireImportedTitles(); e != nil {
 		return e
@@ -2935,6 +2975,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 			j.RetiredImportedArtists = append(slices.Clone(j.RetiredImportedArtists), d)
 		}
 	}
+	j.inheritFieldPolicies(old)
 	j.Approved, j.ApprovalNote, j.FieldSources, j.Correction = old.Approved, old.ApprovalNote, old.FieldSources, old.Correction
 	j.AcceptedRecordingIdentity = old.AcceptedRecordingIdentity
 	j.AcceptedRecordingGenre = old.AcceptedRecordingGenre
@@ -3061,7 +3102,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	}
 	j.Classical, j.DraftClassical = old.Classical, nil
 	j.Title, j.DraftTitle, j.Roles, j.Work = old.Title, nil, old.Roles, old.Work
-	j.Instrumental, j.DraftInstrumental = old.Instrumental, nil
+	j.Instrumental = old.Instrumental
 	j.DraftGenre = nil
 	j.DraftDate = nil
 	j.Classification, j.DraftClassification = old.Classification, nil
@@ -3246,6 +3287,10 @@ func (s *Store) Run(ctx context.Context) error {
 	if !s.awaitStartup(ctx) {
 		return nil
 	}
+	laneCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); s.runAutoMatch(laneCtx) }()
+	defer func() { cancel(); <-done }()
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()
 	for {

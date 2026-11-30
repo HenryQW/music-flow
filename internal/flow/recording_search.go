@@ -50,8 +50,15 @@ type RecordingSearch struct {
 // literalRecordingQuery escapes Lucene syntax before URL encoding. Callers
 // supply literal text, not a query language or a provider address.
 func literalRecordingQuery(title, artist string) (string, error) {
+	if words(title) == "" || words(artist) == "" {
+		return "", errors.New("recording search needs a title and artist of 1 to 300 bytes each")
+	}
+	return partialRecordingQuery(title, artist)
+}
+
+func partialRecordingQuery(title, artist string) (string, error) {
 	title, artist = words(title), words(artist)
-	if len(title) > 300 || len(artist) > 300 || !text(title) || !text(artist) {
+	if len(title) > 300 || len(artist) > 300 || (title != "" && !text(title)) || (artist != "" && !text(artist)) || (title == "" && artist == "") {
 		return "", errors.New("recording search needs a title and artist of 1 to 300 bytes each")
 	}
 	escape := func(s string) string {
@@ -64,7 +71,14 @@ func literalRecordingQuery(title, artist string) (string, error) {
 		}
 		return b.String()
 	}
-	return `recording:"` + escape(title) + `" AND artist:"` + escape(artist) + `"`, nil
+	var parts []string
+	if title != "" {
+		parts = append(parts, `recording:"`+escape(title)+`"`)
+	}
+	if artist != "" {
+		parts = append(parts, `artist:"`+escape(artist)+`"`)
+	}
+	return strings.Join(parts, " AND "), nil
 }
 
 func (c *MusicBrainz) searchRecordings(ctx context.Context, query string) ([]RecordingSearchResult, error) {
@@ -176,7 +190,7 @@ func readRecordingSearch(body []byte) ([]RecordingSearchResult, error) {
 // the current bytes. The request path checks those bytes separately.
 func (j Job) FingerprintRecordingIDs() []string {
 	f := j.AcoustID
-	if !j.CanLookup() || j.SourceHash == "" || f == nil || f.At.IsZero() || f.SourceHash != j.SourceHash {
+	if j.fingerprintExcluded() || !j.CanLookup() || j.SourceHash == "" || f == nil || f.At.IsZero() || f.SourceHash != j.SourceHash {
 		return nil
 	}
 	ids := f.Recordings()
@@ -230,7 +244,7 @@ func (j Job) ImportedRecordingID() string {
 	}
 	var id string
 	for key, values := range j.Proposed.Tags {
-		if !recordingIdentifierAlias(key) {
+		if !recordingIdentifierAlias(key) || j.MatchExcluded(key) {
 			continue
 		}
 		upper := strings.ToUpper(key)
@@ -252,8 +266,8 @@ func (j Job) ImportedRecordingID() string {
 
 // SearchMusicBrainzRecordings saves review edits and discovery evidence only.
 // Every request/retry and acceptance checks the saved review and actual source.
-func (s *Store) SearchMusicBrainzRecordings(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string) (int, error) {
-	return s.searchMusicBrainzRecordings(ctx, id, rev, sourceHash, draft, "title and artist", "")
+func (s *Store) SearchMusicBrainzRecordings(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string, terms ...map[string]string) (int, error) {
+	return s.searchMusicBrainzRecordings(ctx, id, rev, sourceHash, draft, "title and artist", "", terms...)
 }
 
 // SearchFingerprintRecordings explicitly searches the saved fingerprint IDs.
@@ -284,7 +298,7 @@ func (s *Store) currentExactBody(id int64, expected string) (Job, error) {
 	return j, nil
 }
 
-func (s *Store) searchMusicBrainzRecordings(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string, method, consentedID string) (int, error) {
+func (s *Store) searchMusicBrainzRecordings(ctx context.Context, id int64, rev int, sourceHash string, draft map[string]string, method, consentedID string, terms ...map[string]string) (int, error) {
 	var query string
 	var ids []string
 	begin := s.beginReview
@@ -316,6 +330,19 @@ func (s *Store) searchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 			}
 			ids = []string{imported}
 		}
+		title, artist := j.Shown("TITLE"), j.Shown("ARTIST")
+		if method == "title and artist" && len(terms) > 0 {
+			title, artist = searchTerm(terms[0], "TITLE", title), searchTerm(terms[0], "ARTIST", artist)
+		}
+		if j.MatchExcluded("TITLE") {
+			title = ""
+		}
+		if j.MatchExcluded("ARTIST") {
+			artist = ""
+		}
+		if method == "title and artist" && ((!j.MatchExcluded("TITLE") && words(title) == "") || (!j.MatchExcluded("ARTIST") && words(artist) == "")) {
+			return errors.New("recording search needs title and artist unless excluded")
+		}
 		if len(ids) > 0 {
 			terms := make([]string, len(ids))
 			for i, id := range ids {
@@ -324,7 +351,7 @@ func (s *Store) searchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 			query = strings.Join(terms, " OR ")
 		} else {
 			var err error
-			query, err = literalRecordingQuery(j.Shown("TITLE"), j.Shown("ARTIST"))
+			query, err = partialRecordingQuery(title, artist)
 			if err != nil {
 				return err
 			}
@@ -334,7 +361,7 @@ func (s *Store) searchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 			p = *j.RecordingSearch
 		}
 		p.Number++
-		p.Status, p.Failure, p.Title, p.Artist, p.AttemptedAt = "incomplete", "", words(j.Shown("TITLE")), words(j.Shown("ARTIST")), time.Now().UTC()
+		p.Status, p.Failure, p.Title, p.Artist, p.AttemptedAt = "incomplete", "", words(title), words(artist), time.Now().UTC()
 		p.Method, p.ImportedID = method, consentedID
 		j.RecordingSearch = &p
 		j.decision = "MusicBrainz recording search started. Discovery only; review remains unapproved."

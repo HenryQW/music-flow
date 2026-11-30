@@ -15,6 +15,9 @@ import (
 func TestReviewJobsPreservesListBehavior(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
+	if err := s.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
 	first := recordingSearchJob(t, s)
 	other := Job{Source: "other.flac", State: "published", Message: strings.Repeat("x", 2<<20)}
 	if err := s.save(&other); err != nil {
@@ -56,6 +59,11 @@ func TestReviewReadConcurrentOversizedJob(t *testing.T) {
 			t.Run(view+map[bool]string{false: "/old", true: "/current"}[current], func(t *testing.T) {
 				s, _ := testStore(t)
 				defer s.Close()
+				if view == "list" && current {
+					if err := s.SetAutoMatchEnabled(false, 0); err != nil {
+						t.Fatal(err)
+					}
+				}
 				j := recordingSearchJob(t, s)
 				path := filepath.Join(filepath.Dir(s.InputPath), "data", "music-flow.sqlite")
 				writer, err := sql.Open("sqlite", path)
@@ -218,6 +226,9 @@ func TestQQMusicHistoryConcurrentOversizedSnapshot(t *testing.T) {
 func TestReviewListLegacyHoldAndReplacement(t *testing.T) {
 	s, reopen := testStore(t)
 	defer func() { s.Close() }()
+	if err := s.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
 	j := recordingSearchJob(t, s)
 	if _, err := s.db.Exec(`DROP TRIGGER review_list_insert; DROP TRIGGER review_list_update;
  DROP TRIGGER review_list_delete; DROP TABLE review_list`); err != nil {

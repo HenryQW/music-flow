@@ -445,6 +445,28 @@ func TestAutomationDryRunStopsSendingAfterPolicyChanges(t *testing.T) {
 			t.Fatalf("results %d, MusicBrainz requests %d, Lidarr requests %d", len(r.Runs), requests, f.lidarr.Load())
 		}
 	})
+	t.Run("song field excluded before retry", func(t *testing.T) {
+		f := newDryRunFixture(t)
+		startDryRun(t, f.s)
+		j := mustJob(t, f.s)
+		f.s.MusicBrainz.interval = 25 * time.Millisecond
+		requests := 0
+		f.s.MusicBrainz.client.Transport = dispatchTransport(func(*http.Request) (*http.Response, error) {
+			requests++
+			return &http.Response{StatusCode: http.StatusBadGateway, Body: relationshipResponseBody{
+				Reader: strings.NewReader(""), close: func() {
+					if requests == 1 {
+						if err := f.s.SetFieldPolicies(j.ID, j.Revision, map[string]FieldPolicy{"MUSICBRAINZ_ALBUMID": {ExcludeMatch: true}}, nil); err != nil {
+							t.Error(err)
+						}
+					}
+				},
+			}}, nil
+		})
+		if report := evaluate(t, f.s, 0); requests != 1 || len(report.Runs) != 0 || f.lidarr.Load() != 0 {
+			t.Fatal("stale pass used excluded identifiers", requests, report.Runs, f.lidarr.Load())
+		}
+	})
 	t.Run("Lidarr next page", func(t *testing.T) {
 		f := newDryRunFixture(t)
 		startDryRun(t, f.s)

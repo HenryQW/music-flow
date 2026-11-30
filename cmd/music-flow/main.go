@@ -67,16 +67,27 @@ func (a *startupAdmission) stop() bool {
 func runContext(ctx context.Context, open storeOpener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	passwordFile := os.Getenv("MUSIC_FLOW_PASSWORD_FILE")
-	if passwordFile == "" {
-		return errors.New("MUSIC_FLOW_PASSWORD_FILE must name a mounted administrator password file")
+	noSignIn := false
+	switch os.Getenv("MUSIC_FLOW_DISABLE_WEB_SIGN_IN") {
+	case "", "false":
+	case "true":
+		noSignIn = true
+	default:
+		return errors.New("MUSIC_FLOW_DISABLE_WEB_SIGN_IN must be true or false")
 	}
-	passwordBytes, e := os.ReadFile(passwordFile)
-	if e != nil {
-		return errors.New("cannot read administrator password file")
+	var password string
+	if !noSignIn {
+		passwordFile := os.Getenv("MUSIC_FLOW_PASSWORD_FILE")
+		if passwordFile == "" {
+			return errors.New("MUSIC_FLOW_PASSWORD_FILE must name a mounted administrator password file")
+		}
+		passwordBytes, e := os.ReadFile(passwordFile)
+		if e != nil {
+			return errors.New("cannot read administrator password file")
+		}
+		password = strings.TrimSpace(string(passwordBytes))
+		clear(passwordBytes)
 	}
-	password := strings.TrimSpace(string(passwordBytes))
-	clear(passwordBytes)
 	lidarr, e := web.LoadLidarrConfig(os.Getenv("MUSIC_FLOW_LIDARR_PASSWORD_FILE"), os.Getenv("MUSIC_FLOW_LIDARR_INPUT_PREFIX"))
 	if e != nil {
 		return e
@@ -89,7 +100,7 @@ func runContext(ctx context.Context, open storeOpener) error {
 		log.Print("Lidarr queue check is not set up: MUSIC_FLOW_LIDARR_URL and MUSIC_FLOW_LIDARR_API_KEY_FILE are unset, so every queue check fails")
 	}
 	origin := env("MUSIC_FLOW_ORIGIN", "http://localhost:8080")
-	status, e := web.NewStartupStatus(password, origin)
+	status, e := web.NewStartupStatusWithAnonymousAccess(password, origin, noSignIn)
 	if e != nil {
 		return e
 	}
@@ -126,7 +137,7 @@ func runContext(ctx context.Context, open storeOpener) error {
 			}
 		}
 		store.LidarrQueue = lidarrQueue
-		handler, err := web.New(store, password, origin, lidarr)
+		handler, err := web.NewWithAnonymousAccess(store, password, origin, lidarr, noSignIn)
 		if err != nil {
 			store.Close()
 			started <- startupResult{err: err}
@@ -160,7 +171,7 @@ loop:
 			go func() { workerCh <- store.Run(ctx) }()
 			go func() { discoveryCh <- store.Discover(ctx) }()
 			status.Activate(result.handler)
-			log.Print("Music Flow started; manual approval required; provider lookups run only on request")
+			log.Print("Music Flow started; catalogue matching follows Settings; publication requires approval")
 		case resultErr = <-worker:
 			worker = nil
 			break loop

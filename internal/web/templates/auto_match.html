@@ -1,0 +1,25 @@
+{{define "auto-match-action"}}{{if eq . "matched"}}Check processing approval{{else if eq . "interrupted"}}Check interrupted search{{else if eq . "exhausted"}}Match manually{{else if or (eq . "pending") (eq . "retry")}}View matching progress{{else}}Review{{end}}{{end}}
+
+{{define "auto-match-settings"}}
+<section aria-labelledby="auto-match-title">
+  <h2 id="auto-match-title">Automatic catalogue matching</h2>
+  {{if .AutoMatchUnavailable}}<p role="alert">Cannot read the catalogue matching setting.</p>{{else}}
+  <p>Automatic matching is on by default. Check recording identifiers with MusicBrainz. Search MusicBrainz and iTunes with track titles and artist names. When AcoustID is configured, send the audio fingerprint and duration to check the recording. Processing still requires approval.</p>
+  <form action="/settings/auto-match" method="post">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="revision" value="{{.AutoMatchRevision}}">
+    {{if .AutoMatchEnabled}}<button class="btn btn-secondary" name="mode" value="stop">Stop automatic matching</button>
+    {{else}}<button class="btn btn-primary" name="mode" value="start">Start automatic matching</button>{{end}}
+  </form>
+  {{end}}
+</section>{{end}}
+
+{{define "auto-match-result"}}
+{{if .AutoMatchUnavailable}}<p role="alert">Cannot read automatic matching results for this track.</p>{{else}}{{with .AutoMatch}}{{if .Status}}
+<section class="panel" aria-labelledby="auto-match-outcome">
+  <h2 id="auto-match-outcome">{{if eq .Status "matched"}}Catalogue match found{{else if eq .Status "exhausted"}}Manual matching needed{{else if eq .Status "retry"}}Catalogue search interrupted{{else}}Waiting for automatic matching{{end}}</h2>
+  {{if .Summary}}<p>{{.Summary}}</p>{{end}}
+  {{if .Candidates}}<ul>{{range .Candidates}}<li>{{.}}</li>{{end}}</ul>{{end}}
+  {{if .Attempts}}<details><summary>Search attempts ({{len .Attempts}})</summary><ol>{{range .Attempts}}<li>{{.}}</li>{{end}}</ol></details>{{end}}
+  {{if eq .Status "matched"}}<a href="#metadata">Check the listening copy and approve processing</a>{{else if eq .Status "exhausted"}}<a href="#manual-match">Change search terms or choose another source</a>{{end}}
+</section>{{end}}{{end}}{{end}}{{end}}

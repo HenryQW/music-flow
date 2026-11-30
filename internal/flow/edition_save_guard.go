@@ -307,6 +307,23 @@ func checkEditionSaveGuards(tx holdQuery, captureCorrection func(Job) error, job
 		}
 		search = search || plan || hasSearchVariantEvidence(*j) || hasRecordingEvidence(*j)
 		if !raw.Valid {
+			// Keep stale large-row saves from dropping or bypassing a lock.
+			var saved string
+			if err := tx.QueryRow(`SELECT coalesce(json_extract(body,'$.FieldPolicies'),'{}') FROM jobs WHERE id=?`, j.ID).Scan(&saved); err != nil {
+				return err
+			}
+			var before Job
+			if err := json.Unmarshal([]byte(saved), &before.FieldPolicies); err != nil {
+				return err
+			}
+			if len(before.FieldPolicies) > 0 || len(j.FieldPolicies) > 0 {
+				if err := tx.QueryRow(`SELECT json_extract(body,'$.Revision') FROM jobs WHERE id=?`, j.ID).Scan(&before.Revision); err != nil {
+					return err
+				}
+				if err := guardFieldPolicyEdit(before, *j); err != nil {
+					return err
+				}
+			}
 			relevant := hasEditionRecord(*j) || search
 			if !relevant {
 				var err error
@@ -339,6 +356,9 @@ func checkEditionSaveGuards(tx holdQuery, captureCorrection func(Job) error, job
 		// Retain existing decoding failures for genuinely unrelated records.
 		var before Job
 		if err = json.Unmarshal([]byte(raw.String), &before); err != nil {
+			return err
+		}
+		if err = guardFieldPolicyEdit(before, *j); err != nil {
 			return err
 		}
 		if err = before.captureQQEvidence(); err != nil {

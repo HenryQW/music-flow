@@ -145,7 +145,7 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 	form.Set("designation:URL", "verify")
 	form.Set("identifier_note", "Reference <script>evidence</script>")
 	form.Set("relationship_note", "Unsaved <credits>")
-	form.Set("instrumental_note", "Unsaved <instrumental>")
+
 	for _, tag := range j.IdentifierTags() {
 		form.Set("identifier:"+tag.Key, "omit")
 	}
@@ -265,7 +265,7 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 			t.Fatal("reset unsaved designation", key)
 		}
 	}
-	for _, key := range []string{"identifier_note", "relationship_note", "instrumental_note"} {
+	for _, key := range []string{"identifier_note", "relationship_note"} {
 		v := regexp.MustCompile(`(?s)<textarea[^>]*name="` + key + `"[^>]*>(.*?)</textarea>`).FindStringSubmatch(body)
 		if len(v) != 2 || html.UnescapeString(v[1]) != form.Get(key) {
 			t.Fatal("lost unsaved evidence", key)

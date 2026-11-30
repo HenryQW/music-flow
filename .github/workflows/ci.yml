@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [flow]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        count: [16]
+        include:
+          - {package: web, group: 1, count: 2}
+          - {package: web, group: 2, count: 2}
+          - {package: other, group: 1, count: 1}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build test environment
+        run: docker build --platform linux/amd64 --target ci --tag music-flow:ci .
+      - name: Run test group
+        env:
+          PACKAGE: ${{ matrix.package }}
+          GROUP: ${{ matrix.group }}
+          GROUP_COUNT: ${{ matrix.count }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src music-flow:ci \
+            bash .github/ci/test-group.sh "$PACKAGE" "$GROUP" "$GROUP_COUNT"
+      - name: Build production image
+        if: matrix.package == 'other'
+        run: docker build --platform linux/amd64 --target runtime --tag music-flow:ci-production .
+
+  linux:
+    if: ${{ always() }}
+    needs: tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every test group
+        env:
+          RESULT: ${{ needs.tests.result }}
+        run: test "$RESULT" = success

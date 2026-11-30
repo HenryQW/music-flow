@@ -155,7 +155,7 @@
 {{$titleError := or (fieldError .Error "TITLE") (fieldError .Error "correction field TITLE") (fieldError .Error "correction field title")}}
 {{$artistsError := or (fieldError .Error "ARTIST") (fieldError .Error "correction field ARTIST") (fieldError .Error "correction field artists")}}
 {{$noteError := or (fieldError .Error "correction evidence") (fieldError .Error "correction field note")}}
-<form method="post" action="/correct-track" class="panel approve-panel" aria-labelledby="correction-action-title">
+<form data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}" method="post" action="/correct-track" class="panel approve-panel" aria-labelledby="correction-action-title">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   <h2 id="correction-action-title">Choose only the values to change</h2>
   <p id="correction-consequences">This changes only the selected title or ordered track artists in a copy of the saved approval. It marks them as manual corrections and saves separate original-credit evidence. Identity approval, album, album artists, positions, identifiers, roles, lyrics, instrumental status, release membership, output profile, ownership and filename stem stay unchanged. No provider is asked and no metadata is inferred.</p>
@@ -163,14 +163,14 @@
   <fieldset><legend>Title</legend>
     <p>Saved/current values:</p><ol>{{range .Job.Approved.Tags.TITLE}}<li class="value">{{.}}</li>{{end}}</ol>
     <p class="hint">Saved field source: {{with index .Job.FieldSources "TITLE"}}{{.}}{{else}}Unknown{{end}}</p>
-    <label class="form-label" for="correction-title">Proposed title — one value</label><input class="form-control" id="correction-title" name="TITLE" value="{{index .Proposed "TITLE"}}" {{if $titleError}}aria-invalid="true" aria-describedby="correction-title-error"{{end}}>
+    <label class="form-label" for="correction-title">Proposed title — one value</label><div class="policy-input"><input class="form-control" id="correction-title" name="TITLE" value="{{index .Proposed "TITLE"}}" {{if $titleError}}aria-invalid="true" aria-describedby="correction-title-error"{{end}}>{{template "field-policy-controls" (.PolicyField "TITLE")}}</div>
     {{with $titleError}}<p class="field-error" id="correction-title-error">{{.}}</p>{{end}}
     <div class="form-check consent"><input class="form-check-input" id="correction-select-title" type="checkbox" name="title" value="yes" {{if carried .Chosen "TITLE"}}checked{{end}}><label class="form-check-label" for="correction-select-title">Change Title only if selected.</label></div>
   </fieldset>
   <fieldset><legend>Artists</legend>
     <p>Saved/current values, in order:</p><ol>{{range .Job.Approved.Tags.ARTIST}}<li class="value">{{.}}</li>{{end}}</ol>
     <p class="hint">Saved field source: {{with index .Job.FieldSources "ARTIST"}}{{.}}{{else}}Unknown{{end}}</p>
-    <label class="form-label" for="correction-artists">Proposed track artists — one nonempty name per line, in credit order</label><textarea class="form-control" id="correction-artists" name="ARTIST" rows="4" {{if $artistsError}}aria-invalid="true" aria-describedby="correction-artists-error"{{end}}>{{index .Proposed "ARTIST"}}</textarea>
+    <label class="form-label" for="correction-artists">Proposed track artists — one nonempty name per line, in credit order</label><div class="policy-input"><textarea class="form-control" id="correction-artists" name="ARTIST" rows="4" {{if $artistsError}}aria-invalid="true" aria-describedby="correction-artists-error"{{end}}>{{index .Proposed "ARTIST"}}</textarea>{{template "field-policy-controls" (.PolicyField "ARTIST")}}</div>
     {{with $artistsError}}<p class="field-error" id="correction-artists-error">{{.}}</p>{{end}}
     <div class="form-check consent"><input class="form-check-input" id="correction-select-artists" type="checkbox" name="artists" value="yes" {{if carried .Chosen "ARTIST"}}checked{{end}}><label class="form-check-label" for="correction-select-artists">Change Artists only if selected. This does not change album artists or typed roles.</label></div>
   </fieldset>

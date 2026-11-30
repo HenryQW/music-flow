@@ -172,7 +172,17 @@ func (j Job) MusicBrainzChecks() []Check {
 	if j.MusicBrainz == nil || j.MusicBrainz.At.IsZero() {
 		return nil
 	}
-	return j.MusicBrainz.Checks(j.Shown, j.Duration)
+	seconds := j.Duration
+	if j.MatchExcluded("DURATION") {
+		seconds = 0
+	}
+	checks := j.MusicBrainz.Checks(func(key string) string {
+		if j.MatchExcluded(key) {
+			return ""
+		}
+		return j.Shown(key)
+	}, seconds)
+	return checks
 }
 
 // CheckMusicBrainz looks up the release named by the imported identifiers of
@@ -185,7 +195,7 @@ func (j Job) MusicBrainzChecks() []Check {
 func (s *Store) CheckMusicBrainz(ctx context.Context, id int64, rev int, draft map[string]string, fresh bool) error {
 	var ids Identifiers
 	j, e := s.beginReview(id, rev, draft, func(j *Job) error {
-		ids = j.Proposed.Identifiers()
+		ids = j.matchFields(j.Proposed).Identifiers()
 		if ids.Problem != "" {
 			return errors.New("MusicBrainz was not asked: " + ids.Problem)
 		}

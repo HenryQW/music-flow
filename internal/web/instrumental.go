@@ -1,36 +1,34 @@
 package web
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
-
-	"github.com/HenryQW/music-flow/internal/flow"
 )
 
-// instrumentalDraft uses the ordinary review form, without approval consent.
-// The store saves the edits and decision together only after every check.
-func (s *Server) instrumentalDraft(w http.ResponseWriter, r *http.Request, csrf string) {
-	s.reviewRevisionStep(w, r, csrf, "/review?id=%d#instrumental-draft", func(n int64, rev int, draft map[string]string) (int, error) {
-		for _, key := range append([]string{"csrf", "id", "revision", "instrumental_source", "instrumental_action", "note"}, flow.Core...) {
-			if len(r.PostForm[key]) != 1 {
-				return rev, fmt.Errorf("review field %s is missing or repeated; reload before changing the instrumental draft", key)
-			}
+func (s *Server) discardInstrumentalDraft(w http.ResponseWriter, r *http.Request, _ string) {
+	fields := []string{"csrf", "id", "revision", "source", "action"}
+	if r.URL.RawQuery != "" || len(r.PostForm) != len(fields) || r.PostForm.Get("action") != "discard" {
+		http.Error(w, "Use the discard button on the current review.", http.StatusBadRequest)
+		return
+	}
+	for _, key := range fields {
+		if len(r.PostForm[key]) != 1 {
+			http.Error(w, "Incomplete or repeated discard fields. Reload the review.", http.StatusBadRequest)
+			return
 		}
-		action := r.PostForm.Get("instrumental_action")
-		if action != "save" && action != "discard" {
-			return rev, errors.New("choose save or discard for the instrumental draft")
-		}
-		if len(r.PostForm["instrumental_note"]) != 1 {
-			return rev, errors.New("instrumental draft evidence is missing or repeated")
-		}
-		err := s.store.SetInstrumentalDraft(n, rev, r.PostForm.Get("instrumental_source"), draft, action == "save", r.PostForm.Get("instrumental_note"), true)
-		if err == nil {
-			rev++
-		}
-		return rev, err
-	})
+	}
+	n, err := id(r)
+	rev, revErr := strconv.Atoi(r.PostForm.Get("revision"))
+	if err != nil || revErr != nil || rev < 1 {
+		http.Error(w, "Invalid track or revision. Reload the review.", http.StatusBadRequest)
+		return
+	}
+	if err = s.store.DiscardInstrumentalDraft(n, rev, r.PostForm.Get("source")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/review?id=%d&notice=Instrumental+draft+discarded.", n), http.StatusSeeOther)
 }
 
 func (s *Server) instrumentalPage(w http.ResponseWriter, r *http.Request, csrf string) {

@@ -471,6 +471,17 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	}
 	expect(w.Body.String(), "Record the identifier evidence before verifying MUSICBRAINZ_TRACKID (MusicBrainz recording)", "missing evidence not explained")
 	expect(w.Body.String(), `name="identifier:MUSICBRAINZ_TRACKID" value="verify" checked`, "rejected request lost the decision")
+	if strings.Contains(page, `name="confirm_itunes_artist"`) || !strings.Contains(page, "Record documented original track-artist credits and evidence of the same recording/performance") {
+		t.Fatal("artist review control or evidence explanation is wrong")
+	}
+	legacyArtist := map[string]string{"itunes_artist_note": "", "confirm_itunes_artist": "yes", "accept": "yes", "classification_accept": "yes", "lrclib_consent": "yes"}
+	if w := submit("/review/itunes-artist", "", "", "Fourth note", "TW", "artist", legacyArtist); w.Code != 400 {
+		t.Fatalf("artist review accepted missing evidence: %d", w.Code)
+	}
+	legacyArtist["itunes_artist_note"] = "Original track-artist credit and same performance"
+	if w := submit("/review/itunes-artist", "", "", "Fourth note", "TW", "artist", legacyArtist); w.Code != 303 {
+		t.Fatalf("old artist review: %d %s", w.Code, w.Body.String())
+	}
 	if w := submit("/review/itunes-artist", "itunes_artist_note", "Original track-artist credit and same performance", "Fourth note", "TW", "artist", map[string]string{"itunes_artist_note": "Original track-artist credit and same performance"}); w.Code != 303 {
 		t.Fatalf("artist review: %d %s", w.Code, w.Body.String())
 	}
