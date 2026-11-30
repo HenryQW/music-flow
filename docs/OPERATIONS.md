@@ -2,6 +2,19 @@
 
 This guide covers the local build, a private synthetic run, configuration, review, processing, recovery and checks. Delivered scope and gaps are in [MILESTONES.md](MILESTONES.md). Run every command from the repository root, not from `docs/`. The build context is the repository root.
 
+## Continuous integration
+
+Pull requests and pushes to `main` run the full Linux suite. A new pull request commit cancels older runs for that pull request.
+Sixteen runners share the flow tests. Two runners share the web tests. Each group takes equally spaced names from Go’s sorted list and runs each selected test with all its subtests.
+One runner checks formatting, runs `go vet`, tests the other packages, and builds the production image. The `linux` check requires every group to pass.
+The workflow can use 19 runners at once. Groups wait when fewer runners are available.
+
+The [serial GitHub run](https://github.com/HenryQW/music-flow/actions/runs/46290123442) took 55 minutes and 18 seconds. Local Linux validation covered all 19 groups, including 1,716 top-level flow tests and 259 web tests.
+The longest local test group took 199.5 seconds. This measures package tests only. GitHub also spends time waiting for runners, building containers, and compiling Go code.
+
+To reproduce one group inside the Linux test environment, run `bash .github/ci/test-group.sh flow 1 16` or `bash .github/ci/test-group.sh web 1 2` from the repository root.
+Use `bash .github/ci/test-group.sh other 1 1` for the formatting, static analysis, and other package tests. The workflow builds the production image separately.
+
 ## Numeric iTunes collection discovery
 
 Open the separate numeric collection page from unapproved Review.

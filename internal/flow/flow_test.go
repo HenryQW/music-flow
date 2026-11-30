@@ -47,11 +47,35 @@ func testStore(t *testing.T) (*Store, func() *Store) {
 func metadata() Metadata {
 	return Metadata{Tags: map[string][]string{"TITLE": {"合成曲"}, "ARTIST": {"甲", "乙"}, "ALBUM": {"测试专辑"}, "ALBUMARTIST": {"甲", "乙"}, "TRACKNUMBER": {"3/12"}, "DISCNUMBER": {"2/3"}, "LYRICS": {"第一行\n第二行"}}}
 }
+
+var sourceFLAC struct {
+	sync.Mutex
+	data []byte
+}
+
 func source(t *testing.T, s *Store, ext string) string {
 	t.Helper()
 	p := filepath.Join(s.InputPath, "Artist", "Album", "03 Track."+ext)
 	if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
 		t.Fatal(e)
+	}
+	if ext == "flac" {
+		sourceFLAC.Lock()
+		defer sourceFLAC.Unlock()
+		if sourceFLAC.data != nil {
+			f, e := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
+			if e != nil {
+				t.Fatal(e)
+			}
+			_, e = f.Write(sourceFLAC.data)
+			if closeErr := f.Close(); e == nil {
+				e = closeErr
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+			return p
+		}
 	}
 	args := []string{"-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ac", "2"}
 	if ext == "mp3" {
@@ -64,8 +88,39 @@ func source(t *testing.T, s *Store, ext string) string {
 	if e := taglib.WriteTags(p, metadata().Tags, taglib.Clear); e != nil {
 		t.Fatal(e)
 	}
+	if ext == "flac" {
+		var e error
+		sourceFLAC.data, e = os.ReadFile(p)
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
 	return p
 }
+
+func TestSourceFLACFixtureIsolation(t *testing.T) {
+	first := source(t, &Store{InputPath: t.TempDir()}, "flac")
+	second := source(t, &Store{InputPath: t.TempDir()}, "flac")
+	original, err := os.ReadFile(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := taglib.WriteTags(first, map[string][]string{"TITLE": {"changed"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := os.ReadFile(first)
+	if err != nil || bytes.Equal(changed, original) {
+		t.Fatalf("fixture edit did not change bytes: %v", err)
+	}
+	third := source(t, &Store{InputPath: t.TempDir()}, "flac")
+	for _, path := range []string{second, third} {
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, original) {
+			t.Fatalf("fixture changed after editing another file: %v", err)
+		}
+	}
+}
+
 func mustJob(t *testing.T, s *Store) Job {
 	t.Helper()
 	jobs, e := s.List()
