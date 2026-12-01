@@ -34,7 +34,7 @@ func TestRecordingIdentityApprovalDisplayAndProtection(t *testing.T) {
 			path := "/approve"
 			if initial {
 				path = "/review/initial"
-
+				actual.Set("initial_note", "Checked this source and its recording for the batch.")
 			}
 			for _, trial := range []string{"session", "token", "origin", "revision", "repeat", "repeat-identity", "query", "unknown", "import"} {
 				bad, _ := url.ParseQuery(actual.Encode())

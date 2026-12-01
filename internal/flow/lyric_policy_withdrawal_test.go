@@ -404,7 +404,7 @@ func TestInstrumentalWithdrawalSeparateApprovals(t *testing.T) {
 		t.Fatal(e)
 	}
 	j = jobAt(t, s, j.Source)
-	for _, gate := range []string{"identity", "import", "note"} {
+	for _, gate := range []string{"identity", "import"} {
 		note, same, complete := "Separate identity evidence", true, true
 		if gate == "identity" {
 			same = false
@@ -412,14 +412,11 @@ func TestInstrumentalWithdrawalSeparateApprovals(t *testing.T) {
 		if gate == "import" {
 			complete = false
 		}
-		if gate == "note" {
-			note = ""
-		}
 		if e = s.Approve(j.ID, j.Revision, *j.Approved, note, same, false, false, complete, j.Profile); e == nil {
 			t.Fatal("withdrawal replaced separate approval", gate)
 		}
 	}
-	if e = s.Approve(j.ID, j.Revision, *j.Approved, "Separate identity and completed import approval", true, false, false, true, j.Profile); e != nil {
+	if e = s.Approve(j.ID, j.Revision, *j.Approved, "", true, false, false, true, j.Profile); e != nil {
 		t.Fatal(e)
 	}
 	if got := jobAt(t, s, j.Source); got.State != "queued" || got.ApprovedSourceHash != j.SourceHash {

@@ -523,11 +523,18 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
     {{if and $different (not .Job.DraftNote)}}
     <label for="replacement-evidence" class="form-label">Evidence for the replacement identity</label>
     <textarea class="form-control" name="note" id="replacement-evidence" maxlength="2000" required>{{.Note}}</textarea>
-    {{else if and $different .Note (ne .Note .Job.DraftNote)}}
-    <p>Submitted identity evidence, not saved: <span class="value">{{.Note}}</span></p>
-    {{else if and (not $different) .Note}}
-    <label for="approval-evidence" class="form-label">Individual identity evidence (optional)</label>
+    {{else if $different}}
+    {{if and .Note (ne .Note .Job.DraftNote)}}<p>Submitted identity evidence, not saved: <span class="value">{{.Note}}</span></p>{{end}}
+    <p>Saved replacement evidence: <span class="value">{{.Job.DraftNote}}</span></p>
+    <input type="hidden" name="note" value="{{.Job.DraftNote}}">
+    {{else if .Job.DraftEditionReuse}}
+    <label for="edition-recording-evidence" class="form-label">Recording or performance evidence for this track</label>
+    <textarea class="form-control" name="note" id="edition-recording-evidence" maxlength="2000" required>{{.Note}}</textarea>
+    {{else}}
+    <details{{if .Note}} open{{end}}><summary>Individual identity evidence (optional)</summary>
+    <label for="approval-evidence" class="form-label">Identity note</label>
     <textarea class="form-control" name="note" id="approval-evidence" maxlength="2000">{{.Note}}</textarea>
+    </details>
     {{end}}
     <div>
       <label for="approval-profile" class="form-label">Output profile for this approval</label>

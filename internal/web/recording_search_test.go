@@ -138,7 +138,7 @@ func TestRecordingSearchProtectedOrdinaryForm(t *testing.T) {
 				{"revision", []string{"0"}}, {"revision", []string{"1", "2"}}, {"TITLE", []string{"first", "Repeated <title>"}},
 				{"recording_search", []string{"select"}},
 				{"identifier_note", []string{"first", "Repeated <evidence>"}}, {"profile", []string{"1", "2"}},
-				{"TITLE", []string{strings.Repeat("界", 101)}}, {"note", nil},
+				{"TITLE", []string{strings.Repeat("界", 101)}}, {"note", []string{"first", "Repeated <note>"}},
 			} {
 				v := clone()
 				v[trial.key] = trial.values

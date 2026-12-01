@@ -96,6 +96,42 @@ func TestLinkRefusesOversizedSavedFirstChineseTitle(t *testing.T) {
 	}
 }
 
+func TestCancelLinkKeepsIndividualNoteSeparateFromBatch(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		separate bool
+		want     string
+	}{
+		{"legacy batch", false, ""},
+		{"individual with equal text", true, "Batch evidence"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			j, old := linkPair(t, s)
+			j.DraftNote = "Batch evidence"
+			j.InitialReview = &InitialReview{Revision: j.Revision + 1, SeparateDraftNote: tc.separate, Input: ApprovalInput{Note: j.DraftNote}}
+			if err := s.save(&j); err != nil {
+				t.Fatal(err)
+			}
+			j = jobAt(t, s, j.Source)
+			if err := s.Link(j.ID, j.Revision, old.ID, old.Revision, "Synthetic same recording and edition"); err != nil {
+				t.Fatal(err)
+			}
+			linked, replaced := jobAt(t, s, j.Source), jobAt(t, s, old.Source)
+			if linked.LinkPrior.Review.DraftNote != tc.want {
+				t.Fatalf("link snapshot note = %q, want %q", linked.LinkPrior.Review.DraftNote, tc.want)
+			}
+			if err := s.CancelLink(linked.ID, linked.Revision, replaced.ID, replaced.Revision, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := jobAt(t, s, j.Source); got.DraftNote != tc.want || got.InitialReview != nil {
+				t.Fatalf("cancel restored note %q and batch review %v", got.DraftNote, got.InitialReview)
+			}
+		})
+	}
+}
+
 func TestCancelLinkExactReviewAndOwnership(t *testing.T) {
 	s, reopen := testStore(t)
 	defer func() { s.Close() }()

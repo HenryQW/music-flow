@@ -254,18 +254,17 @@ func TestReleaseSingleMemberAndLaterJoin(t *testing.T) {
 	if got := Completeness([]Job{a}); !strings.Contains(got, "0 of 1 member(s) approved") || !strings.Contains(got, "completeness of the release is unknown") {
 		t.Fatal("unapproved local member implied completeness:", got)
 	}
-	// Association cannot supply identity review or completed-import consent to
-	// ordinary approval or to the saved initial-library review.
-	for _, input := range []ApprovalInput{
-		{Metadata: a.Proposed, ImportComplete: true, Profile: a.Profile},
-		{Metadata: a.Proposed, Note: "Separate identity evidence", Profile: a.Profile},
-	} {
-		if err := s.Approve(a.ID, a.Revision, input.Metadata, input.Note, false, false, false, input.ImportComplete, input.Profile); err == nil {
-			t.Fatal("association bypassed ordinary approval")
-		}
-		if err := s.PrepareInitial(a.ID, a.Revision, a.SourceHash, s.Settings().Priority, input, true); err == nil {
-			t.Fatal("association bypassed initial review")
-		}
+	// Association cannot supply completed-import consent or initial review evidence.
+	input := ApprovalInput{Metadata: a.Proposed, Note: "Separate identity evidence", Profile: a.Profile}
+	if err := s.Approve(a.ID, a.Revision, input.Metadata, input.Note, false, false, false, input.ImportComplete, input.Profile); err == nil {
+		t.Fatal("association bypassed ordinary approval")
+	}
+	if err := s.PrepareInitial(a.ID, a.Revision, a.SourceHash, s.Settings().Priority, input, true); err == nil {
+		t.Fatal("association bypassed initial review completion")
+	}
+	input.Note, input.ImportComplete = "", true
+	if err := s.PrepareInitial(a.ID, a.Revision, a.SourceHash, s.Settings().Priority, input, true); err == nil {
+		t.Fatal("association bypassed initial review evidence")
 	}
 	s.Close()
 	s = reopen()

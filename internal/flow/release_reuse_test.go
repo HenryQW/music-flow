@@ -243,11 +243,9 @@ func TestReleaseReuseChoicesAndGates(t *testing.T) {
 	if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
 		t.Fatal("selection queued work", err)
 	}
-	for _, gate := range []string{"identity", "completion", "profile", "identifier", "manual", "order", "joined values"} {
+	for _, gate := range []string{"completion", "profile", "identifier", "manual", "order", "joined values"} {
 		m, note, complete, profile := shownMetadata(j), "Identity", true, j.Profile
 		switch gate {
-		case "identity":
-			note = ""
 		case "completion":
 			complete = false
 		case "profile":
@@ -288,7 +286,7 @@ func TestReleaseReuseChoicesAndGates(t *testing.T) {
 		t.Fatal(err)
 	}
 	j = jobAt(t, s, j.Source)
-	if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Identity", false, false, false, true, j.Profile); err != nil {
+	if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "", false, false, false, true, j.Profile); err != nil {
 		t.Fatal(err)
 	}
 	j = jobAt(t, s, j.Source)

@@ -219,6 +219,8 @@ func TestEditionReuseRealApprovalForms(t *testing.T) {
 				t.Fatal(w.Code, w.Body.String())
 			}
 			before, _ := f.store.Get(2)
+			before.DraftNote = "Earlier recording evidence"
+			saveArrivalWebJob(t, f, before, false)
 			state := editionWebState(t, f)
 			page := f.request("GET", "/review?id=2", "", "").Body.String()
 			form := classicalApprovalForm(t, page)
@@ -231,16 +233,13 @@ func TestEditionReuseRealApprovalForms(t *testing.T) {
 				path = "/review/initial"
 
 			}
-			gates := []string{"complete", "profile", "duplicate", "query", "unknown"}
-			if initial {
-				gates = append(gates, "note")
-			}
+			gates := []string{"complete", "profile", "duplicate", "query", "unknown", "note"}
 			for _, gate := range gates {
 				bad, _ := url.ParseQuery(form.Encode())
 				requestPath := path
 				switch gate {
 				case "note":
-					bad.Set("note", "")
+					bad.Set("note", "  ")
 					if initial {
 						bad.Set("initial_note", "")
 					}

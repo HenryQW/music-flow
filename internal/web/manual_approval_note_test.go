@@ -18,7 +18,7 @@ func TestManualApprovalWithoutIdentityNote(t *testing.T) {
 		{"approve omitted", "/approve", "", "", "", false},
 		{"next blank", "/approve/next", "", "", "", true},
 		{"saved draft", "/approve", "Previously saved evidence", "", "Previously saved evidence", false},
-		{"saved draft with blank field", "/approve", "Previously saved evidence", "", "Previously saved evidence", true},
+		{"explicitly cleared draft", "/approve", "Previously saved evidence", "  ", "", true},
 		{"explicit note", "/approve", "Previous draft", "Explicit evidence", "Explicit evidence", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

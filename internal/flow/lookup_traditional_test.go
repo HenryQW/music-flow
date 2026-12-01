@@ -251,12 +251,16 @@ func TestLookupTraditionalChineseNeedsIndependentApproval(t *testing.T) {
 				}
 				return s.Approve(j.ID, j.Revision, in.Metadata, in.Note, false, false, false, in.ImportComplete, in.Profile)
 			}
-			missing := input
-			missing.Note = ""
-			if err := approve(missing); err == nil {
-				t.Fatal("search replaced independent identity evidence")
+			if path == "initial" {
+				missing := input
+				missing.Note = ""
+				if err := approve(missing); err == nil {
+					t.Fatal("search replaced initial review identity evidence")
+				}
+			} else {
+				input.Note = ""
 			}
-			missing = input
+			missing := input
 			missing.ImportComplete = false
 			if err := approve(missing); err == nil {
 				t.Fatal("search replaced completed-import consent")

@@ -88,6 +88,40 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 		}
 		return v
 	}
+	// A failed individual approval retains only source-bound batch text as editable.
+	for _, trial := range []struct {
+		name, source, revision string
+		editable               bool
+	}{
+		{"current", j.SourceHash, strconv.Itoa(j.Revision), true},
+		{"changed source", "other source", strconv.Itoa(j.Revision), false},
+		{"stale revision", j.SourceHash, strconv.Itoa(j.Revision + 1), false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			values := clone()
+			values.Set("initial_source", trial.source)
+			values.Set("revision", trial.revision)
+			values.Set("initial_note", "Batch <unsaved>")
+			values.Set("note", "Individual evidence")
+			values.Set("TRACKNUMBER", "bad")
+			w := request("POST", "/approve", values)
+			if w.Code != 400 || !strings.Contains(w.Body.String(), "Batch &lt;unsaved&gt;") || strings.Contains(w.Body.String(), "Batch <unsaved>") {
+				t.Fatal("failed approval lost or failed to escape evidence", w.Code)
+			}
+			returned := classicalApprovalForm(t, w.Body.String())
+			if (returned.Get("initial_note") == "Batch <unsaved>") != trial.editable || returned.Get("note") != "Individual evidence" {
+				t.Fatal("wrong editable evidence", returned.Get("initial_note"), returned.Get("note"))
+			}
+		})
+	}
+	for _, key := range []string{"id", "revision", "initial_source", "initial_note"} {
+		values := clone()
+		values.Add(key, "duplicate <value>")
+		w := request("POST", "/approve", values)
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "duplicate &lt;value&gt;") {
+			t.Fatal("repeated approval input accepted or lost", key, w.Code)
+		}
+	}
 	history, _ := s.History(j.ID)
 	for _, trial := range []struct {
 		key    string
