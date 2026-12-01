@@ -44,6 +44,31 @@ window.addEventListener('pageshow', function () {
   document.querySelectorAll('form[data-submitting]').forEach(release);
 });
 
+// Select only visible saved reviews in the initial preview form.
+const initialSelection = document.querySelector('[data-initial-selection]');
+if (initialSelection) {
+  const tools = initialSelection.querySelector('[data-initial-selection-tools]');
+  const count = tools.querySelector('[data-initial-count]');
+  function members() {
+    return Array.from(initialSelection.querySelectorAll('input[type="checkbox"][name="member"][data-initial-member]:not(:disabled)'));
+  }
+  function updateCount() {
+    count.textContent = members().filter(function (member) { return member.checked; }).length + ' selected';
+  }
+  function setVisible(checked) {
+    members().forEach(function (member) {
+      if (member.getClientRects().length && getComputedStyle(member).visibility === 'visible') member.checked = checked;
+    });
+    updateCount();
+  }
+  tools.querySelector('[data-initial-select-all]').addEventListener('click', function () { setVisible(true); });
+  tools.querySelector('[data-initial-clear]').addEventListener('click', function () { setVisible(false); });
+  initialSelection.addEventListener('change', updateCount);
+  window.addEventListener('pageshow', updateCount);
+  updateCount();
+  tools.hidden = false;
+}
+
 // Sort metadata sources with a mouse, pen, touch or keyboard. Each row carries
 // its hidden order field, so submitting the form saves the order on screen.
 // The server returns the saved list, also after a rejected order.

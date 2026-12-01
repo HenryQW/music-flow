@@ -267,7 +267,7 @@ type Page struct {
 	Versions                                                                                  []flow.TrackVersion
 	VersionHits                                                                               []flow.TrackVersionHit
 	VersionTerm                                                                               string
-	NextVersion                                                                               int64
+	NextVersion, VersionSearchBefore                                                          int64
 	NoSignIn                                                                                  bool
 	CapacityHold                                                                              flow.CapacityHoldReview
 	Title, CSRF, Error, Notice                                                                string
@@ -603,6 +603,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /approve", s.auth(s.approve))
 	mux.HandleFunc("POST /approve/next", s.auth(s.approve))
 	mux.HandleFunc("POST /review/initial", s.auth(s.initialRequest(s.prepareInitial)))
+	mux.HandleFunc("POST /review/save-primary", s.auth(s.savePrimary))
 	mux.HandleFunc("GET /initial", s.auth(s.initialRequest(s.initialPage)))
 	mux.HandleFunc("GET /initial/member", s.auth(s.initialRequest(s.initialPage)))
 	mux.HandleFunc("POST /initial/preview", s.auth(s.initialRequest(s.previewInitial)))
@@ -622,6 +623,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /review/collection-observation", s.auth(s.itunesCollectionObservation))
 	mux.HandleFunc("POST /review/lookup", s.auth(s.lookup))
 	mux.HandleFunc("POST /review/search-variant/preview", s.auth(s.previewSearchVariant))
+	mux.HandleFunc("GET /review/field-policy", s.auth(s.fieldPolicyPage))
 	mux.HandleFunc("POST /review/field-policy", s.auth(s.setFieldPolicy))
 	mux.HandleFunc("POST /review/match-term", s.auth(s.matchTerm))
 	mux.HandleFunc("POST /review/search-variant/search", s.auth(s.searchVariant))
@@ -671,6 +673,8 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /review/release-values", s.auth(s.releaseValues))
 	mux.HandleFunc("POST /action", s.auth(s.action))
 	mux.HandleFunc("POST /settings", s.auth(s.saveSettings))
+	mux.HandleFunc("POST /settings/profile", s.auth(s.saveProfile))
+	mux.HandleFunc("POST /settings/worker", s.auth(s.saveWorker))
 	mux.HandleFunc("POST /settings/priority", s.auth(s.savePriority))
 	mux.HandleFunc("POST /settings/auto-match", s.auth(s.saveAutoMatch))
 	mux.HandleFunc("POST /settings/automation", s.auth(s.saveAutomation))
@@ -722,7 +726,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			case "/review/search-variant/preview", "/approve", "/approve/next", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/album-title", "/review/recordings/album-artist", "/review/recordings/date", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
 				"/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles",
 				"/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships",
-				"/review/classification", "/review/initial":
+				"/review/classification", "/review/initial", "/review/save-primary":
 				// Every button in the main approval form sends all its fields.
 				// Keep the existing allowance for other controls, plus two
 				// 64-name fields with 512-byte names and two-byte line separators.
@@ -2244,6 +2248,44 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, csrf strin
 		return
 	}
 	http.Redirect(w, r, "/settings", 303)
+}
+
+func (s *Server) saveProfile(w http.ResponseWriter, r *http.Request, csrf string) {
+	profile, err := strconv.Atoi(r.PostForm.Get("profile"))
+	if len(r.PostForm["profile"]) != 1 || len(r.PostForm["settings_version"]) != 1 || r.PostForm.Get("settings_version") == "" {
+		err = errors.New("settings form is incomplete or ambiguous; reload before saving")
+	}
+	if err == nil {
+		err = s.store.SetProfileReviewed(profile, r.PostForm.Get("settings_version"))
+	}
+	if err != nil {
+		p := s.settingsPage(csrf)
+		p.Error = err.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+}
+
+func (s *Server) saveWorker(w http.ResponseWriter, r *http.Request, csrf string) {
+	var err error
+	action := r.PostForm.Get("worker")
+	if len(r.PostForm["worker"]) != 1 || (action != "pause" && action != "resume") || len(r.PostForm["settings_version"]) != 1 || r.PostForm.Get("settings_version") == "" {
+		err = errors.New("settings form is incomplete or ambiguous; reload before saving")
+	} else {
+		err = s.store.SetPausedReviewed(action == "pause", r.PostForm.Get("settings_version"))
+	}
+	if err != nil {
+		p := s.settingsPage(csrf)
+		p.Error = err.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	if r.PostForm.Get("return") == "jobs" {
+		http.Redirect(w, r, "/jobs", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
 
 // saveAutoMatch records consent for the provider requests shown in Settings.

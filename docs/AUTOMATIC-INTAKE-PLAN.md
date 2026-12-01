@@ -47,7 +47,7 @@ flowchart TD
 ### 1. Automation policy (one approval)
 
 - One saved policy record: enabled flag, output profile, evidence rule version and the administrator's consent text, with a revision.
-- The settings page shows the policy. Enabling it needs one unchecked consent and a preview (section 5).
+- Settings shows the policy and links to its report. **Enable automatic approval** gives consent for the displayed revision and rules. Section 5 describes the recommended rollout.
 - Disabling it stops new automatic approvals at once. Jobs already approved continue through the normal queue.
 - A policy change applies only to evaluations after the change. History records the policy revision on every automatic approval.
 

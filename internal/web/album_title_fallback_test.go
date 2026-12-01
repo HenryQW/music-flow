@@ -94,7 +94,7 @@ func TestAlbumTitleFallbackWebEscapingAndAuthentication(t *testing.T) {
 		t.Fatal("preview without title evidence was accepted", w.Code)
 	}
 	observe := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "snapshot": {"token"}}
-	if w := f.request("POST", "/release/album-title-fallback/observe", observe.Encode(), ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "consent") {
+	if w := f.request("POST", "/release/album-title-fallback/observe", observe.Encode(), ""); w.Code != http.StatusBadRequest {
 		t.Fatal("request without consent was not refused", w.Code)
 	}
 	if observations, previews := counts(); observations != 1 || previews != 0 {
@@ -104,7 +104,7 @@ func TestAlbumTitleFallbackWebEscapingAndAuthentication(t *testing.T) {
 	if _, err := f.db.Exec("ALTER TABLE release_album_fallback_applications RENAME TO hidden_fallback_applications"); err != nil {
 		t.Fatal(err)
 	}
-	broken := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "preview": {"1"}, "apply_consent": {"yes"}}
+	broken := url.Values{"csrf": {csrf[1]}, "release": {"1"}, "preview": {"1"}, "action": {"apply"}}
 	if w := f.request("POST", "/release/album-title-fallback/apply", broken.Encode(), ""); w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "no such table") || strings.Contains(w.Body.String(), "fallback_applications") {
 		t.Fatal("storage failure exposed internal detail", w.Code, w.Body.String())
 	}

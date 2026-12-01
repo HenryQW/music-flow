@@ -1783,6 +1783,22 @@ func (s *Store) SetSettings(profile int, paused bool) error {
 func (s *Store) SetSettingsReviewed(profile int, paused bool, version string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.setSettingsReviewed(profile, paused, version)
+}
+
+func (s *Store) SetProfileReviewed(profile int, version string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.setSettingsReviewed(profile, s.settings.Paused, version)
+}
+
+func (s *Store) SetPausedReviewed(paused bool, version string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.setSettingsReviewed(s.settings.Profile, paused, version)
+}
+
+func (s *Store) setSettingsReviewed(profile int, paused bool, version string) error {
 	if version != s.settings.SettingsVersion() {
 		return errors.New("settings changed; reload before saving")
 	}

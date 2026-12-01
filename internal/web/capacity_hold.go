@@ -25,7 +25,8 @@ func (s *Server) capacityHold(w http.ResponseWriter, r *http.Request, csrf strin
 	if r.Method == http.MethodPost {
 		form := r.PostForm
 		if err != nil || r.URL.RawQuery != "" || len(form["id"]) != 1 || len(form["csrf"]) != 1 ||
-			len(form["token"]) != 1 || len(form["rationale"]) != 1 || len(form["confirm"]) > 1 {
+			len(form["token"]) != 1 || len(form["rationale"]) != 1 || len(form["confirm"]) > 1 ||
+			len(form["action"]) != 1 || form.Get("action") != "release" {
 			http.Error(w, "Invalid capacity hold form. Reload Jobs and review the hold again.", http.StatusBadRequest)
 			return
 		}

@@ -20,11 +20,43 @@ func canEditFieldPolicies(j flow.Job) bool {
 	return (j.State == "review" || j.Approved != nil) && j.State != "queued" && j.State != "active" && j.ReplacedBy == 0 && j.Pending == nil && !j.CapacityHold
 }
 
+func (s *Server) fieldPolicyPage(w http.ResponseWriter, r *http.Request, csrf string) {
+	query := r.URL.Query()
+	if len(query) != 1 || len(query["id"]) != 1 {
+		http.Error(w, "Choose one track.", http.StatusBadRequest)
+		return
+	}
+	songID, err := id(r)
+	if err != nil {
+		http.Error(w, "Invalid track.", http.StatusBadRequest)
+		return
+	}
+	j, err := s.store.ReviewJob(songID)
+	if err != nil {
+		jobReadError(w, r, err)
+		return
+	}
+	if !canEditFieldPolicies(j) {
+		http.Error(w, "This song is busy or cannot change field controls.", http.StatusConflict)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = s.templates.ExecuteTemplate(w, "native-field-policy", Page{Job: j, CSRF: csrf})
+}
+
 func (s *Server) setFieldPolicy(w http.ResponseWriter, r *http.Request, _ string) {
 	form := r.PostForm
 	key, flag, enabled := form.Get("field"), form.Get("flag"), form.Get("enabled")
 	required := []string{"csrf", "id", "revision", "field", "flag", "enabled"}
-	if slices.Contains(flow.Core, key) && flag == "lock" && enabled == "true" && form.Has(key) {
+	native := form.Has("native")
+	if native {
+		required = append(required, "native")
+		if form.Get("native") != "saved" {
+			http.Error(w, "Choose the saved value.", http.StatusBadRequest)
+			return
+		}
+	}
+	if !native && slices.Contains(flow.Core, key) && flag == "lock" && enabled == "true" && form.Has(key) {
 		required = append(required, key)
 	}
 	if r.URL.RawQuery != "" || len(form) != len(required) || (flag != "lock" && flag != "exclude") || (enabled != "true" && enabled != "false") {
@@ -68,6 +100,10 @@ func (s *Server) setFieldPolicy(w http.ResponseWriter, r *http.Request, _ string
 	j.FieldPolicies[key] = policy
 	if err := s.store.SetFieldPolicies(songID, rev, j.FieldPolicies, submitted(r)); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if native {
+		http.Redirect(w, r, "/review/field-policy?id="+strconv.FormatInt(songID, 10), http.StatusSeeOther)
 		return
 	}
 	// Return this write's revision. A fresh read could bind the open form to a later writer.

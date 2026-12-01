@@ -41,8 +41,7 @@
   <h2>Request a fresh iTunes observation</h2>
   <p>iTunes receives the accepted store and collection identifier. This request changes no metadata.</p>
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="snapshot" value="{{$page.Token}}">
-  <label><input type="checkbox" name="request_consent" value="yes" required> Send the accepted collection identifier and storefront to iTunes for a fresh observation.</label>
-  <button type="submit" class="btn btn-primary">Request iTunes release title</button>
+  <button type="submit" class="btn btn-primary" name="action" value="observe">Request iTunes release title</button>
 </form>
 {{end}}
 {{with $page.Preview}}
@@ -57,8 +56,8 @@
   </tbody></table>
   <form method="post" action="/release/album-title-fallback/apply">
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$page.Release}}"><input type="hidden" name="preview" value="{{.Number}}">
-    <label><input type="checkbox" name="apply_consent" value="yes" required> Apply this ALBUM and queue the changed published members for validated replacement.</label>
-    <button type="submit" class="btn btn-primary">Apply this ALBUM</button>
+    <p>Applying this ALBUM queues changed published members for validated replacement.</p>
+    <button type="submit" class="btn btn-primary" name="action" value="apply">Apply this ALBUM</button>
   </form>
   {{end}}
 </section>

@@ -16,20 +16,7 @@
 <a class="skip-link" href="#main">Skip to content</a>
 {{if eq .Title "Sign in"}}{{template "login" .}}{{else}}
 <div class="app">
-  <header class="sidebar">
-    <a href="/jobs" class="brand">{{template "icon" "mark"}}<span>Music Flow</span></a>
-    <nav class="side-nav" aria-label="Main">
-      {{- $refreshLyrics := and (eq .Title "Lyrics") (not .Job.Fresh)}}
-      <a href="/jobs" {{if eq .Title "Jobs"}}aria-current="page"{{else if or (eq .Title "History") (eq .Title "Instrumental status") (eq .Title "Outputs") (eq .Title "Archive held journal") (eq .Title "Review capacity hold") (eq .Title "Lyric content policy") (eq .Title "Refresh") (eq .Title "Identifiers") (eq .Title "Releases") (eq .Title "Release layout") (eq .Title "Release") (eq .Title "Leave") (eq .Title "Correct release") $refreshLyrics}}aria-current="true"{{end}}>{{template "icon" "jobs"}}Jobs</a>
-      <a href="/review" {{if eq .Title "Review"}}aria-current="page"{{else if or (eq .Title "Reviewed initial library") (eq .Title "Initial member") (eq .Title "Link") (eq .Title "Cancel source link") (and (eq .Title "Lyrics") (not $refreshLyrics))}}aria-current="true"{{end}}>{{template "icon" "review"}}Review</a>
-      <a href="/scan-recovery" {{if eq .Title "Scan recovery"}}aria-current="page"{{end}}>{{template "icon" "jobs"}}Scan recovery</a>
-      <a href="/settings" {{if eq .Title "Settings"}}aria-current="page"{{else if or (eq .Title "Automatic-intake dry-run") (eq .Title "Active intake results")}}aria-current="true"{{end}}>{{template "icon" "settings"}}Settings</a>
-    </nav>
-    {{if not .NoSignIn}}<form method="post" action="/logout" class="signout">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <button class="nav-button">{{template "icon" "signout"}}Sign out</button>
-    </form>{{end}}
-  </header>
+  {{template "sidebar" .}}
   <main id="main" class="workspace" tabindex="-1">
     <div class="topbar">
       {{- if and (eq .Title "Review") .Job.ID}}
@@ -226,7 +213,7 @@
     <p class="list-summary" aria-live="polite">{{if .JobRows}}{{len .JobRows}} on this page{{end}}</p>
   </div>
   {{- if .Settings.Paused}}
-  <div class="callout callout-warn">{{template "icon" "warning"}}<p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker in <a href="/settings" id="paused-settings">Settings</a>.</p></div>
+  <div class="callout callout-warn">{{template "icon" "warning"}}<div><p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker.</p><form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="jobs"><button class="btn btn-secondary" name="worker" value="resume">Resume worker</button></form></div></div>
   {{- end}}
   {{- range groups .JobRows}}
   <div class="group">
@@ -428,7 +415,7 @@
 {{with .Job.AcceptedRecordingIdentity}}{{template "accepted-recording-identity" .}}{{end}}
 {{with .Job.AcceptedITunesEdition}}<section class="panel"><h2>Approved iTunes edition eligibility</h2>{{template "itunes-edition-evidence" .}}</section>{{end}}
 {{range .Job.HistoricalITunesEditions}}<section class="panel"><h2>Earlier iTunes edition eligibility</h2><p>This earlier decision does not authorize the current source.</p>{{template "itunes-edition-evidence" .}}</section>{{end}}
-{{- with .RelationshipInputs}}<section class="panel" aria-labelledby="submitted-tag-inputs"><h2 id="submitted-tag-inputs">Submitted tag choices — not restored</h2><p>The review, source or request changed. Check the current source and enter your choices again.</p><dl>{{range $key, $values := .}}<dt class="path">{{if eq $key "relationship_note"}}Submitted relationship evidence — not saved{{else if eq $key "classification_note"}}Submitted classification reasoning — not saved{{else if eq $key "classification_reference"}}Submitted classification reference — not saved{{else}}{{$key}}{{end}}</dt>{{range $values}}<dd class="value">{{if .}}{{.}}{{else}}Empty{{end}}</dd>{{end}}{{end}}</dl></section>{{end}}
+{{- with .RelationshipInputs}}<section class="panel" aria-labelledby="submitted-tag-inputs"><h2 id="submitted-tag-inputs">Submitted tag choices — not restored</h2><p>These inputs were not restored. Check the current review and enter your choices again.</p><dl>{{range $key, $values := .}}<dt class="path">{{if eq $key "relationship_note"}}Submitted relationship evidence — not saved{{else if eq $key "classification_note"}}Submitted classification reasoning — not saved{{else if eq $key "classification_reference"}}Submitted classification reference — not saved{{else}}{{$key}}{{end}}</dt>{{range $values}}<dd class="value">{{if .}}{{.}}{{else}}Empty{{end}}</dd>{{end}}{{end}}</dl></section>{{end}}
 {{- if and (not .Job.CanLookup) (or .ClassificationNote .ClassificationReference)}}<section class="panel"><h2>Submitted classification evidence — not saved</h2><p class="value">{{.ClassificationResult}}</p><p class="value">{{.ClassificationReference}}</p><p class="value">{{.ClassificationNote}}</p></section>{{end}}
 {{- if and .RelationshipNote (not .Job.CanLookup)}}<section class="panel"><h2>Submitted relationship evidence — not saved</h2><p class="value">{{.RelationshipNote}}</p></section>{{end}}
 {{- if eq .Job.State "review"}}
@@ -457,11 +444,17 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 {{if or (not .Job.WrongMatch) .Job.Fresh}}
 <form method="post" action="/approve" class="approve" {{if .CanEditFieldPolicies}}data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}"{{end}}>
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  {{$earlyMatch := and .Job.CanLookup (not $sel) (ne .AutoMatch.Status "matched")}}
+  {{if $earlyMatch}}
+  <p><button class="btn btn-secondary" type="submit" name="save_primary" value="{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields</button></p>
+  <p class="hint">Saves the six primary fields and any submitted identity note. Other choices remain unsaved.</p>
+  {{template "manual-match" .}}
+  {{end}}
   <section class="panel compare" id="metadata" aria-labelledby="compare-title">
     <div class="panel-head">
       <h2 id="compare-title">Primary fields</h2>
       <p>Required for the listening copy.</p>
-      {{if .CanEditFieldPolicies}}{{template "field-policy-help"}}{{end}}
+      {{if .CanEditFieldPolicies}}{{template "field-policy-help" .}}{{end}}
     </div>
     {{- with $sel}}
     <div class="selection">
@@ -483,8 +476,13 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
       {{range .Fields}}{{if or (eq .Key "DISCNUMBER") (eq .Key "TRACKNUMBER")}}{{template "primary-field" (reviewField . $)}}{{end}}{{end}}
       </div></fieldset>
     </div>
+    {{if and .Job.CanLookup (not $earlyMatch)}}<p><button class="btn btn-secondary" type="submit" name="save_primary" value="{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields</button></p>
+    <p class="hint">Saves the six primary fields and any submitted identity note. Other choices remain unsaved.</p>{{end}}
   </section>
-  <details class="review-tools" {{if or .Error .Job.ChosenLyrics .Job.DraftRecordingGenre .Job.DraftRelease .Job.DraftClassical .Job.DraftRelationships .Job.RelationshipPreview .Job.DraftClassification .Job.DraftDate .Job.DraftGenre}}open{{end}}>
+  {{$identifierBlocking := false}}
+  {{range .Job.IdentifierTags}}{{if and (not .Designated) .Conflict (not (index $.Decisions .Key))}}{{$identifierBlocking = true}}{{end}}{{end}}
+  {{range .Job.OptionalTags}}{{if and (not .Blocked) .Conflict (not (index $.Designations .Key))}}{{$identifierBlocking = true}}{{end}}{{end}}
+  <details class="review-tools" {{if or $identifierBlocking .Error .Job.ChosenLyrics .Job.DraftRecordingGenre .Job.DraftRelease .Job.DraftClassical .Job.DraftRelationships .Job.RelationshipPreview .Job.DraftClassification .Job.DraftDate .Job.DraftGenre}}open{{end}}>
     <summary>Secondary fields <span class="hint">Optional</span></summary>
     {{if .CanEditFieldPolicies}}{{template "other-field-policies" .}}{{end}}
     {{template "source-credits-and-tags" .}}
@@ -505,8 +503,8 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   {{if and (not .Job.Approved) .Job.Release}}<p><a href="/review/edition?id={{.Job.ID}}">Review separate edition-only reuse</a>. This uses saved review values; unsaved edits are not carried. It grants no recording or field authority.</p>{{end}}
   {{if .Job.Release}}<section class="panel"><h2>Classical mapping</h2><p>If this release has accepted Classical composer authority, every first approval needs its own mapping. Composer acceptance does not approve this source. First save the separate mapping review. Then save the complete first-approval review unapproved, select it in Reviewed initial library and give separate processing consent. Accepted mappings remain outside initial-library processing.</p><a href="/review/classical?id={{.Job.ID}}">Review individual classical mapping</a>{{with .Job.DraftClassical}}<details><summary>Saved mapping — not processing approval</summary>{{template "classical-snapshot" .}}</details>{{end}}{{with .Job.Classical}}<details><summary>Accepted mapping — protected through same-identity rebuilds and source links</summary>{{template "classical-snapshot" .}}</details>{{end}}</section>{{end}}
   {{if .Job.CanLookup}}{{template "relationship-draft" .}}{{template "classification-draft" .}}{{end}}
-  {{if .Job.CanReviewFirstDate}}<section class="panel"><h2>Manual release date review</h2><p><a href="/review/date?id={{.Job.ID}}">Review imported date and select a manual value</a>. Save Review edits first. {{if .Job.DraftDate}}A date decision is saved unapproved.{{end}}</p></section>{{end}}
-  {{if .Job.CanReviewFirstGenre}}<section class="panel"><h2>Manual genre review</h2><p><a href="/review/convert-genre?id={{.Job.ID}}">Review Chinese provider genre conversion</a>. Save Review edits before opening either page.</p><p><a href="/review/genre?id={{.Job.ID}}">Review imported genre and select a manual value</a>. {{if .Job.DraftGenre}}A genre decision is saved unapproved.{{end}} {{if .Job.DraftRecordingGenre}}<a href="/review/recordings/genres?id={{.Job.ID}}">Review or discard the saved MusicBrainz genre choice</a>.{{end}}</p></section>{{end}}
+  {{if .Job.CanReviewFirstDate}}<section class="panel"><h2>Manual release date review</h2><p><button class="btn btn-secondary" type="submit" name="save_primary" value="date:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review date</button> {{if .Job.DraftDate}}A date decision is saved unapproved.{{end}}</p></section>{{end}}
+  {{if .Job.CanReviewFirstGenre}}<section class="panel"><h2>Manual genre review</h2><p><button class="btn btn-secondary" type="submit" name="save_primary" value="convert-genre:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review Chinese genre conversion</button></p><p><button class="btn btn-secondary" type="submit" name="save_primary" value="genre:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review genre</button> {{if .Job.DraftGenre}}A genre decision is saved unapproved.{{end}} {{if .Job.DraftRecordingGenre}}<button class="btn btn-secondary" type="submit" name="save_primary" value="recording-genres:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review MusicBrainz genre choice</button>{{end}}</p></section>{{end}}
   {{if or .Job.IdentifierTags .Job.OptionalTags .EvidenceNote}}{{template "identifiers" .}}{{else}}<input type="hidden" name="identifier_note" value="">{{end}}
   </details>
   <section class="panel approve-panel" aria-label="Approval">
@@ -567,7 +565,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   </section>
   {{- if .Job.CanLookup}}
   <input type="hidden" name="title_order" value="{{join .Settings.Priority "|"}}">
-  {{if eq .AutoMatch.Status "matched"}}<details class="panel"><summary>Search for a different recording</summary>{{template "manual-match" .}}</details>{{else}}{{template "manual-match" .}}{{end}}
+  {{if not $earlyMatch}}{{if eq .AutoMatch.Status "matched"}}<details class="panel"><summary>Search for a different recording</summary>{{template "manual-match" .}}</details>{{else}}{{template "manual-match" .}}{{end}}{{end}}
   <details class="review-tools" {{if or .Error .MatchResult .Job.Lookup .Job.Selection .Job.SearchAttempt .Job.CollectionObservation .Job.RecordingSearch .Job.ImportedRecordingID .Job.FingerprintRecordingIDs .Job.LRCLIBSearch .Job.QQMusicSearch}}open{{end}}>
     <summary>Catalogue results and search options</summary>
   {{if or .Job.Lookup .Job.Selection .Job.SearchAttempt .Job.CollectionObservation .Missing}}{{template "lookup" .}}{{else}}<details class="panel"><summary>iTunes candidates</summary>{{template "lookup" .}}</details>{{end}}
@@ -1001,7 +999,7 @@ result lists recording identifiers as evidence; it proposes no value. */}}
   {{if not .SettingsUnavailable}}
   <section aria-labelledby="processing-title">
     <h2 id="processing-title">Processing</h2>
-    <form method="post" action="/settings" class="panel">
+    <form method="post" action="/settings/profile" class="panel">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}">
       <div class="setting setting-split">
@@ -1010,11 +1008,13 @@ result lists recording identifiers as evidence; it proposes no value. */}}
           {{- range profileGroups}}<optgroup label="{{.Label}}">{{range .Indexes}}<option value="{{.}}" {{if eq . $.Settings.Profile}}selected{{end}}>{{profileSummary .}}</option>{{end}}</optgroup>{{end}}
         </select>
       </div>
-      <div class="setting">
-        <div class="form-check"><input class="form-check-input" id="paused" name="paused" type="checkbox" value="yes" aria-describedby="paused-help" {{if .Settings.Paused}}checked{{end}}><label for="paused" class="form-check-label">Pause new worker starts</label></div>
-        <p class="hint" id="paused-help">An active job finishes before the worker pauses.</p>
-      </div>
-      <div class="setting-actions"><button class="btn btn-primary">Save settings</button></div>
+      <div class="setting-actions"><button class="btn btn-primary">Save output profile</button></div>
+    </form>
+    <form method="post" action="/settings/worker" class="panel">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}">
+      <p class="hint">An active job finishes before the worker pauses.</p>
+      <div class="setting-actions"><button class="btn btn-secondary" name="worker" value="{{if .Settings.Paused}}resume{{else}}pause{{end}}">{{if .Settings.Paused}}Resume worker{{else}}Pause worker{{end}}</button></div>
     </form>
     <details class="panel-details">
       <summary>Details</summary>
@@ -1061,8 +1061,8 @@ result lists recording identifiers as evidence; it proposes no value. */}}
       <input type="hidden" name="automation_revision" value="{{.Automation.Revision}}">
       <input type="hidden" name="automation_rules" value="{{automationRules}}">
       <input type="hidden" name="mode" value="active">
-      <label><input type="checkbox" name="consent" value="yes" required> {{automationActiveConsent}}</label>
-      <div class="setting-actions"><button class="btn btn-primary">Enable automatic approval</button></div>
+      <p class="hint">{{automationActiveConsent}}</p>
+      <div class="setting-actions"><button class="btn btn-primary" name="consent" value="yes">Enable automatic approval</button></div>
     </form>
     {{end}}
     {{end}}

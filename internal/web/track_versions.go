@@ -16,7 +16,7 @@ func (s *Server) trackVersions(w http.ResponseWriter, r *http.Request, csrf stri
 		return
 	}
 	for k, values := range query {
-		if (k != "q" && k != "id" && k != "before" && k != "version") || len(values) != 1 {
+		if (k != "q" && k != "id" && k != "before" && k != "version" && k != "from") || len(values) != 1 {
 			http.Error(w, "Invalid version search.", 400)
 			return
 		}
@@ -30,9 +30,26 @@ func (s *Server) trackVersions(w http.ResponseWriter, r *http.Request, csrf stri
 		}
 	}
 	p := Page{Title: "Song versions", CSRF: csrf, VersionTerm: strings.TrimSpace(query.Get("q"))}
+	if len(p.VersionTerm) > 256 {
+		http.Error(w, "Search text exceeds 256 bytes.", 400)
+		return
+	}
+	if query.Has("from") && (!query.Has("id") || p.VersionTerm == "") || query.Has("id") && query.Has("q") && p.VersionTerm == "" {
+		http.Error(w, "Invalid version search.", 400)
+		return
+	}
+	if query.Has("from") {
+		p.VersionSearchBefore, err = strconv.ParseInt(query.Get("from"), 10, 64)
+		if err != nil || p.VersionSearchBefore == 0 {
+			http.Error(w, "Invalid version cursor.", 400)
+			return
+		}
+	} else if !query.Has("id") {
+		p.VersionSearchBefore = before
+	}
 	if query.Has("id") {
 		n, err := id(r)
-		if err != nil || query.Has("q") {
+		if err != nil {
 			http.Error(w, "Invalid track.", 400)
 			return
 		}
@@ -68,9 +85,6 @@ func (s *Server) trackVersions(w http.ResponseWriter, r *http.Request, csrf stri
 		if len(p.Versions) == 50 {
 			p.NextVersion = p.Versions[len(p.Versions)-1].ID
 		}
-	} else if len(p.VersionTerm) > 256 {
-		http.Error(w, "Search text exceeds 256 bytes.", 400)
-		return
 	} else if p.VersionTerm != "" {
 		p.VersionHits, p.NextVersion, err = s.store.SearchTrackVersions(r.Context(), p.VersionTerm, before)
 		if err != nil {

@@ -1,0 +1,16 @@
+{{define "native-field-policy"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Change field controls · Music Flow</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head>
+<body><main class="workspace">
+<h1>Change field controls</h1>
+<p><a href="/review?id={{.Job.ID}}#metadata">Return to this song</a></p>
+<p>Lock uses the saved value for the selected field. It does not save edits from another page. Exclude omits the field from matching.</p>
+<table class="table"><caption>Saved field controls</caption><thead><tr><th scope="col">Field</th><th scope="col">Lock</th><th scope="col">Exclude</th></tr></thead><tbody>
+{{range .Job.PolicyFields}}{{$policy := index $.Job.FieldPolicies .}}<tr><th scope="row">{{.}}</th><td>{{if $policy.Locked}}On{{else}}Off{{end}}</td><td>{{if $policy.ExcludeMatch}}On{{else}}Off{{end}}</td></tr>{{end}}
+</tbody></table>
+<form method="post" action="/review/field-policy">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="native" value="saved">
+<label for="policy-field">Field</label><select class="form-select" id="policy-field" name="field" required><option value="">Choose a field</option>{{range .Job.PolicyFields}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+<label for="policy-flag">Control</label><select class="form-select" id="policy-flag" name="flag" required><option value="">Choose a control</option><option value="lock">Lock saved value</option><option value="exclude">Exclude from matching</option></select>
+<label for="policy-enabled">State</label><select class="form-select" id="policy-enabled" name="enabled" required><option value="">Choose a state</option><option value="true">On</option><option value="false">Off</option></select>
+<button class="btn btn-primary" type="submit">Save field control</button>
+</form></main></body></html>{{end}}
