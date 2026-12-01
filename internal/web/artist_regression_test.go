@@ -56,7 +56,7 @@ func TestArtistOrdinaryEncodedBodyAllowance(t *testing.T) {
 func initialArtistForm(t *testing.T, f *recordingIdentityWeb) url.Values {
 	t.Helper()
 	v := classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
-	v.Set("note", "Separate identity evidence")
+	v.Set("initial_note", "Separate identity evidence")
 	v.Set("designation:COMMENT", "keep")
 	v.Set("complete", "yes")
 
@@ -205,7 +205,7 @@ func TestArtistInitialRecoverableValidationKeepsEditsNotConsent(t *testing.T) {
 	v.Set("itunes_artist_note", "Recoverable <store note>")
 	v.Set("identifier_note", "Recoverable <identifier note>")
 	v.Set("profile", "7")
-	v.Set("note", "") // A normal missing-evidence error, not malformed shape.
+	v.Set("initial_note", "") // A normal missing-evidence error, not malformed shape.
 	w := f.request("POST", "/review/initial", v.Encode(), "")
 	if w.Code != 400 {
 		t.Fatal("missing identity evidence accepted", w.Code)

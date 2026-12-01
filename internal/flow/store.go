@@ -1052,6 +1052,10 @@ func jobForSave(j Job) Job {
 		j.SearchVariantRequest = nil
 	}
 	if j.InitialReview != nil && j.InitialReview.Revision != j.Revision {
+		// Older batch reviews stored batch evidence in the ordinary draft note.
+		if j.LegacyBatchDraftNote() {
+			j.DraftNote = ""
+		}
 		j.InitialReview = nil
 	}
 	if j.FirstChinesePreview != nil && j.FirstChinesePreview.Preview.Revision != j.Revision {

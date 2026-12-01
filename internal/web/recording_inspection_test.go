@@ -336,6 +336,7 @@ func TestRecordingInspectionProtectedOrdinaryForms(t *testing.T) {
 				actual := classicalApprovalForm(t, selected.Body.String())
 
 				actual.Set("complete", "yes")
+				actual.Set("initial_note", "Separate initial identity evidence")
 				if w := request("POST", "/review/initial", actual, ""); w.Code != 200 {
 					t.Fatal("new release input broke ordinary initial-review saving", w.Code, w.Body.String())
 				}

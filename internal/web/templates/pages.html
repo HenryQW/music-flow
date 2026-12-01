@@ -88,7 +88,7 @@
       <div class="alert alert-danger" role="alert">{{template "icon" "warning"}}<div><h2>Action not completed</h2><p>{{humanize .Error}}</p>
         {{if eq .Title "Classical mapping"}}<p><a href="#mapping-rejected">Check rejected fields</a>{{if and (not .ClassicalMapping.Problem) (not .ClassicalMapping.Job.Classical)}} · <a href="#mapping-principals">Check principal credits</a>{{end}}</p>{{end}}
         {{if eq .Title "Reviewed initial library"}}<p><a href="#initial-selection">Check selected reviews</a></p>{{end}}
-        {{if .InitialInputs}}<p><a href="#initial-submitted">Check submitted review fields</a>{{if .Job.CanPrepareInitial}} · <a href="#note">Check identity evidence</a> · <a href="#complete">Check completed-import confirmation</a>{{end}}</p>{{end}}
+        {{if .InitialInputs}}<p><a href="#initial-submitted">Check submitted review fields</a>{{if .Job.CanPrepareInitial}} · <a href="#initial-note">Check batch review evidence</a> · <a href="#initial-complete">Check completed-import confirmation</a>{{end}}</p>{{end}}
         {{- if eq .Title "Correct genre"}}<p><a href="#submitted-genre">Check submitted genre fields</a></p>{{if not .Blocked}}<p><a href="#genre-value">Check exact GENRE</a> · <a href="#genre-select">Select GENRE</a> · <a href="#genre-note">Check independent genre rationale</a></p>{{end}}{{end}}
       {{- if eq .Title "Correct title and artists"}}<p><a href="#submitted-correction">Check submitted correction fields</a></p>{{if not .Blocked}}<p><a href="#correction-title">Check Title</a> · <a href="#correction-artists">Check Artists</a> · <a href="#correction-note">Check original-credit evidence</a></p>{{end}}{{end}}
         {{- if and (eq .Title "Instrumental status") (not .Blocked)}}{{if fieldError .Error "record instrumental evidence"}}<p><a href="#instrumental-note">Go to instrumental evidence</a></p>{{end}}{{end}}
@@ -402,7 +402,7 @@
 {{- if .Job.Warning}}
 <p class="track-note">{{optionalWarning .Job.Warning}}</p>
 {{- end}}
-{{if ne .Job.State "review"}}{{template "source-credits-and-tags" .}}{{end}}
+{{if or (ne .Job.State "review") (and .Job.WrongMatch (not .Job.Fresh))}}{{template "source-credits-and-tags" .}}{{end}}
 {{- if and .Job.Title (not .Job.Fresh)}}
 <section class="panel lookup" aria-labelledby="saved-title-heading"><div class="panel-head"><h2 id="saved-title-heading">Saved MusicBrainz title decision</h2><p>{{.Job.Title.Evidence.TrackTitle}}</p><p>Release {{.Job.Title.Evidence.Release}}, release track {{.Job.Title.Evidence.ReleaseTrack}}, recording {{.Job.Title.Evidence.Recording}}.</p><p>Original-title evidence: {{.Job.Title.Note}}</p>{{with .Job.Title.Authority}}<p>Accepted identity reference for the lookup only: <span class="value">{{.}}</span>.</p>{{end}}<p class="hint">Rebuilds and same-identity links keep this historical decision. It is not necessarily the current title after a manual correction. A named MusicBrainz title refresh needs current MusicBrainz field provenance as well as current-source approval; manual titles cannot use it. Identifier verification remains separate.</p></div></section>
 {{- end}}
@@ -523,6 +523,11 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
     {{if and $different (not .Job.DraftNote)}}
     <label for="replacement-evidence" class="form-label">Evidence for the replacement identity</label>
     <textarea class="form-control" name="note" id="replacement-evidence" maxlength="2000" required>{{.Note}}</textarea>
+    {{else if and $different .Note (ne .Note .Job.DraftNote)}}
+    <p>Submitted identity evidence, not saved: <span class="value">{{.Note}}</span></p>
+    {{else if and (not $different) .Note}}
+    <label for="approval-evidence" class="form-label">Individual identity evidence (optional)</label>
+    <textarea class="form-control" name="note" id="approval-evidence" maxlength="2000">{{.Note}}</textarea>
     {{end}}
     <div>
       <label for="approval-profile" class="form-label">Output profile for this approval</label>
@@ -616,6 +621,7 @@ corrections; it approves nothing and changes no file. */}}
   <div class="panel-head">
     <h2 id="identity-title">{{if .Job.WrongMatch}}Correct the rejected identity{{else}}Same or different identity?{{end}}</h2>
     <p>{{if .Job.WrongMatch}}Compare the rejected approval with the source tags. Record the evidence for the replacement below.{{else}}Compare the saved approval with this unapproved source version.{{end}}</p>
+    {{with .Job.ApprovalNote}}<p>Previous approval evidence (historical, source version {{if $.Job.ApprovedSourceHash}}<span class="path">{{$.Job.ApprovedSourceHash}}</span>{{else}}unknown{{end}}): <span class="value">{{.}}</span></p>{{end}}
   </div>
   <div class="compare-cols" aria-hidden="true"><span>Field</span><span>Saved approval</span><span>New source</span></div>
   {{- range .Identity}}

@@ -22,10 +22,10 @@
 <p>Saving confirms the import is complete. Processing requires separate approval.</p>
 {{with .Job.InitialReview}}<p><strong>Complete review saved UNAPPROVED</strong> at revision {{.Revision}}, source version <span class="path">{{.SourceHash}}</span>. Profile: {{profileSummary .Input.Profile}}. Completed import was explicitly confirmed. <a href="/initial">Select saved reviews</a> for separate processing consent.</p>{{end}}
 {{with .Job.DraftClassical}}{{template "initial-mapping" .}}{{end}}
-<label for="note" class="form-label">Batch review evidence</label>
-<textarea class="form-control" name="note" id="note" rows="2" maxlength="2000">{{.Note}}</textarea>
+<label for="initial-note" class="form-label">Batch review evidence</label>
+<textarea class="form-control" name="initial_note" id="initial-note" rows="2" maxlength="2000">{{.InitialNote}}</textarea>
 <input type="hidden" name="initial_source" value="{{.Job.SourceHash}}">
-<button class="btn btn-secondary" type="submit" name="complete" value="yes" formaction="/review/initial" formnovalidate>Save for batch</button>
+<button class="btn btn-secondary" id="initial-complete" type="submit" name="complete" value="yes" formaction="/review/initial" formnovalidate>Save for batch</button>
 
 </section>
 {{end}}{{end}}

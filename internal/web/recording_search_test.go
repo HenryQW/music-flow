@@ -231,6 +231,7 @@ func TestRecordingSearchProtectedOrdinaryForm(t *testing.T) {
 				ordinaryValues := classicalApprovalForm(t, page)
 
 				ordinaryValues.Set("complete", "yes")
+				ordinaryValues.Set("initial_note", "Separate initial identity evidence")
 				if w := request("POST", "/review/initial", ordinaryValues, ""); w.Code != 200 {
 					t.Fatal("search broke the ordinary first-approval save", w.Code, w.Body.String())
 				}

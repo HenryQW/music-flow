@@ -26,7 +26,7 @@ func TestWrongMatchForm(t *testing.T) {
 	if b, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.1", "-ac", "2", source).CombinedOutput(); err != nil {
 		t.Fatal(string(b), err)
 	}
-	if err := taglib.WriteTags(source, map[string][]string{"TITLE": {"Track"}, "ARTIST": {"Artist"}, "ALBUM": {"Album"}, "ALBUMARTIST": {"Artist"}, "TRACKNUMBER": {"1"}, "DISCNUMBER": {"1"}}, taglib.Clear); err != nil {
+	if err := taglib.WriteTags(source, map[string][]string{"TITLE": {"Track"}, "ARTIST": {"Artist"}, "ALBUM": {"Album"}, "ALBUMARTIST": {"Artist"}, "TRACKNUMBER": {"1"}, "DISCNUMBER": {"1"}, "COMPOSER": {"Raw <composer>"}, "COMMENT": {"Raw <comment>"}}, taglib.Clear); err != nil {
 		t.Fatal(err)
 	}
 	s, err := flow.Open(filepath.Join(dir, "data"), input, filepath.Join(dir, "output"))
@@ -104,6 +104,14 @@ func TestWrongMatchForm(t *testing.T) {
 	w = request("GET", "/review?id=1", nil)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Correct the rejected identity") || strings.Contains(w.Body.String(), `action="/approve"`) {
 		t.Fatal("disputed identity offered ordinary approval", w.Code)
+	}
+	for _, value := range []string{"Raw &lt;composer&gt;", "Raw &lt;comment&gt;", "Previous approval evidence (historical"} {
+		if !strings.Contains(w.Body.String(), value) {
+			t.Fatal("wrong-match comparison lost source or historical evidence", value)
+		}
+	}
+	if strings.Count(w.Body.String(), `id="credits"`) != 1 || strings.Count(w.Body.String(), "Imported tags (") != 1 {
+		t.Fatal("wrong-match comparison must show one copy of source details")
 	}
 	j, err = s.Get(1)
 	if err != nil || !j.WrongMatch || j.State != "review" {

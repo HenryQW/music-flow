@@ -227,15 +227,23 @@ func TestEditionReuseRealApprovalForms(t *testing.T) {
 			form.Set("note", "Independent recording/performance <approval>")
 			path := "/approve"
 			if initial {
+				form.Set("initial_note", "Independent recording/performance <approval>")
 				path = "/review/initial"
 
 			}
-			for _, gate := range []string{"note", "complete", "profile", "duplicate", "query", "unknown"} {
+			gates := []string{"complete", "profile", "duplicate", "query", "unknown"}
+			if initial {
+				gates = append(gates, "note")
+			}
+			for _, gate := range gates {
 				bad, _ := url.ParseQuery(form.Encode())
 				requestPath := path
 				switch gate {
 				case "note":
 					bad.Set("note", "")
+					if initial {
+						bad.Set("initial_note", "")
+					}
 				case "complete":
 					bad.Del("complete")
 				case "accept":

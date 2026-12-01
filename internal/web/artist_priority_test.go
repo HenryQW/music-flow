@@ -127,7 +127,7 @@ func TestArtistPriorityWebBothApprovalsAndFrozenEvidence(t *testing.T) {
 			v.Set("complete", "yes")
 			v.Set("profile", "1")
 			if initial {
-
+				v.Set("initial_note", "Separate processing identity evidence")
 				if w := f.request("POST", "/review/initial", v.Encode(), ""); w.Code != 200 {
 					t.Fatal(w.Code, w.Body.String())
 				}

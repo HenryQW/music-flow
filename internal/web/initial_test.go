@@ -77,7 +77,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 		t.Fatal("completion must only come from the chosen submitter; inactive searches must be folded")
 	}
 	csrf := token.FindStringSubmatch(page)[1]
-	form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {j.SourceHash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "note": {"Identity <script>private</script>"}, "profile": {"7"}, "complete": {"yes"}, "identifier_note": {"Identifier <evidence>"}, "designation:COMMENT": {"uncertain"}, "relationship_note": {"Unsubmitted <relationship> evidence"}}
+	form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {j.SourceHash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "initial_note": {"Identity <script>private</script>"}, "profile": {"7"}, "complete": {"yes"}, "identifier_note": {"Identifier <evidence>"}, "designation:COMMENT": {"uncertain"}, "relationship_note": {"Unsubmitted <relationship> evidence"}}
 	for _, key := range flow.Core {
 		form[key] = []string{j.Proposed.Value(key)}
 	}
@@ -95,7 +95,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 	}{
 		{"id", []string{"invalid"}}, {"id", []string{"999999"}},
 		{"complete", nil}, {"complete", []string{"yes", "yes"}}, {"profile", nil}, {"profile", []string{"7", "0"}},
-		{"initial_source", []string{"wrong"}}, {"title_order", []string{"wrong"}}, {"TITLE", []string{"One", "Two"}}, {"note", []string{"One", "Two"}},
+		{"initial_source", []string{"wrong"}}, {"title_order", []string{"wrong"}}, {"TITLE", []string{"One", "Two"}}, {"initial_note", []string{"One", "Two"}},
 		{"designation:COMMENT", nil}, {"designation:COMMENT", []string{""}}, {"designation:COMMENT", []string{"uncertain", "verify"}}, {"keep_musicbrainz", []string{"maybe"}}, {"unexpected", []string{"<unsafe>"}},
 	} {
 		values := clone()
@@ -118,7 +118,13 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 			t.Fatal("rejection saved work", trial.key)
 		}
 	}
-	w := request("POST", "/review/initial", form)
+	missing := clone()
+	missing.Set("initial_note", "")
+	w := request("POST", "/review/initial", missing)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), `href="#initial-note"`) || !strings.Contains(w.Body.String(), `href="#initial-complete"`) {
+		t.Fatal("batch error links did not lead to batch controls", w.Code)
+	}
+	w = request("POST", "/review/initial", form)
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -126,7 +132,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 		t.Fatal("save lost unsubmitted review choices")
 	}
 	saved, _ := s.Get(j.ID)
-	if saved.InitialReview == nil || saved.Approved != nil || saved.State != "review" || saved.Profile != j.Profile {
+	if saved.InitialReview == nil || saved.Approved != nil || saved.State != "review" || saved.Profile != j.Profile || saved.DraftNote != "" {
 		t.Fatal("save changed approval or profile")
 	}
 	page = request("GET", "/review?id=1", nil).Body.String()
@@ -134,7 +140,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 		t.Fatal("saved review inputs lost on reload")
 	}
 	// A stale tab cannot transfer its edits to the saved revision.
-	form.Set("note", "Stale <note>")
+	form.Set("initial_note", "Stale <note>")
 	if w = request("POST", "/review/initial", form); w.Code != 400 || !strings.Contains(w.Body.String(), "Stale &lt;note&gt;") {
 		t.Fatal("stale request lost evidence")
 	}
@@ -291,5 +297,45 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 	}
 	if w = request("POST", "/initial/apply", consent); w.Code != 400 {
 		t.Fatal("consent replay accepted")
+	}
+	page = request("GET", "/review?id=2", nil).Body.String()
+	individual := classicalApprovalForm(t, page)
+	individual.Set("initial_note", "Only batch evidence")
+	individual.Set("profile", "7")
+	individual.Set("complete", "yes")
+	individual.Set("designation:COMMENT", "uncertain")
+	if w = request("POST", "/review/initial", individual); w.Code != 200 {
+		t.Fatal("batch preparation", w.Code, w.Body.String())
+	}
+	unselected, _ = s.Get(2)
+	if unselected.DraftNote != "" {
+		t.Fatal("batch evidence stored as ordinary draft", unselected.DraftNote)
+	}
+	// A new review may independently use the same words for both decisions.
+	if _, err = db.Exec("UPDATE jobs SET body=json_set(body, '$.DraftNote', ?) WHERE id=?", "Only batch evidence", unselected.ID); err != nil {
+		t.Fatal(err)
+	}
+	page = request("GET", "/review?id=2", nil).Body.String()
+	if classicalApprovalForm(t, page).Get("note") != "Only batch evidence" {
+		t.Fatal("independent draft was mistaken for legacy batch evidence")
+	}
+	// Simulate a saved review written by the previous version.
+	if _, err = db.Exec("UPDATE jobs SET body=json_remove(json_set(body, '$.DraftNote', ?), '$.InitialReview.SeparateDraftNote') WHERE id=?", "Only batch evidence", unselected.ID); err != nil {
+		t.Fatal(err)
+	}
+	page = request("GET", "/review?id=2", nil).Body.String()
+	individual = classicalApprovalForm(t, page)
+	if individual.Get("note") != "" || individual.Get("initial_note") != "Only batch evidence" {
+		t.Fatal("legacy batch evidence entered individual form")
+	}
+	individual.Set("profile", "7")
+	individual.Set("complete", "yes")
+	individual.Set("designation:COMMENT", "uncertain")
+	if w = request("POST", "/approve", individual); w.Code != 303 {
+		t.Fatal("individual approval refused", w.Code, w.Body.String())
+	}
+	unselected, _ = s.Get(2)
+	if unselected.ApprovalNote != "" {
+		t.Fatal("batch evidence became individual approval evidence", unselected.ApprovalNote)
 	}
 }
