@@ -213,9 +213,6 @@ func TestRecordingSearchEvidenceRetention(t *testing.T) {
 	if !reflect.DeepEqual(recoveryFiles(t, s), filesBefore) {
 		t.Fatal("search changed source or output files")
 	}
-	if err := s.Approve(j.ID, j.Revision, j.Proposed, "", false, false, false, true, j.Profile); err == nil {
-		t.Fatal("discovery replaced written identity evidence")
-	}
 	if calls != 5 {
 		t.Fatal("unexpected requests or cache", calls)
 	}

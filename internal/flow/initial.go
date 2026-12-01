@@ -525,6 +525,9 @@ func (s *Store) constructInitial(ctx context.Context, j *Job, input ApprovalInpu
 	if !j.CanPrepareInitial() {
 		return errors.New("this track is not eligible for first-approval processing")
 	}
+	if strings.TrimSpace(input.Note) == "" {
+		return errors.New("record the evidence used for this manual identity decision (up to 2000 characters)")
+	}
 	// Accepted classification is individual-approval only.
 	if j.DraftClassification != nil {
 		return errClassificationDraft

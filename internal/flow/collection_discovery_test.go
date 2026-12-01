@@ -494,9 +494,6 @@ func TestCollectionDiscoveryBothApprovalBoundariesAndLateResults(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				if err := s.Approve(j.ID, j.Revision, j.Proposed, "", false, false, false, true, j.Profile); err == nil {
-					t.Fatal("candidate supplied identity evidence")
-				}
 				if err := s.Approve(j.ID, j.Revision, j.Proposed, "Separate identity evidence", false, false, false, false, j.Profile); err == nil {
 					t.Fatal("candidate supplied completed-import consent")
 				}

@@ -5,6 +5,16 @@ document.documentElement.classList.add('js');
 document.addEventListener('htmx:before:request', function (event) {
   if (document.hidden && event.target.hasAttribute('hx-get')) event.preventDefault();
 });
+// Carry open track controls into a refreshed Jobs list. Use the new forms and revisions.
+document.addEventListener('htmx:before:swap', function (event) {
+  for (const {target, fragment} of event.detail.tasks) {
+    if (target?.id !== 'job-list') continue;
+    for (const tools of target.querySelectorAll('.job-tools[open]')) {
+      const next = fragment.getElementById(tools.id);
+      if (next) next.open = true;
+    }
+  }
+});
 // Ordinary forms work without this enhancement. Disable duplicate submissions.
 // htmx queues its own requests, and disabling a focused button would lose focus.
 // Buttons are disabled after the browser has read the form: a disabled submit
@@ -360,7 +370,7 @@ if (policyEditor) {
     if (input && flag === 'lock' && enabled) params.set(key, input.value);
     pending++;
     control.setAttribute('aria-busy', 'true');
-    status.textContent = 'Saving…';
+    status.textContent = '';
     queue = queue.then(async function () {
       params.set('revision', policyEditor.dataset.revision);
       try {
@@ -380,7 +390,6 @@ if (policyEditor) {
             }
           }
         }
-        status.textContent = 'Saved.';
       } catch (error) {
         control.checked = !enabled;
         status.textContent = error instanceof TypeError ? 'Save unconfirmed. Copy unsaved edits before reloading.' : error.message;

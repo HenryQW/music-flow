@@ -2159,9 +2159,6 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	if note == "" && different {
 		return errors.New("record the evidence that this source is a different recording or edition (up to 2000 characters)")
 	}
-	if note == "" {
-		return errors.New("record the evidence used for this manual identity decision (up to 2000 characters); an iTunes candidate alone does not verify identity")
-	}
 	if !j.Fresh() && !sameIdentity {
 		return errors.New("confirm the unchanged recording and edition to carry corrections forward")
 	}

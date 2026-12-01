@@ -19,11 +19,13 @@
 {{define "initial-prepare"}}{{if .Job.CanPrepareInitial}}
 <section aria-labelledby="initial-prepare-title"><h3 id="initial-prepare-title">Save for reviewed initial-library processing</h3>
 <p>Save this track for later initial-library selection.</p><details class="panel-details"><summary>Details</summary><p>This saves normal approval inputs and separately reviewed drafts. The track must have no prior approval, output, source link or processing attempt.</p></details>
-<p>Save the complete review again after any change.</p>
+<p>Saving confirms the import is complete. Processing requires separate approval.</p>
 {{with .Job.InitialReview}}<p><strong>Complete review saved UNAPPROVED</strong> at revision {{.Revision}}, source version <span class="path">{{.SourceHash}}</span>. Profile: {{profileSummary .Input.Profile}}. Completed import was explicitly confirmed. <a href="/initial">Select saved reviews</a> for separate processing consent.</p>{{end}}
 {{with .Job.DraftClassical}}{{template "initial-mapping" .}}{{end}}
+<label for="note" class="form-label">Batch review evidence</label>
+<textarea class="form-control" name="note" id="note" rows="2" maxlength="2000">{{.Note}}</textarea>
 <input type="hidden" name="initial_source" value="{{.Job.SourceHash}}">
-<button class="btn btn-secondary" type="submit" name="complete" value="yes" formaction="/review/initial" formnovalidate>Confirm import complete and save review unapproved</button>
+<button class="btn btn-secondary" type="submit" name="complete" value="yes" formaction="/review/initial" formnovalidate>Save for batch</button>
 
 </section>
 {{end}}{{end}}

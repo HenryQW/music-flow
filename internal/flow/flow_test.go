@@ -169,9 +169,6 @@ func TestManualApprovalAndSavedRebuild(t *testing.T) {
 			m := j.Proposed
 			m.Tags["TITLE"] = []string{"手动更正"}
 			m.Tags["MUSICBRAINZ_TRACKID"] = []string{"must-not-be-accepted"}
-			if e = s.Approve(j.ID, j.Revision, m, "", false, false, false, true, j.Profile); e == nil {
-				t.Fatal("missing identity evidence accepted")
-			}
 			if e = s.Approve(j.ID, j.Revision, m, "Synthetic release material and listening check; no catalogue identifier.", false, false, false, true, j.Profile); e != nil {
 				t.Fatal(e)
 			}
@@ -2049,13 +2046,10 @@ func TestLookupKeepsEditionEvidenceSeparate(t *testing.T) {
 		t.Fatal(e)
 	}
 	j = mustJob(t, s)
-	// Candidate evidence cannot replace the written note; the manual album stays manual.
+	// The manual album stays manual when a candidate is selected.
 	m := Metadata{Tags: map[string][]string{}}
 	for _, k := range Core {
 		m.Tags[k] = strings.Split(j.Shown(k), "\n")
-	}
-	if e := s.Approve(j.ID, j.Revision, m, "", false, false, false, true, j.Profile); e == nil {
-		t.Fatal("candidate replaced written identity evidence")
 	}
 	if e := s.Approve(j.ID, j.Revision, m, "Booklet and listening check", false, false, false, true, j.Profile); e != nil {
 		t.Fatal(e)
@@ -2332,8 +2326,8 @@ func TestLookupFailuresKeepProposalAndCorrections(t *testing.T) {
 		t.Fatal("old lookup evidence survived a new source version")
 	}
 	m := Metadata{Tags: map[string][]string{"TITLE": {"晴天"}, "ARTIST": {"周杰倫"}, "ALBUM": {"葉惠美"}, "ALBUMARTIST": {"周杰倫"}, "DISCNUMBER": {"1/1"}, "TRACKNUMBER": {"3/11"}}}
-	if e := s.Approve(j.ID, j.Revision, m, "", false, false, false, true, j.Profile); e == nil {
-		t.Fatal("approval without evidence accepted after the source changed")
+	if e := s.Approve(j.ID, j.Revision, m, "", false, false, false, true, j.Profile); e != nil {
+		t.Fatal(e)
 	}
 }
 
@@ -2674,10 +2668,7 @@ func TestMusicBrainzEvidenceNeedsExplicitApproval(t *testing.T) {
 		t.Fatal(e)
 	}
 	j = check(false)
-	// Evidence never replaces the written decision. Saving it keeps every value.
-	if e := s.Approve(j.ID, j.Revision, metadata(), "", false, true, false, true, j.Profile); e == nil {
-		t.Fatal("MusicBrainz evidence approved without written evidence")
-	}
+	// Saving the evidence keeps every value.
 	if e := s.Approve(j.ID, j.Revision, metadata(), "Release material", false, true, false, true, j.Profile); e != nil {
 		t.Fatal(e)
 	}
@@ -3198,12 +3189,9 @@ func TestAcoustIDEvidenceNeedsExplicitApproval(t *testing.T) {
 	if j = mustJob(t, s); j.AcoustID != nil || len(s.slots) != 0 {
 		t.Fatal("evidence kept for a new source version, or a refused request kept its slot")
 	}
-	// Saving the evidence keeps every value and still needs written evidence.
+	// Saving the evidence keeps every value.
 	answer(200, `{"status":"ok","results":[{"id":"`+acTrack+`","score":0.93,"recordings":[{"id":"`+mbOther+`"}]}]}`)
 	j = check(nil)
-	if e := s.Approve(j.ID, j.Revision, metadata(), "", false, false, true, true, j.Profile); e == nil {
-		t.Fatal("AcoustID evidence approved without written evidence")
-	}
 	if e := s.Approve(j.ID, j.Revision, metadata(), "Release material", false, false, true, true, j.Profile); e != nil {
 		t.Fatal(e)
 	}

@@ -253,7 +253,7 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 		t.Fatal("sign-in failed")
 	}
 	discoveryPage := request("GET", "/jobs", nil).Body.String()
-	if !strings.Contains(discoveryPage, "Scan: not started") || !strings.Contains(discoveryPage, "Import completion is not established") {
+	if !strings.Contains(discoveryPage, "Scan: not started") || !strings.Contains(discoveryPage, "Confirm the import has finished before approval") {
 		t.Fatal("Jobs does not show discovery and import state")
 	}
 	csrf := csrfPattern.FindStringSubmatch(discoveryPage)[1]

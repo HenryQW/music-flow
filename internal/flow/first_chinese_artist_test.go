@@ -63,9 +63,6 @@ func TestFirstChineseArtistBothApprovals(t *testing.T) {
 			if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Identity", false, false, false, false, j.Profile); err == nil {
 				t.Fatal("import consent bypassed")
 			}
-			if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "", false, false, false, true, j.Profile); err == nil {
-				t.Fatal("identity evidence bypassed")
-			}
 			s.Close()
 			s = reopen()
 			j = jobAt(t, s, j.Source)

@@ -90,7 +90,7 @@ func TestDiscoveryOutputDiagnosticsOnManualScan(t *testing.T) {
 			if sourceState == "permission" {
 				diagnostic = "SOURCE"
 			}
-			if w.Code != 400 || !strings.Contains(w.Body.String(), "Independent owned output check: error") || !strings.Contains(w.Body.String(), diagnostic) || !strings.Contains(w.Body.String(), "bad&lt;script&gt;.flac") || strings.Contains(w.Body.String(), "bad<script>.flac") {
+			if w.Code != 400 || !strings.Contains(w.Body.String(), "Output check: error") || !strings.Contains(w.Body.String(), diagnostic) || !strings.Contains(w.Body.String(), "bad&lt;script&gt;.flac") || strings.Contains(w.Body.String(), "bad<script>.flac") {
 				t.Fatal("manual scan hid or failed to escape output evidence errors", w.Code, w.Body.String())
 			}
 			if sourceState == "permission" {
@@ -108,7 +108,7 @@ func TestDiscoveryOutputDiagnosticsOnManualScan(t *testing.T) {
 			if w = request("POST", "/scan", url.Values{"csrf": {csrf}}); w.Code != 303 {
 				t.Fatal("manual scan could not hold missing owned output", w.Code, w.Body.String())
 			}
-			if page = request("GET", "/jobs", nil).Body.String(); !strings.Contains(page, "Independent owned output check: complete") || !strings.Contains(page, "Check outputs") {
+			if page = request("GET", "/jobs", nil).Body.String(); !strings.Contains(page, "Output check: complete") || !strings.Contains(page, "Check outputs") {
 				t.Fatal("manual scan hold or audit completion not visible")
 			}
 		})

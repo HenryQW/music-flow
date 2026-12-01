@@ -1445,8 +1445,19 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 			return
 		}
 	}
+	if len(r.PostForm[flow.NoteField]) > 1 {
+		http.Error(w, "review field note is repeated", http.StatusBadRequest)
+		return
+	}
 	values := submitted(r)
-	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.FormValue("note"), RelationshipNote: r.PostForm.Get("relationship_note"), ImportComplete: len(r.PostForm["complete"]) == 1 && r.PostForm.Get("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
+	note, present := values[flow.NoteField]
+	if !present || strings.TrimSpace(note) == "" {
+		note = j.DraftNote
+		if note == "" && !j.Fresh() {
+			note = j.ApprovalNote
+		}
+	}
+	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: note, RelationshipNote: r.PostForm.Get("relationship_note"), ImportComplete: len(r.PostForm["complete"]) == 1 && r.PostForm.Get("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
 	p.ApprovalProfile = r.PostForm.Get("profile")
 	if r.PostForm.Get("revision") == strconv.Itoa(j.Revision) {
 		p.MatchTerms = matchTerms(r)

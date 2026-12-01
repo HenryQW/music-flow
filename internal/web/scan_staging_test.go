@@ -78,7 +78,7 @@ func TestScanStagingAdvisoryAfterRestart(t *testing.T) {
 	if len(csrf) != 2 {
 		t.Fatal("jobs token missing")
 	}
-	for _, text := range []string{"Private staging check", "<code>lookup-</code>", "fingerprint-</code>: 1", "<code>job-</code>: 1", "may be active or left over", "ownership is unknown", "Stop the service before inspecting", "Do not remove publication staging"} {
+	for _, text := range []string{"Private staging check", "1 work entry", "1 publication entry", "Ownership unknown", "Stop the service before inspection", "Keep publication staging files"} {
 		if !strings.Contains(jobs.Body.String(), text) {
 			t.Fatalf("missing %q", text)
 		}
@@ -95,7 +95,7 @@ func TestScanStagingAdvisoryAfterRestart(t *testing.T) {
 		}
 	}
 	jobs = request("GET", "/jobs", nil, signed.Result().Cookies())
-	if !strings.Contains(jobs.Body.String(), "fingerprint-</code>: 3") {
+	if !strings.Contains(jobs.Body.String(), "3 work entries") {
 		t.Fatal("lookup and fingerprint copies were not reported")
 	}
 	for _, name := range []string{"lookup-possible", "fingerprint-possible"} {
@@ -107,17 +107,14 @@ func TestScanStagingAdvisoryAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs = request("GET", "/jobs", nil, signed.Result().Cookies())
-	if !strings.Contains(jobs.Body.String(), "<code>job-</code>: 1") || !strings.Contains(jobs.Body.String(), "Stop the service before inspecting private staging") {
+	if !strings.Contains(jobs.Body.String(), "1 publication entry") || !strings.Contains(jobs.Body.String(), "Stop the service before inspection") {
 		t.Fatal("publication-only staging needs safe inspection guidance")
 	}
 	if err := os.Rename(publication, filepath.Join(filepath.Dir(stage), "renamed-publication")); err != nil {
 		t.Fatal(err)
 	}
 	jobs = request("GET", "/jobs", nil, signed.Result().Cookies())
-	if !strings.Contains(jobs.Body.String(), "No matching names do not prove staging is clear") || !strings.Contains(jobs.Body.String(), "renamed or unidentified leftovers may exist") {
-		t.Fatal("zero-match limitation missing")
-	}
-	if strings.Contains(jobs.Body.String(), "Stop the service before inspecting private staging") {
+	if strings.Contains(jobs.Body.String(), "Private staging check") || strings.Contains(jobs.Body.String(), "Stop the service before inspection") {
 		t.Fatal("zero matches should not suggest inspection")
 	}
 	if err := os.Rename(filepath.Join(filepath.Dir(stage), "renamed-publication"), publication); err != nil {
@@ -134,7 +131,7 @@ func TestScanStagingAdvisoryAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs = request("GET", "/jobs", nil, signed.Result().Cookies())
-	if jobs.Code != http.StatusOK || !strings.Contains(jobs.Body.String(), "The check was incomplete") {
+	if jobs.Code != http.StatusOK || !strings.Contains(jobs.Body.String(), "Private staging check incomplete") {
 		t.Fatal("incomplete check not shown", jobs.Code)
 	}
 	if err := os.Remove(staging); err != nil {

@@ -18,7 +18,10 @@ func recordingObservationFields(r *http.Request, action string) error {
 	if r.URL.RawQuery != "" {
 		return errors.New("recording observation requires form fields only, with no query string")
 	}
-	required := append([]string{"csrf", "id", "revision", "note"}, flow.Core...)
+	required := append([]string{"csrf", "id", "revision"}, flow.Core...)
+	if _, ok := r.PostForm[flow.NoteField]; ok {
+		required = append(required, flow.NoteField)
+	}
 	if action != "" {
 		required = append(required, action)
 	}

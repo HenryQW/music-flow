@@ -65,9 +65,9 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 	}
 	page = request("GET", "/review?id=1", nil).Body.String()
 	for _, control := range []string{
-		`name="complete" value="yes" formaction="/review/initial" formnovalidate>Confirm import complete and save review unapproved</button>`,
-		`name="complete" value="yes" formaction="/approve/next">Confirm import complete, approve track and queue, then review next</button>`,
-		`name="complete" value="yes" id="approve-button">Confirm import complete, approve track and queue</button>`,
+		`name="complete" value="yes" formaction="/review/initial" formnovalidate>Save for batch</button>`,
+		`name="complete" value="yes" formaction="/approve/next">Approve &amp; next</button>`,
+		`name="complete" value="yes" id="approve-button">Approve</button>`,
 	} {
 		if !strings.Contains(page, control) {
 			t.Fatalf("missing explicit completion submitter %q", control)
