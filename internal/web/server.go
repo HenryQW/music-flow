@@ -1421,7 +1421,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 	s.render(w, p, 200, "")
 }
 func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
-	for _, key := range []string{"id", "revision", "initial_source", "initial_note"} {
+	for _, key := range []string{"id", "initial_source", "initial_note"} {
 		if len(r.PostForm[key]) > 1 {
 			s.initialError(w, r, fmt.Sprintf("review field %s is repeated", key), http.StatusBadRequest)
 			return
@@ -1439,6 +1439,11 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 			return
 		}
 		jobReadError(w, r, e)
+		return
+	}
+	if len(r.PostForm["revision"]) > 1 {
+		p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Error: "review field revision is repeated", RelationshipInputs: initialSubmitted(r)}, nil)
+		s.render(w, p, http.StatusBadRequest, "")
 		return
 	}
 	// Promotion consumes only an exact protected ordinary approval request.
