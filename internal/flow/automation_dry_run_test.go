@@ -65,7 +65,7 @@ func (f dryRunFixture) serveRelease(position int, length int64) {
 	f.mb.respond(func(w http.ResponseWriter, r *http.Request) bool {
 		track := map[string]any{"id": mbTrack, "position": position, "title": "合成曲", "length": length, "artist-credit": credit,
 			"recording": map[string]any{"id": mbRecording, "title": "合成曲", "artist-credit": credit}}
-		json.NewEncoder(w).Encode(map[string]any{"id": mbReleaseID, "title": "测试专辑", "artist-credit": credit,
+		json.NewEncoder(w).Encode(map[string]any{"id": mbReleaseID, "title": "测试专辑", "artist-credit": credit, "release-group": map[string]string{"id": queueGroup},
 			"media": []any{map[string]any{"position": 1, "track-count": 1, "tracks": []any{track}}}})
 		return true
 	})
@@ -597,10 +597,6 @@ func TestAutomationDryRunStalePriorityAndMembership(t *testing.T) {
 	s := f.s
 	j := mustJob(t, s)
 	order := s.Settings().Priority
-	j.DraftResolution = j.resolveTitles(order, j.Shown)
-	if err := s.save(&j); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(json_remove(body,'$.State'),'$.state','review') WHERE id=?`, j.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -629,16 +625,9 @@ func TestAutomationDryRunStalePriorityAndMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkStale("metadata source priority changed")
-	if core := failedRules(evaluate(t, s, 1).Runs[0])[RuleCore]; !strings.Contains(core, "source order changed") {
-		t.Fatalf("changed priority passed Core: %q", core)
-	}
-	j.DraftResolution = j.resolveTitles(order, j.Shown)
-	if err := s.save(&j); err != nil {
-		t.Fatal(err)
-	}
 	before := evaluate(t, s, 1)
 	if before.Approve != 1 {
-		t.Fatalf("new resolution did not pass: %+v", before.Runs)
+		t.Fatalf("new priority did not pass: %+v", before.Runs)
 	}
 	if _, err := s.db.Exec(`INSERT INTO edition_capacity_holds(job,body_hash) VALUES(?,?)`, j.ID, editionBodyDigest("synthetic hold")); err != nil {
 		t.Fatal(err)

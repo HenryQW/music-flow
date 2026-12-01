@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS auto_match_policy(id INTEGER PRIMARY KEY CHECK(id=1),
 INSERT INTO auto_match_policy(id,enabled,revision) VALUES(1,1,0) ON CONFLICT(id) DO NOTHING;
 UPDATE auto_match_policy SET enabled=1,revision=1 WHERE id=1 AND enabled=0 AND revision=0;
 CREATE TABLE IF NOT EXISTS auto_match_results(job INTEGER PRIMARY KEY, token TEXT NOT NULL, status TEXT NOT NULL, body BLOB NOT NULL, attempts INTEGER NOT NULL, due INTEGER NOT NULL, stopped INTEGER NOT NULL, witness TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS auto_match_history(id INTEGER PRIMARY KEY, lifetime INTEGER NOT NULL, source_hash TEXT NOT NULL, revision INTEGER NOT NULL, at INTEGER NOT NULL, body BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS auto_match_history_job_id ON auto_match_history(lifetime,id DESC);
 CREATE TABLE IF NOT EXISTS auto_match_projection(job INTEGER PRIMARY KEY, token TEXT NOT NULL, eligible INTEGER NOT NULL, queued INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE TRIGGER IF NOT EXISTS auto_match_projection_update AFTER UPDATE OF body,id ON jobs BEGIN DELETE FROM auto_match_projection WHERE job=OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS auto_match_projection_delete AFTER DELETE ON jobs BEGIN DELETE FROM auto_match_projection WHERE job=OLD.id; END;
@@ -412,6 +414,14 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	if checkErr := check(); checkErr != nil {
 		return nil
 	}
+	// Keep the exact completed result before the queue's display limits apply.
+	var historyBody []byte
+	if result.Status == "matched" || result.Status == "exhausted" {
+		historyBody, err = json.Marshal(result)
+		if err != nil {
+			return err
+		}
+	}
 	result.Summary = clip(result.Summary)
 	if len(result.Attempts) > maxAutoMatchAttempts {
 		result.Attempts = result.Attempts[:maxAutoMatchAttempts]
@@ -446,11 +456,36 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err = s.db.Exec(`INSERT INTO auto_match_results(job,token,status,body,attempts,due,stopped,witness)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	saved, err := tx.Exec(`INSERT INTO auto_match_results(job,token,status,body,attempts,due,stopped,witness)
  SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM jobs j JOIN auto_match_policy p ON p.id=1 AND p.enabled=1 AND p.revision=? WHERE j.id=? AND j.source=? AND CAST(j.body AS BLOB)=? AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=j.id))
  ON CONFLICT(job) DO UPDATE SET token=excluded.token,status=excluded.status,body=excluded.body,attempts=excluded.attempts,due=excluded.due,stopped=excluded.stopped,witness=excluded.witness`, id, token, result.Status, encoded, tries, due, stopped, witness, revision, id, j.Source, raw)
-	if err == nil {
-		s.jobsGeneration++
+	if err != nil {
+		return err
 	}
-	return err
+	changed, err := saved.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed == 0 {
+		return nil
+	}
+	if historyBody != nil {
+		lifetime, err := jobLifetime(tx, id)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO auto_match_history(lifetime,source_hash,revision,at,body) VALUES(?,?,?,?,?)", lifetime, j.SourceHash, j.Revision, time.Now().UTC().UnixNano(), historyBody); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.jobsGeneration++
+	return nil
 }

@@ -496,9 +496,6 @@ func TestReleaseCorrectionLegacyNoteSurvivesIdentityApproval(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
 	a, _ := correctedRelease(t, s)
-	if _, err := s.db.Exec("DELETE FROM release_correction_notes; DELETE FROM job_lifetimes"); err != nil {
-		t.Fatal(err)
-	}
 	putSource(t, s, a.Source, releaseTags("1/1", "1/2", "Different recording"))
 	if _, err := s.Scan(context.Background()); err != nil {
 		t.Fatal(err)
@@ -508,6 +505,11 @@ func TestReleaseCorrectionLegacyNoteSurvivesIdentityApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	j = jobAt(t, s, a.Source)
+	// Simulate the legacy database at approval time. Scanning and saving the
+	// identity decision can already create lifetimes for version history.
+	if _, err := s.db.Exec("DELETE FROM release_correction_notes; DELETE FROM job_lifetimes"); err != nil {
+		t.Fatal(err)
+	}
 	before := jobBodies(t, s)
 	if _, err := s.db.Exec("CREATE TRIGGER synthetic_identity_failure BEFORE UPDATE OF body ON jobs BEGIN SELECT RAISE(ABORT, 'synthetic identity failure'); END"); err != nil {
 		t.Fatal(err)

@@ -8,27 +8,30 @@ import (
 	"time"
 )
 
-// Automation modes. Active automatic approval stays unavailable until the
-// dry-run results are validated; see docs/AUTOMATIC-INTAKE-PLAN.md.
+// Automation modes. Active approval requires explicit consent.
 const (
 	AutomationOff    = "off"
 	AutomationDryRun = "dry-run"
+	AutomationActive = "active"
 )
 
 // AutomationRuleVersion names the completion and identity rules that a dry-run
 // evaluates. Change it whenever a rule or threshold changes, so recorded
 // results from older rules are never read as current.
-const AutomationRuleVersion = 4
+const AutomationRuleVersion = 5
 
 const automationPolicySchema = `
 CREATE TABLE IF NOT EXISTS automation_policy(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision > 0),
  mode TEXT NOT NULL CHECK(mode IN ('off','dry-run')), rules INTEGER NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS automation_active_policy(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS automation_policy_changes(id INTEGER PRIMARY KEY, revision INTEGER NOT NULL UNIQUE, mode TEXT NOT NULL,
  rules INTEGER NOT NULL, at TEXT NOT NULL, consent TEXT NOT NULL);`
 
 // AutomationDryRunConsent is the exact text the administrator confirms before
 // a dry-run starts. History of each change keeps the text that was confirmed.
 const AutomationDryRunConsent = "Evaluate each Review job against the automatic-intake rules. Music Flow can send MusicBrainz and Lidarr queue requests. It uses saved AcoustID results or sends an audio fingerprint and duration to AcoustID for an eligible source. It records the evaluation without approving, queueing or publishing tracks."
+
+const AutomationActiveConsent = "Automatically approve and queue eligible tracks using the current completion, catalogue and audio evidence rules. Music Flow can send MusicBrainz and Lidarr queue requests and an audio fingerprint and duration to AcoustID. You can audit and correct decisions later. Quiet files and an empty queue do not prove that another writer has stopped."
 
 // AutomationPolicy is the saved automation decision. Revision 0 means no
 // decision was ever saved; the mode is then off.
@@ -44,6 +47,12 @@ type AutomationPolicy struct {
 func (p AutomationPolicy) DryRun() bool {
 	return p.Mode == AutomationDryRun && p.Rules == AutomationRuleVersion
 }
+
+func (p AutomationPolicy) Active() bool {
+	return p.Mode == AutomationActive && p.Rules == AutomationRuleVersion
+}
+
+func (p AutomationPolicy) evaluates() bool { return p.DryRun() || p.Active() }
 
 func readAutomationPolicy(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -69,7 +78,17 @@ func readAutomationPolicy(ctx context.Context, q interface {
 	if p.At, err = time.Parse(time.RFC3339Nano, at); err != nil {
 		return AutomationPolicy{}, errors.New("saved automation policy is damaged; it was preserved")
 	}
-	if p.Mode != AutomationOff && p.Mode != AutomationDryRun {
+	var active int
+	if err := q.QueryRowContext(ctx, "SELECT count(*) FROM automation_active_policy WHERE id=1 AND revision=?", p.Revision).Scan(&active); err != nil {
+		return AutomationPolicy{}, err
+	}
+	if active == 1 {
+		if p.Mode != AutomationDryRun {
+			return AutomationPolicy{}, errors.New("saved automation policy is damaged; it was preserved")
+		}
+		p.Mode = AutomationActive
+	}
+	if p.Mode != AutomationOff && p.Mode != AutomationDryRun && p.Mode != AutomationActive {
 		return AutomationPolicy{}, errors.New("saved automation policy is damaged; it was preserved")
 	}
 	return p, nil
@@ -87,11 +106,12 @@ func (s *Store) AutomationPolicy() (AutomationPolicy, error) {
 // every change, so it stays visible; it is never evaluated as a dry-run.
 func (s *Store) SetAutomationPolicy(mode string, observed int64, consent bool) (AutomationPolicy, error) {
 	switch mode {
-	case AutomationOff, AutomationDryRun:
-	case "active":
-		return AutomationPolicy{}, errors.New("automatic approval is not available until the dry-run results are validated")
+	case AutomationOff, AutomationDryRun, AutomationActive:
 	default:
 		return AutomationPolicy{}, errors.New("select a supported automation mode")
+	}
+	if mode == AutomationActive && !consent {
+		return AutomationPolicy{}, errors.New("confirm the active automation statement before starting it")
 	}
 	if mode == AutomationDryRun && !consent {
 		return AutomationPolicy{}, errors.New("confirm the dry-run statement before starting it")
@@ -117,12 +137,26 @@ func (s *Store) SetAutomationPolicy(mode string, observed int64, consent bool) (
 		}
 		saved = AutomationPolicy{Revision: current.Revision + 1, Mode: mode, Rules: AutomationRuleVersion, At: time.Now().UTC()}
 		at := saved.At.Format(time.RFC3339Nano)
-		if _, err := tx.Exec("INSERT INTO automation_policy(id,revision,mode,rules,at) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, mode=excluded.mode, rules=excluded.rules, at=excluded.at", saved.Revision, saved.Mode, saved.Rules, at); err != nil {
+		storedMode := saved.Mode
+		if storedMode == AutomationActive {
+			storedMode = AutomationDryRun
+		}
+		if _, err := tx.Exec("DELETE FROM automation_active_policy"); err != nil {
+			return err
+		}
+		if mode == AutomationActive {
+			if _, err := tx.Exec("INSERT INTO automation_active_policy(id,revision) VALUES(1,?)", saved.Revision); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec("INSERT INTO automation_policy(id,revision,mode,rules,at) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, mode=excluded.mode, rules=excluded.rules, at=excluded.at", saved.Revision, storedMode, saved.Rules, at); err != nil {
 			return err
 		}
 		text := ""
 		if mode == AutomationDryRun {
 			text = AutomationDryRunConsent
+		} else if mode == AutomationActive {
+			text = AutomationActiveConsent
 		}
 		_, err = tx.Exec("INSERT INTO automation_policy_changes(revision,mode,rules,at,consent) VALUES(?,?,?,?,?)", saved.Revision, saved.Mode, saved.Rules, at, text)
 		return err

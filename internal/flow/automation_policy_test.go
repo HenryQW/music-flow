@@ -28,7 +28,7 @@ func TestAutomationPolicyChanges(t *testing.T) {
 		want    string
 	}{
 		{AutomationDryRun, false, "confirm the dry-run"},
-		{"active", true, "not available until the dry-run"},
+		{AutomationActive, false, "confirm the active automation"},
 		{"Dry-Run", true, "supported automation mode"},
 	} {
 		if _, err := s.SetAutomationPolicy(c.mode, 0, c.consent); err == nil || !strings.Contains(err.Error(), c.want) {

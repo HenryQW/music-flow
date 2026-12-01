@@ -264,6 +264,21 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 	if j.State != "published" {
 		t.Fatal(j.Message)
 	}
+	search := request("GET", "/versions?q=Saved+%3Ctitle%3E", nil, "")
+	match := regexp.MustCompile(`href="(/versions\?id=1&amp;version=([0-9]+))"`).FindStringSubmatch(search.Body.String())
+	if search.Code != 200 || len(match) != 3 {
+		t.Fatalf("old title search: %d, no matching version", search.Code)
+	}
+	versionPage := request("GET", html.UnescapeString(match[1]), nil, "")
+	creditURL := "/correct-track?id=1&amp;version=" + match[2]
+	if versionPage.Code != 200 || !strings.Contains(versionPage.Body.String(), creditURL) {
+		t.Fatal("historical version does not offer credit correction", versionPage.Code)
+	}
+	creditPage := request("GET", html.UnescapeString(creditURL), nil, "")
+	if creditPage.Code != 200 || !strings.Contains(creditPage.Body.String(), `name="TITLE" value="Saved &lt;title&gt;"`) || !strings.Contains(creditPage.Body.String(), `Original &lt;script&gt;title&lt;/script&gt;`) {
+		t.Fatal("historical and current credits must both be visible", creditPage.Code)
+	}
+
 	decision := j.TrackCorrections["TITLE"]
 	form.Set("revision", strconv.Itoa(j.Revision))
 	delete(form, "title")

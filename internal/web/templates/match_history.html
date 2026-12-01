@@ -1,0 +1,58 @@
+{{define "match-history-link"}}<a href="/match-history?id={{.ID}}">Match history</a>{{end}}
+
+{{define "match-history-page"}}<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Match history · Music Flow</title>
+<link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="app">
+  <header class="sidebar">
+    <a href="/jobs" class="brand">{{template "icon" "mark"}}<span>Music Flow</span></a>
+    <nav class="side-nav" aria-label="Main">
+      <a href="/jobs" aria-current="true">{{template "icon" "jobs"}}Jobs</a>
+      <a href="/review">{{template "icon" "review"}}Review</a>
+      <a href="/scan-recovery">{{template "icon" "jobs"}}Scan recovery</a>
+      <a href="/settings">{{template "icon" "settings"}}Settings</a>
+    </nav>
+    {{if not .NoSignIn}}<form method="post" action="/logout" class="signout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="nav-button">{{template "icon" "signout"}}Sign out</button>
+    </form>{{end}}
+  </header>
+  <main id="main" class="workspace" tabindex="-1">
+    <div class="topbar"><nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Match history of {{(track .Job).File}}</span></nav></div>
+    <div class="content">
+      <section class="track-head">
+        <h1>Match history</h1>
+        <p class="path">{{.Job.Source}}</p>
+        <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a><a href="/review?id={{.Job.ID}}">Review</a></p>
+      </section>
+      <section class="panel" aria-labelledby="match-history-title">
+        <h2 id="match-history-title">Catalogue matching evidence</h2>
+        <p>Earlier evidence from before this feature may be unavailable. Matching evidence does not approve processing.</p>
+        {{if .Entries}}
+        <ol>
+          {{range .Entries}}<li>
+            <h3>{{.Result.Status}}</h3>
+            <p>Source version: <span class="path">{{if .SourceHash}}{{.SourceHash}}{{else}}Unknown{{end}}</span> · Revision: {{.Revision}} · {{if .At.IsZero}}Time unknown{{else}}<time datetime="{{.At.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.UTC.Format "2006-01-02 15:04:05"}} UTC</time>{{end}}</p>
+            {{if .Result.Summary}}<p>{{.Result.Summary}}</p>{{end}}
+            {{if .Result.Candidates}}<h4>Candidates</h4><ul>{{range .Result.Candidates}}<li>{{.}}</li>{{end}}</ul>{{end}}
+            {{if .Result.Attempts}}<details><summary>Search attempts ({{len .Result.Attempts}})</summary><ol>{{range .Result.Attempts}}<li>{{.}}</li>{{end}}</ol></details>{{end}}
+          </li>{{end}}
+        </ol>
+        {{else}}<p>No match history recorded on this page.</p>{{end}}
+        <nav aria-label="Match history pages">{{if .Before}}<a href="/match-history?id={{.Job.ID}}">Newest evidence</a>{{end}}{{if .Next}} <a href="/match-history?id={{.Job.ID}}&amp;before={{.Next}}">Older evidence</a>{{end}}</nav>
+      </section>
+    </div>
+    <footer class="foot">Manual-import milestone, not the full first release. Sources stay read-only; only approved, validated copies enter the library.</footer>
+  </main>
+</div>
+</body>
+</html>{{end}}

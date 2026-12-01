@@ -260,6 +260,12 @@ func entries(events []flow.Event) []Entry {
 }
 
 type Page struct {
+	AppliedIntake                                                                             *flow.AutomationResult
+	AppliedIntakeError                                                                        string
+	Versions                                                                                  []flow.TrackVersion
+	VersionHits                                                                               []flow.TrackVersionHit
+	VersionTerm                                                                               string
+	NextVersion                                                                               int64
 	NoSignIn                                                                                  bool
 	CapacityHold                                                                              flow.CapacityHoldReview
 	Title, CSRF, Error, Notice                                                                string
@@ -448,7 +454,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 		}
 		return s
 	},
-		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "clock": clock, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": lyricsNote, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
+		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "clock": clock, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": lyricsNote, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"seconds": func(f float64) int64 { return int64(f * 1000) },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
@@ -488,7 +494,9 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /review/edition", s.auth(s.editionReuse))
 	mux.HandleFunc("GET /settings", s.auth(s.settings))
 	mux.HandleFunc("GET /automation", s.auth(s.automation))
+	mux.HandleFunc("GET /versions", s.auth(s.trackVersions))
 	mux.HandleFunc("GET /history", s.auth(s.history))
+	mux.HandleFunc("GET /match-history", s.auth(s.matchHistory))
 	mux.HandleFunc("GET /outputs", s.auth(s.outputs))
 	mux.HandleFunc("POST /outputs/retain", s.auth(s.retain))
 	mux.HandleFunc("GET /lyrics/policy", s.auth(s.lyricPolicyPage))
@@ -563,6 +571,8 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("GET /review/convert-title", s.auth(s.firstChineseTitlePage))
 	mux.HandleFunc("POST /review/convert-title", s.auth(s.firstChineseTitlePage))
 	mux.HandleFunc("POST /convert-title", s.auth(s.chineseTitlePage))
+	mux.HandleFunc("GET /wrong-match", s.auth(s.wrongMatchPage))
+	mux.HandleFunc("POST /wrong-match", s.auth(s.wrongMatchPage))
 	mux.HandleFunc("GET /correct-track", s.auth(s.trackCorrectionPage))
 	mux.HandleFunc("POST /correct-track", s.auth(s.trackCorrectionPage))
 	mux.HandleFunc("GET /correct-genre", s.auth(s.genreCorrectionPage))
@@ -2125,7 +2135,8 @@ func (s *Server) saveAutomation(w http.ResponseWriter, r *http.Request, csrf str
 	}
 	if e == nil {
 		mode := r.PostForm.Get("mode")
-		_, e = s.store.SetAutomationPolicy(mode, revision, mode == flow.AutomationDryRun)
+		consent := mode == flow.AutomationDryRun || (mode == flow.AutomationActive && len(r.PostForm["consent"]) == 1 && r.PostForm.Get("consent") == "yes")
+		_, e = s.store.SetAutomationPolicy(mode, revision, consent)
 	}
 	if e != nil {
 		p := s.settingsPage(csrf)
@@ -2159,8 +2170,12 @@ func (s *Server) automation(w http.ResponseWriter, r *http.Request, csrf string)
 		after = &id
 	}
 	p := Page{Title: "Automatic-intake dry-run", CSRF: csrf}
-	if p.DryRun, e = s.store.AutomationDryRuns(after); e != nil {
-		p.Error = "Cannot read the dry-run results: " + e.Error()
+	p.DryRun, e = s.store.AutomationDryRuns(after)
+	if p.DryRun.Policy.Active() {
+		p.Title = "Active intake results"
+	}
+	if e != nil {
+		p.Error = "Cannot read the intake results: " + e.Error()
 		s.render(w, p, 500, "")
 		return
 	}
@@ -2667,6 +2682,10 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	p := Page{Title: "History", CSRF: csrf, Job: j, History: entries(events), CorrectionNotes: notes,
 		HistoryJobUnavailable: errors.Is(notesErr, flow.ErrHistoryJobUnavailable)}
+	p.AppliedIntake, e = s.store.LatestAppliedIntake(r.Context(), n)
+	if e != nil {
+		p.AppliedIntakeError = "Cannot read automatic approval evidence."
+	}
 	if notesErr != nil {
 		if p.HistoryJobUnavailable {
 			p.CorrectionNotesError = notesErr.Error()

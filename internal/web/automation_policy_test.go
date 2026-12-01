@@ -77,7 +77,7 @@ func TestAutomationPolicyForm(t *testing.T) {
 		return request("POST", "/settings/automation", v, cookies)
 	}
 	if w := post(url.Values{"mode": {"active"}, "automation_revision": {revision}}); w.Code != 400 {
-		t.Fatal("active mode accepted", w.Code)
+		t.Fatal("active mode without consent accepted", w.Code)
 	}
 	if w := post(url.Values{"mode": {"dry-run", "off"}, "automation_revision": {revision}}); w.Code != 400 {
 		t.Fatal("ambiguous mode accepted", w.Code)
@@ -144,6 +144,22 @@ func TestAutomationPolicyForm(t *testing.T) {
 	last := request("GET", "/automation?after=1000", nil, cookies)
 	if last.Code != http.StatusOK || !strings.Contains(last.Body.String(), `href="/jobs?at=1001#job-1001"`) || !strings.Contains(last.Body.String(), `href="/automation#dry-run-results-title"`) || strings.Contains(last.Body.String(), `href="/jobs#job-1000"`) || strings.Contains(last.Body.String(), "Next results") {
 		t.Fatal("last dry-run page lost a result or shows a repeated result or wrong navigation")
+	}
+	body = request("GET", "/settings", nil, cookies).Body.String()
+	if !strings.Contains(body, "Enable automatic approval") || !strings.Contains(body, flow.AutomationActiveConsent) {
+		t.Fatal("settings page lacks active consent")
+	}
+	if w := post(url.Values{"mode": {"active"}, "automation_revision": {"1"}, "consent": {"yes", "yes"}}); w.Code != 400 {
+		t.Fatal("ambiguous active consent accepted", w.Code)
+	}
+	if w := post(url.Values{"mode": {"active"}, "automation_revision": {"1"}, "consent": {"yes"}}); w.Code != 303 {
+		t.Fatal("active mode rejected", w.Code, w.Body.String())
+	}
+	if p, err := store.AutomationPolicy(); err != nil || !p.Active() {
+		t.Fatal("active mode not saved", p, err)
+	}
+	if body := request("GET", "/automation", nil, cookies).Body.String(); !strings.Contains(body, "Mode: <strong>Active</strong>") {
+		t.Fatal("active mode is not shown on the dry-run report")
 	}
 	for _, query := range []string{"after=", "after=1&after=2", "after=9223372036854775808"} {
 		if got := request("GET", "/automation?"+query, nil, cookies).Code; got != http.StatusBadRequest {

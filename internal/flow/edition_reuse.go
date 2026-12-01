@@ -110,6 +110,8 @@ func sameEditionInventory(a, b AcceptedRecordingIdentity) bool {
 func editionSupplierProblem(j Job) string {
 	a := j.AcceptedRecordingIdentity
 	switch {
+	case j.WrongMatch:
+		return "A disputed recording or edition cannot supply authority."
 	case j.State == "replaced" || j.ReplacedBy != 0:
 		return "Replaced members cannot supply authority."
 	case j.Approved == nil:

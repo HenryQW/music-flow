@@ -28,6 +28,8 @@ import (
 )
 
 type Job struct {
+	// AutomaticIdentity records the identity used by active intake for later correction. It grants no tag permission.
+	AutomaticIdentity                                          *Identifiers           `json:",omitempty"`
 	FieldPolicies                                              map[string]FieldPolicy `json:",omitempty"`
 	fieldPolicyEdit                                            bool                   // Set only by explicit local decisions.
 	reviewObservation                                          *reviewObservation     // Read-only Review row observation; never saved.
@@ -40,6 +42,7 @@ type Job struct {
 	Proposed                                                   Metadata
 	Approved                                                   *Metadata
 	ApprovedSourceHash                                         string
+	WrongMatch                                                 bool `json:",omitempty"`
 	ApprovalNote                                               string
 	Profile                                                    int
 	Owned                                                      []OwnedFile
@@ -321,7 +324,7 @@ func (j Job) Fresh() bool {
 // source version that was never approved: a changed file at its path, or a
 // linked source that inherited the approval of the track it replaces.
 func (j Job) SourceChanged() bool {
-	return j.State == "review" && j.Pending == nil && j.Approved != nil && j.ApprovedSourceHash != j.SourceHash
+	return j.State == "review" && j.Pending == nil && j.Approved != nil && (j.WrongMatch || j.ApprovedSourceHash != j.SourceHash)
 }
 
 // Corrections lists the saved manual corrections of the approved core fields.
@@ -486,7 +489,7 @@ const maxEventMessage = 4096
 // Saved metadata can remain available for corrections without authorizing a
 // different source. Missing source-version evidence never grants permission.
 func (j *Job) requireSourceApproval() error {
-	if j.Approved != nil && j.ApprovedSourceHash != "" && j.ApprovedSourceHash == j.SourceHash {
+	if !j.WrongMatch && j.Approved != nil && j.ApprovedSourceHash != "" && j.ApprovedSourceHash == j.SourceHash {
 		return nil
 	}
 	j.State = "review"
@@ -734,6 +737,9 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 		return fail(e)
 	}
 	if _, e = s.db.Exec(correctionLedgerSchema); e != nil {
+		return fail(e)
+	}
+	if _, e = s.db.Exec(trackVersionSchema); e != nil {
 		return fail(e)
 	}
 	if _, e = s.db.Exec(automationPolicySchema); e != nil {
@@ -1174,7 +1180,8 @@ func saveJobs(tx *sql.Tx, jobs ...*Job) error {
 		return err
 	}
 	for _, j := range jobs {
-		if j.ID == 0 {
+		isNew := j.ID == 0
+		if isNew {
 			res, e := tx.Exec("INSERT INTO jobs(source,body) VALUES(?, '{}')", j.Source)
 			if e != nil {
 				return e
@@ -1227,6 +1234,9 @@ func saveJobs(tx *sql.Tx, jobs ...*Job) error {
 		// Check actual search fields, including saved link reviews, without
 		// treating unrelated metadata keys as search evidence.
 		if e = checkJobSaveSize(*j, b); e != nil {
+			return e
+		}
+		if e = recordTrackVersion(tx, *j, isNew); e != nil {
 			return e
 		}
 		if _, e = tx.Exec("UPDATE jobs SET body=? WHERE id=?", string(b), j.ID); e != nil {
@@ -1884,6 +1894,9 @@ func (s *Store) DecideIdentity(id int64, rev int, different bool, carry []string
 	if e != nil {
 		return e
 	}
+	if j.WrongMatch && !different {
+		return errors.New("the published identity was marked wrong; choose a different recording or edition")
+	}
 	if different && j.Classical != nil {
 		return errors.New("different-identity replacement of accepted classical mapping is not supported")
 	}
@@ -2140,6 +2153,9 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	// A different identity always needs a written note; it replaces the saved
 	// approval, which the new metadata does not start from.
 	different := j.Approved != nil && j.Fresh()
+	if j.WrongMatch && !different {
+		return errors.New("the published identity was marked wrong; choose a different recording or edition before approval")
+	}
 	if note == "" && different {
 		return errors.New("record the evidence that this source is a different recording or edition (up to 2000 characters)")
 	}
@@ -2231,6 +2247,12 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	if e != nil {
 		return e
 	}
+	if j.WrongMatch {
+		if e = j.rejectWrongMatchIdentity(identity, base); e != nil {
+			return e
+		}
+	}
+
 	if d := j.FirstChineseAlbumArtist; d != nil && d.Imported != nil {
 		reference := ""
 		if identity != nil {
@@ -2658,6 +2680,9 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 		j.ArtistResolution.Provider, j.ArtistResolution.Values = j.FieldSources["ARTIST"], slices.Clone(base.Tags["ARTIST"])
 	}
 	j.AcceptedRecordingIdentity = identity
+	if different {
+		j.AutomaticIdentity = nil
+	}
 	if different && j.AcceptedRecordingGenre != nil {
 		if len(j.HistoricalRecordingGenres) >= maxChineseTitleHistory {
 			return errors.New("recording genre evidence history is full; approval refused")
@@ -2691,6 +2716,7 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	j.Approved = &base
 	j.Profile = profile
 	j.ApprovedSourceHash = h
+	j.WrongMatch = false
 	j.ApprovalNote = note
 	j.RecordingSearch = nil
 	j.LRCLIBSearch = nil
@@ -2978,6 +3004,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	j.inheritFieldPolicies(old)
 	j.Approved, j.ApprovalNote, j.FieldSources, j.Correction = old.Approved, old.ApprovalNote, old.FieldSources, old.Correction
 	j.AcceptedRecordingIdentity = old.AcceptedRecordingIdentity
+	j.AutomaticIdentity = old.AutomaticIdentity
 	j.AcceptedRecordingGenre = old.AcceptedRecordingGenre
 	for _, evidence := range old.HistoricalRecordingGenres {
 		if !slices.ContainsFunc(j.HistoricalRecordingGenres, func(v RecordingGenreApproval) bool { return reflect.DeepEqual(v, evidence) }) {

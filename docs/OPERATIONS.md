@@ -1650,6 +1650,20 @@ If the third automatic retry has another qualifying failure, the job stays Faile
 
 These limits have synthetic offline checks, not a live stale-handle, storage-fault or power-loss test. No new retry is inferred for provider failures, full disks, permissions, missing sources or integrity failures. Native filesystem and player acceptance remain open.
 
+## Investigate a wrong song
+
+In **Settings → Automatic intake**, select **Enable automatic approval** to let passing tracks enter the ordinary publication queue. **Turn automation off** stops new approvals. Published corrections still require review.
+
+| Question | Where to look |
+| --- | --- |
+| Which song was this? | In Jobs, open **Song versions**. Search by current or earlier title, artist, identifier or source path. |
+| Why did automation accept it? | In the song’s **History**, expand **Why this song qualified**. Check the source revision, identifiers, fingerprint score, duration and edition checks. |
+| What other matches were considered? | Open **Match history** for the provider searches and candidates returned by completed catalogue matching. |
+| Did only the displayed credit change? | Open an approved version and select **Use these credits in a correction**. Compare the proposed title and artists with the current values before saving. |
+| Is it a different recording or edition? | Select **Correct wrong recording or edition** on the published track. Reopen identity review, record the correct identity and approve its replacement. Release members and classical mappings need separate review. |
+
+The earlier published copy remains available until the replacement passes validation. The version list retains metadata and source hashes. It does not archive playable audio. Version recording starts at installation or upgrade. Earlier changes cannot be reconstructed from the current tags.
+
 ## Job history
 
 Each saved job state adds one event to the `history` table of the SQLite database, in the same transaction as the state change. If the event cannot be written, the state change fails like any other database error, so recovery and ownership checks still apply. An event records the time in Coordinated Universal Time (UTC), the worker attempt, the state, the job message, the output profile, the source version and the owned output paths. A processing failure names its stage, such as `Source copy` or `Publication check`; a validated output records whether the audio was encoded or kept. Messages are limited to 4 kibibytes. Approval notes, tag values and credentials are not recorded. A save that repeats the previous event, such as a rescan of an unchanged hold, adds no event.
