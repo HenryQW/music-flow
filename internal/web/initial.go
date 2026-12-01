@@ -207,6 +207,7 @@ func (s *Server) prepareInitial(w http.ResponseWriter, r *http.Request, csrf str
 	s.recordingIdentityInputs(r, before, &p, expected)
 	if current.Revision == expected && before.Revision == rev && before.SourceHash == r.PostForm.Get("initial_source") && view.Current {
 		p.Fields = fields(current, values)
+		p.sourceSummary()
 		p.InitialNote, p.ApprovalProfile = input.Note, r.PostForm.Get("profile")
 		p.TitleNote, p.ITunesTitleNote, p.ITunesArtistNote = r.PostForm.Get("title_note"), r.PostForm.Get("itunes_title_note"), r.PostForm.Get("itunes_artist_note")
 		p.RelationshipNote = r.PostForm.Get("relationship_note")

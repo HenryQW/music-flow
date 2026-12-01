@@ -122,6 +122,14 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 			t.Fatal("repeated approval input accepted or lost", key, w.Code)
 		}
 	}
+	// A rejected ordinary form must summarize the submitted fields, even without JavaScript.
+	rejected := clone()
+	rejected.Set("TITLE", "Edited title")
+	rejected.Set("TRACKNUMBER", "bad")
+	invalid := request("POST", "/review/initial", rejected)
+	if invalid.Code != 400 || !strings.Contains(invalid.Body.String(), "Mixed proposal origins") || !strings.Contains(invalid.Body.String(), ">Edited title</textarea>") {
+		t.Fatal("rejected initial form did not summarize submitted fields", invalid.Code)
+	}
 	history, _ := s.History(j.ID)
 	for _, trial := range []struct {
 		key    string

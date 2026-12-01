@@ -354,10 +354,11 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	expect(page, "Chosen</span>", "selection not shown")
 	for _, key := range []string{"ALBUM", "ALBUMARTIST", "DISCNUMBER", "TRACKNUMBER"} {
 		label := regexp.MustCompile(`(?s)id="origin-` + key + `"[^>]*>(.*?)</p>`).FindStringSubmatch(page)
-		if len(label) != 2 || (key != "ALBUM" && !strings.Contains(label[1], ">Imported</span>")) || strings.Contains(label[1], ">iTunes</span>") || !strings.Contains(label[1], "iTunes storefront evidence:") {
+		if len(label) != 2 || (key != "ALBUM" && !strings.Contains(label[1], ">Imported</span>")) || strings.Contains(label[1], ">iTunes</span>") {
 			t.Fatal("candidate claimed edition provenance or hid evidence", key, label)
 		}
 	}
+	expect(page, "Exact file, proposed and iTunes values", "storefront evidence missing")
 	if j, _ := store.Get(1); j.Shown("ALBUM") != "" || j.Shown("ALBUMARTIST") != "Album Artist" || j.Shown("DISCNUMBER") != "1/1" || j.Shown("TRACKNUMBER") != "2/9" {
 		t.Fatal("candidate changed imported edition fields")
 	}
@@ -404,7 +405,7 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	if w := submit("/review/select", "candidate", "100", "Third note", "TW", "artist", nil); w.Code != 303 {
 		t.Fatalf("choose TW: %d", w.Code)
 	}
-	expect(review(), "TW storefront</span><span>track 100</span><span>release 20</span>", "TW candidate not chosen")
+	expect(review(), "TW storefront · track 100 · collection 20", "TW candidate not chosen")
 	if j, _ := store.Get(1); j.Shown("ALBUM") != "HK Album" || j.Shown("ALBUMARTIST") != "Album Artist" || j.Shown("DISCNUMBER") != "1/1" || j.Shown("TRACKNUMBER") != "2/9" {
 		t.Fatal("candidate switch changed edition fields")
 	}

@@ -57,8 +57,10 @@ type Field struct {
 	Rows, MaxLength                     int
 	// Origin says where an unapproved proposal came from; Catalogue is the
 	// chosen candidate's value when a manual edit replaces it.
-	Origin, Catalogue, SearchValue string
-	Policy                         flow.FieldPolicy
+	Origin, Catalogue, SearchValue                       string
+	SavedValue, SavedOrigin, DefaultValue, DefaultOrigin string
+	Comparison                                           string
+	Policy                                               flow.FieldPolicy
 }
 
 // Readable labels and entry hints for the six editable core tags.
@@ -284,6 +286,7 @@ type Page struct {
 	ExtraPolicyFields                                                                         []Field
 	CanEditFieldPolicies                                                                      bool
 	Fields                                                                                    []Field
+	SourceSummary, SourceOrigins                                                              string
 	MatchTerms                                                                                map[string]string
 	MatchResult                                                                               string
 	Note                                                                                      string
@@ -460,9 +463,15 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
 		"label":   func(k string) string { return fieldText[k][0] },
-		"dict":    func(p Page, c flow.Candidate) candidateView { return candidateView{p, c} },
-		"first":   func(n int, c []flow.Candidate) []flow.Candidate { return c[:min(n, len(c))] },
-		"rest":    func(n int, c []flow.Candidate) []flow.Candidate { return c[min(n, len(c)):] },
+		"reviewField": func(f Field, p Page) any {
+			return struct {
+				Field
+				Page Page
+			}{f, p}
+		},
+		"dict":  func(p Page, c flow.Candidate) candidateView { return candidateView{p, c} },
+		"first": func(n int, c []flow.Candidate) []flow.Candidate { return c[:min(n, len(c))] },
+		"rest":  func(n int, c []flow.Candidate) []flow.Candidate { return c[min(n, len(c)):] },
 	}).ParseFS(assets, "templates/*.html")
 	if e != nil {
 		return nil, e
@@ -1057,6 +1066,41 @@ func number(r *http.Request, key string) (int64, error) {
 // fields lists the six core fields for review, with submitted values when a
 // rejected request is shown again.
 func fields(j flow.Job, submitted map[string]string) []Field {
+	saved := reviewFieldValues(j, nil)
+	defaultsJob := j
+	defaultsJob.Draft = nil
+	defaults := make(map[string]string, len(flow.Core))
+	for _, k := range flow.Core {
+		defaults[k] = j.Default(k)
+	}
+	base := reviewFieldValues(defaultsJob, defaults)
+	out := reviewFieldValues(j, submitted)
+	for i := range out {
+		f := &out[i]
+		f.SavedValue, f.SavedOrigin = saved[i].Proposed, saved[i].Origin
+		f.DefaultValue, f.DefaultOrigin = base[i].Proposed, base[i].Origin
+		// An explicitly cleared lookup title is saved as a manual correction.
+		if f.Key == "TITLE" && f.DefaultValue == "" && j.CanLookup() {
+			f.DefaultOrigin = "Your edit"
+			if f.SavedValue != j.Shown(f.Key) {
+				f.SavedValue, f.SavedOrigin = j.Shown(f.Key), "Your edit"
+			}
+		}
+		if _, ok := submitted[f.Key]; ok {
+			switch f.Proposed {
+			case f.SavedValue:
+				f.Origin = f.SavedOrigin
+			case f.DefaultValue:
+				f.Origin = f.DefaultOrigin
+			default:
+				f.Origin = "Your edit"
+			}
+		}
+	}
+	return out
+}
+
+func reviewFieldValues(j flow.Job, submitted map[string]string) []Field {
 	chosen := j.Selection()
 	var out []Field
 	for _, k := range flow.Core {
@@ -1074,8 +1118,24 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 		}
 		f := field(k, j.Proposed.Value(k), shown)
 		f.Policy = j.FieldPolicies[k]
+		if strings.TrimSpace(f.Current) == "" {
+			f.Comparison = "File tag missing"
+		}
 		if chosen != nil {
 			f.Catalogue = chosen.Value(k)
+			if (k == "DISCNUMBER" && chosen.Disc <= 0) || (k == "TRACKNUMBER" && chosen.Track <= 0) {
+				f.Catalogue = ""
+			}
+			switch {
+			case strings.TrimSpace(f.Current) == "" && strings.TrimSpace(f.Catalogue) == "":
+				f.Comparison = "File tag and iTunes value missing"
+			case strings.TrimSpace(f.Current) == "":
+				f.Comparison = "File tag missing"
+			case strings.TrimSpace(f.Catalogue) == "":
+				f.Comparison = "iTunes value missing"
+			case f.Current != f.Catalogue:
+				f.Comparison = "File and iTunes differ"
+			}
 		}
 		f.SearchValue = shown
 		if _, searchable := matchInputs[k]; searchable && !ok && !hasDraft && (shown == "" || filenameTitle) {
@@ -1143,7 +1203,7 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 			case k == "ARTIST" && j.DraftITunesArtist != nil && shown == j.DraftITunesArtist.Selection.Artist:
 				f.Origin = "iTunes"
 			case k == "ARTIST" && j.DraftITunesArtist != nil:
-				f.Origin, f.Catalogue = "Your edit", j.DraftITunesArtist.Selection.Artist
+				f.Origin = "Your edit"
 			case shown == "":
 			case shown == j.Proposed.Value(k):
 				f.Origin = "Imported"
@@ -1151,9 +1211,57 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 				f.Origin = "Your edit"
 			}
 		}
+		if !j.Fresh() {
+			switch j.FieldSources[k] {
+			case "manual":
+				f.Origin = "Your edit"
+			case "":
+				f.Origin = "Saved approval, origin unknown"
+			default:
+				f.Origin = "Saved approval: " + j.FieldSources[k]
+			}
+		}
+		if (!j.Fresh() && hasDraft && shown == drafted) || (ok && shown != j.Shown(k)) {
+			f.Origin = "Your edit"
+		}
+		if f.Origin == "" {
+			f.Origin = "Missing"
+		}
 		out = append(out, f)
 	}
 	return out
+}
+
+// sourceSummary describes the final displayed fields and the retained selection.
+func (p *Page) sourceSummary() {
+	p.SourceOrigins = ""
+	if p.Job.Selection() == nil {
+		p.SourceSummary = "No iTunes candidate"
+	} else {
+		agree, comparable := 0, 0
+		for _, f := range p.Fields {
+			if strings.TrimSpace(f.Current) != "" && strings.TrimSpace(f.Catalogue) != "" {
+				comparable++
+				if f.Current == f.Catalogue {
+					agree++
+				}
+			}
+		}
+		p.SourceSummary = fmt.Sprintf("iTunes: %d of %d comparable values agree (saved selection)", agree, comparable)
+	}
+	origins := map[string]bool{}
+	for _, f := range p.Fields {
+		origins[f.Origin] = true
+	}
+	if len(origins) > 1 {
+		p.SourceOrigins = "Mixed proposal origins"
+	} else {
+		for origin := range origins {
+			if origin != "Imported" {
+				p.SourceOrigins = origin
+			}
+		}
+	}
 }
 
 // submitted reads the core fields sent with a review form, normalized as
@@ -1215,6 +1323,7 @@ func (s *Server) reviewFields(p Page, submitted map[string]string) Page {
 		p.ClassificationAcceptProblem = s.store.ClassificationAcceptProblem(j)
 	}
 	p.Fields = fields(j, submitted)
+	p.sourceSummary()
 	p.CanEditFieldPolicies = canEditFieldPolicies(j)
 	if p.CanEditFieldPolicies {
 		for _, key := range j.PolicyFields() {

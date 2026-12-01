@@ -400,3 +400,34 @@ if (policyEditor) {
     });
   });
 }
+
+// Keep the displayed proposal origin and details aligned with unsaved edits.
+const reviewFields = document.querySelectorAll('[data-review-field]');
+function updateReviewOrigins(row, initialValue, initialOrigin) {
+  const input = row.querySelector('textarea');
+  const origin = input.value === initialValue ? initialOrigin :
+    input.value === row.dataset.savedValue ? row.dataset.savedOrigin :
+    input.value === row.dataset.defaultValue ? row.dataset.defaultOrigin : 'Your edit';
+  const label = row.querySelector('.origin');
+  label.textContent = origin;
+  row.querySelector('.source-changed').hidden = input.value === row.dataset.fileValue;
+  label.className = 'origin origin-' + (origin === 'Imported' ? 'imported' : 'other');
+  const detailOrigin = document.querySelector('[data-source-origin="' + row.dataset.key + '"]');
+  const detailValue = document.querySelector('[data-source-value="' + row.dataset.key + '"]');
+  detailOrigin.textContent = origin;
+  detailValue.textContent = input.value || 'Missing';
+  const origins = new Set(Array.from(reviewFields, function (field) {
+    return field.querySelector('.origin').textContent;
+  }));
+  const summary = document.querySelector('[data-source-origins]');
+  if (summary) {
+    const origin = origins.size > 1 ? 'Mixed proposal origins' : Array.from(origins)[0];
+    summary.textContent = origin && origin !== 'Imported' ? ' · ' + origin : '';
+  }
+}
+reviewFields.forEach(function (row) {
+  const input = row.querySelector('textarea');
+  const initialValue = input.value;
+  const initialOrigin = row.querySelector('.origin').textContent;
+  input.addEventListener('input', function () { updateReviewOrigins(row, initialValue, initialOrigin); });
+});

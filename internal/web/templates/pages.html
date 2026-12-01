@@ -465,31 +465,24 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
     </div>
     {{- with $sel}}
     <div class="selection">
-      <p><strong>Chosen iTunes candidate:</strong> {{.Title}} by {{.Artist}}, from {{.Album}} by {{.AlbumArtist}}.</p>
-{{if .Origin}}<p>Candidate origin: {{.Origin}}, exact storefront {{.Store}}, collection {{.CollectionID}}. This is not title search or trusted-link support.</p>{{end}}
-      <p class="selection-meta"><span>{{.Store}} storefront</span><span>track {{.TrackID}}</span><span>release {{.CollectionID}}</span>{{if .Released}}<span>iTunes song date {{.Released}}</span>{{end}}{{if .TrackURL}}<a href="{{.TrackURL}}" rel="noreferrer">Track in Apple Music</a>{{end}}{{if .AlbumURL}}<a href="{{.AlbumURL}}" rel="noreferrer">Release in Apple Music</a>{{end}}</p>
-      {{- with gap .Millis $.Job.Duration}}
-      <p class="warn">{{template "icon" "warning"}}<span>Duration {{clock $sel.Millis}} differs from the source ({{clock (seconds $.Job.Duration)}}) by {{.}}. Check that this is the same recording and edit.</span></p>
-      {{- end}}
-      {{- if lt .Listed .Total}}
-      <p class="warn">{{template "icon" "warning"}}<span>The storefront lists {{.Listed}} of the release's {{.Total}} tracks.</span></p>
-      {{- end}}
-      <details class="panel-details"><summary>Details</summary><p>A storefront cannot establish the imported edition. Positions and totals use imported or manual values. Album and album artist can use accepted release values. Title and artist need separate credit review.</p></details>
+      {{- with gap .Millis $.Job.Duration}}<p class="warn">{{template "icon" "warning"}}<span>Duration {{clock $sel.Millis}} differs from the source ({{clock (seconds $.Job.Duration)}}) by {{.}}. Check that this is the same recording and edit.</span></p>{{end}}
+      {{- if lt .Listed .Total}}<p class="warn">{{template "icon" "warning"}}<span>The storefront lists {{.Listed}} of the release's {{.Total}} tracks.</span></p>{{end}}
     </div>
     {{- end}}
-    <div class="compare-cols" aria-hidden="true"><span>Field</span><span>Current source tags</span><span>Proposed for the listening copy</span></div>
-    {{- range .Fields}}
-    <div class="compare-row{{if .Changed}} is-changed{{end}}">
-      <div class="compare-key"><label for="field-{{.Key}}">{{.Label}}<span class="visually-hidden">, proposed</span></label>{{if .Changed}}<span class="tag tag-changed">Changed</span>{{end}}</div>
-      <div class="compare-cell"><span class="compare-caption">Current</span><div class="value{{if not .Current}} is-missing{{end}}">{{if .Current}}{{.Current}}{{else}}Missing{{end}}</div></div>
-      <div class="compare-cell"><span class="compare-caption" aria-hidden="true">Proposed</span><div>
-        <div class="policy-input"><textarea class="form-control" id="field-{{.Key}}" name="{{.Key}}" rows="{{.Rows}}" maxlength="{{.MaxLength}}" aria-describedby="origin-{{.Key}}{{if .Hint}} hint-{{.Key}}{{end}} error-{{.Key}}" {{if or (fieldError $.Error .Key) (and (fieldError $.Error "recording search needs") (or (eq .Key "TITLE") (eq .Key "ARTIST")))}}aria-invalid="true"{{end}} required>{{.Proposed}}</textarea>{{if $.CanEditFieldPolicies}}{{template "field-policy-controls" .}}{{end}}</div>
-        <p class="hint" id="origin-{{.Key}}">{{if .Origin}}<span class="origin origin-{{slug .Origin}}">{{.Origin}}</span>{{end}}{{if .Catalogue}} iTunes storefront evidence: <span class="catalogue">{{.Catalogue}}</span>{{end}}</p>
-        {{- if .Hint}}<p class="hint" id="hint-{{.Key}}">{{.Hint}}</p>{{end}}
-        <p class="field-error" id="error-{{.Key}}">{{fieldError $.Error .Key}}</p>
-      </div></div>
+    <details class="source-details">
+      <summary>Sources <span class="hint">File tags · {{.SourceSummary}}<span data-source-origins>{{if .SourceOrigins}} · {{.SourceOrigins}}{{end}}</span></span></summary>
+      <p>Exact comparisons are descriptive and do not establish identity or permission to use a value. A storefront cannot establish the imported edition. Title and artist need separate credit review.</p>
+      {{with $sel}}<p>Chosen iTunes candidate: {{.Store}} storefront · track {{.TrackID}} · collection {{.CollectionID}}{{if .Origin}} · {{.Origin}}{{end}}{{if .Released}} · song date {{.Released}}{{end}}. {{if .TrackURL}}<a href="{{.TrackURL}}" rel="noreferrer">Track in Apple Music</a>{{end}} {{if .AlbumURL}}<a href="{{.AlbumURL}}" rel="noreferrer">Release in Apple Music</a>{{end}}</p>{{else}}<p>No iTunes candidate selected.</p>{{end}}
+      <div class="table-responsive" role="region" tabindex="0" aria-label="Exact source values"><table class="table source-table"><caption>Exact file, proposed and iTunes values</caption><thead><tr><th scope="col">Field</th><th scope="col">File tag</th><th scope="col">Proposed and origin</th><th scope="col">iTunes saved selection</th></tr></thead><tbody>
+      {{range .Fields}}<tr><th scope="row">{{.Label}}</th><td class="value">{{if .Current}}{{.Current}}{{else}}Missing{{end}}</td><td><span class="value" data-source-value="{{.Key}}">{{if .Proposed}}{{.Proposed}}{{else}}Missing{{end}}</span><br><span data-source-origin="{{.Key}}">{{.Origin}}</span></td><td class="value">{{if .Catalogue}}{{.Catalogue}}{{else}}Missing{{end}}</td></tr>{{end}}
+      </tbody></table></div>
+    </details>
+    <div class="primary-fields">
+      {{range .Fields}}{{if and (ne .Key "DISCNUMBER") (ne .Key "TRACKNUMBER")}}{{template "primary-field" (reviewField . $)}}{{end}}{{end}}
+      <fieldset class="album-position"><legend>Album position</legend><div class="position-fields">
+      {{range .Fields}}{{if or (eq .Key "DISCNUMBER") (eq .Key "TRACKNUMBER")}}{{template "primary-field" (reviewField . $)}}{{end}}{{end}}
+      </div></fieldset>
     </div>
-    {{- end}}
   </section>
   <details class="review-tools" {{if or .Error .Job.ChosenLyrics .Job.DraftRecordingGenre .Job.DraftRelease .Job.DraftClassical .Job.DraftRelationships .Job.RelationshipPreview .Job.DraftClassification .Job.DraftDate .Job.DraftGenre}}open{{end}}>
     <summary>Secondary fields <span class="hint">Optional</span></summary>
@@ -2079,3 +2072,11 @@ changes nothing; approval applies exactly the previewed values. */}}
   <dl class="tags">{{range $k, $v := .Job.Proposed.Tags}}<dt>{{$k}}</dt><dd>{{join $v "; "}}</dd>{{end}}</dl>
 </details>
 {{end}}
+
+{{define "primary-field"}}<div class="primary-field" data-review-field data-key="{{.Key}}" data-saved-value="{{.SavedValue}}" data-saved-origin="{{.SavedOrigin}}" data-default-value="{{.DefaultValue}}" data-default-origin="{{.DefaultOrigin}}" data-file-value="{{.Current}}">
+  <label class="form-label" for="field-{{.Key}}">{{.Label}}<span class="visually-hidden">, proposed</span></label>
+  <div class="policy-input"><textarea class="form-control" id="field-{{.Key}}" name="{{.Key}}" rows="{{.Rows}}" maxlength="{{.MaxLength}}" aria-describedby="origin-{{.Key}}{{if .Hint}} hint-{{.Key}}{{end}} error-{{.Key}}" {{if or (fieldError .Page.Error .Key) (and (fieldError .Page.Error "recording search needs") (or (eq .Key "TITLE") (eq .Key "ARTIST")))}}aria-invalid="true"{{end}} required>{{.Proposed}}</textarea>{{if .Page.CanEditFieldPolicies}}{{template "field-policy-controls" .Field}}{{end}}</div>
+  <p class="hint" id="origin-{{.Key}}"><span class="origin origin-{{slug .Origin}}">{{.Origin}}</span> <span class="source-changed" {{if not .Changed}}hidden{{end}}>Changed from file</span>{{if .Comparison}} <span class="source-exception">{{.Comparison}}</span>{{end}}</p>
+  {{if .Hint}}<p class="hint" id="hint-{{.Key}}">{{.Hint}}</p>{{end}}
+  <p class="field-error" id="error-{{.Key}}">{{fieldError .Page.Error .Key}}</p>
+</div>{{end}}
