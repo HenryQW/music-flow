@@ -437,6 +437,8 @@ function updateReviewOrigins(row, initialValue, initialOrigin) {
   label.textContent = origin;
   row.querySelector('.source-changed').hidden = input.value === row.dataset.fileValue;
   label.className = 'origin origin-' + (origin === 'Imported' ? 'imported' : 'other');
+  const review = row.querySelector('[data-itunes-review]');
+  if (review) review.hidden = input.value === review.dataset.catalogueValue;
   const detailOrigin = document.querySelector('[data-source-origin="' + row.dataset.key + '"]');
   const detailValue = document.querySelector('[data-source-value="' + row.dataset.key + '"]');
   detailOrigin.textContent = origin;
@@ -455,4 +457,21 @@ reviewFields.forEach(function (row) {
   const initialValue = input.value;
   const initialOrigin = row.querySelector('.origin').textContent;
   input.addEventListener('input', function () { updateReviewOrigins(row, initialValue, initialOrigin); });
+});
+
+// Reveal fragment targets inside collapsed review disclosures.
+function revealFragment(hash) {
+  if (!hash || hash === '#') return;
+  let id;
+  try { id = decodeURIComponent(hash.slice(1)); } catch { return; }
+  const target = document.getElementById(id);
+  for (let parent = target?.parentElement; parent; parent = parent.parentElement) {
+    if (parent.tagName === 'DETAILS') parent.open = true;
+  }
+}
+revealFragment(location.hash);
+window.addEventListener('hashchange', function () { revealFragment(location.hash); });
+document.addEventListener('click', function (event) {
+  const link = event.target.closest('a[href^="#"]');
+  if (link) revealFragment(link.hash);
 });

@@ -465,6 +465,12 @@ func (j Job) CanPrepareInitial() bool {
 		j.Pending == nil && len(j.Owned) == 0 && j.PublishedStem == "" && j.Replaces == 0 && j.ReplacedBy == 0 && j.LinkPrior == nil && j.Attempt == 0 && j.SkippedSourceHash == ""
 }
 
+// HasSavedInitialReview reports whether the prepared review belongs to this job revision and source.
+func (j *Job) HasSavedInitialReview() bool {
+	d := j.InitialReview
+	return d != nil && j.CanPrepareInitial() && d.Revision == j.Revision && d.Source == j.Source && d.SourceHash == j.SourceHash
+}
+
 // PrepareInitial saves all normal approval inputs, not an approval. Actual
 // source and ordinary approval checks run now and again at final consent.
 func (s *Store) PrepareInitial(id int64, rev int, source string, order []string, input ApprovalInput, consent bool) error {
@@ -594,7 +600,7 @@ func (s *Store) initialCandidatesObserved(ctx context.Context, jobs []Job, seen 
 			return nil, fmt.Errorf("%s: %w", j.Source, errClassificationDraft)
 		}
 		d := j.InitialReview
-		if !j.CanPrepareInitial() || j.Revision != rev || d == nil || d.Revision != rev || d.Source != j.Source || d.SourceHash != j.SourceHash {
+		if j.Revision != rev || !j.HasSavedInitialReview() {
 			return nil, fmt.Errorf("%s: selected review changed; save the complete review and preview again", j.Source)
 		}
 		if !slices.Equal(d.Order, s.settings.Priority) {

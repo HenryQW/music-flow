@@ -350,6 +350,7 @@ type Page struct {
 	PriorityError                                                                             string
 	// Automation is the saved automatic-intake policy. AutomationError says why
 	// it cannot be read or why a change was refused.
+	SavedInitialRows      []jobRow
 	MatchedRows           []jobRow
 	InterruptedRows       []jobRow
 	AutoMatch             flow.AutoMatchResult
@@ -924,6 +925,14 @@ func jobURLWithNotice(id int64, notice string) string {
 	return (&url.URL{Path: "/jobs", RawQuery: query, Fragment: fmt.Sprintf("job-%d", id)}).String()
 }
 
+func jobContextURL(id int64, notice string) string {
+	query := "around=" + strconv.FormatInt(id, 10)
+	if notice != "" {
+		query += "&notice=" + url.QueryEscape(notice)
+	}
+	return (&url.URL{Path: "/jobs", RawQuery: query, Fragment: fmt.Sprintf("job-%d", id)}).String()
+}
+
 func jobsCursor(values url.Values) (int64, error) {
 	raw, ok := values["at"]
 	if !ok {
@@ -940,16 +949,17 @@ func jobsCursor(values url.Values) (int64, error) {
 func (s *Server) jobPage(csrf string, at int64) (Page, error) {
 	// A completion during the list read must remain visible to the next poll.
 	progress := s.store.JobsProgress()
+	settings := s.store.Settings()
 	var rows []jobRow
 	next, e := s.store.VisitJobsPage(at, func(j flow.Job, stage, matchState string) {
-		row := compactJob(j)
+		row := compactJob(j, settings.Profile)
 		row.MatchState = matchState
 		if row.State == "active" && stage != "" {
 			row.Message = stage
 		}
 		rows = append(rows, row)
 	})
-	p := Page{Title: "Jobs", CSRF: csrf, JobCursor: at, Settings: s.store.Settings(), JobsProgress: progress, JobsGeneration: progress.Generation, ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
+	p := Page{Title: "Jobs", CSRF: csrf, JobCursor: at, Settings: settings, JobsProgress: progress, JobsGeneration: progress.Generation, ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
 	if e != nil {
 		return p, e
 	}
@@ -996,12 +1006,38 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	var aroundID int64
+	if around, ok := query["around"]; ok {
+		if len(around) != 1 || at != 0 || len(query["at"]) != 0 {
+			http.Error(w, "Invalid Jobs context.", http.StatusBadRequest)
+			return
+		}
+		id, parseErr := strconv.ParseInt(around[0], 10, 64)
+		if parseErr != nil || id < 1 {
+			http.Error(w, "Invalid Jobs context.", http.StatusBadRequest)
+			return
+		}
+		aroundID = id
+		at, err = s.store.JobsContextCursor(id)
+		if err != nil {
+			http.Error(w, "Cannot read Jobs context.", http.StatusInternalServerError)
+			return
+		}
+	}
 	p, e := s.jobPage(csrf, at)
 	if e != nil {
 		s.jobPageError(w, r, p, "Cannot read jobs.")
 		return
 	}
 	p.Notice = query.Get("notice")
+	if aroundID != 0 && p.Notice != "" {
+		for i := range p.JobRows {
+			if p.JobRows[i].ID == aroundID {
+				p.JobRows[i].Notice, p.Notice = p.Notice, ""
+				break
+			}
+		}
+	}
 	page, _ := strconv.Atoi(query.Get("reports"))
 	if page > 1 && page <= (len(p.Lidarr.Hints)+49)/50 {
 		p.HintPage = page
@@ -1472,16 +1508,18 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 		p.JobNext, p.ReviewTotal, err = s.store.VisitReviewPage(p.JobCursor, func(item flow.ReviewListItem) {
 			row := jobRow{
-				ID: item.ID, State: "review", Source: item.Source, MatchState: item.MatchState, ShowMessage: item.Message != nil,
+				ID: item.ID, State: "review", Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
 				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album},
 			}
 			if item.Message != nil {
 				row.Message = *item.Message
 			}
-			switch row.MatchState {
-			case "matched":
+			switch {
+			case row.SavedInitial:
+				p.SavedInitialRows = append(p.SavedInitialRows, row)
+			case row.MatchState == "matched":
 				p.MatchedRows = append(p.MatchedRows, row)
-			case "interrupted":
+			case row.MatchState == "interrupted":
 				p.InterruptedRows = append(p.InterruptedRows, row)
 			default:
 				p.JobRows = append(p.JobRows, row)
@@ -1654,15 +1692,18 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		receipt := Page{Job: j, RelationshipInputs: inputs}
 		if reviewNext {
 			receipt.ReviewNext = fmt.Sprintf("/review/next?id=%d", n)
+		} else {
+			receipt.ReviewNext = jobContextURL(n, "")
 		}
 		s.render(w, receipt, 200, "recording-identity-approved")
 		return
 	}
+	notice := fmt.Sprintf("Approved and queued track %d.", n)
 	if reviewNext {
-		s.redirectToNextReview(w, r, n, fmt.Sprintf("Approved and queued track %d.", n))
+		s.redirectToNextReview(w, r, n, notice)
 		return
 	}
-	http.Redirect(w, r, jobURL(n), http.StatusSeeOther)
+	http.Redirect(w, r, jobContextURL(n, notice), http.StatusSeeOther)
 }
 
 // Resolve a receipt's continuation when followed, since the queue can change.
@@ -1682,7 +1723,7 @@ func (s *Server) redirectToNextReview(w http.ResponseWriter, r *http.Request, n 
 		if err != nil {
 			message = "Could not read the next review."
 		}
-		http.Redirect(w, r, jobURLWithNotice(n, strings.TrimSpace(notice+" "+message)), http.StatusSeeOther)
+		http.Redirect(w, r, jobContextURL(n, strings.TrimSpace(notice+" "+message)), http.StatusSeeOther)
 		return
 	}
 	path := fmt.Sprintf("/review?id=%d", next)
@@ -2213,7 +2254,11 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, jobURL(n), http.StatusSeeOther)
+	notice := ""
+	if r.FormValue("action") == "cancel" {
+		notice = "Queued work cancelled. Track moved to Skipped."
+	}
+	http.Redirect(w, r, jobContextURL(n, notice), http.StatusSeeOther)
 }
 func (s *Server) settingsPage(csrf string) Page {
 	settings, err := s.store.ValidatedSettings()

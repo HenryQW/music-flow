@@ -1,13 +1,20 @@
 {{define "relationship-draft"}}
+{{$problem := .Job.RelationshipDraftProblem}}
+{{$compact := and $problem (not .Job.RelationshipPreview) (not .Job.DraftRelationships)}}
 <section class="panel lookup" id="relationship-draft" aria-labelledby="relationship-draft-heading">
   <div class="panel-head"><h2 id="relationship-draft-heading">Optional relationships — UNAPPROVED</h2>
     {{if .Job.Approved}}<p>This source was marked as a different recording or edition. The earlier approval and its title, role and work evidence give no authority here. The published copy stays until a separately approved replacement passes validation.</p>{{end}}
     <p>Review credits using the current source’s separately reviewed MusicBrainz identity.</p><details class="panel-details"><summary>Details</summary><p>A winning title, imported tags and identifiers give no authority to approve credits. Selection saves an unapproved draft.</p></details>
-    <p>A new request clears the previous preview and choices before it contacts MusicBrainz. It saves core edits and the identity note. Leaving can discard other inputs.</p>
+    {{if not $compact}}<p>A new request clears the previous preview and choices before it contacts MusicBrainz. It saves core edits and the identity note. Leaving can discard other inputs.</p>{{end}}
   </div>
   <div class="lookup-body">
     <input type="hidden" name="relationship_source" value="{{.Job.SourceHash}}">
-    {{with .Job.RelationshipDraftProblem}}<p class="warn">Relationship preview unavailable: {{.}}</p>{{else}}
+    {{if $compact}}
+    <p {{if .Job.DraftTitle}}class="warn"{{end}}>Relationship preview unavailable: {{$problem}}.{{if and (not .Job.DraftTitle) (not .Job.TitleProblem) (eq $problem "review the exact MusicBrainz identity and original title separately with written evidence and consent first")}} <a href="#title-review">Review the release-track title</a>.{{end}}</p>
+    {{with .RelationshipNote}}<p>Submitted relationship evidence, not saved:</p><p class="value">{{.}}</p>{{end}}
+    <input type="hidden" name="relationship_note" value="{{.RelationshipNote}}">
+    {{else}}
+    {{with $problem}}<p class="warn">Relationship preview unavailable: {{.}}</p>{{else}}
     {{with .Job.DraftTitle}}<details><summary>Reviewed relationship identity — not role or work approval</summary>
       <p>Release {{.Evidence.Release}}; release track {{.Evidence.ReleaseTrack}}; recording {{.Evidence.Recording}}.</p>
       <p>{{.Evidence.TrackTitle}}. Disc {{.Evidence.Disc}} of {{.Evidence.Media}}, track {{.Evidence.Track}} of {{.Evidence.Tracks}}; duration {{.Evidence.Millis}} milliseconds.</p>
@@ -41,6 +48,7 @@
     {{if .Job.DraftRelationships}}<button class="btn btn-secondary" name="relationship_action" value="discard" formaction="/review/relationships" formnovalidate>Discard relationship choices</button>{{end}}
     {{end}}
     <p class="hint">Work selects text only: it verifies no identifier. Missing, unsupported or conflicting fields do not remove imported values. Manual corrections and identifier or uncertain tags stay protected. No classification, movement, performer, album-credit mapping or Chinese conversion is supplied. Release-value reuse still requires no saved approval. Player support is not established.</p>
+    {{end}}
   </div>
 </section>
 {{end}}

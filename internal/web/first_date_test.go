@@ -38,8 +38,8 @@ func TestFirstDateProtectedReview(t *testing.T) {
 	}
 	v.Set("rationale", "Independent <listening>")
 	w = f.request("POST", "/review/date", v.Encode(), "")
-	if w.Code != 303 {
-		t.Fatal(w.Code, w.Body.String())
+	if w.Code != 303 || w.Header().Get("Location") != "/review?id=1#approval" {
+		t.Fatalf("save date: status %d, location %q", w.Code, w.Header().Get("Location"))
 	}
 	got, err = f.store.Get(1)
 	if err != nil || got.DraftDate == nil || got.Approved != nil || got.Pending != nil {

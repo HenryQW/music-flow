@@ -58,7 +58,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 		`"State":"held",` + rich + `,"Pending":{}`,
 		`"State":"held"`,
 		`"State":"held","SkippedSourceHash":"version"`,
-		`"State":"queued"`,
+		`"State":"queued","Profile":6,"Approved":{}`,
 		`"State":"queued","Pending":{}`,
 		`"State":"active"`,
 		`"State":"skipped"`,
@@ -117,6 +117,10 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 	if len(rows) != len(jobs) {
 		t.Fatalf("got %d visible rows, want %d", len(rows), len(jobs))
 	}
+	context := request("GET", "/jobs?around=1", nil, true)
+	if context.Code != 200 || len(rowPattern.FindAllStringSubmatch(context.Body.String(), -1)) != len(jobs) {
+		t.Fatal("approval context did not keep the whole small queue", context.Code)
+	}
 	byID := make(map[string]string, len(rows))
 	for _, row := range rows {
 		if _, exists := byID[row[1]]; exists {
@@ -128,6 +132,9 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 		row, ok := byID[strconv.FormatInt(j.ID, 10)]
 		if !ok {
 			t.Fatalf("job %d is missing", j.ID)
+		}
+		if got, want := strings.Contains(row, "Output for this track: "+profileSummary(6)), j.State == "queued" && j.Profile == 6; got != want {
+			t.Fatalf("job %d queued profile visibility = %t, want %t", j.ID, got, want)
 		}
 		// The oracle uses the original full Job conditions, not jobRow.
 		actions := map[string]bool{
@@ -342,6 +349,28 @@ INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Re
 	}
 	for _, path := range []string{"/jobs?at=%zz", "/jobs?at=4&at=2", "/jobs/status?generation=1&at=%zz"} {
 		if w := request("GET", path, nil, true); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want bad request", path, w.Code)
+		}
+	}
+
+	// Approval context includes newer and older groups without changing direct cursor links.
+	if _, err = db.Exec(`UPDATE jobs SET body=json_set(body,'$.State','queued') WHERE id=4`); err != nil {
+		t.Fatal(err)
+	}
+	context := request("GET", "/jobs?around=2", nil, false)
+	body := context.Body.String()
+	if context.Code != http.StatusOK || !strings.Contains(body, `id="job-2"`) || !strings.Contains(body, `id="job-4"`) || !strings.Contains(body, `id="job-102"`) || strings.Contains(body, `id="job-104"`) || !strings.Contains(body, `&amp;at=102`) {
+		t.Fatal("approval context lost target, surrounding groups, or stable cursor", context.Code)
+	}
+	if strings.Count(body, "Skip discards unapproved genre observations.") != 1 {
+		t.Fatal("skip warning must appear once for the affected group")
+	}
+	if _, err = db.Exec(`UPDATE jobs SET body=json_set(body,'$.State','review') WHERE id=4`); err != nil {
+		t.Fatal(err)
+	}
+	check("/jobs?around=100", 100, 206)
+	for _, path := range []string{"/jobs?around=2&around=4", "/jobs?around=2&at=4", "/jobs?around=0"} {
+		if w := request("GET", path, nil, false); w.Code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want bad request", path, w.Code)
 		}
 	}

@@ -85,7 +85,7 @@ func (s *Server) savePrimary(w http.ResponseWriter, r *http.Request, csrf string
 			}
 		}
 	}
-	if err == nil && destination != "" {
+	if err == nil {
 		baseline := s.reviewPage(Page{Job: before}, nil)
 		if before.CanLookup() && before.SearchVariantPreview == nil {
 			prefillReviewEvidence(&baseline)
@@ -128,36 +128,38 @@ func (s *Server) savePrimary(w http.ResponseWriter, r *http.Request, csrf string
 			}
 			defaults["identifier:"+tag.Key] = choice
 		}
-		pending := false
 		for key, values := range p.RelationshipInputs {
 			if slices.Contains([]string{"initial_source", "title_order", "artist_order", "relationship_source", "relationship_preview", "release_source", "release_token", "classification_source", "itunes_artist_source"}, key) {
+				delete(p.RelationshipInputs, key)
 				continue
 			}
 			if value, ok := defaults[key]; ok && len(values) == 1 && strings.ReplaceAll(values[0], "\r\n", "\n") == value {
-				continue
+				delete(p.RelationshipInputs, key)
 			}
-			pending = true
-			break
 		}
 		// Empty changed controls can also contain an unsaved decision.
 		for key, value := range defaults {
 			if values, ok := r.PostForm[key]; ok && len(values) == 1 && strings.ReplaceAll(values[0], "\r\n", "\n") != value {
 				p.RelationshipInputs[key] = values
-				pending = true
 			}
 		}
-		path := fmt.Sprintf("%s?id=%d", destination, n)
-		if !pending {
-			http.Redirect(w, r, path, http.StatusSeeOther)
-			return
+		if destination != "" {
+			path := fmt.Sprintf("%s?id=%d", destination, n)
+			if len(p.RelationshipInputs) == 0 {
+				http.Redirect(w, r, path, http.StatusSeeOther)
+				return
+			}
+			p.ReviewNext = path
 		}
-		p.ReviewNext = path
 	}
 	status := http.StatusOK
 	if err != nil {
 		p.Error, status = err.Error(), http.StatusBadRequest
 	} else {
-		p.Notice = "Primary fields and any submitted identity note saved unapproved. Other submitted choices are not saved and are shown below for reference."
+		p.Notice = "Primary fields and any submitted identity note saved unapproved."
+		if len(p.RelationshipInputs) > 0 {
+			p.Notice += " Other submitted choices are not saved and are shown below for reference."
+		}
 	}
 	s.render(w, p, status, "")
 }

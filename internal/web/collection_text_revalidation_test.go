@@ -92,7 +92,7 @@ func TestCollectionTextRevalidationRenderedAction(t *testing.T) {
 			if strings.Contains(row, `id="choose-30"`) == change.chosen || strings.Contains(row, "Chosen</span>") != change.chosen {
 				t.Error("changed song text was marked Chosen or unchanged comparable evidence hid Chosen", row)
 			}
-			if !change.chosen && (!strings.Contains(row, "Use this") || !strings.Contains(row, "A successful check replaces the selection and clears any saved draft iTunes title and artist reviews.")) {
+			if !change.chosen && (!strings.Contains(row, "Check this candidate again") || !strings.Contains(row, "A successful check replaces the selection and clears any saved draft iTunes title and artist reviews.")) {
 				t.Error("changed evidence lacks an explicit action and review warning")
 			}
 			if !reflect.DeepEqual(before.Selected, after.Selected) || !reflect.DeepEqual(before.DraftITunesTitle, after.DraftITunesTitle) || !reflect.DeepEqual(before.DraftITunesArtist, after.DraftITunesArtist) || calls.Load() != 3 {

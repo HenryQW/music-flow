@@ -1,14 +1,20 @@
 {{define "classification-draft"}}
+{{$problem := .Job.ClassificationDraftProblem}}
 <section class="panel lookup" id="classification-draft" aria-labelledby="classification-heading">
   <div class="panel-head">
     <h2 id="classification-heading">Manual classification draft — UNAPPROVED</h2>
     <p>Record classification evidence for this track.</p><details class="panel-details"><summary>Details</summary><p>Imported tags, catalogue names and earlier approvals give no classification authority. Accepted composer authority requires a separate individual mapping.</p></details>
-    <p>Leaving or reloading can discard other edits.</p>
-    <p class="warn">Before approval, explicitly discard this draft or give its separate acceptance consent. Only individual approval records an accepted result; Reviewed initial library still needs a discard. Uncertain stays held, and Classical needs this approval's own classical mapping.</p>
+    {{if or (not $problem) .Job.DraftClassification}}<p>Leaving or reloading can discard other edits.</p>{{end}}
+    {{if .Job.DraftClassification}}<p class="warn">Before approval, explicitly discard this draft or give its separate acceptance consent. Only individual approval records an accepted result; Reviewed initial library still needs a discard. Uncertain stays held, and Classical needs this approval's own classical mapping.</p>{{end}}
   </div>
   <div class="lookup-body">
     <input type="hidden" name="classification_source" value="{{.Job.SourceHash}}">
-    {{with .Job.ClassificationDraftProblem}}<p class="warn">Classification save unavailable: {{.}}</p>{{else}}
+    {{if and $problem (not .Job.DraftClassification)}}
+    <p {{if .Job.DraftTitle}}class="warn"{{end}}>Classification unavailable: {{$problem}}.{{if and (not .Job.DraftTitle) (not .Job.TitleProblem) (eq $problem "review the exact MusicBrainz identity and original title separately with written evidence and consent first")}} <a href="#title-review">Review the release-track title</a>.{{end}}</p>
+    {{if or .ClassificationResult .ClassificationReference .ClassificationNote}}<p>Submitted classification evidence, not saved:</p><p class="value">{{.ClassificationResult}}</p><p class="value">{{.ClassificationReference}}</p><p class="value">{{.ClassificationNote}}</p>{{end}}
+    <input type="hidden" name="classification_result" value="{{.ClassificationResult}}"><input type="hidden" name="classification_reference" value="{{.ClassificationReference}}"><input type="hidden" name="classification_note" value="{{.ClassificationNote}}">
+    {{else}}
+    {{with $problem}}<p class="warn">Classification save unavailable: {{.}}</p>{{else}}
     {{with .Job.DraftTitle}}<details><summary>Separately reviewed current-source identity</summary>
       <p>Release {{.Evidence.Release}}; release track {{.Evidence.ReleaseTrack}}; recording {{.Evidence.Recording}}.</p>
       <p>{{.Evidence.TrackTitle}}. Disc {{.Evidence.Disc}} of {{.Evidence.Media}}, track {{.Evidence.Track}} of {{.Evidence.Tracks}}; duration {{.Evidence.Millis}} milliseconds.</p>
@@ -39,6 +45,7 @@
     <p class="field-error" id="classification-note-error">{{fieldError .Error "classification reasoning"}}</p>
     {{if .Job.DraftClassification}}<button class="btn btn-secondary" name="classification_action" value="discard" formaction="/review/classification" formnovalidate>Discard classification draft</button>{{else if not .Job.ClassificationDraftProblem}}<button class="btn btn-secondary" name="classification_action" value="save" formaction="/review/classification" formnovalidate>Save classification draft unapproved</button>{{end}}
     <p class="hint">Discard before replacing the evidence. A source change, identity decision, replacement MusicBrainz title consent or Skip clears this draft.</p>
+    {{end}}
   </div>
 </section>
 {{end}}

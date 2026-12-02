@@ -265,11 +265,14 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 			t.Fatal("reset unsaved designation", key)
 		}
 	}
+	discard := classicalApprovalForm(t, body)
 	for _, key := range []string{"identifier_note", "relationship_note"} {
-		v := regexp.MustCompile(`(?s)<textarea[^>]*name="` + key + `"[^>]*>(.*?)</textarea>`).FindStringSubmatch(body)
-		if len(v) != 2 || html.UnescapeString(v[1]) != form.Get(key) {
+		if len(discard[key]) != 1 || discard.Get(key) != form.Get(key) {
 			t.Fatal("lost unsaved evidence", key)
 		}
+	}
+	if !strings.Contains(body, `>Unsaved &lt;credits&gt;</p>`) {
+		t.Fatal("submitted relationship evidence must remain visible")
 	}
 	profile := regexp.MustCompile(`(?s)<select[^>]*name="profile"[^>]*>(.*?)</select>`).FindString(body)
 	if !strings.Contains(profile, `value="7" selected`) {
@@ -278,7 +281,6 @@ func TestReleaseReuseProtectedOrdinaryForm(t *testing.T) {
 	if !strings.Contains(body, `name="release_action" value="discard" formaction="/review/release-values"`) {
 		t.Fatal("missing rendered release discard button")
 	}
-	discard := classicalApprovalForm(t, body)
 	discard.Set("release_action", "discard")
 	w = request("POST", "/review/release-values", discard, "")
 	j, _ = s.Get(j.ID)

@@ -54,7 +54,11 @@ func (s *Server) firstDatePage(w http.ResponseWriter, r *http.Request, csrf stri
 			err = s.store.SetFirstDate(n, rev, r.PostForm.Get("source"), p.DateValue, p.Note, action == "save", true)
 		}
 		if err == nil {
-			http.Redirect(w, r, "/review?id="+strconv.FormatInt(n, 10), http.StatusSeeOther)
+			target := "/review?id=" + strconv.FormatInt(n, 10)
+			if action == "save" {
+				target += "#approval"
+			}
+			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		}
 		p.Error, status = err.Error(), http.StatusBadRequest

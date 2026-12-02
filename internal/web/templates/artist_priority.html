@@ -2,6 +2,11 @@
 {{if not .Job.Approved}}
 <section class="panel" id="track-artist-review" aria-labelledby="track-artist-heading">
  <h2 id="track-artist-heading">MusicBrainz track artists: separate first-approval review</h2>
+ {{$problem := .Job.TrackArtistProblem}}
+ {{if and $problem (not .Job.TrackArtistChoice)}}
+ {{with .Job.TrackCreditObservation}}{{with .Failure}}<p class="warn">Observation failed: {{.}}</p>{{end}}{{end}}
+ <p {{if .Job.TrackCreditObservation}}class="warn"{{end}}>MusicBrainz artists unavailable: {{if and (eq $problem "track artist observation or complete identity changed; review or discard the artist choice") (not .Job.TrackCreditObservation)}}{{if .Job.TrackCreditToken}}<a href="#track-credit">Request a track-credit observation</a> for this edition.{{else}}<a href="#recording-identity">Review the recording and edition identity</a> before requesting track credits.{{end}}{{else}}{{$problem}}.{{end}}</p>
+ {{else}}
  <p class="warn">Catalogue names can credit composers. Names and join phrases prove no performer, guest, composer, principal, role or identity.</p>
  <p>Use independent exact-edition original/performance-credit evidence. Select the complete list or none; never split, trim, translate or infer names.</p>
  <p class="warn">This path requires independent evidence that the non-classical track-artist rule applies to this recording and exact edition.</p>
@@ -34,6 +39,7 @@
  {{end}}
  {{with .Job.TrackArtistProblem}}<p class="warn">MusicBrainz artists not selectable: {{.}} The exact observation remains evidence only.</p>{{end}}
  {{end}}
+ {{end}}
  {{if fieldError .Error "MusicBrainz artist"}}<p class="field-error"><a href="#track-artist-heading">{{.Error}}</a></p>{{end}}
 </section>
 {{end}}
@@ -56,9 +62,7 @@
 <section class="panel" id="artist-priority" aria-labelledby="artist-priority-heading">
  <h2 id="artist-priority-heading">Separate first-approval artist priority</h2>
  <input type="hidden" name="artist_order" value="{{join .Settings.Priority "|"}}">
- <p>Current displayed Settings order: {{join .Settings.Priority " → "}}.</p>
  <details class="panel-details"><summary>Details</summary><p>Manual drafts stay first, including equal text. Eligible sources follow Settings order. Exact imported artists are the fallback.</p></details>
- <p>Resolve again if the source order or evidence changes.</p>
  {{with .Job.DraftArtistResolution}}{{template "artist-resolution" .}}{{else}}<p>No explicit artist resolution is saved.</p>{{end}}
  {{with .Job.ArtistResolutionProblem .Settings.Priority}}<p class="warn">Final approval blocked: {{.}}</p>{{end}}
  <button class="btn btn-secondary" name="artist_resolve" value="yes" formaction="/review/artists/resolve" formnovalidate>Resolve artists with displayed current order</button>

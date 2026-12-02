@@ -172,7 +172,7 @@ func TestApprovalProfileOrdinaryForm(t *testing.T) {
 		t.Fatal(e)
 	}
 	page = request("GET", "/review?id=1", nil).Body.String()
-	if choice = selector.FindString(page); !strings.Contains(choice, `value="7" selected`) || !strings.Contains(page, "Saved approval profile:") {
+	if choice = selector.FindString(page); !strings.Contains(choice, `value="7" selected>`+flow.Profiles[7].Summary()+` (saved override)</option>`) || !strings.Contains(page, "Saved approval profile:") {
 		t.Fatal("changed-source review substituted Settings for the saved approval", choice)
 	}
 }
