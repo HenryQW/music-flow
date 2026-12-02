@@ -134,3 +134,76 @@ func TestFieldPolicyPublishedSong(t *testing.T) {
 		t.Fatal("approved policy update", err)
 	}
 }
+
+func TestNativeFieldPolicy(t *testing.T) {
+	for _, approved := range []bool{false, true} {
+		t.Run(strconv.FormatBool(approved), func(t *testing.T) {
+			f := recordingIdentityWebFixture(t)
+			j := f.job
+			if approved {
+				j.State, j.Approved, j.ApprovedSourceHash = "published", &j.Proposed, j.SourceHash
+			} else {
+				j.Draft = map[string]string{"TITLE": "Saved draft title"}
+			}
+			saveArrivalWebJob(t, f, j, false)
+			review := f.request("GET", "/review?id=1", "", "").Body.String()
+			if !strings.Contains(review, `href="/review/field-policy?id=1"`) || !strings.Contains(review, "leaving this page discards unsaved edits") {
+				t.Fatal("missing native link or unsaved-edit warning")
+			}
+			page := f.request("GET", "/review/field-policy?id=1", "", "")
+			if page.Code != 200 || !strings.Contains(page.Body.String(), "Lock uses the saved value") {
+				t.Fatal(page.Code, page.Body.String())
+			}
+			csrf := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
+			if len(csrf) != 2 {
+				t.Fatal("missing CSRF")
+			}
+			v := url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "field": {"TITLE"}, "flag": {"lock"}, "enabled": {"true"}, "native": {"saved"}}
+			for _, mutate := range []func(url.Values){
+				func(v url.Values) { v.Set("native", "other") },
+				func(v url.Values) { v.Set("TITLE", "unsaved input") },
+				func(v url.Values) { v.Add("enabled", "false") },
+			} {
+				bad := url.Values{}
+				for k, values := range v {
+					bad[k] = append([]string(nil), values...)
+				}
+				mutate(bad)
+				if w := f.request("POST", "/review/field-policy", bad.Encode(), ""); w.Code != 400 {
+					t.Fatal("invalid native request accepted", w.Code, w.Body.String())
+				}
+			}
+			w := f.request("POST", "/review/field-policy", v.Encode(), "")
+			if w.Code != 303 || w.Header().Get("Location") != "/review/field-policy?id=1" {
+				t.Fatal(w.Code, w.Header(), w.Body.String())
+			}
+			after, err := f.store.Get(1)
+			if err != nil || !after.FieldPolicies["TITLE"].Locked || after.FieldPolicies["TITLE"].CoreValue != j.Shown("TITLE") {
+				t.Fatal("lock did not use saved value", after.FieldPolicies["TITLE"], err)
+			}
+			if w := f.request("POST", "/review/field-policy", v.Encode(), ""); w.Code != 409 {
+				t.Fatal("stale native request accepted", w.Code)
+			}
+			v.Set("revision", strconv.Itoa(after.Revision))
+			v.Set("flag", "exclude")
+			w = f.request("POST", "/review/field-policy", v.Encode(), "")
+			if w.Code != 303 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			after, err = f.store.Get(1)
+			if err != nil || !after.MatchExcluded("TITLE") || !after.FieldPolicies["TITLE"].Locked {
+				t.Fatal("exclude disturbed lock", err)
+			}
+			v.Set("revision", strconv.Itoa(after.Revision))
+			v.Set("flag", "lock")
+			v.Set("enabled", "false")
+			if w := f.request("POST", "/review/field-policy", v.Encode(), ""); w.Code != 303 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			after, err = f.store.Get(1)
+			if err != nil || after.FieldPolicies["TITLE"].Locked || !after.MatchExcluded("TITLE") {
+				t.Fatal("unlock disturbed exclusion", err)
+			}
+		})
+	}
+}

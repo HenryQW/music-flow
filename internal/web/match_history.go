@@ -10,6 +10,7 @@ import (
 )
 
 type matchHistoryPage struct {
+	Title    string
 	Job      flow.Job
 	Entries  []flow.AutoMatchHistoryEntry
 	Before   int64
@@ -53,7 +54,7 @@ func (s *Server) matchHistory(w http.ResponseWriter, r *http.Request, csrf strin
 		}
 		return
 	}
-	page := matchHistoryPage{Job: job, Entries: entries, Before: before, CSRF: csrf, NoSignIn: s.noSignIn}
+	page := matchHistoryPage{Title: "History", Job: job, Entries: entries, Before: before, CSRF: csrf, NoSignIn: s.noSignIn}
 	if older && len(entries) > 0 {
 		page.Next = entries[len(entries)-1].ID
 	}

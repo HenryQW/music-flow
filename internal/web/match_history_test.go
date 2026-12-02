@@ -53,11 +53,14 @@ func TestMatchHistoryTemplateEscapesEvidenceAndPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := templates.ParseFiles("templates/navigation.html"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := templates.Parse(`{{define "icon"}}{{end}}`); err != nil {
 		t.Fatal(err)
 	}
 	job := flow.Job{ID: 1, Source: "<script>source</script>"}
-	page := matchHistoryPage{Job: job, Before: 30, Next: 10, Entries: []flow.AutoMatchHistoryEntry{{
+	page := matchHistoryPage{Title: "History", Job: job, Before: 30, Next: 10, Entries: []flow.AutoMatchHistoryEntry{{
 		ID: 10, SourceHash: "<hash>", Revision: 2, At: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		Result: flow.AutoMatchResult{Status: "<status>", Summary: "<summary>", Attempts: []string{"<attempt>"}, Candidates: []string{"<candidate>"}},
 	}}}

@@ -89,7 +89,7 @@ func TestCapacityHoldReleaseRequiresProtectedConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"id": {jobNumber}, "token": {review.Token}, "rationale": {"Reviewed synthetic evidence."}, "confirm": {"yes"}}
+	form := url.Values{"id": {jobNumber}, "token": {review.Token}, "rationale": {"Reviewed synthetic evidence."}, "confirm": {"yes"}, "action": {"release"}}
 	if w := request("POST", path, form, false); w.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated release returned %d", w.Code)
 	}
@@ -109,6 +109,23 @@ func TestCapacityHoldReleaseRequiresProtectedConsent(t *testing.T) {
 	}
 	form.Set("csrf", field(w, "csrf"))
 	form.Set("token", field(w, "token"))
+	if !strings.Contains(w.Body.String(), `<button class="btn btn-primary" name="action" value="release">`) || !strings.Contains(w.Body.String(), `name="confirm"`) {
+		t.Fatal("hold form must contain its release submitter and independent acknowledgement")
+	}
+	for _, action := range [][]string{nil, {"wrong"}, {"release", "release"}} {
+		if action == nil {
+			form.Del("action")
+		} else {
+			form["action"] = action
+		}
+		if w := request("POST", path, form, true); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid release submitter accepted: %v, status %d", action, w.Code)
+		}
+		if got, err := s.CapacityHoldReview(jobID); err != nil || got != review {
+			t.Fatalf("invalid submitter changed the hold: %v", err)
+		}
+	}
+	form.Set("action", "release")
 	form.Del("confirm")
 	if w := request("POST", path, form, true); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Release refused.") || strings.Contains(w.Body.String(), "<!doctype html>") {
 		t.Fatalf("missing consent did not return a refusal fragment: %d", w.Code)

@@ -33,6 +33,12 @@ func albumTitleFallbackFixture(t *testing.T) (*Store, Job, string, *int, *string
 	return s, j, fresh, &calls, &response
 }
 
+// AlbumTitleFallbackWebFixture exposes the synthetic provider-backed fixture to handler tests.
+func AlbumTitleFallbackWebFixture(t *testing.T) (*Store, Job, *int) {
+	s, j, _, calls, _ := albumTitleFallbackFixture(t)
+	return s, j, calls
+}
+
 func musicBrainzFixtureLayout() string {
 	wire := recordingInspectionLayout(2, "Candidate <title>")
 	wire = strings.Replace(wire, `"position":2,"title":"Candidate <title>"`, `"position":2,"title":"Second"`, 1)

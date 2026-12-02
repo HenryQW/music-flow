@@ -56,10 +56,8 @@ func (s *Server) albumTitleFallback(w http.ResponseWriter, r *http.Request, csrf
 	s.albumTitleFallbackView(w, csrf, release, "", false, http.StatusOK)
 }
 
-// Each consent is a separate affirmative checkbox. An unchecked box is absent
-// from the form, so the store refuses the action without a write.
 func (s *Server) observeAlbumTitleFallback(w http.ResponseWriter, r *http.Request, csrf string) {
-	if !validDateApplicationForm(r, "snapshot", "request_consent") || r.PostForm.Get("snapshot") == "" {
+	if !validDateApplicationForm(r, "snapshot", "action") || r.PostForm.Get("snapshot") == "" || r.PostForm.Get("action") != "observe" {
 		http.Error(w, "Choose one release and request.", http.StatusBadRequest)
 		return
 	}
@@ -68,7 +66,7 @@ func (s *Server) observeAlbumTitleFallback(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Choose one release.", http.StatusBadRequest)
 		return
 	}
-	err = s.store.ObserveAlbumTitleFallback(r.Context(), release, r.PostForm.Get("snapshot"), r.PostForm.Get("request_consent") == "yes")
+	err = s.store.ObserveAlbumTitleFallback(r.Context(), release, r.PostForm.Get("snapshot"), true)
 	if err != nil {
 		s.albumTitleFallbackRefusal(w, r, csrf, release, err, "", false)
 		return
@@ -99,7 +97,7 @@ func (s *Server) previewAlbumTitleFallback(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) applyAlbumTitleFallback(w http.ResponseWriter, r *http.Request, csrf string) {
-	if !validDateApplicationForm(r, "preview", "apply_consent") || len(r.PostForm["preview"]) != 1 {
+	if !validDateApplicationForm(r, "preview", "action") || len(r.PostForm["preview"]) != 1 || r.PostForm.Get("action") != "apply" {
 		http.Error(w, "Choose one preview and consent.", http.StatusBadRequest)
 		return
 	}
@@ -110,7 +108,7 @@ func (s *Server) applyAlbumTitleFallback(w http.ResponseWriter, r *http.Request,
 	}
 	preview, err := number(r, "preview")
 	if err == nil {
-		err = s.store.ApplyAlbumTitleFallback(release, preview, r.PostForm.Get("apply_consent") == "yes")
+		err = s.store.ApplyAlbumTitleFallback(release, preview, true)
 	}
 	if err != nil {
 		s.albumTitleFallbackRefusal(w, r, csrf, release, err, "", false)

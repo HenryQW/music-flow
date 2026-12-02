@@ -1,6 +1,6 @@
 {{define "edition-reuse"}}<!doctype html>
 <html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Edition-only reuse</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head>
-<body><main class="workspace"><h1>Edition-only reuse</h1>
+<body>{{template "standalone-navigation" .}}<main id="main" class="container" tabindex="-1"><h1>Edition-only reuse</h1>
 <p><a href="/review?id={{.Job.ID}}">Return to Review</a></p>
 <p>Reuse only the edition inventory.</p><details class="panel-details"><summary>Details</summary><p>This choice supplies no recording identity, provider lookup or processing authority.</p></details>
 <p>Independent recording/performance evidence, original credits, completed-import consent, output profile and final processing approval remain mandatory.</p>
@@ -37,7 +37,7 @@
 {{end}}
 
 {{define "edition-discard-recovery"}}<!doctype html>
-<html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Edition-only discard recovery</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head><body><main>
+<html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Edition-only discard recovery</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head><body>{{template "standalone-navigation" .}}<main id="main" class="container" tabindex="-1">
 <h1>Discard-only recovery</h1>
 <p role="alert">This stored recipient exceeds 524288 bytes. No preview, save or approval is available through recovery.</p>
 <p>Evidence content is not displayed. This page shows bounded current source/output provenance and an exact draft digest, not complete edition evidence.</p>

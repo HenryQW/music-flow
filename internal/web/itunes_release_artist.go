@@ -27,9 +27,9 @@ func (s *Server) itunesReleaseArtist(w http.ResponseWriter, r *http.Request, csr
 		valid := false
 		switch r.URL.Path {
 		case path + "/observe":
-			valid = validDateApplicationForm(r, "snapshot", "request_consent") && form.Get("snapshot") != ""
+			valid = validDateApplicationForm(r, "snapshot", "action") && form.Get("snapshot") != "" && form.Get("action") == "observe"
 			if valid {
-				err = s.store.ObserveITunesAlbumArtistRefresh(r.Context(), release, form.Get("snapshot"), form.Get("request_consent") == "yes")
+				err = s.store.ObserveITunesAlbumArtistRefresh(r.Context(), release, form.Get("snapshot"), true)
 			}
 		case path + "/preview":
 			valid = validDateApplicationForm(r, "attempt", "credit", "language", "applicability", "credit_consent", "language_consent", "applicability_consent")
@@ -41,12 +41,12 @@ func (s *Server) itunesReleaseArtist(w http.ResponseWriter, r *http.Request, csr
 				}
 			}
 		case path + "/apply":
-			valid = validDateApplicationForm(r, "preview", "token", "apply_consent")
+			valid = validDateApplicationForm(r, "preview", "token", "action") && form.Get("action") == "apply"
 			if valid {
 				var preview int64
 				preview, err = number(r, "preview")
 				if err == nil {
-					err = s.store.ApplyITunesAlbumArtistRefresh(release, preview, form.Get("token"), form.Get("apply_consent") == "yes")
+					err = s.store.ApplyITunesAlbumArtistRefresh(release, preview, form.Get("token"), true)
 				}
 			}
 		}

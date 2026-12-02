@@ -45,7 +45,7 @@ func TestPartialIdentifierReviewProtectedDisplay(t *testing.T) {
 		t.Fatal("unauthenticated request", w.Code)
 	}
 	f.cookies = cookies
-	if w := f.request("GET", "/review?id=1", "", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "/review/recordings/identifiers?id=1") {
+	if w := f.request("GET", "/review?id=1", "", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `value="recording-identifiers:`+j.SourceHash+`" formaction="/review/save-primary"`) {
 		t.Fatal("missing Review entry", w.Code)
 	}
 	page := f.request("GET", "/review/recordings/identifiers?id=1", "", "")

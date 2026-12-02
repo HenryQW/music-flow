@@ -473,6 +473,9 @@ func TestRecordingIdentityApprovalRetainsPending(t *testing.T) {
 						t.Error("successful approval lost pending inputs or gave a false failure response", w.Code)
 					}
 					assertInputs(t, body, v)
+					if !strings.Contains(body, `href="#main"`) || !strings.Contains(body, `aria-label="Main"`) || !strings.Contains(body, `<main id="main"`) {
+						t.Error("approval receipt lost navigation or its main landmark")
+					}
 					if strings.Contains(body, "<form") || strings.Contains(body, "<input") || strings.Contains(body, "<textarea") || strings.Contains(body, "<select") || strings.Contains(body, v.Get("csrf")) {
 						t.Error("successful retention restored editable controls, consent or request token")
 					}

@@ -61,7 +61,14 @@ func TestITunesReleaseArtistAuthenticatedForms(t *testing.T) {
 	csrf := field(body, "csrf")
 	observe := url.Values{"release": {id}, "csrf": {csrf}, "snapshot": {field(body, "snapshot")}}
 	request("POST", path+"/observe", observe, 400)
-	observe.Set("request_consent", "yes")
+	for _, action := range [][]string{{"wrong"}, {"observe", "observe"}, {"apply"}} {
+		observe["action"] = action
+		request("POST", path+"/observe", observe, 400)
+	}
+	if !strings.Contains(body, `<button class="btn btn-secondary" name="action" value="observe">`) || strings.Contains(body, `name="request_consent"`) {
+		t.Fatal("request form lacks its active submitter")
+	}
+	observe.Set("action", "observe")
 	request("POST", path+"/observe", observe, 303)
 	body = request("GET", page, nil, 200)
 	if !strings.Contains(body, "Duet &lt;A&gt; &amp; B") {
@@ -78,6 +85,14 @@ func TestITunesReleaseArtistAuthenticatedForms(t *testing.T) {
 		t.Fatal("refused preview retained consent")
 	}
 	preview.Set("applicability_consent", "yes")
+	for _, name := range []string{"credit_consent", "language_consent"} {
+		preview.Del(name)
+		request("POST", path+"/preview", preview, 400)
+		preview.Set(name, "yes")
+	}
+	preview.Del("credit")
+	request("POST", path+"/preview", preview, 400)
+	preview.Set("credit", "Booklet credits both artists")
 	restore := flow.BreakITunesArtistReviewWrites(t, s)
 	failed := request("POST", path+"/preview", preview, 500)
 	if !strings.Contains(failed, "storage error") || !strings.Contains(failed, "Booklet credits both artists</textarea>") {
@@ -91,7 +106,14 @@ func TestITunesReleaseArtistAuthenticatedForms(t *testing.T) {
 	}
 	apply := url.Values{"release": {id}, "csrf": {csrf}, "preview": {field(body, "preview")}, "token": {field(body, "token")}}
 	request("POST", path+"/apply", apply, 400)
-	apply.Set("apply_consent", "yes")
+	for _, action := range [][]string{{"wrong"}, {"apply", "apply"}, {"observe"}} {
+		apply["action"] = action
+		request("POST", path+"/apply", apply, 400)
+	}
+	if !strings.Contains(body, `<button class="btn btn-primary" name="action" value="apply">`) || strings.Contains(body, `name="apply_consent"`) {
+		t.Fatal("application form lacks its active submitter")
+	}
+	apply.Set("action", "apply")
 	request("POST", path+"/apply", apply, 303)
 	next, err := s.Get(j.ID)
 	if err != nil || next.State != "queued" || next.Approved.Value("ALBUMARTIST") != "Duet <A> & B" {
