@@ -19,7 +19,8 @@
 <section class="panel" aria-labelledby="auto-match-outcome">
   <h2 id="auto-match-outcome">{{if eq .Status "matched"}}Catalogue match found{{else if eq .Status "exhausted"}}Manual matching needed{{else if eq .Status "retry"}}Catalogue search interrupted{{else}}Waiting for automatic matching{{end}}</h2>
   {{if .Summary}}<p>{{.Summary}}</p>{{end}}
-  {{if .Candidates}}<ul>{{range .Candidates}}<li>{{.}}</li>{{end}}</ul>{{end}}
-  {{if .Attempts}}<details><summary>Search attempts ({{len .Attempts}})</summary><ol>{{range .Attempts}}<li>{{.}}</li>{{end}}</ol></details>{{end}}
+  {{if .Candidates}}<ul>{{range .Candidates}}{{$candidate := $.AutoCandidate .}}<li>{{if $candidate.Target}}<a href="#{{$candidate.Target}}">{{$candidate.Label}}</a>{{else}}{{$candidate.Label}}{{end}}</li>{{end}}</ul>{{end}}
+  {{if .Attempts}}<details><summary>Search attempts ({{len .Attempts}})</summary><ol>{{range .Attempts}}<li>{{.}}{{with $.AttemptQuery .}}
+    <button type="button" hidden class="btn btn-sm btn-secondary" data-attempt-store="{{.Store}}" data-attempt-title="{{.Title}}" data-attempt-artist="{{.Artist}}" aria-describedby="attempt-search-help">Search {{.Provider}} again</button>{{end}}</li>{{end}}</ol><p hidden id="attempt-search-help" class="hint">Searching saves primary edits. A new MusicBrainz result clears earlier recording choices. <a href="#recording-search-limits">Review effects</a>.</p></details>{{end}}
   {{if eq .Status "matched"}}{{if not (and (eq $.Job.State "review") (or (not $.Job.WrongMatch) $.Job.Fresh))}}<a href="#metadata">Check the listening copy and approve processing</a>{{end}}{{else if eq .Status "exhausted"}}<a href="#manual-match">Change search terms or choose another source</a>{{end}}
 </section>{{end}}{{end}}{{end}}{{end}}

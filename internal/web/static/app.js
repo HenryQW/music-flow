@@ -267,6 +267,38 @@ if (matchPanel) {
   let previous = null;
   let pending = false;
 
+  const artist = document.getElementById('match-artist');
+  const attempts = document.querySelectorAll('[data-attempt-store]');
+  function refreshAttempts() {
+    let available = false;
+    for (const button of attempts) {
+      const usesTitle = button.dataset.attemptTitle !== '';
+      const usesArtist = button.dataset.attemptArtist !== '';
+      button.hidden = usesTitle === title.disabled || usesArtist === artist.disabled;
+      available ||= !button.hidden;
+    }
+    const help = document.getElementById('attempt-search-help');
+    if (help) help.hidden = !available;
+  }
+  refreshAttempts();
+  title.addEventListener('change', refreshAttempts);
+  artist.addEventListener('change', refreshAttempts);
+  for (const button of attempts) {
+    button.addEventListener('click', function () {
+      if (pending || button.hidden) return;
+      title.value = button.dataset.attemptTitle;
+      artist.value = button.dataset.attemptArtist;
+      previous = null;
+      refreshShortcuts();
+      const store = button.dataset.attemptStore;
+      if (store) {
+        form.elements.store.value = store;
+        form.elements.by.value = 'artist';
+      }
+      form.requestSubmit(document.getElementById(store ? 'lookup-button' : 'recording-search-button'));
+    });
+  }
+
   function hasBracketedText(value) {
     const opening = '([（［【';
     const closing = ')]）］】';

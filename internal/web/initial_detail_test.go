@@ -119,9 +119,9 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 	}
 	exec("UPDATE jobs SET body=json_set(body,'$.Revision',2) WHERE id=1")
 	stale := request("GET", fmt.Sprintf("/initial?preview=%d", number), nil)
-	staleInput := regexp.MustCompile(`id="initial-member-1"[^>]*`).FindString(stale.Body.String())
-	if stale.Code != 200 || staleInput == "" || strings.Contains(staleInput, " checked") || strings.Contains(stale.Body.String(), `action="/initial/apply"`) {
-		t.Fatal("stale revision stayed checked or allowed approval", stale.Code, staleInput)
+	stalePage := stale.Body.String()
+	if stale.Code != 200 || !strings.Contains(stalePage, `href="/review?id=1"`) || strings.Contains(stalePage, `id="initial-member-1"`) || strings.Contains(stalePage, `action="/initial/apply"`) {
+		t.Fatal("stale review must remain visible without selection or approval controls", stale.Code)
 	}
 	refused := request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}})
 	if refused.Code != 400 || refused.Header().Get("Location") != "" {
