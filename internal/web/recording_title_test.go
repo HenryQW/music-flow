@@ -131,7 +131,7 @@ func TestRecordingTitleOtherActionsRetainPending(t *testing.T) {
 			case "/review/initial":
 
 				v.Set("complete", "yes")
-				v.Set("note", "Independent processing identity")
+				v.Set("initial_note", "Independent processing identity")
 			}
 			w := f.request("POST", path, v.Encode(), "")
 			if w.Code != 200 && w.Code != 400 {
@@ -160,7 +160,7 @@ func TestRecordingTitleInitialSelection(t *testing.T) {
 	v = classicalApprovalForm(t, page)
 
 	v.Set("complete", "yes")
-	v.Set("note", "Separate initial processing identity")
+	v.Set("initial_note", "Separate initial processing identity")
 	v.Set("recording_title_note", "Unsaved initial <pending>")
 
 	w := f.request("POST", "/review/initial", v.Encode(), "")

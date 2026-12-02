@@ -138,7 +138,7 @@ func TestRecordingSearchProtectedOrdinaryForm(t *testing.T) {
 				{"revision", []string{"0"}}, {"revision", []string{"1", "2"}}, {"TITLE", []string{"first", "Repeated <title>"}},
 				{"recording_search", []string{"select"}},
 				{"identifier_note", []string{"first", "Repeated <evidence>"}}, {"profile", []string{"1", "2"}},
-				{"TITLE", []string{strings.Repeat("界", 101)}}, {"note", nil},
+				{"TITLE", []string{strings.Repeat("界", 101)}}, {"note", []string{"first", "Repeated <note>"}},
 			} {
 				v := clone()
 				v[trial.key] = trial.values
@@ -231,6 +231,7 @@ func TestRecordingSearchProtectedOrdinaryForm(t *testing.T) {
 				ordinaryValues := classicalApprovalForm(t, page)
 
 				ordinaryValues.Set("complete", "yes")
+				ordinaryValues.Set("initial_note", "Separate initial identity evidence")
 				if w := request("POST", "/review/initial", ordinaryValues, ""); w.Code != 200 {
 					t.Fatal("search broke the ordinary first-approval save", w.Code, w.Body.String())
 				}

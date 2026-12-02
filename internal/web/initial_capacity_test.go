@@ -191,7 +191,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			form := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "note": {note}, "identifier_note": {"Synthetic optional evidence"}, "profile": {"7"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}}
+			form := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "initial_note": {note}, "identifier_note": {"Synthetic optional evidence"}, "profile": {"7"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}}
 			for _, key := range flow.Core {
 				form.Set(key, j.Proposed.Value(key))
 			}

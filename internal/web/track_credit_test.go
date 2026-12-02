@@ -218,6 +218,9 @@ func TestTrackCreditOtherButtonsAndInitialCompatibility(t *testing.T) {
 
 			v.Set("complete", "yes")
 			v.Set("note", "Independent processing identity")
+			if path == "/review/initial" {
+				v.Set("initial_note", "Independent processing identity")
+			}
 
 			if path == "/approve" {
 

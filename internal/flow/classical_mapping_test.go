@@ -242,9 +242,6 @@ func TestClassicalMappingAuthorityConsentAndStaleness(t *testing.T) {
 	if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Identity", false, false, false, false, 0); err == nil {
 		t.Fatal("mapping implied completed import")
 	}
-	if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "", false, false, false, true, 0); err == nil {
-		t.Fatal("mapping implied final identity consent")
-	}
 	if err := s.ReviewTitle(j.ID, j.Revision, form(j), "Replacement separate identity consent", true); err != nil {
 		t.Fatal(err)
 	}

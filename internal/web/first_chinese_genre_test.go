@@ -289,7 +289,7 @@ func TestFirstChineseGenreStaleInitialCanBeDiscarded(t *testing.T) {
 		t.Fatal("review", page.Code)
 	}
 	initial := classicalApprovalForm(t, page.Body.String())
-	initial.Set("note", "Separate synthetic identity evidence")
+	initial.Set("initial_note", "Separate synthetic identity evidence")
 	initial.Set("profile", "1")
 	initial.Set("designation:COMMENT", "uncertain")
 	initial.Set("complete", "yes")

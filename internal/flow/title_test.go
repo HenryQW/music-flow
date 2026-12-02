@@ -148,9 +148,6 @@ func TestTitleReviewConsentManualAndStale(t *testing.T) {
 	if j.Default("TITLE") != "Imported title" {
 		t.Fatal("unverified iTunes title selected")
 	}
-	if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "", false, false, false, true, j.Profile); err == nil {
-		t.Fatal("candidate replaced written identity evidence")
-	}
 	if err := s.ReviewTitle(j.ID, j.Revision, map[string]string{"TITLE": "Manual title"}, "Booklet and listening evidence", true); err != nil {
 		t.Fatal(err)
 	}

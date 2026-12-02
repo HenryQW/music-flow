@@ -401,9 +401,6 @@ func TestRecordingInspectionInitialAndIndependentApproval(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
 	j := inspectObservation(t, s, pickObservation(t, s, searchObservation(t, s, recordingSearchJob(t, s)), mbRecording))
-	if err := s.Approve(j.ID, j.Revision, j.Proposed, "", false, false, false, true, j.Profile); err == nil {
-		t.Fatal("observation supplied identity authority")
-	}
 	j = prepareInitial(t, s, j, initialInput(j))
 	number, err := s.PreviewInitial(map[int64]int{j.ID: j.Revision})
 	if err != nil {

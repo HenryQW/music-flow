@@ -199,10 +199,7 @@ func (s *Server) relationshipInputs(r *http.Request, before flow.Job, p *Page, e
 				p.Missing = append(p.Missing, field.Label)
 			}
 		}
-		p.Note = p.Job.DraftNote
-		if p.Note == "" && !p.Job.Fresh() {
-			p.Note = p.Job.ApprovalNote
-		}
+		p.Note = currentReviewNote(p.Job)
 		p.TitleNote, p.ITunesTitleNote, p.ITunesArtistNote, p.RelationshipNote = "", "", "", ""
 		if recording {
 			p.RecordingRelease = ""

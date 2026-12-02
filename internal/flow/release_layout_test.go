@@ -203,9 +203,6 @@ func TestReleaseLayoutCaptureRestartAndApprovalIsolation(t *testing.T) {
 	if !reflect.DeepEqual(kept.Record.Preview, p.Record.Preview) {
 		t.Fatal("restart lost layout")
 	}
-	if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "", false, false, false, true, j.Profile); err == nil {
-		t.Fatal("layout replaced identity consent")
-	}
 	if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Identity", false, false, false, false, j.Profile); err == nil {
 		t.Fatal("layout inferred completed import")
 	}

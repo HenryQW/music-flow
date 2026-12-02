@@ -187,6 +187,9 @@ func TestConditionalRelationshipOtherButtonsAndInitial(t *testing.T) {
 
 			v.Set("complete", "yes")
 			v.Set("note", "Independent initial identity")
+			if path == "/review/initial" {
+				v.Set("initial_note", "Independent initial identity")
+			}
 			w := f.request("POST", path, v.Encode(), "")
 			j, _ := f.store.Get(1)
 			if w.Code != 200 || j.RecordingRelationshipChoice() != nil || len(provider.calls) != 2 || !strings.Contains(w.Body.String(), "Independent original &lt;credits&gt;") || regexp.MustCompile(`id="conditional-relationship-accept"[^>]*\bchecked\b`).MatchString(w.Body.String()) {
@@ -204,7 +207,7 @@ func TestConditionalRelationshipOtherButtonsAndInitial(t *testing.T) {
 	v = classicalApprovalForm(t, f.request("GET", "/review?id=1", "", "").Body.String())
 
 	v.Set("complete", "yes")
-	v.Set("note", "Independent initial processing identity")
+	v.Set("initial_note", "Independent initial processing identity")
 	v.Set("conditional_relationship_note", "Initial pending <credits>")
 
 	if w := f.request("POST", "/review/initial", v.Encode(), ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Initial pending &lt;credits&gt;") {

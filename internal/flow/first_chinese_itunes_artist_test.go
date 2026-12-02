@@ -89,9 +89,6 @@ func TestFirstChineseITunesArtistCombinedApprovals(t *testing.T) {
 				if j.Approved != nil || j.Pending != nil || j.Shown("ARTIST") != "繁体艺人" || j.Shown("TITLE") != "繁体中文" {
 					t.Fatal("conversion changed processing authority or lost proposed values")
 				}
-				if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "", false, false, false, true, j.Profile); err == nil {
-					t.Fatal("conversion bypassed identity evidence")
-				}
 				if err := s.Approve(j.ID, j.Revision, shownMetadata(j), "Separate identity", false, false, false, false, j.Profile); err == nil {
 					t.Fatal("conversion bypassed processing consent")
 				}

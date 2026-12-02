@@ -269,6 +269,7 @@ type Page struct {
 	NoSignIn                                                                                  bool
 	CapacityHold                                                                              flow.CapacityHoldReview
 	Title, CSRF, Error, Notice                                                                string
+	InitialNote                                                                               string
 	Store, By                                                                                 string
 	Missing                                                                                   []string
 	Jobs                                                                                      []flow.Job
@@ -1238,13 +1239,20 @@ func (s *Server) reviewFields(p Page, submitted map[string]string) Page {
 		}
 	}
 	if submitted == nil {
-		p.Note = j.DraftNote
-		if !j.Fresh() {
-			p.Note = cmp.Or(j.DraftNote, j.ApprovalNote)
-		}
+		p.Note = currentReviewNote(j)
 		savedInitialInputs(j, &p)
 	}
 	return p
+}
+
+func currentReviewNote(j flow.Job) string {
+	if j.DraftNote != "" && !j.LegacyBatchDraftNote() {
+		return j.DraftNote
+	}
+	if !j.Fresh() && !j.WrongMatch && j.ApprovedSourceHash != "" && j.ApprovedSourceHash == j.SourceHash {
+		return j.ApprovalNote
+	}
+	return ""
 }
 
 // Restore evidence only for the exact source and decision shown on this form.
@@ -1252,9 +1260,6 @@ func prefillReviewEvidence(p *Page) {
 	j := p.Job
 	if d := j.DraftTitle; d != nil && j.MusicBrainz != nil && d.Evidence.SourceHash == j.SourceHash && d.Evidence == *j.MusicBrainz {
 		p.TitleNote = d.Note
-		if j.Approved == nil && j.TitleProblem() == "" && p.Note == "" {
-			p.Note = d.Note
-		}
 	}
 	if c := j.Selection(); c != nil {
 		if d := j.DraftITunesTitle; d != nil && reflect.DeepEqual(d.Selection, *c) {
@@ -1416,6 +1421,12 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 	s.render(w, p, 200, "")
 }
 func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
+	for _, key := range []string{"id", "initial_source", "initial_note"} {
+		if len(r.PostForm[key]) > 1 {
+			s.initialError(w, r, fmt.Sprintf("review field %s is repeated", key), http.StatusBadRequest)
+			return
+		}
+	}
 	n, e := id(r)
 	if e != nil {
 		http.Error(w, e.Error(), 400)
@@ -1428,6 +1439,11 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 			return
 		}
 		jobReadError(w, r, e)
+		return
+	}
+	if len(r.PostForm["revision"]) > 1 {
+		p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Error: "review field revision is repeated", RelationshipInputs: initialSubmitted(r)}, nil)
+		s.render(w, p, http.StatusBadRequest, "")
 		return
 	}
 	// Promotion consumes only an exact protected ordinary approval request.
@@ -1445,8 +1461,16 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 			return
 		}
 	}
+	if len(r.PostForm[flow.NoteField]) > 1 {
+		http.Error(w, "review field note is repeated", http.StatusBadRequest)
+		return
+	}
 	values := submitted(r)
-	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.FormValue("note"), RelationshipNote: r.PostForm.Get("relationship_note"), ImportComplete: len(r.PostForm["complete"]) == 1 && r.PostForm.Get("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
+	note, present := values[flow.NoteField]
+	if !present {
+		note = currentReviewNote(j)
+	}
+	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: note, RelationshipNote: r.PostForm.Get("relationship_note"), ImportComplete: len(r.PostForm["complete"]) == 1 && r.PostForm.Get("complete") == "yes", KeepEvidence: r.FormValue("keep_musicbrainz") == "yes", KeepFingerprint: r.FormValue("keep_acoustid") == "yes"}, values)
 	p.ApprovalProfile = r.PostForm.Get("profile")
 	if r.PostForm.Get("revision") == strconv.Itoa(j.Revision) {
 		p.MatchTerms = matchTerms(r)
@@ -1491,6 +1515,13 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	if e != nil {
 		p.Error = e.Error()
+		if notes := r.PostForm["initial_note"]; len(notes) == 1 {
+			if len(r.PostForm["id"]) == 1 && len(r.PostForm["revision"]) == 1 && revErr == nil && rev == j.Revision && len(r.PostForm["initial_source"]) == 1 && r.PostForm.Get("initial_source") == j.SourceHash {
+				p.InitialNote = notes[0]
+			} else {
+				p.InitialInputs = map[string][]string{"initial_note": notes}
+			}
+		}
 		s.render(w, p, 400, "")
 		return
 	}
@@ -1692,9 +1723,6 @@ func (s *Server) identity(w http.ResponseWriter, r *http.Request, csrf string) {
 			return
 		}
 		p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Error: e.Error(), Carry: r.PostForm["carry"], IdentityNote: r.FormValue("note")}, nil)
-		if !j.Fresh() {
-			p.Note = cmp.Or(j.DraftNote, j.ApprovalNote)
-		}
 		s.render(w, p, 400, "")
 		return
 	}
@@ -1712,11 +1740,15 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, "submit the job identifier in the form only", http.StatusBadRequest)
 		return
 	}
-	for _, key := range append([]string{"csrf", "id", "revision", "note", "store", "by", "lookup"}, flow.Core...) {
+	for _, key := range append([]string{"csrf", "id", "revision", "store", "by", "lookup"}, flow.Core...) {
 		if len(r.PostForm[key]) != 1 {
 			http.Error(w, "lookup fields are missing or repeated; reload the review", http.StatusBadRequest)
 			return
 		}
+	}
+	if len(r.PostForm[flow.NoteField]) > 1 {
+		http.Error(w, "review field note is repeated", http.StatusBadRequest)
+		return
 	}
 	s.reviewStep(w, r, csrf, "/review?id=%d#lookup", func(n int64, rev int, draft map[string]string) error {
 		if hasMatchInputs(r) {
@@ -1738,11 +1770,15 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, "submit the job identifier in the form only", http.StatusBadRequest)
 		return
 	}
-	for _, key := range append([]string{"csrf", "id", "revision", "note", "candidate"}, flow.Core...) {
+	for _, key := range append([]string{"csrf", "id", "revision", "candidate"}, flow.Core...) {
 		if len(r.PostForm[key]) != 1 {
 			http.Error(w, "candidate fields are missing or repeated; reload the review", http.StatusBadRequest)
 			return
 		}
+	}
+	if len(r.PostForm[flow.NoteField]) > 1 {
+		http.Error(w, "review field note is repeated", http.StatusBadRequest)
+		return
 	}
 	s.reviewStep(w, r, csrf, "/review?id=%d#metadata", func(n int64, rev int, draft map[string]string) error {
 		track, e := strconv.ParseInt(r.PostForm.Get("candidate"), 10, 64)

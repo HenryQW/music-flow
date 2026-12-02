@@ -232,6 +232,9 @@ func TestClassificationProtectedOrdinaryForm(t *testing.T) {
 				v := clone()
 				v.Del("classification_action")
 				v.Set("initial_source", j.SourceHash)
+				if path == "/review/initial" {
+					v.Set("initial_note", "Separate initial identity evidence")
+				}
 				for _, tag := range j.OptionalTags() {
 					if tag.Blocked == "" {
 						v.Set("designation:"+tag.Key, "keep")

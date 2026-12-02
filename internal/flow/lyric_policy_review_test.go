@@ -323,16 +323,13 @@ func TestLyricPolicyKeepsSourceApprovalGates(t *testing.T) {
 			}
 			j = jobAt(t, s, j.Source)
 			raw := recoveryBody(t, s, j.ID)
-			for _, gate := range []string{"identity", "completion", "note"} {
+			for _, gate := range []string{"identity", "completion"} {
 				note, same, complete := "Separate identity evidence", true, true
 				if gate == "identity" {
 					same = false
 				}
 				if gate == "completion" {
 					complete = false
-				}
-				if gate == "note" {
-					note = ""
 				}
 				if e = s.Approve(j.ID, j.Revision, *j.Approved, note, same, false, false, complete, j.Profile); e == nil {
 					t.Fatal("policy replaced approval gate", gate)
@@ -344,7 +341,7 @@ func TestLyricPolicyKeepsSourceApprovalGates(t *testing.T) {
 			if e = s.DecideIdentity(j.ID, j.Revision, true, nil, ""); e == nil {
 				t.Fatal("policy established a different identity")
 			}
-			if e = s.Approve(j.ID, j.Revision, *j.Approved, "Separate same-identity and import approval", true, false, false, true, j.Profile); e != nil {
+			if e = s.Approve(j.ID, j.Revision, *j.Approved, "", true, false, false, true, j.Profile); e != nil {
 				t.Fatal("deadlock remains after separate approval", e)
 			}
 			if got := jobAt(t, s, j.Source); got.ApprovedSourceHash != j.SourceHash || got.State != "queued" {

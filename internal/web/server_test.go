@@ -253,7 +253,7 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 		t.Fatal("sign-in failed")
 	}
 	discoveryPage := request("GET", "/jobs", nil).Body.String()
-	if !strings.Contains(discoveryPage, "Scan: not started") || !strings.Contains(discoveryPage, "Import completion is not established") {
+	if !strings.Contains(discoveryPage, "Scan: not started") || !strings.Contains(discoveryPage, "Confirm the import has finished before approval") {
 		t.Fatal("Jobs does not show discovery and import state")
 	}
 	csrf := csrfPattern.FindStringSubmatch(discoveryPage)[1]
@@ -1005,13 +1005,48 @@ func TestDifferentIdentityNeedsConsent(t *testing.T) {
 		t.Fatalf("decision: %d %s", w.Code, w.Body.String())
 	}
 	page = request("GET", "/review?id=1", nil).Body.String()
-	if !strings.Contains(page, ">Other song</textarea>") || strings.Contains(page, `name="same_identity"`) || !strings.Contains(page, ">Different edition</textarea>") {
+	if !strings.Contains(page, ">Other song</textarea>") || strings.Contains(page, `name="same_identity"`) || strings.Contains(page, `id="replacement-evidence"`) {
 		t.Fatal("different identity review does not start from the new source with the recorded note")
 	}
 	if j, _ = store.Get(1); j.State != "review" {
 		t.Fatal("the decision approved the track")
 	}
 	credits(page, "Approval starts with the current source proposal")
+	catalogue := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		song := map[string]any{"wrapperType": "track", "kind": "song", "trackId": 100, "collectionId": 10, "trackName": "Other song", "artistName": "Artist", "collectionName": "Album", "discNumber": 1, "discCount": 1, "trackNumber": 1, "trackCount": 1, "trackTimeMillis": 1000}
+		results := []any{song}
+		if r.URL.Path == "/lookup" {
+			results = []any{map[string]any{"wrapperType": "collection", "collectionId": 10, "artistName": "Artist", "collectionName": "Album", "trackCount": 1}, song}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	defer catalogue.Close()
+	store.Catalogue.Base = catalogue.URL
+	search := classicalApprovalForm(t, page)
+	search.Set("store", "US")
+	search.Set("by", "artist")
+	search.Set("lookup", "find")
+	search.Del("note")
+	for _, action := range []string{"/review/lookup", "/review/select"} {
+		current, _ := store.Get(1)
+		search.Set("revision", strconv.Itoa(current.Revision))
+		if action == "/review/select" {
+			search.Set("candidate", "100")
+		}
+		repeated, _ := url.ParseQuery(search.Encode())
+		repeated["note"] = []string{"one", "two"}
+		if w := request("POST", action, repeated); w.Code != 400 {
+			t.Fatal("repeated note accepted", action, w.Code)
+		}
+		if w := request("POST", action, search); w.Code != 303 {
+			t.Fatal("omitted note refused", action, w.Code, w.Body.String())
+		}
+		current, _ = store.Get(1)
+		if current.DraftNote != "Different edition" {
+			t.Fatal("lost source-bound draft note", action, current.DraftNote)
+		}
+	}
+	page = request("GET", "/review?id=1", nil).Body.String()
 	// Returning to the saved approval leads back to the identity decision.
 	form = url.Values{"csrf": form["csrf"], "id": {"1"}, "revision": {regexp.MustCompile(`name="revision" value="(\d+)"`).FindStringSubmatch(page)[1]}, "decision": {"same"}}
 	if w := request("POST", "/review/identity", form); w.Code != 303 || !strings.HasSuffix(w.Header().Get("Location"), "#identity") {
@@ -1019,6 +1054,21 @@ func TestDifferentIdentityNeedsConsent(t *testing.T) {
 	}
 	if j, _ = store.Get(1); j.Fresh() || !strings.HasPrefix(j.Message, "Different-identity review discarded") {
 		t.Fatalf("return not recorded: %s", j.Message)
+	}
+	page = request("GET", "/review?id=1", nil).Body.String()
+	if !strings.Contains(page, "Previous approval evidence (historical") || !strings.Contains(page, "Synthetic check") || !strings.Contains(page, j.ApprovedSourceHash) {
+		t.Fatal("historical source evidence missing")
+	}
+	approval := classicalApprovalForm(t, page)
+	approval.Set("complete", "yes")
+	approval.Set("profile", "0")
+	approval.Del("note")
+	if w := request("POST", "/approve", approval); w.Code != 303 {
+		t.Fatal("same identity approval", w.Code, w.Body.String())
+	}
+	j, _ = store.Get(1)
+	if j.ApprovalNote != "" || j.ApprovedSourceHash != j.SourceHash {
+		t.Fatal("old approval evidence attached to new bytes", j.ApprovalNote)
 	}
 }
 

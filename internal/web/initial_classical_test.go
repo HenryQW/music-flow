@@ -21,7 +21,7 @@ func testInitialClassicalForms(t *testing.T, s *flow.Store, db *sql.DB, j flow.J
 	t.Helper()
 	page := request("GET", fmt.Sprintf("/review?id=%d", j.ID), nil, "").Body.String()
 	v := classicalApprovalForm(t, page)
-	v.Set("note", "Separate synthetic source identity and completed import")
+	v.Set("initial_note", "Separate synthetic source identity and completed import")
 	v.Set("profile", "0")
 	v.Set("complete", "yes")
 

@@ -78,7 +78,7 @@ func (s *Server) searchVariant(w http.ResponseWriter, r *http.Request, csrf stri
 			return
 		}
 	}
-	for _, key := range append([]string{"csrf", "id", "revision", "store", "by", flow.NoteField}, flow.Core...) {
+	for _, key := range append([]string{"csrf", "id", "revision", "store", "by"}, flow.Core...) {
 		if len(r.PostForm[key]) != 1 {
 			http.Error(w, "search consent fields are incomplete", http.StatusBadRequest)
 			return

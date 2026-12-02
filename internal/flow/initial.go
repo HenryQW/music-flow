@@ -32,7 +32,14 @@ type InitialReview struct {
 	Source, SourceHash string
 	Order              []string
 	Input              ApprovalInput
+	SeparateDraftNote  bool `json:",omitempty"`
 	At                 time.Time
+}
+
+// LegacyBatchDraftNote identifies the old batch value before it can become
+// ordinary approval evidence. New reviews keep these notes separate.
+func (j Job) LegacyBatchDraftNote() bool {
+	return j.InitialReview != nil && !j.InitialReview.SeparateDraftNote && j.DraftNote != "" && j.DraftNote == j.InitialReview.Input.Note
 }
 
 // InitialMember freezes both the reviewed state and its effective approval.
@@ -504,14 +511,17 @@ func (s *Store) PrepareInitial(id int64, rev int, source string, order []string,
 		}
 		j.FirstChineseGenre, j.genreConversionTransition = &next, true
 	}
-	values := map[string]string{NoteField: input.Note}
+	if j.LegacyBatchDraftNote() {
+		j.DraftNote = ""
+	}
+	values := map[string]string{}
 	for _, key := range Core {
 		values[key] = input.Metadata.Value(key)
 	}
 	if err = j.setDraft(values); err != nil {
 		return err
 	}
-	j.InitialReview = &InitialReview{Revision: rev + 1, Source: j.Source, SourceHash: j.SourceHash, Order: slices.Clone(order), Input: input, At: time.Now().UTC()}
+	j.InitialReview = &InitialReview{Revision: rev + 1, Source: j.Source, SourceHash: j.SourceHash, Order: slices.Clone(order), Input: input, SeparateDraftNote: true, At: time.Now().UTC()}
 	j.decision = "Complete first-approval review saved unapproved. No processing or file changes."
 	return s.update(func(tx *sql.Tx) error {
 		if err := s.checkEditionSupplierSnapshot(tx, j); err != nil {
@@ -524,6 +534,9 @@ func (s *Store) PrepareInitial(id int64, rev int, source string, order []string,
 func (s *Store) constructInitial(ctx context.Context, j *Job, input ApprovalInput, jobs []Job, composers map[int64]mappingAuthority, deferDateGroupCheck bool, observations composerObservations) error {
 	if !j.CanPrepareInitial() {
 		return errors.New("this track is not eligible for first-approval processing")
+	}
+	if strings.TrimSpace(input.Note) == "" {
+		return errors.New("record the evidence used for this manual identity decision (up to 2000 characters)")
 	}
 	// Accepted classification is individual-approval only.
 	if j.DraftClassification != nil {

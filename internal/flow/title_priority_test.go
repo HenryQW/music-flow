@@ -445,7 +445,7 @@ func TestTitlePriorityStaleOrderAndIndependentOutcomes(t *testing.T) {
 	// Invalid core metadata and absent import or identity confirmation cannot publish.
 	bad := shownMetadata(j)
 	bad.Tags["ARTIST"] = nil
-	if s.Approve(j.ID, j.Revision, bad, "Evidence", false, false, false, true, j.Profile) == nil || s.Approve(j.ID, j.Revision, shownMetadata(j), "Evidence", false, false, false, false, j.Profile) == nil || s.Approve(j.ID, j.Revision, shownMetadata(j), "", false, false, false, true, j.Profile) == nil {
+	if s.Approve(j.ID, j.Revision, bad, "Evidence", false, false, false, true, j.Profile) == nil || s.Approve(j.ID, j.Revision, shownMetadata(j), "Evidence", false, false, false, false, j.Profile) == nil {
 		t.Fatal("existing approval gate bypassed")
 	}
 	if err := taglib.WriteTags(src, map[string][]string{"TITLE": {"Changed unapproved source"}}, 0); err != nil {

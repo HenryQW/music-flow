@@ -51,7 +51,7 @@ func (s *Server) initialRefusal(w http.ResponseWriter, r *http.Request, err erro
 }
 
 var ordinaryReviewFields = slices.Concat(
-	[]string{"match_title", "match_artist", "match_album", "initial_source", "title_order", "profile", "identifier_note", "recording_release", "complete", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "itunes_artist_source", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "release_source", "release_token", "release_field", "classification_source", "classification_result", "classification_reference", "classification_note"},
+	[]string{"note", "initial_note", "match_title", "match_artist", "match_album", "initial_source", "title_order", "profile", "identifier_note", "recording_release", "complete", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "itunes_artist_source", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "release_source", "release_token", "release_field", "classification_source", "classification_result", "classification_reference", "classification_note"},
 	[]string{"accept", "classification_accept", "confirm_itunes_artist", "lrclib_consent"}, // Retired checkboxes from an already open ordinary review; never action authority.
 	searchVariantOrdinaryFields, recordingIdentityOrdinaryFields, recordingTitleOrdinaryFields, artistOrdinaryFields, recordingRelationshipOrdinaryFields,
 )
@@ -59,7 +59,7 @@ var ordinaryReviewFields = slices.Concat(
 // initialReviewFields accepts the existing ordinary form, but never treats
 // another action's checkbox as consent to save that separate decision.
 func initialReviewFields(r *http.Request) error {
-	required := append([]string{"csrf", "id", "revision", "initial_source", "title_order", "note", "profile", "identifier_note"}, flow.Core...)
+	required := append([]string{"csrf", "id", "revision", "initial_source", "title_order", "initial_note", "profile", "identifier_note"}, flow.Core...)
 	for _, key := range required {
 		if len(r.PostForm[key]) != 1 {
 			return fmt.Errorf("review field %s is missing or repeated", key)
@@ -114,7 +114,7 @@ func savedInitialInputs(j flow.Job, p *Page) {
 		return
 	}
 	input := d.Input
-	p.Note, p.EvidenceNote = input.Note, input.IdentifierNote
+	p.InitialNote, p.EvidenceNote = input.Note, input.IdentifierNote
 	p.ApprovalProfile = strconv.Itoa(input.Profile)
 	p.KeepEvidence, p.KeepFingerprint = input.KeepEvidence, input.KeepFingerprint
 	p.ImportComplete = input.ImportComplete
@@ -157,7 +157,7 @@ func (s *Server) prepareInitial(w http.ResponseWriter, r *http.Request, csrf str
 	p := Page{}
 	rev, revErr := strconv.Atoi(r.PostForm.Get("revision"))
 	profile, profileErr := strconv.Atoi(r.PostForm.Get("profile"))
-	input := flow.ApprovalInput{Metadata: flow.Metadata{Tags: map[string][]string{}}, Note: r.PostForm.Get("note"), IdentifierNote: r.PostForm.Get("identifier_note"), Profile: profile,
+	input := flow.ApprovalInput{Metadata: flow.Metadata{Tags: map[string][]string{}}, Note: r.PostForm.Get("initial_note"), IdentifierNote: r.PostForm.Get("identifier_note"), Profile: profile,
 		ImportComplete: r.PostForm.Get("complete") == "yes", KeepEvidence: r.PostForm.Get("keep_musicbrainz") == "yes", KeepFingerprint: r.PostForm.Get("keep_acoustid") == "yes"}
 	values := submitted(r)
 	for _, key := range flow.Core {
@@ -207,7 +207,7 @@ func (s *Server) prepareInitial(w http.ResponseWriter, r *http.Request, csrf str
 	s.recordingIdentityInputs(r, before, &p, expected)
 	if current.Revision == expected && before.Revision == rev && before.SourceHash == r.PostForm.Get("initial_source") && view.Current {
 		p.Fields = fields(current, values)
-		p.Note, p.ApprovalProfile = input.Note, r.PostForm.Get("profile")
+		p.InitialNote, p.ApprovalProfile = input.Note, r.PostForm.Get("profile")
 		p.TitleNote, p.ITunesTitleNote, p.ITunesArtistNote = r.PostForm.Get("title_note"), r.PostForm.Get("itunes_title_note"), r.PostForm.Get("itunes_artist_note")
 		p.RelationshipNote = r.PostForm.Get("relationship_note")
 		p.RecordingRelease = r.PostForm.Get("recording_release")

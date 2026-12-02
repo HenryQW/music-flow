@@ -363,7 +363,11 @@ func relationshipDraftApprovalGuards(t *testing.T, different bool) {
 		t.Fatal("final designation did not protect selected tag")
 	}
 	m.Designated = nil
-	for _, change := range []string{"identity", "complete", "profile", "position", "source"} {
+	changes := []string{"complete", "profile", "position", "source"}
+	if different {
+		changes = append([]string{"identity"}, changes...)
+	}
+	for _, change := range changes {
 		note, complete, profile := "Identity", true, j.Profile
 		m = shownMetadata(j)
 		switch change {
