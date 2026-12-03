@@ -111,6 +111,23 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 	if w.Code != 200 || strings.Count(page, "/initial/member?preview=") != 3 || strings.Contains(page, "Exact &lt;") || strings.Contains(page, "Identity &lt;") || !strings.Contains(page, "all 3 exact saved reviews in selection "+strconv.FormatInt(number, 10)) || !strings.Contains(page, "Approve exact selection and queue") || regexp.MustCompile(`id="initial-consent"[^>]*\bchecked\b`).MatchString(page) {
 		t.Fatal("summary omitted members, rendered evidence, or lost whole-selection consent")
 	}
+	for id := 1; id <= 4; id++ {
+		input := regexp.MustCompile(fmt.Sprintf(`id="initial-member-%d"[^>]*`, id)).FindString(page)
+		if input == "" || strings.Contains(input, " checked") != (id <= 3) {
+			t.Fatalf("incorrect frozen selection for member %d: %s", id, input)
+		}
+	}
+	exec("UPDATE jobs SET body=json_set(body,'$.Revision',2) WHERE id=1")
+	stale := request("GET", fmt.Sprintf("/initial?preview=%d", number), nil)
+	stalePage := stale.Body.String()
+	if stale.Code != 200 || !strings.Contains(stalePage, `href="/review?id=1"`) || strings.Contains(stalePage, `id="initial-member-1"`) || strings.Contains(stalePage, `action="/initial/apply"`) {
+		t.Fatal("stale review must remain visible without selection or approval controls", stale.Code)
+	}
+	refused := request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {strconv.FormatInt(number, 10)}})
+	if refused.Code != 400 || refused.Header().Get("Location") != "" {
+		t.Fatal("stale selection redirected to success", refused.Code, refused.Header().Get("Location"))
+	}
+	exec("UPDATE jobs SET body=json_set(body,'$.Revision',1) WHERE id=1")
 	frozen, err := s.Initial()
 	if err != nil {
 		t.Fatal(err)
@@ -378,7 +395,7 @@ func TestInitialCompactDetailsAndRequestErrors(t *testing.T) {
 	exec("DROP TRIGGER refuse_detail_apply")
 	w = request("POST", "/initial/preview", url.Values{"csrf": {csrf}, "member": {"1:1", "2:1", "3:1"}})
 	newNumber, err := strconv.ParseInt(read("SELECT CAST(id AS TEXT) FROM initial_previews"), 10, 64)
-	if err != nil || newNumber == number || w.Code != 303 || w.Header().Get("Location") != fmt.Sprintf("/initial?preview=%d", newNumber) {
+	if err != nil || newNumber == number || w.Code != 303 || w.Header().Get("Location") != fmt.Sprintf("/initial?preview=%d#initial-preview", newNumber) {
 		t.Fatal("replacement preview did not return its exact selection", w.Code, err)
 	}
 	for _, path := range []string{link(number, 0), fmt.Sprintf("/initial?preview=%d", number), link(newNumber+1, 0)} {

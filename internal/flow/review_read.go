@@ -62,6 +62,7 @@ type ReviewListItem struct {
 	ID                            int64
 	Source, Title, Artists, Album string
 	MatchState                    string  `json:"-"`
+	SavedInitial                  bool    `json:",omitempty"`
 	Message                       *string `json:",omitempty"`
 }
 
@@ -71,7 +72,7 @@ func reviewListItem(j *Job) ReviewListItem {
 		m = j.Approved
 	}
 	item := ReviewListItem{
-		ID: j.ID, Source: j.Source, Title: strings.Join(m.Tags["TITLE"], " / "),
+		ID: j.ID, SavedInitial: j.HasSavedInitialReview(), Source: j.Source, Title: strings.Join(m.Tags["TITLE"], " / "),
 		Artists: strings.Join(m.Tags["ARTIST"], ", "), Album: strings.Join(m.Tags["ALBUM"], " / "),
 	}
 	if j.Approved != nil || j.Lookup != nil {
@@ -99,6 +100,7 @@ func (item ReviewListItem) cacheBytes() ([]byte, error) {
 	return b, err
 }
 
+// waiting is NULL before validation, 0 outside review, 1 in review, or 2 for a saved batch review.
 // Entries contain only derived list data. Rebuild after each open so older
 // databases and changes to unmarshalJob always use the current validation.
 const reviewListSchema = `
@@ -132,7 +134,7 @@ func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, e
 		return 0, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT r.job, r.waiting, CASE WHEN r.waiting IS NULL THEN j.body END, a.token, a.status, a.stopped, p.eligible, p.token, j.source, a.witness
- FROM (SELECT job,waiting FROM review_list WHERE waiting=1 UNION ALL SELECT job,waiting FROM review_list WHERE waiting IS NULL) r
+ FROM (SELECT job,waiting FROM review_list WHERE waiting IN (1,2) UNION ALL SELECT job,waiting FROM review_list WHERE waiting IS NULL) r
  JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_results a ON a.job=r.job LEFT JOIN auto_match_projection p ON p.job=r.job WHERE r.job<>? AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job)
  ORDER BY r.job DESC`, afterApproval)
 	if err != nil {
@@ -141,7 +143,7 @@ func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, e
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
-		var waiting sql.NullBool
+		var waiting sql.NullInt64
 		var body []byte
 		var token, status sql.NullString
 		var stopped, eligible sql.NullBool
@@ -234,7 +236,7 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		if err := unmarshalJob(body, &j); err != nil {
 			return 0, 0, err
 		}
-		if j.State != "review" || enabled && autoMatchHidden(j, token.String, status.String, stopped.Bool) {
+		if j.State != "review" || enabled && !j.HasSavedInitialReview() && autoMatchHidden(j, token.String, status.String, stopped.Bool) {
 			continue
 		}
 		total++
@@ -254,9 +256,9 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 	}
 	// REPLACE can implicitly delete a different source-conflicting job without
 	// firing its delete trigger. Only current job keys count or appear on a page.
-	waiting := ` FROM review_list r JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_projection p ON p.job=r.job LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting=1`
+	waiting := ` FROM review_list r JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_projection p ON p.job=r.job LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IN (1,2)`
 	if enabled {
-		waiting += ` AND (COALESCE(p.eligible,0)=0 OR (a.token=p.token AND (a.status IN ('matched','exhausted') OR a.stopped=1)))`
+		waiting += ` AND (r.waiting=2 OR COALESCE(p.eligible,0)=0 OR (a.token=p.token AND (a.status IN ('matched','exhausted') OR a.stopped=1)))`
 	}
 	var validated int
 	if err := tx.QueryRow(`SELECT count(*)` + waiting).Scan(&validated); err != nil {
@@ -352,7 +354,7 @@ type reviewProjection struct {
 	id         int64
 	source     string
 	body, item []byte
-	waiting    bool
+	waiting    int
 	eligible   bool
 	token      string
 }
@@ -407,7 +409,11 @@ func (s *Store) readReviewBatch(cursor *int64) (batch []reviewProjection, done b
 		}
 		p.eligible = j.ID == p.id && j.Source == p.source && autoMatchEligible(j)
 		p.token = autoMatchToken(j)
-		if p.waiting = j.State == "review"; p.waiting {
+		if j.State == "review" {
+			p.waiting = 1
+			if j.HasSavedInitialReview() {
+				p.waiting = 2
+			}
 			if p.item, err = reviewListItem(&j).cacheBytes(); err != nil {
 				return nil, false, err
 			}

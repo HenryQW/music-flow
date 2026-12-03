@@ -61,6 +61,47 @@ func TestSavePrimaryReviewForm(t *testing.T) {
 	}
 }
 
+func TestSavePrimarySecondaryInputs(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unchanged defaults", true: "edits and clear"}[pending], func(t *testing.T) {
+			f := recordingIdentityWebFixture(t)
+			v := primarySaveForm(t, f)
+			v.Set("initial_source", "internal-source-token")
+			v.Set("relationship_preview", "internal-preview-token")
+			if pending {
+				v.Set("profile", "")
+				v.Set("identifier_note", "Pending <evidence>")
+				v.Set("relationship_field", "COMPOSER")
+			}
+			w := f.request("POST", "/review/save-primary", v.Encode(), "")
+			if w.Code != http.StatusOK {
+				t.Fatalf("save: %d %s", w.Code, w.Body.String())
+			}
+			body := w.Body.String()
+			block := regexp.MustCompile(`(?s)<section class="panel" aria-labelledby="submitted-tag-inputs">.*?</section>`).FindString(body)
+			if strings.Contains(block, "internal-source-token") || strings.Contains(block, "internal-preview-token") {
+				t.Fatal("internal tokens appeared in submitted choices")
+			}
+			if !pending {
+				if block != "" || strings.Contains(body, "Other submitted choices are not saved") {
+					t.Fatal("unchanged defaults shown as pending")
+				}
+				return
+			}
+			for _, want := range []string{`<dt class="path">profile</dt><dd class="value">Empty</dd>`, "Pending &lt;evidence&gt;", "COMPOSER", "Other submitted choices are not saved"} {
+				if !strings.Contains(body, want) {
+					t.Errorf("pending response lost %q", want)
+				}
+			}
+			for _, key := range []string{"store", "by", "title_order", "initial_source", "relationship_preview"} {
+				if strings.Contains(block, `<dt class="path">`+key+`</dt>`) {
+					t.Errorf("unchanged default or internal token %q shown as pending", key)
+				}
+			}
+		})
+	}
+}
+
 func TestSavePrimaryRejectsStaleAndRepeated(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
 	v := primarySaveForm(t, f)

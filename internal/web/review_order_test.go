@@ -48,10 +48,14 @@ func TestReviewManualMatchOrder(t *testing.T) {
 			}
 			if tc.job.CanLookup() {
 				form := strings.SplitN(strings.SplitN(body, `<form method="post" action="/approve"`, 2)[1], `</form>`, 2)[0]
-				for _, marker := range []string{`id="manual-match"`, `id="lookup-button"`, `name="match_title"`, `name="save_primary" value="` + tc.job.SourceHash + `"`} {
+				for _, marker := range []string{`id="manual-match"`, `id="lookup-button"`, `name="match_title"`} {
 					if n := strings.Count(form, marker); n != 1 {
 						t.Errorf("%s occurs %d times", marker, n)
 					}
+				}
+				visibleSave := strings.Index(form, `>Save primary fields</button>`)
+				if visibleSave < strings.Index(form, `id="field-TRACKNUMBER"`) || strings.Count(form, `>Save primary fields</button>`) != 1 {
+					t.Error("the review needs one visible save action after the edited fields")
 				}
 				ids := map[string]bool{}
 				for _, match := range regexp.MustCompile(`\sid="([^"]+)"`).FindAllStringSubmatch(form, -1) {
@@ -108,6 +112,10 @@ func TestReviewMatchedAutoResultOrder(t *testing.T) {
 	primary, approval, manual := strings.Index(body, `id="metadata"`), strings.Index(body, `aria-label="Approval"`), strings.Index(body, `id="manual-match"`)
 	if w.Code != http.StatusOK || !strings.Contains(body, "Catalogue match found") || primary < 0 || approval < primary || manual < approval || strings.Count(body, `id="manual-match"`) != 1 {
 		t.Fatalf("matched review: status %d, primary=%d approval=%d manual=%d", w.Code, primary, approval, manual)
+	}
+	header := regexp.MustCompile(`(?s)<section class="track-head".*?</section>`).FindString(body)
+	if !strings.Contains(header, `href="#metadata"`) || !strings.Contains(header, `href="#approval"`) || strings.Contains(body, "Check the listening copy and approve processing") {
+		t.Error("matched review must retain header navigation without a duplicate matched-card link")
 	}
 }
 

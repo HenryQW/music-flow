@@ -329,7 +329,7 @@ func (s *Server) previewInitial(w http.ResponseWriter, r *http.Request, csrf str
 		}
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/initial?preview=%d", number), 303)
+	http.Redirect(w, r, fmt.Sprintf("/initial?preview=%d#initial-preview", number), 303)
 }
 
 func (s *Server) applyInitial(w http.ResponseWriter, r *http.Request, csrf string) {
@@ -356,7 +356,7 @@ func (s *Server) applyInitial(w http.ResponseWriter, r *http.Request, csrf strin
 		}
 		return
 	}
-	http.Redirect(w, r, "/jobs", 303)
+	http.Redirect(w, r, "/jobs?notice="+url.QueryEscape(fmt.Sprintf("Reviewed initial-library selection %d approved and queued.", number)), 303)
 }
 
 func initialSubmitted(r *http.Request) map[string][]string {

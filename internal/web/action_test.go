@@ -185,6 +185,14 @@ func TestJobActionFormsRequireDisplayedRevision(t *testing.T) {
 			form.Set("revision", strconv.Itoa(before.Revision))
 			if w := request("POST", "/action", form); w.Code != 303 {
 				t.Fatalf("current form refused: %d %s", w.Code, w.Body.String())
+			} else {
+				location, err := w.Result().Location()
+				if err != nil || location.Path != "/jobs" || location.Query().Get("around") != form.Get("id") || location.Fragment != "job-"+form.Get("id") {
+					t.Fatalf("unexpected action redirect: %v (%v)", location, err)
+				}
+				if action == "cancel" && !strings.Contains(location.Query().Get("notice"), "Skipped") {
+					t.Fatal("cancel receipt omitted the new state")
+				}
 			}
 		})
 	}

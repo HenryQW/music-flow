@@ -306,7 +306,7 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
  FROM auto_match_projection p JOIN review_list r ON r.job=p.job JOIN jobs j ON j.id=p.job
  JOIN auto_match_policy policy ON policy.id=1 AND policy.enabled=1
  LEFT JOIN auto_match_results a ON a.job=p.job
- WHERE p.eligible=1 AND r.waiting=1 AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=p.job)
+ WHERE p.eligible=1 AND r.waiting IN (1,2) AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=p.job)
  AND (a.job IS NULL OR a.token<>p.token OR (a.status='retry' AND a.stopped=0 AND a.due<=?))
  ORDER BY CASE WHEN a.token=p.token THEN a.due ELSE p.queued END,p.job LIMIT 1`, time.Now().Unix()).Scan(&id, &raw, &source, &token, &tries, &revision)
 	if errors.Is(err, sql.ErrNoRows) {

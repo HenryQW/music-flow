@@ -1,4 +1,4 @@
-{{define "field-policy-help"}}<p>Lock keeps the current field value. Exclude omits this field from matching. Each change saves immediately.</p>
+{{define "field-policy-help"}}<p>Lock keeps the current field value. Exclude omits this field from matching. Lock and Exclude save separately from text edits.</p>
 <noscript><p><a href="/review/field-policy?id={{.Job.ID}}">Change field controls</a>. Save any edits first; leaving this page discards unsaved edits.</p></noscript>{{end}}
 
 {{define "field-policy-controls"}}<div class="field-policy" data-policy-field="{{.Key}}">
