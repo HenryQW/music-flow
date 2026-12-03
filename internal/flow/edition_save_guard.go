@@ -38,7 +38,7 @@ func editionField(name string) bool {
 	if recordingGenreField(name) {
 		return true
 	}
-	for _, field := range []string{"AcceptedITunesEdition", "HistoricalITunesEditions", "DraftEditionReuse", "AcceptedEditionReuse", "RetiredEditionReuse", "DraftGenre", "DraftDate", "TrackCorrections", "DateCorrectionHistory", "CorrectionHistory", "Correction", "ChineseAlbumHistory", "QQMusicSearch"} {
+	for _, field := range []string{"AcceptedITunesEdition", "HistoricalITunesEditions", "DraftEditionReuse", "AcceptedEditionReuse", "RetiredEditionReuse", "DraftGenre", "DraftDate", "TrackCorrections", "DateCorrectionHistory", "CorrectionHistory", "Correction", "ChineseAlbumHistory", "QQMusicSearch", "QQMusicApproval"} {
 		if strings.EqualFold(name, field) {
 			return true
 		}
@@ -368,7 +368,7 @@ func checkEditionSaveGuards(tx holdQuery, captureCorrection func(Job) error, job
 			if j.qqEvidenceSnapshot != before.qqEvidenceSnapshot {
 				return errors.New("QQ Music evidence changed; reload and try again")
 			}
-		} else if before.QQMusicSearch != nil || before.LinkPrior != nil && before.LinkPrior.Review.QQMusicSearch != nil {
+		} else if before.QQMusicSearch != nil || before.QQMusicApproval != nil || before.LinkPrior != nil && before.LinkPrior.Review.QQMusicSearch != nil {
 			return errors.New("QQ Music evidence was not read; reload and try again")
 		}
 		if !relevant {

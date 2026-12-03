@@ -30,6 +30,25 @@ Add QQ Music search based on `github.com/guohuiyuan/music-lib` v1.1.2, then test
 - The shared Review page can still read unbounded job bodies while gathering release values and relationship inputs. This preexisting path also affects QQ Music responses; the QQ-specific admission limit does not bound those shared reads.
 - Request serialization is per service process. The durable cooldown survives a restart, but simultaneous service processes are not coordinated by the in-memory dispatch lock. Run one service instance against a database.
 
+## Selected candidate review
+
+Review can save one source-bound QQ Music candidate with separate recording and original-credit evidence. Title and artist follow the current source order. Manual edits remain first. A changed source, search result or priority requires review again. The selection can be discarded.
+
+The operator may supply licensed original plain or timed lyric text with separate recording and rights evidence. Existing lyric content, source lyric files, locks and instrumental drafts block this selection. The service does not retrieve QQ Music lyrics. The interface assessment below records why.
+
+### Selected lyric interface assessment
+
+| Interface | Documented behavior | Decision |
+| --- | --- | --- |
+| [Pinned music-lib lyric client](https://github.com/guohuiyuan/music-lib/blob/9090970e54527d382e4e5b2818c6b072e838d912/qq/lyric.go) | It sends the song ID, title, artist, album and duration. It requests encrypted QRC and decrypts the returned lyric. It also sends a cookie and a random IP header. | Do not adapt this path. It does not establish permission to retrieve, retain or publish lyrics. |
+| [Tencent device-panel SDK](https://cloud.tencent.com/document/product/1081/67456) | `describeLyric` requires login authorization. It accepts `SongId` or `SongMid` and returns `DescribeLyricResp`, with `SongId`, `SongLyric`, `SongTranslateEncLyric`, `SongRomeEncLyric` and `SongQrcEncLyric`. `SongMid` takes precedence when both inputs are present. | The documentation does not specify the `SongLyric` representation, a direct Go interface, or permanent storage rights. Do not infer any of them. |
+| [Pinned QQ Music agent gateway](https://github.com/tencentmusic/qqmusic-skills/blob/2ddf885da49ed820ba171ebea607588e63249ae1/qqmusic/SKILL.md) | Its documented capabilities include search, recommendations and playlists, but no lyric retrieval. Its use restrictions apply. | Do not invent a lyric endpoint. |
+| [LRCLIB API](https://github.com/tranxuanthang/lrclib-homepage/blob/f37c07042be1af5fdcc7932d090af32141089751/src/docs/api.md) | `GET /api/get/{id}` documents direct `plainLyrics` and `syncedLyrics`, plus title, artist, album and duration. The API is open to applications; that access does not grant lyric rights. | The existing [selected LRCLIB flow](LRCLIB-LYRIC-RETRIEVAL.md) is a separate alternative, not QQ Music content or an automatic match. |
+
+The LRCLIB route binds a selected record and its search evidence to the source, requires record-specific rights before retrieval, bounds the response, and requires separate recording evidence and an explicit lyric choice before approval. The operator must independently verify the recording and rights; a QQ Music candidate does not establish either for an LRCLIB record. A QQ Music native implementation remains blocked until an applicable authorized interface specifies a usable direct representation, its identity fields and access conditions, and the operator establishes rights for each selected item. No live provider requests or rights assumptions were made in this assessment.
+
+Ordinary and initial-library approvals retain the selected search and rights evidence. Synthetic web tests submit Review, approve, process a copy and check its title, timed sidecar and unchanged source. These tests do not establish provider permission or third-party rights. Existing imported or local lyric conflicts remain a separate review task.
+
 ## Candidate files and validation
 
 The candidate changes these files:

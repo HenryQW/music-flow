@@ -15,6 +15,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -108,7 +109,18 @@ func newLRCLIB(db *sql.DB) *LRCLIB {
 
 // search sends only the documented v2 summary request. The dispatch lock covers
 // the whole response and cooldown, including a provider-requested pause.
-func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LRCLIBResult, observed time.Time, resultErr error) {
+func (c *LRCLIB) search(ctx context.Context, title, artist string) ([]LRCLIBResult, time.Time, error) {
+	return c.request(ctx, title, artist, nil)
+}
+
+type lrclibRecordRequest struct {
+	job       Job
+	selection LRCLIBLyricSelection
+	outcome   LRCLIBLyricOutcome
+	record    lrclibRecord
+}
+
+func (c *LRCLIB) request(ctx context.Context, title, artist string, record *lrclibRecordRequest) (results []LRCLIBResult, observed time.Time, resultErr error) {
 	done, err := lockProviderRequest(ctx, c.dispatch)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -139,7 +151,10 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 		}
 	}
 	key := "/api/v2/search?" + url.Values{"track_name": {title}, "artist_name": {artist}}.Encode()
-	if c.db != nil {
+	if record != nil {
+		key = "/api/get/" + strconv.FormatInt(record.selection.Record.ID, 10)
+	}
+	if c.db != nil && record == nil {
 		// A recent validated search needs no request, pause or cooldown.
 		var saved lrclibCachedResults
 		hit, at, e := cached(c.db, "lrclib_cache", key, c.ttl, &saved)
@@ -198,7 +213,7 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 		// Only a complete validated response with results is reused. An empty
 		// result is not cached, because its saved evidence shows no time. A failed
 		// cache write keeps the valid result; the next search asks again.
-		if c.db != nil && resultErr == nil && len(results) > 0 {
+		if c.db != nil && record == nil && resultErr == nil && len(results) > 0 {
 			if e := keep(c.db, "lrclib_cache", key, observed, c.ttl, results); e != nil {
 				log.Printf("LRCLIB search result was not cached: %v", e)
 			}
@@ -215,7 +230,9 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 	}
 	resp, err := func() (*http.Response, error) {
 		defer release()
-		return c.client.Do(req)
+		client := *c.client
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return client.Do(req)
 	}()
 	if err != nil {
 		unknownCooldown = true
@@ -247,9 +264,22 @@ func (c *LRCLIB) search(ctx context.Context, title, artist string) (results []LR
 	if mimeErr != nil || mediaType != "application/json" {
 		return nil, time.Time{}, &ProviderError{"LRCLIB returned an unexpected response type."}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 128<<10+1))
-	if err != nil || len(body) > 128<<10 {
+	limit := 128 << 10
+	if record != nil {
+		limit = maxLRCLIBRecord
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil || len(body) > limit {
 		return nil, time.Time{}, &ProviderError{"LRCLIB returned an unreadable or oversized response."}
+	}
+	if record != nil {
+		parsed, e := readLRCLIBRecord(body, record.selection.Record.ID)
+		if e != nil {
+			return nil, time.Time{}, e
+		}
+		record.record = parsed
+		record.outcome = evaluateLRCLIBRecord(record.job, record.selection, parsed, body)
+		return nil, time.Now().UTC(), nil
 	}
 	results, err = readLRCLIB(body)
 	if err != nil {

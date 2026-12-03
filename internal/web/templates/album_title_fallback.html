@@ -3,7 +3,7 @@
 <section class="panel">
   <h1>Use the iTunes title when MusicBrainz has none</h1>
   <details class="panel-details"><summary>Details</summary><p>Observation supplies evidence only. Identity, import and processing require separate approval.</p></details>
-  <p>This fallback needs MusicBrainz first and iTunes immediately second in the saved source order. The latest MusicBrainz album request must have found no release title on the complete accepted edition layout.</p>
+  <p>This fallback needs MusicBrainz ranked ahead of iTunes among providers with eligible album evidence. The latest MusicBrainz album request must have found no release title on the complete accepted edition layout.</p>
   <p>Every approved member must have the same accepted iTunes digital edition, linked from the MusicBrainz release. Only imported ALBUM values change. Manual, reviewed and earlier provider values stay protected.</p>
   <p>Applying a preview queues changed published members. Existing output stays until a validated replacement is ready.</p>
   <p>Current source order: {{if $page.Order}}{{range $page.Order}}<span class="value">{{.}}</span> {{end}}{{else}}unavailable{{end}}</p>

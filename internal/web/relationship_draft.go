@@ -64,8 +64,11 @@ func (s *Server) relationshipInputs(r *http.Request, before flow.Job, p *Page, e
 		sourceKey = "recording_pick"
 	} else if r.URL.Path == "/review/recordings/release" {
 		sourceKey = "recording_inspect"
-	} else if r.URL.Path == "/review/qqmusic" {
+	} else if r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" {
 		sourceKey = "qqmusic_search"
+		if r.URL.Path == "/review/qqmusic/select" {
+			sourceKey = "qqmusic_select"
+		}
 		checkReview = s.store.CheckQQMusicRelationshipDraftReview
 	} else if r.URL.Path == "/review/lrclib" {
 		sourceKey = "lrclib_search"
@@ -82,7 +85,7 @@ func (s *Server) relationshipInputs(r *http.Request, before flow.Job, p *Page, e
 	} else if r.URL.Path == "/review/itunes-artist/discard" {
 		sourceKey = "itunes_artist_source"
 	}
-	recording := strings.HasPrefix(sourceKey, "recording_") || (sourceKey == "lrclib_search" || sourceKey == "qqmusic_search") || recordingObservationRequest(r.URL.Path)
+	recording := strings.HasPrefix(sourceKey, "recording_") || (sourceKey == "lrclib_search" || sourceKey == "qqmusic_search" || sourceKey == "qqmusic_select") || recordingObservationRequest(r.URL.Path)
 	sourceBound := before.SourceHash == r.PostForm.Get(sourceKey)
 	if sourceKey == "recording_imported" {
 		parts := strings.Split(r.PostForm.Get(sourceKey), ":")

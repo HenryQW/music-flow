@@ -166,6 +166,11 @@ func approvedConflict(approved []approvedMember) error {
 		}
 	}
 	for _, j := range approved {
+		if art := j.Approved.CoverArt; art != nil && release != "" && !strings.EqualFold(art.Release, release) {
+			return fmt.Errorf("artwork edition of %s contradicts the verified release of %s", j.Source, releaseFrom)
+		}
+	}
+	for _, j := range approved {
 		disc, _, _ := position(j.Approved.Value("DISCNUMBER"))
 		track, _, _ := position(j.Approved.Value("TRACKNUMBER"))
 		if discs.total > 0 && disc > discs.total {
@@ -195,6 +200,9 @@ func members(jobs []Job, id int64) []Job {
 // checkRelease refuses approved metadata m for track j when it contradicts
 // the other approved members of j's release.
 func checkRelease(jobs []Job, j Job, m Metadata) error {
+	if err := checkArtworkEdition(m.CoverArt, m, j.AcceptedRecordingIdentity); err != nil {
+		return err
+	}
 	if j.Release == nil {
 		if a := j.AcceptedRecordingIdentity; a != nil {
 			return a.checkMetadata(m)

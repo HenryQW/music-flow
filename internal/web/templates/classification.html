@@ -2,8 +2,8 @@
 {{$problem := .Job.ClassificationDraftProblem}}
 <section class="panel lookup" id="classification-draft" aria-labelledby="classification-heading">
   <div class="panel-head">
-    <h2 id="classification-heading">Manual classification draft — UNAPPROVED</h2>
-    <p>Record classification evidence for this track.</p><details class="panel-details"><summary>Details</summary><p>Imported tags, catalogue names and earlier approvals give no classification authority. Accepted composer authority requires a separate individual mapping.</p></details>
+    <h2 id="classification-heading">Classification draft — UNAPPROVED</h2>
+    <p>Review classification evidence for this track.</p><details class="panel-details"><summary>Details</summary><p>The automatic lookup sends the reviewed release identifier to MusicBrainz. It checks the retained iTunes collection and complete track genres, release genres and release-group types. Missing or conflicting evidence stays uncertain. Classification acceptance and composer mapping remain separate.</p></details>
     {{if or (not $problem) .Job.DraftClassification}}<p>Leaving or reloading can discard other edits.</p>{{end}}
     {{if .Job.DraftClassification}}<p class="warn">Before approval, explicitly discard this draft or give its separate acceptance consent. Only individual approval records an accepted result; Reviewed initial library still needs a discard. Uncertain stays held, and Classical needs this approval's own classical mapping.</p>{{end}}
   </div>
@@ -20,11 +20,13 @@
       <p>{{.Evidence.TrackTitle}}. Disc {{.Evidence.Disc}} of {{.Evidence.Media}}, track {{.Evidence.Track}} of {{.Evidence.Tracks}}; duration {{.Evidence.Millis}} milliseconds.</p>
       <p>Source version {{.Evidence.SourceHash}}. Identity and original-title evidence: {{.Note}}. Consent: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
     </details>{{end}}{{end}}
+    {{with .Job.RecordingObservation}}{{with .ClassificationObservation}}<p>Automatic release observation: {{.Result}}. {{.Reason}}</p>{{end}}{{end}}
+    {{if and (not .Job.DraftClassification) (not $problem) (.Job.ITunesEditionDraft)}}<p><button class="btn btn-secondary" name="classification_action" value="observe" formaction="/review/classification" formnovalidate>Look up MusicBrainz release for classification</button></p>{{end}}
     {{with .Job.DraftClassification}}
-      <h3>Saved classification — UNAPPROVED: {{.Result}}</h3>
+      <h3>Saved classification — UNAPPROVED: {{.Result}}{{if .Automatic}} (automatic proposal){{end}}</h3>
       <p>Source {{.Source}}, version {{.SourceHash}}. Release {{.Identity.Evidence.Release}}; release track {{.Identity.Evidence.ReleaseTrack}}; recording {{.Identity.Evidence.Recording}}.</p>
       <p class="value">Catalogue reference: {{.Reference}}</p><p class="value">Reasoning: {{.Note}}</p>
-      <p>Separate classification consent: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>
+      {{if .Automatic}}<p>Automatic evidence observed: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time. Separate acceptance is required.</p>{{else}}<p>Separate classification consent: {{.At.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time.</p>{{end}}
       {{if not .AcceptConsent.IsZero}}<p>Separate acceptance consent: {{.AcceptConsent.UTC.Format "2006-01-02 15:04"}} Coordinated Universal Time. Not accepted until individual approval.</p>{{end}}
       {{if .AcceptConsent.IsZero}}{{with $.ClassificationAcceptProblem}}<p class="warn">Acceptance unavailable: {{.}}</p>{{else}}<button class="btn btn-secondary" name="classification_action" value="accept" formaction="/review/classification" formnovalidate>Accept saved classification at individual approval</button>{{end}}{{end}}
     {{end}}

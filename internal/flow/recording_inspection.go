@@ -42,6 +42,7 @@ type RecordingObservation struct {
 	ReleaseLinks                  *RecordingReleaseLinks            `json:",omitempty"`
 	GenreObservation              *RecordingGenres                  `json:",omitempty"`
 	CoverArt                      *CoverArtObservation              `json:",omitempty"`
+	ClassificationObservation     *ClassificationObservation        `json:",omitempty"`
 }
 
 type RecordingInspection struct {

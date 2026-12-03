@@ -1,0 +1,28 @@
+{{define "published-cover-art-refresh"}}
+<section class="panel" id="cover-art-refresh" aria-labelledby="cover-art-refresh-heading">
+<h2 id="cover-art-refresh-heading">Cover Art Archive refresh</h2>
+<p>Preview the saved image from the same release again.</p>
+<p>Saving changes only the approved artwork. Use Rebuild in Jobs to queue a new listening copy.</p>
+{{if .Job.PublishedCoverArtRefreshable}}
+<form method="post" action="/refresh/cover-art/preview" aria-labelledby="cover-art-refresh-heading">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+<label for="refresh-retention">Written rights basis to retain the requested image</label><textarea id="refresh-retention" name="retention" maxlength="1024" required></textarea><button class="btn btn-secondary" data-busy="Checking artwork…">Request and retain artwork preview</button>
+</form>
+{{else}}<p class="hint">Artwork refresh unavailable: {{.Job.CanRefreshPublishedCoverArt}}</p>{{end}}
+{{with .Job.CoverArtRefresh}}
+<h3>Artwork preview {{.Number}}</h3>
+{{if .Failure}}<p class="field-error" role="status">{{.Failure}}</p>{{else}}
+{{if and .Old .New}}
+<p>Compare the saved and new images before saving.</p>
+<div><div><h4>Saved image</h4><img src="/refresh/cover-art/old?id={{$.Job.ID}}&amp;revision={{$.Job.Revision}}&amp;preview={{.Number}}" alt="Saved release artwork" width="240"><p>Release {{.Old.Release}}, image {{.Old.ImageID}}. {{.Old.Width}} × {{.Old.Height}}, {{.Old.Bytes}} bytes. SHA-256: <code>{{.Old.SHA256}}</code></p><p>Edition evidence: {{.Old.EditionEvidence}}. Retention rights basis: {{.Old.RightsBasis}}. Embedding rights basis: {{.Old.EmbedBasis}}.</p></div><div><h4>New image</h4><img src="/refresh/cover-art/new?id={{$.Job.ID}}&amp;revision={{$.Job.Revision}}&amp;preview={{.Number}}" alt="New release artwork" width="240"><p>Release {{.New.Release}}, image {{.New.ImageID}}. {{.New.Width}} × {{.New.Height}}, {{.New.Bytes}} bytes. SHA-256: <code>{{.New.SHA256}}</code></p><p>Edition evidence: {{.New.EditionEvidence}}. Retention rights basis: {{.New.RightsBasis}}.</p></div></div>
+{{if eq .Revision $.Job.Revision}}
+<form method="post" action="/refresh/cover-art/apply" aria-labelledby="cover-art-apply-heading">
+<h4 id="cover-art-apply-heading">Save this artwork</h4>
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="preview" value="{{.Number}}">
+<input type="hidden" name="digest" value="{{.New.SHA256}}"><label for="refresh-embed">Written rights basis to embed this exact image</label><textarea id="refresh-embed" name="embed" maxlength="1024" required></textarea><button class="btn btn-secondary">Authorize embedding and save artwork</button>
+</form>
+{{else}}<p class="field-error">This preview is out of date. Request a new preview.</p>{{end}}
+{{end}}{{end}}
+{{end}}
+</section>
+{{end}}

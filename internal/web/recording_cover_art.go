@@ -59,7 +59,7 @@ func (s *Server) recordingCoverArt(w http.ResponseWriter, r *http.Request, csrf 
 			return
 		}
 	}
-	if err == nil && (p.Job.RecordingObservation() == nil || p.Job.RecordingObservation().Inspection.Preview == nil) {
+	if err == nil && p.Job.DraftCoverArt == nil && (p.Job.RecordingObservation() == nil || p.Job.RecordingObservation().Inspection.Preview == nil) {
 		err = errors.New("select a recording and inspect a release before requesting an artwork listing")
 	}
 	status := http.StatusOK

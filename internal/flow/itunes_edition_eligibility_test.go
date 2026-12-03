@@ -22,6 +22,11 @@ func eligibleEditionReviewVariant(t *testing.T, s *Store, variant string) Job {
 func eligibleEditionReviewWithSetup(t *testing.T, s *Store, variant string, setup func(Job) Job) Job {
 	t.Helper()
 	body := twoSongCollection
+	if variant == "classification" {
+		body = strings.Replace(body, `"wrapperType":"collection",`, `"wrapperType":"collection","primaryGenreName":"Classical",`, 1)
+		body = strings.Replace(body, `"trackId":30,`, `"primaryGenreName":"Classical","trackId":30,`, 1)
+		body = strings.Replace(body, `"trackId":31,`, `"primaryGenreName":"Classical","trackId":31,`, 1)
+	}
 	if variant == "date" {
 		body = strings.Replace(body, `"wrapperType":"collection",`, `"wrapperType":"collection","releaseDate":"2020-02-07T08:00:00Z",`, 1)
 	}

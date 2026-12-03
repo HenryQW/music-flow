@@ -127,7 +127,7 @@ func TestRecordingRelationshipFinalSaveRecheck(t *testing.T) {
 				if failed {
 					resultErr = fmt.Errorf("provider failure")
 				}
-				if _, err := s.finishRecordingRelationship(t.Context(), before, &RecordingReleaseObservation{}, &found, resultErr); err == nil || !reflect.DeepEqual(state, initialRawState(t, s)) {
+				if _, err := s.finishRecordingRelationship(t.Context(), before, &RecordingReleaseObservation{}, &found, nil, resultErr); err == nil || !reflect.DeepEqual(state, initialRawState(t, s)) {
 					t.Fatal("late result/failure saved across final authority change", err)
 				}
 			})

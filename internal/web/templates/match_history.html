@@ -25,14 +25,34 @@
       <section class="panel" aria-labelledby="match-history-title">
         <h2 id="match-history-title">Catalogue matching evidence</h2>
         <p>Earlier evidence from before this feature may be unavailable. Matching evidence does not approve processing.</p>
+        <p>Opening a list keeps saved edits. It requires no existing review list from that provider. Selecting an iTunes candidate checks its collection.</p>
         {{if .Entries}}
         <ol>
           {{range .Entries}}<li>
+            {{if .Oversized}}<p>This older history entry exceeds the reading limit and cannot be opened.</p>{{else}}
             <h3>{{.Result.Status}}</h3>
             <p>Source version: <span class="path">{{if .SourceHash}}{{.SourceHash}}{{else}}Unknown{{end}}</span> · Revision: {{.Revision}} · {{if .At.IsZero}}Time unknown{{else}}<time datetime="{{.At.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.UTC.Format "2006-01-02 15:04:05"}} UTC</time>{{end}}</p>
+            {{if .Result.HistoryTruncated}}<p>History was shortened to fit its storage limit. {{.Result.OmittedSearches}} provider lists were omitted; other details may be shortened.</p>{{end}}
             {{if .Result.Summary}}<p>{{.Result.Summary}}</p>{{end}}
             {{if .Result.Candidates}}<h4>Candidates</h4><ul>{{range .Result.Candidates}}<li>{{.}}</li>{{end}}</ul>{{end}}
+            {{if .Result.Searches}}<details><summary>Saved provider lists ({{len .Result.Searches}})</summary>
+              {{ $entry := . }}{{range $index, $search := .Result.Searches}}
+              <section><h4>{{$search.Provider}}{{if $search.Store}} · {{$search.Store}}{{end}}</h4>
+                <p>Title: {{$search.Title}} · Artist: {{$search.Artist}} · Query: {{$search.Query}}</p>
+                {{if $search.Omitted}}<p>History omitted {{$search.Omitted}} result{{if ne $search.Omitted 1}}s{{end}} from this list to fit its storage limit.</p>{{end}}
+                {{if $search.Failure}}<p>Request failed: {{$search.Failure}}</p>{{else}}
+                {{if $search.Skipped}}<p>Provider rows omitted by validation: {{$search.Skipped}}</p>{{end}}
+                {{if $search.ITunes}}<ol>{{range $search.ITunes}}<li>{{.Title}} · {{.Artist}} · {{.Album}} · disc {{.Disc}}/{{.Discs}} · track {{.Track}}/{{.Tracks}} · {{.Millis}} ms · {{.Released}} · collection {{.CollectionID}} · track {{.TrackID}}{{if .TrackURL}} · <a href="{{.TrackURL}}">Apple Music track</a>{{end}}{{if .AlbumURL}} · <a href="{{.AlbumURL}}">Apple Music album</a>{{end}}</li>{{end}}</ol>{{end}}
+                {{if $search.Recordings}}<ol>{{range $search.Recordings}}<li>{{.Title}} · {{.Artist}} · {{.Disambiguation}} · {{if .Millis}}{{.Millis}} ms{{else}}duration unknown{{end}} · <a href="{{.Link}}">{{.ID}}</a></li>{{end}}</ol>{{end}}
+                {{if not (or $search.ITunes $search.Recordings)}}{{if $search.Omitted}}<p>No results from this list could be saved.</p>{{else}}<p>No candidates returned.</p>{{end}}{{end}}
+                {{if and $.Job.CanLookup (eq $entry.SourceHash $.Job.SourceHash) $entry.Result.MatchingToken (or $search.ITunes $search.Recordings)}}<form method="post" action="/match-history">
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="history" value="{{$entry.ID}}"><input type="hidden" name="search" value="{{$index}}">
+                  <button class="btn btn-secondary" type="submit">Open this list in Review</button>
+                </form>{{end}}{{end}}
+              </section>{{end}}
+            </details>{{else}}<p>Complete provider lists were not retained for this attempt.</p>{{end}}
             {{if .Result.Attempts}}<details><summary>Search attempts ({{len .Result.Attempts}})</summary><ol>{{range .Result.Attempts}}<li>{{.}}</li>{{end}}</ol></details>{{end}}
+            {{end}}
           </li>{{end}}
         </ol>
         {{else}}<p>No match history recorded on this page.</p>{{end}}

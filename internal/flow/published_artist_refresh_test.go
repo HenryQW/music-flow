@@ -87,6 +87,39 @@ func overwriteArtistJob(t *testing.T, s *Store, j Job) {
 	}
 }
 
+func TestPublishedArtistPriorityRespectsLock(t *testing.T) {
+	s, reopen := testStore(t)
+	defer func() { s.Close() }()
+	j := publishedArtistFixture(t, s, true)
+	calls := []string{}
+	artistFreshTransports(t, s, artistITunesLiteral(`"artistName":"Fresh artist"`), trackCreditWire(), &calls)
+	j = previewArtists(t, s, j)
+	if !j.PriorityArtistOffered() {
+		t.Fatal("expected changed artist preview")
+	}
+	before, files := *j.Approved, recoveryFiles(t, s)
+	if err := s.SetFieldPolicies(j.ID, j.Revision, map[string]FieldPolicy{"ARTIST": {Locked: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	j = jobAt(t, s, j.Source)
+	if j.PriorityArtistRefreshable() || j.PriorityArtistOffered() {
+		t.Fatal("locked artist must not offer refresh or application")
+	}
+	callsBefore := len(calls)
+	if err := s.PreviewPriorityArtistRefresh(t.Context(), j.ID, j.Revision, strings.Join(s.Settings().Priority, "|")); err == nil || len(calls) != callsBefore {
+		t.Fatal("locked artist preview must fail without provider requests")
+	}
+	if err := applyArtists(s, j, true, true, true); err == nil {
+		t.Fatal("locked artist preview must not apply")
+	}
+	s.Close()
+	s = reopen()
+	j = jobAt(t, s, j.Source)
+	if j.PriorityArtistRefreshable() || !j.FieldPolicies["ARTIST"].Locked || !reflect.DeepEqual(before, *j.Approved) || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
+		t.Fatal("restart changed the locked approval or published files")
+	}
+}
+
 func TestPublishedArtistPriorityBothOrdersAndAtomicApplication(t *testing.T) {
 	for _, mbFirst := range []bool{false, true} {
 		t.Run(fmt.Sprint(mbFirst), func(t *testing.T) {

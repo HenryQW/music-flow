@@ -2,7 +2,8 @@
 
 ## Delivered scope
 
-A successful [explicit relationship observation](RECORDING-RELATIONSHIPS.md) can now support separately selected Composer, Conductor and Work fields.
+A successful [explicit relationship observation](RECORDING-RELATIONSHIPS.md) can support separately selected Composer, Conductor and Work fields.
+It can also offer one combined work and movement hierarchy selection.
 Observation and identity consent alone still supply no field consent.
 Separate first processing approval promotes valid saved choices through the existing transaction.
 This is bounded conditional field selection, not automatic matching or complete provider enrichment.
@@ -13,7 +14,7 @@ This is bounded conditional field selection, not automatic matching or complete 
 | Prior observation | Require the separately requested complete successful observation, not a failed, incomplete or retained older attempt. |
 | Separate field consent | Select each offered key explicitly. Supply independent written original-credit evidence and separate unchecked consent. |
 | Input | Accept keys only, never client-written values. Refuse empty, duplicate, unoffered and identifier keys. |
-| Supported values | Recompute complete unqualified Composer/Conductor roles and one exact directly performed Work title from retained raw evidence. |
+| Supported values | Recompute complete unqualified Composer/Conductor roles, one direct Work title or the supported ordered hierarchy from retained evidence. |
 | Work independence | Missing Composer does not suppress eligible Work. A Work choice never generates or verifies its identifier. |
 | Identity reference | Bind the complete prospective `AcceptedRecordingIdentity.Reference()`, including original notes, consent times and nonselected positions. |
 | Observation reference | Bind every fresh inventory title, position, supplied duration, exact returned recording identifier and supported relationship or qualifier. |
@@ -45,6 +46,25 @@ flowchart TD
     I --> J[Atomic identity, full provenance, selected metadata, queue and History]
     J --> K[Existing staging, validation and publication]
 ```
+
+## Work and movement hierarchy
+
+When the directly performed work has a parent, the observation requests its work relationships and those of its parents.
+MusicBrainz documents the [`work-rels` include](https://musicbrainz.org/doc/MusicBrainz_API) and the [parts relationship](https://musicbrainz.org/relationship/ca8d3642-ce5f-49f8-91f2-125d72524e6a).
+The request uses the existing pacing and deadline, and retains at most eight work lookups.
+The review shows the retained work titles, order and refusal reason.
+
+Select **Work and movement hierarchy** with separate original-credit evidence and consent.
+This selection applies `WORK`, `MOVEMENTNAME`, `MOVEMENTNUMBER` and `MOVEMENTCOUNT` together at first processing approval.
+The immediate parent supplies `WORK`. Movement numbers and counts refer to that parent. The performed work supplies `MOVEMENTNAME`. The observation retains the full parent chain.
+The immediate parent's ordered movement relations supply the number and count, never release-track order.
+The direct Work choice and the hierarchy cannot both be selected.
+Manual or designated values, aliases, missing lists, cycles, branches, incomplete order and unsupported qualifiers refuse the hierarchy.
+The observation and the existing accepted relationship record retain the provider evidence across restart and rebuild.
+
+This hierarchy does not establish that a recording is classical.
+Automatic classification and automatic matching integration remain open.
+The hierarchy is available only through the first-approval conditional relationship workflow; published refresh remains unchanged.
 
 ## Selection, construction and limits
 

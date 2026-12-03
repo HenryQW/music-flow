@@ -110,6 +110,13 @@ func conditionalRelationshipEvidence(p *RecordingRelationshipObservation, a *Acc
 		ReleaseID: b.Release, ReleaseTitle: inventory.Title, RecordingID: b.Recording, TrackTitle: position.Title,
 		Disc: b.Disc, Media: b.Media, Track: b.Track, Tracks: b.Tracks, Millis: millis, Listed: true, TitleStructure: true, Fresh: true}
 	found := relationshipEvidence(e, *p.Recording)
+	if p.Hierarchy != nil {
+		h := checkedHierarchy(p.Hierarchy.Works, *p.Recording)
+		if !reflect.DeepEqual(h, *p.Hierarchy) {
+			return RelationshipEvidence{}, bad
+		}
+		found.Hierarchy = &h
+	}
 	found.Conditional = &RecordingRelationshipReference{Origin: recordingRelationshipOrigin, Identity: a.Reference(), Observation: p.Reference()}
 	return found, nil
 }
@@ -147,6 +154,39 @@ func (j Job) recordingRelationshipFields(e RelationshipEvidence, m Metadata) []R
 		if f.Key == "COMPOSER" && (j.Classical != nil || j.DraftClassical != nil) {
 			f.Offered, f.Reason = false, "Kept: accepted or drafted classical mapping; discard the conflicting choice separately."
 		}
+	}
+	if e.Hierarchy != nil {
+		f := RefreshField{Key: hierarchyField, Reason: e.Hierarchy.Reason}
+		if e.Hierarchy.Status == "available" {
+			f.Offered = true
+			f.Fetched = fmt.Sprintf("Work: %s\nMovement: %s\nMovement %d of %d", e.Hierarchy.Work, e.Hierarchy.Movement, e.Hierarchy.Number, e.Hierarchy.Count)
+			for key := range e.Hierarchy.Values() {
+				for raw := range m.Tags {
+					if normalized(raw) == key && raw != key {
+						f.Offered, f.Reason = false, "Kept: a raw tag alias conflicts with the hierarchy."
+					}
+				}
+				for raw := range m.Designated {
+					if normalized(raw) == key {
+						f.Offered, f.Reason = false, "Kept: a designated tag conflicts with the hierarchy."
+					}
+				}
+				for raw := range m.Verified {
+					if normalized(raw) == key {
+						f.Offered, f.Reason = false, "Kept: a verified tag conflicts with the hierarchy."
+					}
+				}
+				for raw, source := range j.FieldSources {
+					if normalized(raw) == key && source == "manual" {
+						f.Offered, f.Reason = false, "Kept: a manual correction conflicts with the hierarchy."
+					}
+				}
+				if _, manual := j.Draft[key]; manual {
+					f.Offered, f.Reason = false, "Kept: a manual correction conflicts with the hierarchy."
+				}
+			}
+		}
+		fields = append(fields, f)
 	}
 	return fields
 }
@@ -218,6 +258,30 @@ func conditionalRelationshipNote(note string) error {
 	return nil
 }
 
+func selectedConditionalRelationships(fields []RefreshField, keys []string, tags map[string][]string, hierarchy *WorkHierarchy) error {
+	if slices.Contains(keys, hierarchyField) && slices.Contains(keys, "WORK") {
+		return errors.New("select either the direct work or the hierarchy, not both")
+	}
+	remaining := slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return key == hierarchyField })
+	if len(remaining) != len(keys) {
+		if len(remaining) != len(keys)-1 || hierarchy == nil || hierarchy.Status != "available" || !slices.ContainsFunc(fields, func(f RefreshField) bool { return f.Key == hierarchyField && f.Offered }) {
+			return errors.New("hierarchy is repeated or is not offered")
+		}
+		if tags != nil {
+			for key, value := range hierarchy.Values() {
+				tags[key] = []string{value}
+			}
+		}
+	}
+	if len(remaining) == 0 {
+		if len(keys) == 0 {
+			return errors.New("choose at least one offered relationship field")
+		}
+		return nil
+	}
+	return selectedRelationshipFields(fields, remaining, tags)
+}
+
 func (s *Store) SelectRecordingRelationships(id int64, rev int, token string, draft map[string]string, keys []string, note string, consent bool, designated map[string]string) (int, error) {
 	if !consent {
 		return rev, errors.New("conditional relationship consent is required separately for these original-credit choices")
@@ -251,7 +315,7 @@ func (s *Store) SelectRecordingRelationships(id int64, rev int, token string, dr
 		if err = base.designate(designated); err != nil {
 			return err
 		}
-		if err = selectedRelationshipFields(j.recordingRelationshipFields(e, base), keys, nil); err != nil {
+		if err = selectedConditionalRelationships(j.recordingRelationshipFields(e, base), keys, nil, e.Hierarchy); err != nil {
 			return fmt.Errorf("conditional relationship fields: %w", err)
 		}
 		if err = s.checkTitleSource(*j); err != nil {
@@ -330,7 +394,7 @@ func (j Job) applyRecordingRelationships(base *Metadata) (*AcceptedRecordingRela
 	if err != nil {
 		return fail(err)
 	}
-	if err = selectedRelationshipFields(j.recordingRelationshipFields(e, *base), c.Keys, base.Tags); err != nil {
+	if err = selectedConditionalRelationships(j.recordingRelationshipFields(e, *base), c.Keys, base.Tags, e.Hierarchy); err != nil {
 		return fail(fmt.Errorf("conditional relationship fields: %w", err))
 	}
 	return &AcceptedRecordingRelationships{Origin: recordingRelationshipOrigin, Observation: *p, Choice: *c}, e, nil
@@ -349,7 +413,7 @@ func (j Job) checkAcceptedRecordingRelationships() error {
 		if err != nil {
 			return err
 		}
-		if a.Origin != recordingRelationshipOrigin || a.Choice.Seal != a.Choice.reference() || a.Choice.At.IsZero() || conditionalRelationshipNote(a.Choice.Note) != nil || a.Choice.Identity != j.AcceptedRecordingIdentity.Reference() || a.Choice.Observation != a.Observation.Reference() || !slices.Contains(a.Choice.Keys, key) || note != a.Choice.Note || !at.Equal(a.Choice.At) || !reflect.DeepEqual(expected, e) {
+		if a.Origin != recordingRelationshipOrigin || a.Choice.Seal != a.Choice.reference() || a.Choice.At.IsZero() || conditionalRelationshipNote(a.Choice.Note) != nil || a.Choice.Identity != j.AcceptedRecordingIdentity.Reference() || a.Choice.Observation != a.Observation.Reference() || (!slices.Contains(a.Choice.Keys, key) && !(key == "WORK" && slices.Contains(a.Choice.Keys, hierarchyField))) || note != a.Choice.Note || !at.Equal(a.Choice.At) || !reflect.DeepEqual(expected, e) {
 			return errors.New("accepted conditional relationship provenance changed")
 		}
 		return nil

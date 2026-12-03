@@ -25,6 +25,12 @@ func checkRecordingRelationships(body []byte) error {
 		if err != nil {
 			return err
 		}
+		if kind == "empty-relations" {
+			if token != nil {
+				return errors.New("recording response has an unsupported deeper relationship list")
+			}
+			return nil
+		}
 		switch token {
 		case json.Delim('{'):
 			names := []string{"relations"}
@@ -68,6 +74,8 @@ func checkRecordingRelationships(body []byte) error {
 						next = "direct-list"
 					case "work":
 						next = "work-list"
+					case "deep-work":
+						next = "empty-relations"
 					default:
 						return errors.New("recording response has an unsupported deeper relationship list")
 					}

@@ -22,6 +22,7 @@ type TitleOutcome struct {
 	Source, Attempt, Eligibility, Reason, Failure string
 	ITunes                                        *ITunesTitleChoice `json:",omitempty"`
 	MusicBrainz                                   *TitleChoice       `json:",omitempty"`
+	QQMusic                                       *QQMusicSelection  `json:",omitempty"`
 	// Authority binds published lookup permission, not original-title consent.
 	Authority string `json:",omitempty"`
 	// These observations never replace the optional identifier-check attempt.
@@ -229,6 +230,11 @@ func (j Job) resolveTitles(order []string, value func(string) string) *TitleReso
 					o.Eligibility = "eligible"
 				}
 			}
+		case "QQ Music":
+			o.QQMusic, _ = j.checkedQQMusicSelection()
+			if o.QQMusic != nil && o.QQMusic.TitleEvidence != "" && !j.FieldPolicies["TITLE"].Locked {
+				o.Attempt, o.Eligibility, o.Reason = "succeeded", "eligible", ""
+			}
 		case "MusicBrainz":
 			if e := j.MusicBrainz; e != nil {
 				if !e.At.IsZero() {
@@ -270,6 +276,8 @@ func (j Job) resolveTitles(order []string, value func(string) string) *TitleReso
 			r.Provider = source
 			if source == "iTunes" {
 				r.Value = o.ITunes.Selection.Title
+			} else if source == "QQ Music" {
+				r.Value = o.QQMusic.Candidate.Title
 			} else {
 				r.Value = o.MusicBrainz.Evidence.TrackTitle
 			}

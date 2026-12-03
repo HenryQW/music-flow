@@ -16,9 +16,8 @@ import (
 )
 
 // The iTunes album fallback applies an accepted iTunes edition title only after
-// the latest MusicBrainz request found no release title. The source order must
-// put MusicBrainz first and iTunes immediately second. It is a separate action;
-// the named MusicBrainz and iTunes refreshes keep their own rules.
+// the latest MusicBrainz request found no release title. MusicBrainz must rank
+// ahead of iTunes among providers with eligible edition-bound album evidence.
 
 var ErrAlbumTitleFallbackOutcomeNotSaved = errors.New("iTunes album fallback outcome could not be saved; the pending request was preserved")
 
@@ -101,7 +100,7 @@ type AlbumTitleFallbackPage struct {
 var albumTitleFallbackTables = [3]string{"release_album_fallback_observations", "release_album_fallback_previews", "release_album_fallback_applications"}
 
 func albumTitleFallbackOrderValid(order []string) bool {
-	return albumOrderValid(order) && order[1] == "iTunes"
+	return albumOrderValid(order)
 }
 
 // albumTitleFallbackRequestID keeps an in-flight fallback request distinct from
@@ -109,7 +108,7 @@ func albumTitleFallbackOrderValid(order []string) bool {
 func albumTitleFallbackRequestID(number int64) int64 { return math.MinInt64 + number }
 
 func (s *Store) checkAlbumTitleFallbackPriorityUsing(q albumReadQuery) error {
-	bad := errors.New("source priority must be saved with MusicBrainz first and iTunes immediately second")
+	bad := errors.New("source priority must rank MusicBrainz ahead of iTunes for album titles")
 	if !albumTitleFallbackOrderValid(s.settings.Priority) {
 		return bad
 	}

@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -17,6 +18,32 @@ type matchHistoryPage struct {
 	Next     int64
 	CSRF     string
 	NoSignIn bool
+}
+
+func (s *Server) reuseMatchHistory(w http.ResponseWriter, r *http.Request, csrf string) {
+	if r.URL.RawQuery != "" || len(r.PostForm) != 5 {
+		http.Error(w, "Invalid saved search request.", http.StatusBadRequest)
+		return
+	}
+	for _, key := range []string{"csrf", "id", "revision", "history", "search"} {
+		if len(r.PostForm[key]) != 1 {
+			http.Error(w, "Invalid saved search request.", http.StatusBadRequest)
+			return
+		}
+	}
+	job, e1 := strconv.ParseInt(r.PostForm.Get("id"), 10, 64)
+	revision, e2 := strconv.Atoi(r.PostForm.Get("revision"))
+	history, e3 := strconv.ParseInt(r.PostForm.Get("history"), 10, 64)
+	index, e4 := strconv.Atoi(r.PostForm.Get("search"))
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || job <= 0 || revision < 1 || history <= 0 || index < 0 {
+		http.Error(w, "Invalid saved search request.", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.ReuseAutoMatchSearch(job, revision, history, index); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/review?id=%d#manual-match", job), http.StatusSeeOther)
 }
 
 func (s *Server) matchHistory(w http.ResponseWriter, r *http.Request, csrf string) {

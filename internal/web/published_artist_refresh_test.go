@@ -114,6 +114,31 @@ func artistRefreshWebForm(t *testing.T, page, action string) url.Values {
 	return v
 }
 
+func TestPublishedArtistRefreshLockShownAndRefused(t *testing.T) {
+	f, calls := publishedArtistWeb(t, false)
+	page := f.request("GET", "/refresh?id=1", "", "")
+	v := artistRefreshWebForm(t, page.Body.String(), "/refresh/artists/preview")
+	j, err := f.store.Get(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetFieldPolicies(j.ID, j.Revision, map[string]flow.FieldPolicy{"ARTIST": {Locked: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	page = f.request("GET", "/refresh?id=1", "", "")
+	if page.Code != 200 || !strings.Contains(page.Body.String(), "ARTIST is locked") || strings.Contains(page.Body.String(), `action="/refresh/artists/preview"`) {
+		t.Fatal("locked artist refresh was offered", page.Code)
+	}
+	j, err = f.store.Get(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Set("revision", strconv.Itoa(j.Revision))
+	if w := f.request("POST", "/refresh/artists/preview", v.Encode(), ""); w.Code != 400 || *calls != 0 {
+		t.Fatal("locked artist request was not refused before provider dispatch", w.Code, *calls)
+	}
+}
+
 func TestPublishedArtistPriorityProtectedFormsAndExactEvidence(t *testing.T) {
 	for _, mbFirst := range []bool{false, true} {
 		t.Run(fmt.Sprint(mbFirst), func(t *testing.T) {

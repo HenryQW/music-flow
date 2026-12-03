@@ -16,3 +16,29 @@
 <ol>{{range .Results}}<li><strong>{{.Title}}</strong> by {{.Artist}}{{with .Album}}, {{.}}{{end}}. Duration: {{.Duration}} seconds. LRCLIB identifier: {{.ID}}.
 Plain lyrics available: {{.HasPlainLyrics}}. Timed lyrics available: {{.HasSyncedLyrics}}. Word timing available: {{.HasWordSync}}. Lyricsfile available: {{.HasLyricsfile}}. Instrumental: {{.Instrumental}}.</li>{{end}}</ol>{{end}}
 {{else}}<p>Saved LRCLIB evidence belongs to a different source and is not displayed.</p>{{end}}{{end}}</div></section>{{end}}{{end}}
+
+{{define "lrclib-lyrics-review"}}{{if not .Job.Approved}}{{with .Job.LRCLIBSearch}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) (eq .Status "results")}}
+<section class="panel" id="lrclib-lyrics" aria-labelledby="lrclib-lyrics-title">
+<h2 id="lrclib-lyrics-title">Review LRCLIB lyrics</h2>
+<p>Save primary fields before you retrieve a record. Each request uses the saved review and needs rights for that record.</p>
+{{range .Results}}<details><summary>{{.Title}} by {{.Artist}}: record {{.ID}}</summary>
+<p>{{.Album}}. {{.Duration}} seconds. Plain: {{.HasPlainLyrics}}. Timed: {{.HasSyncedLyrics}}.</p>
+<form method="post" action="/review/lrclib/lyrics" aria-label="Retrieve LRCLIB record {{.ID}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="source" value="{{$.Job.SourceHash}}"><input type="hidden" name="record" value="{{.ID}}"><input type="hidden" name="action" value="retrieve">
+<label for="lrclib-basis-{{.ID}}">Basis for rights for this record</label><textarea id="lrclib-basis-{{.ID}}" name="basis" maxlength="2000" required></textarea>
+<label><input type="checkbox" name="rights" value="yes" required> I have rights to retrieve, retain, embed and publish the lyrics of this record, including rebuilds.</label>
+<button type="submit">Retrieve this record</button></form></details>{{end}}
+{{with $.Job.LRCLIBLyrics}}{{if and (eq .Selection.Source $.Job.Source) (eq .Selection.SourceHash $.Job.SourceHash)}}
+<p role="status">Record {{.Selection.Record.ID}}: {{.Status}}. {{.Failure}}</p>
+{{if eq .Status "observed"}}<p>Rights basis: {{.Basis}}. Response: {{.Outcome.ResponseSHA256}}.</p>
+{{range .Outcome.Reasons}}<p class="warn">{{.}}</p>{{end}}
+{{with .Outcome.Plain}}<details><summary>Plain lyrics</summary><pre>{{.}}</pre></details>{{end}}
+{{with .Outcome.Timed}}<details><summary>Timed lyrics</summary><pre>{{.}}</pre></details>{{end}}
+{{if or .Outcome.Plain .Outcome.Timed}}<form method="post" action="/review/lrclib/lyrics" aria-label="Choose lyrics for record {{.Selection.Record.ID}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{$.Job.ID}}"><input type="hidden" name="revision" value="{{$.Job.Revision}}"><input type="hidden" name="source" value="{{$.Job.SourceHash}}"><input type="hidden" name="action" value="choose">
+<fieldset><legend>Lyric type</legend>{{if .Outcome.Plain}}<label><input type="radio" name="type" value=".txt" required> Plain</label>{{end}}{{if .Outcome.Timed}}<label><input type="radio" name="type" value=".lrc" required> Timed</label>{{end}}</fieldset>
+<label for="lrclib-identity-note">Evidence that the lyrics match this recording and edition</label><textarea id="lrclib-identity-note" name="identity" maxlength="2000" required></textarea>
+<label><input type="checkbox" name="matches" value="yes" required> I checked the lyrics against this recording and edition.</label>
+<label><input type="checkbox" name="replace" value="yes"> Replace competing lyrics if present.</label>
+<button type="submit">Save unapproved lyric choice</button></form>{{end}}{{end}}{{end}}{{end}}
+</section>{{end}}{{end}}{{end}}{{end}}

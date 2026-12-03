@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -506,18 +507,38 @@ func TestQQMusicDispatchExcludesConcurrentWriter(t *testing.T) {
 func TestQQMusicEvidenceSurvivesLinkCancellation(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
+
 	j, old := linkPair(t, s)
-	evidence := &QQMusicSearch{Source: j.Source, SourceHash: j.SourceHash, Number: 1, Status: "results", Results: []QQMusicResult{{ID: 42, MID: "abc", Title: "Title", Artist: "Artist", Album: "Album", Duration: 10}}}
+	old.QQMusicApproval = &QQMusicSearch{Source: old.Source, SourceHash: old.SourceHash, Status: "results", Selected: &QQMusicSelection{Source: old.Source, SourceHash: old.SourceHash, Identity: "Prior approved evidence"}}
+	if err := s.save(&old); err != nil {
+		t.Fatal(err)
+	}
+	old = jobAt(t, s, old.Source)
+	evidence := &QQMusicSearch{Source: j.Source, SourceHash: j.SourceHash, Number: 1, Status: "results", ResultAt: time.Now().UTC(), ResultRevision: j.Revision, Results: []QQMusicResult{{ID: 42, MID: "abc", Title: "Title", Artist: "Artist", Album: "Album", Duration: 10}}}
 	j.QQMusicSearch = evidence
+	j.Lookup, j.Selected, j.DraftTitle, j.DraftITunesTitle, j.DraftITunesArtist, j.DraftResolution = nil, nil, nil, nil, nil, nil
+	j.ChosenLyrics = nil
+	delete(j.Proposed.Tags, "LYRICS")
+	if err := s.input.Remove("new.txt"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.save(&j); err != nil {
 		t.Fatal(err)
 	}
 	j = jobAt(t, s, j.Source)
+	if _, err := s.SelectQQMusic(j.ID, j.Revision, j.SourceHash, form(j), 42, "Synthetic recording identity", "Synthetic title source", "Synthetic artist source", ".lrc", "[00:01.00] Synthetic line", "Synthetic lyric identity", "Synthetic lyric rights"); err != nil {
+		t.Fatal(err)
+	}
+	j = jobAt(t, s, j.Source)
+	prior := j.QQMusicSearch.Selected
 	if err := s.Link(j.ID, j.Revision, old.ID, old.Revision, "Synthetic identity"); err != nil {
 		t.Fatal(err)
 	}
 	linked := jobAt(t, s, j.Source)
 	replaced := jobAt(t, s, old.Source)
+	if linked.QQMusicApproval == nil || linked.QQMusicApproval.Selected.Identity != "Prior approved evidence" {
+		t.Fatal("link lost approved provider provenance")
+	}
 	if linked.LinkPrior == nil || linked.LinkPrior.Review.QQMusicSearch == nil {
 		t.Fatal("link lost prior evidence")
 	}
@@ -525,7 +546,20 @@ func TestQQMusicEvidenceSurvivesLinkCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := jobAt(t, s, j.Source)
-	if restored.QQMusicSearch == nil || restored.QQMusicSearch.Results[0].ID != 42 {
-		t.Fatal("cancellation lost prior evidence")
+	if restored.QQMusicApproval != nil {
+		t.Fatal("cancellation retained linked approval evidence")
+	}
+	if restored.QQMusicSearch == nil || restored.QQMusicSearch.Selected == nil || !reflect.DeepEqual(restored.QQMusicSearch.Selected, prior) {
+		t.Fatal("cancellation lost the selected song or its source and rights evidence")
+	}
+	if _, err := restored.checkedQQMusicSelection(); err != nil {
+		t.Fatal("restored selection cannot be approved", err)
+	}
+	if err := s.Approve(restored.ID, restored.Revision, restored.Proposed, "Synthetic recording identity", false, false, false, true, restored.Profile); err != nil {
+		t.Fatal("approval after cancellation failed", err)
+	}
+	approved := jobAt(t, s, j.Source)
+	if approved.QQMusicApproval == nil || approved.QQMusicApproval.Selected == nil || approved.QQMusicApproval.Selected.LyricRights != "Synthetic lyric rights" || approved.Approved.Lyrics == "" {
+		t.Fatal("approval lost selected song, lyrics or rights")
 	}
 }

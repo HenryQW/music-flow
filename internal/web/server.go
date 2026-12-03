@@ -65,15 +65,16 @@ type Field struct {
 
 // Readable labels and entry hints for the six editable core tags.
 var fieldText = map[string][2]string{
-	"TITLE":       {"Title", ""},
-	"COMPOSER":    {"Composer", ""},
-	"CONDUCTOR":   {"Conductor", ""},
-	"WORK":        {"Work", ""},
-	"ARTIST":      {"Artists", "One credit per line."},
-	"ALBUM":       {"Album", "Must match approved members of its release, or approved tracks in this folder that are in no release."},
-	"ALBUMARTIST": {"Album artists", "One credit per line. Must match approved members of its release, or approved tracks in this folder that are in no release."},
-	"DISCNUMBER":  {"Disc", "Number or number/total, such as 1/2."},
-	"TRACKNUMBER": {"Track", "Number or number/total, such as 3/12."},
+	"TITLE":               {"Title", ""},
+	"COMPOSER":            {"Composer", ""},
+	"CONDUCTOR":           {"Conductor", ""},
+	"WORK":                {"Work", ""},
+	"CLASSICAL_HIERARCHY": {"Work and movement hierarchy", ""},
+	"ARTIST":              {"Artists", "One credit per line."},
+	"ALBUM":               {"Album", "Must match approved members of its release, or approved tracks in this folder that are in no release."},
+	"ALBUMARTIST":         {"Album artists", "One credit per line. Must match approved members of its release, or approved tracks in this folder that are in no release."},
+	"DISCNUMBER":          {"Disc", "Number or number/total, such as 1/2."},
+	"TRACKNUMBER":         {"Track", "Number or number/total, such as 3/12."},
 }
 
 func field(k, current, proposed string) Field {
@@ -278,6 +279,10 @@ type Page struct {
 	ReviewTotal                                                                               int
 	JobRows                                                                                   []jobRow
 	Job                                                                                       flow.Job
+	Collision                                                                                 *flow.OutputCheck
+	CollisionBlocked                                                                          string
+	UnlinkTarget                                                                              *flow.Job
+	UnlinkBlocked                                                                             string
 	OutputCorrectTrack, OutputCorrectGenre, OutputRefresh                                     bool
 	TracklistEvidence                                                                         flow.TracklistEvidence
 	ITunesEditionToken                                                                        string
@@ -421,6 +426,7 @@ type Page struct {
 	Proposed                map[string]string
 	CorrectionInputs        map[string][]string
 	ArtistRefreshSubmitted  url.Values
+	CoverArtRefreshError    bool
 	CollectionSubmitted     url.Values
 }
 
@@ -459,7 +465,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 		}
 		return s
 	},
-		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "clock": clock, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": lyricsNote, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
+		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "clock": clock, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"seconds": func(f float64) int64 { return int64(f * 1000) },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
@@ -508,8 +514,12 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("GET /versions", s.auth(s.trackVersions))
 	mux.HandleFunc("GET /history", s.auth(s.history))
 	mux.HandleFunc("GET /match-history", s.auth(s.matchHistory))
+	mux.HandleFunc("POST /match-history", s.auth(s.reuseMatchHistory))
 	mux.HandleFunc("GET /outputs", s.auth(s.outputs))
 	mux.HandleFunc("POST /outputs/retain", s.auth(s.retain))
+	mux.HandleFunc("POST /outputs/release", s.auth(s.releaseOutputs))
+	mux.HandleFunc("POST /outputs/adopt", s.auth(s.adoptCollision))
+	mux.HandleFunc("POST /outputs/unlink-source", s.auth(s.unlinkSource))
 	mux.HandleFunc("GET /lyrics/policy", s.auth(s.lyricPolicyPage))
 	mux.HandleFunc("POST /lyrics/policy", s.auth(s.lyricPolicyPage))
 	mux.HandleFunc("POST /lyrics/policy/withdraw-instrumental", s.auth(s.lyricPolicyPage))
@@ -593,11 +603,16 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("GET /lyrics", s.auth(s.lyricsPage))
 	mux.HandleFunc("POST /lyrics", s.auth(s.chooseLyrics))
 	mux.HandleFunc("POST /lyrics/apply", s.auth(s.applyLyrics))
+	mux.HandleFunc("POST /lyrics/lrclib", s.auth(s.publishedLRCLIBLyrics))
 	mux.HandleFunc("GET /identifiers", s.auth(s.identifiersPage))
 	mux.HandleFunc("POST /identifiers", s.auth(s.verifyIdentifiers))
 	mux.HandleFunc("GET /refresh", s.auth(s.refreshPage))
 	mux.HandleFunc("POST /refresh", s.auth(s.refresh))
 	mux.HandleFunc("POST /refresh/apply", s.auth(s.applyRefresh))
+	mux.HandleFunc("POST /refresh/cover-art/preview", s.auth(s.publishedCoverArtRefresh))
+	mux.HandleFunc("POST /refresh/cover-art/apply", s.auth(s.publishedCoverArtRefresh))
+	mux.HandleFunc("GET /refresh/cover-art/old", s.auth(s.publishedCoverArtImage))
+	mux.HandleFunc("GET /refresh/cover-art/new", s.auth(s.publishedCoverArtImage))
 	mux.HandleFunc("POST /scan", s.auth(s.scan))
 	mux.HandleFunc("POST /providers/cooldown/recover", s.auth(s.recoverProviderCooldown))
 	mux.HandleFunc("POST /notifications/lidarr/action", s.auth(s.lidarrAction))
@@ -634,7 +649,9 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("GET /review/recordings/identifiers", s.auth(s.partialIdentifierReview))
 	mux.HandleFunc("POST /review/recordings/identifiers", s.auth(s.partialIdentifierReview))
 	mux.HandleFunc("POST /review/lrclib", s.auth(s.lrclibSearch))
+	mux.HandleFunc("POST /review/lrclib/lyrics", s.auth(s.lrclibLyrics))
 	mux.HandleFunc("POST /review/qqmusic", s.auth(s.qqmusicSearch))
+	mux.HandleFunc("POST /review/qqmusic/select", s.auth(s.qqmusicSelect))
 	mux.HandleFunc("POST /review/recordings/select", s.auth(s.recordingObservation))
 	mux.HandleFunc("POST /review/recordings/release", s.auth(s.recordingObservation))
 	mux.HandleFunc("GET /review/recordings/links", s.auth(s.recordingReleaseLinks))
@@ -643,6 +660,8 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /review/recordings/genres", s.auth(s.recordingGenres))
 	mux.HandleFunc("GET /review/recordings/cover-art", s.auth(s.recordingCoverArt))
 	mux.HandleFunc("POST /review/recordings/cover-art", s.auth(s.recordingCoverArt))
+	mux.HandleFunc("POST /review/recordings/cover-art/selected", s.auth(s.selectedCoverArt))
+	mux.HandleFunc("GET /review/recordings/cover-art/image", s.auth(s.selectedCoverArtImage))
 	mux.HandleFunc("POST /review/recordings/identity", s.auth(s.recordingObservation))
 	mux.HandleFunc("POST /review/recordings/title", s.auth(s.recordingObservation))
 	mux.HandleFunc("POST /review/recordings/album-title", s.auth(s.recordingObservation))
@@ -712,6 +731,8 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 				limit = 3*(2*2000) + 4096
 			case "/review/itunes-album-artist":
 				limit = 3*(3*2000) + 4096
+			case "/review/recordings/cover-art/selected":
+				limit = 3*(2*1024) + 4096
 			case "/review/instrumental/discard", "/review/collection", "/review/collection-observation", "/review/recordings/links", "/review/recordings/cover-art":
 				limit = 4096
 			case "/correct-genre", "/review/genre":
@@ -727,11 +748,11 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			case "/review/search-variant/preview", "/approve", "/approve/next", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/album-title", "/review/recordings/album-artist", "/review/recordings/date", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
 				"/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles",
 				"/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships",
-				"/review/classification", "/review/initial", "/review/save-primary":
-				// Every button in the main approval form sends all its fields.
-				// Keep the existing allowance for other controls, plus two
-				// 64-name fields with 512-byte names and two-byte line separators.
+				"/review/classification", "/review/initial", "/review/save-primary", "/review/qqmusic":
 				limit = (128 << 10) + 2*3*(64*512+2*63)
+			case "/review/qqmusic/select":
+				// Every button sends the ordinary fields and up to 64 KiB of lyric text.
+				limit = (128 << 10) + 2*3*(64*512+2*63) + 3*(64<<10)
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			if recordingObservationRequest(r.URL.Path) && r.URL.RawQuery != "" {
@@ -1476,11 +1497,14 @@ func lyricsOf(m *flow.Metadata) lyricText {
 }
 
 // lyricsNote describes the lyrics that approval of this review would save.
-func lyricsNote(j flow.Job) string {
-	if c := j.LyricChoice(); c != nil {
+func lyricsNote(j flow.Job, order []string) string {
+	if c := j.PriorityLyricChoice(order); c != nil {
 		kind := "plain"
 		if c.Ext == ".lrc" {
 			kind = "timed"
+		}
+		if c.Path == "QQ Music" && c.Hash == "" {
+			return fmt.Sprintf("Reviewed QQ Music %s lyrics. Approval saves this text.", kind)
 		}
 		return fmt.Sprintf("Chosen lyric file %s, version %s. Approval saves its text as the %s lyrics; the file is not read again.", c.Path, c.Hash[:12], kind)
 	}
@@ -2031,12 +2055,12 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 		return
 	}
 	read := s.store.ReviewJob
-	if r.URL.Path == "/review/qqmusic" {
+	if r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" {
 		read = s.store.QQMusicReviewJob
 	}
 	before, e := read(n)
 	if e != nil {
-		if r.URL.Path == "/review/qqmusic" {
+		if r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" {
 			if !s.qqMusicBoundedReadRefusal(w, r, e) {
 				s.qqMusicReadRefusal(w, r, "Cannot read job or album conversion history. Check the service before retrying.", jobReadStatus(e))
 			}
@@ -2078,7 +2102,7 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			}
 		}
 	}
-	recordingSearch := r.URL.Path == "/review/recordings" || (r.URL.Path == "/review/lrclib" || r.URL.Path == "/review/qqmusic") || recordingObservationRequest(r.URL.Path)
+	recordingSearch := r.URL.Path == "/review/recordings" || r.URL.Path == "/review/lrclib" || r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" || recordingObservationRequest(r.URL.Path)
 	retainIdentity := recordingIdentityPending(r, before)
 	if e == nil && !relationship && !release && !classification && !artistDiscard && !recordingSearch && !queryLookup && !retainIdentity {
 		http.Redirect(w, r, fmt.Sprintf(next, n), 303)
@@ -2102,14 +2126,14 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			s.qqMusicReadRefusal(w, r, message+" QQ Music cooldown needs manual recovery. The search or other changes may already have been saved; check the service and reload the review before retrying.", status)
 			return
 		}
-		if r.URL.Path == "/review/qqmusic" {
+		if r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" {
 			message := "Cannot read job or album conversion history."
 			status := jobReadStatus(err)
 			if flow.IsQQMusicBoundedRead(err) {
 				message = qqMusicBoundedReadMessage
 				status = http.StatusBadRequest
 			}
-			s.qqMusicReadRefusal(w, r, message+" The search or other changes may already have been saved. Check the service and reload the review before retrying.", status)
+			s.qqMusicReadRefusal(w, r, message+" The QQ Music action or other changes may already have been saved. Check the service and reload the review before retrying.", status)
 			return
 		}
 		jobReadError(w, r, err)
@@ -2160,6 +2184,9 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			}
 			if r.URL.Path == "/review/qqmusic" {
 				p.Notice = "QQ Music search attempt saved for review. No identity, metadata or processing approved. Other form choices remain unsaved."
+			}
+			if r.URL.Path == "/review/qqmusic/select" {
+				p.Notice = "QQ Music selection saved unapproved. Other form choices remain unsaved."
 			}
 			if recordingObservationRequest(r.URL.Path) {
 				p.Notice = "Recording observation action saved UNAPPROVED. No identity, metadata, files or queue changed. Other form choices remain unsaved below."
@@ -2472,6 +2499,22 @@ func slug(name string) string {
 func (s *Server) outputPage(ctx context.Context, csrf string, n int64) (Page, error) {
 	j, checks, e := s.store.Outputs(ctx, n)
 	p := Page{Title: "Outputs", CSRF: csrf, Job: j, Outputs: checks}
+	if e == nil && j.State == "held" {
+		observed, collision, err := s.store.CollisionOutput(ctx, n)
+		if err == nil && observed.Revision == j.Revision {
+			p.Collision = &collision
+		} else if err != nil && strings.HasPrefix(j.Message, "Publication check: unrelated output collision: ") {
+			p.CollisionBlocked = humanize(err.Error())
+		}
+	}
+	if e == nil && j.Replaces != 0 {
+		current, target, _, err := s.store.UnlinkPreview(n)
+		if err != nil {
+			p.UnlinkBlocked = humanize(err.Error())
+		} else if current.Revision == j.Revision {
+			p.UnlinkTarget = &target
+		}
+	}
 	if e == nil && j.State == "published" && !j.CapacityHold && len(checks) > 0 {
 		for _, c := range checks {
 			if c.Problem != "" || c.Current == "" || c.Current != c.Hash {
@@ -2481,8 +2524,8 @@ func (s *Server) outputPage(ctx context.Context, csrf string, n int64) (Page, er
 		}
 		p.OutputCorrectTrack = j.CanCorrectTrack() == nil
 		p.OutputCorrectGenre = j.CanCorrectGenre() == nil
-		p.OutputRefresh = j.Refreshable()
-	} else if e == nil {
+		p.OutputRefresh = j.Refreshable() || j.PublishedCoverArtRefreshable()
+	} else if e == nil && len(checks) > 0 {
 		if err := j.CanRetain(checks); err != nil {
 			p.Blocked = humanize(err.Error())
 		}
@@ -2527,6 +2570,78 @@ func (s *Server) retain(w http.ResponseWriter, r *http.Request, csrf string) {
 		return
 	}
 	http.Redirect(w, r, jobURLWithNotice(n, "External output changes retained. Check the track status before taking further action."), 303)
+}
+
+// unlinkSource separates an approved source link after explicit consent.
+func (s *Server) unlinkSource(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, err := id(r)
+	target, targetErr := number(r, "target")
+	rev, revErr := strconv.Atoi(r.FormValue("revision"))
+	targetRev, targetRevErr := strconv.Atoi(r.FormValue("target_revision"))
+	if err != nil || targetErr != nil || revErr != nil || targetRevErr != nil {
+		http.Error(w, "Invalid track or version. Reload the outputs page.", http.StatusBadRequest)
+		return
+	}
+	err = s.store.UnlinkSource(n, rev, target, targetRev, r.PostForm["seen"], r.FormValue("confirm") == "yes")
+	if err != nil {
+		p, pageErr := s.outputPage(r.Context(), csrf, n)
+		if pageErr != nil {
+			jobReadError(w, r, pageErr)
+			return
+		}
+		p.Error = err.Error()
+		s.render(w, p, http.StatusBadRequest, "")
+		return
+	}
+	http.Redirect(w, r, jobURLWithNotice(n, "Earlier source unlinked and skipped. Current files and approval are unchanged."), http.StatusSeeOther)
+}
+
+// adoptCollision saves the exact observed external file after confirmation.
+func (s *Server) adoptCollision(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, err := id(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	rev, err := strconv.Atoi(r.FormValue("revision"))
+	if err == nil {
+		err = s.store.AdoptCollision(n, rev, r.FormValue("path"), r.FormValue("seen"), r.FormValue("confirm") == "yes")
+	}
+	if err != nil {
+		p, pageErr := s.outputPage(r.Context(), csrf, n)
+		if pageErr != nil {
+			jobReadError(w, r, pageErr)
+			return
+		}
+		p.Error = err.Error()
+		s.render(w, p, http.StatusBadRequest, "")
+		return
+	}
+	http.Redirect(w, r, jobURLWithNotice(n, "External file adopted. No file changed or work queued."), http.StatusSeeOther)
+}
+
+// releaseOutputs relinquishes the checked files only after explicit consent.
+func (s *Server) releaseOutputs(w http.ResponseWriter, r *http.Request, csrf string) {
+	n, err := id(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	rev, err := strconv.Atoi(r.FormValue("revision"))
+	if err == nil {
+		err = s.store.ReleaseOutputs(n, rev, r.PostForm["seen"], r.FormValue("confirm") == "yes")
+	}
+	if err != nil {
+		p, pageErr := s.outputPage(r.Context(), csrf, n)
+		if pageErr != nil {
+			jobReadError(w, r, pageErr)
+			return
+		}
+		p.Error = err.Error()
+		s.render(w, p, http.StatusBadRequest, "")
+		return
+	}
+	http.Redirect(w, r, jobURLWithNotice(n, "Ownership released. The files remain in place."), http.StatusSeeOther)
 }
 
 // linkView compares a reviewed track with a published track and observes the

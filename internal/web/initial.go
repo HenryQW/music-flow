@@ -52,8 +52,8 @@ func (s *Server) initialRefusal(w http.ResponseWriter, r *http.Request, err erro
 
 var ordinaryReviewFields = slices.Concat(
 	[]string{"note", "initial_note", "match_title", "match_artist", "match_album", "initial_source", "title_order", "profile", "identifier_note", "recording_release", "complete", "keep_musicbrainz", "keep_acoustid", "store", "by", "title_note", "itunes_title_note", "itunes_artist_note", "itunes_artist_source", "relationship_source", "relationship_preview", "relationship_note", "relationship_field", "release_source", "release_token", "release_field", "classification_source", "classification_result", "classification_reference", "classification_note"},
-	[]string{"accept", "classification_accept", "confirm_itunes_artist", "lrclib_consent"}, // Retired checkboxes from an already open ordinary review; never action authority.
-	searchVariantOrdinaryFields, recordingIdentityOrdinaryFields, recordingTitleOrdinaryFields, artistOrdinaryFields, recordingRelationshipOrdinaryFields,
+	[]string{"accept", "classification_accept", "confirm_itunes_artist", "lrclib_consent", "qqmusic_discard"}, // Retired checkboxes from an already open ordinary review; never action authority.
+	searchVariantOrdinaryFields, recordingIdentityOrdinaryFields, recordingTitleOrdinaryFields, artistOrdinaryFields, recordingRelationshipOrdinaryFields, qqMusicSelectionFields,
 )
 
 // initialReviewFields accepts the existing ordinary form, but never treats

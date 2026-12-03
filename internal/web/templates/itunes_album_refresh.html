@@ -5,7 +5,7 @@
   <details class="panel-details"><summary>Details</summary><p>Observation supplies evidence only. Identity, import and processing require separate approval.</p></details>
   <p>Applying a preview queues changed published members. Existing output stays until a validated replacement is ready. Skipped and failed members stay in their current state.</p>
   <p>Each approved member must have separately accepted recording and edition evidence. The complete fresh release layout must match.</p>
-  <p>Only iTunes is queried here. Other providers are unqueried by this feature. The request requires iTunes first in the configured source order.</p>
+  <p>Only iTunes is queried here. Other providers are unqueried by this feature. iTunes must rank ahead of MusicBrainz, the other provider with eligible album evidence.</p>
   <p>Current source order: {{if $page.Order}}{{range $page.Order}}<span class="value">{{.}}</span> {{end}}{{else}}unavailable{{end}}</p>
   <h2>Current members</h2>
   {{if $page.Members}}<ul>{{range $page.Members}}<li><span class="value">{{.Source}}</span> · revision {{.Revision}} · {{if .Approved}}approved{{else}}not approved{{end}}</li>{{end}}</ul>{{else}}<p>Current membership is unavailable or empty.</p>{{end}}

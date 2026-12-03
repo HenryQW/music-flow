@@ -48,8 +48,9 @@ type ProviderAlbumPage struct {
 	Decisions      []ProviderAlbumDecision
 }
 
+// Only these providers have independently reviewable edition-bound album evidence.
 func albumOrderValid(order []string) bool {
-	if len(order) != len(defaultPriorityOrder) || order[0] != "MusicBrainz" {
+	if len(order) != len(defaultPriorityOrder) {
 		return false
 	}
 	seen := map[string]bool{}
@@ -59,7 +60,7 @@ func albumOrderValid(order []string) bool {
 		}
 		seen[name] = true
 	}
-	return true
+	return slices.Index(order, "MusicBrainz") < slices.Index(order, "iTunes")
 }
 
 // Refuse ambiguous, externally changed or incomplete saved priority settings.

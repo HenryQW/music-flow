@@ -18,6 +18,7 @@
     {{if eq .Status "incomplete"}}<p class="warn">This attempt has not completed. It can have stopped or become stale. Search again for the current review.</p>{{end}}
     {{with .Failure}}<p class="warn">Search failed: {{.}}</p>{{end}}
     {{if eq .Status "empty"}}<p>No recordings returned for this attempt.</p>{{end}}
+    {{if .HistoryOmitted}}<p>{{.HistoryOmitted}} result{{if ne .HistoryOmitted 1}}s were{{else}} was{{end}} omitted from saved history.</p>{{end}}
     {{if .Results}}
     {{if ne .Status "results"}}<p><strong>Retained older results, not results of this attempt.</strong></p>{{end}}
     <p>Unapproved list{{if .ResultMethod}} from {{.ResultMethod}}{{end}}{{with .ResultImportedID}} for imported identifier {{.}}{{end}} for Title: {{.ResultTitle}}. Artist: {{.ResultArtist}}. Received {{.ResultAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. Search order proves no identity.</p>

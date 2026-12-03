@@ -68,6 +68,7 @@ type RelationshipEvidence struct {
 	RecordingTitle string
 	Works          []MBRelation
 	Work           WorkEvidence
+	Hierarchy      *WorkHierarchy `json:",omitempty"`
 	Roles          []RoleEvidence
 }
 

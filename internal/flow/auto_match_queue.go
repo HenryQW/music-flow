@@ -414,14 +414,19 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	if checkErr := check(); checkErr != nil {
 		return nil
 	}
-	// Keep the exact completed result before the queue's display limits apply.
+	if len(result.Searches) > 0 {
+		result.MatchingToken = token
+	}
+	// Save completed attempts and partial results from interrupted searches.
 	var historyBody []byte
-	if result.Status == "matched" || result.Status == "exhausted" {
-		historyBody, err = json.Marshal(result)
+	if result.Status != "retry" || len(result.Searches) > 0 {
+		historyBody, err = boundedAutoMatchHistory(result)
 		if err != nil {
 			return err
 		}
 	}
+	// Full responses belong to history, not the disposable queue projection.
+	result.Searches = nil
 	result.Summary = clip(result.Summary)
 	if len(result.Attempts) > maxAutoMatchAttempts {
 		result.Attempts = result.Attempts[:maxAutoMatchAttempts]

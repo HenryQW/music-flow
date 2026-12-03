@@ -7,8 +7,10 @@ import (
 	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -59,17 +61,17 @@ func TestMatchHistoryTemplateEscapesEvidenceAndPages(t *testing.T) {
 	if _, err := templates.Parse(`{{define "icon"}}{{end}}`); err != nil {
 		t.Fatal(err)
 	}
-	job := flow.Job{ID: 1, Source: "<script>source</script>"}
+	job := flow.Job{ID: 1, Revision: 2, State: "review", SourceHash: "<hash>", Source: "<script>source</script>"}
 	page := matchHistoryPage{Title: "History", Job: job, Before: 30, Next: 10, Entries: []flow.AutoMatchHistoryEntry{{
 		ID: 10, SourceHash: "<hash>", Revision: 2, At: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-		Result: flow.AutoMatchResult{Status: "<status>", Summary: "<summary>", Attempts: []string{"<attempt>"}, Candidates: []string{"<candidate>"}},
+		Result: flow.AutoMatchResult{Status: "<status>", Summary: "<summary>", HistoryTruncated: true, OmittedSearches: 2, Attempts: []string{"<attempt>"}, Candidates: []string{"<candidate>"}, MatchingToken: "token", Searches: []flow.AutoMatchSearch{{Provider: "iTunes", Store: "us", Title: "<search>", Omitted: 1, ITunes: []flow.Candidate{{Title: "<result>", TrackID: 1, CollectionID: 2}}}}},
 	}}}
 	var output bytes.Buffer
 	if err := templates.ExecuteTemplate(&output, "match-history-page", page); err != nil {
 		t.Fatal(err)
 	}
 	body := output.String()
-	for _, want := range []string{"&lt;script&gt;source&lt;/script&gt;", "&lt;hash&gt;", "&lt;status&gt;", "&lt;summary&gt;", "&lt;attempt&gt;", "&lt;candidate&gt;", "2026-01-02 03:04:05 UTC", "/match-history?id=1&amp;before=10", "/match-history?id=1\">Newest evidence", "before this feature may be unavailable"} {
+	for _, want := range []string{"&lt;script&gt;source&lt;/script&gt;", "&lt;hash&gt;", "&lt;status&gt;", "&lt;summary&gt;", "&lt;attempt&gt;", "&lt;candidate&gt;", "2026-01-02 03:04:05 UTC", "/match-history?id=1&amp;before=10", "/match-history?id=1\">Newest evidence", "before this feature may be unavailable", "&lt;search&gt;", "&lt;result&gt;", `name="history" value="10"`, `name="search" value="0"`, "Open this list in Review", "2 provider lists were omitted", "History omitted 1 result from"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
 		}
@@ -116,5 +118,27 @@ func TestMatchHistoryRouteValidationAndAuth(t *testing.T) {
 	handler.ServeHTTP(res, req)
 	if res.Code != http.StatusNotFound {
 		t.Fatalf("missing job: status %d", res.Code)
+	}
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/settings", nil))
+	match := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(res.Body.String())
+	if len(match) != 2 {
+		t.Fatal("settings omitted request token")
+	}
+	for _, values := range []url.Values{
+		{"csrf": {match[1]}, "id": {"1"}, "revision": {"2"}, "history": {"9"}, "search": {"0"}},
+		{"csrf": {match[1]}, "id": {"1"}, "revision": {"2"}, "history": {"9"}, "search": {"0", "1"}},
+	} {
+		res = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/match-history", strings.NewReader(values.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		handler.ServeHTTP(res, req)
+		want := http.StatusConflict
+		if len(values["search"]) != 1 {
+			want = http.StatusBadRequest
+		}
+		if res.Code != want {
+			t.Fatalf("saved search request: got %d want %d: %s", res.Code, want, res.Body.String())
+		}
 	}
 }

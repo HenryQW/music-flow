@@ -40,12 +40,16 @@ type Job struct {
 	Revision                                                   int
 	Source, SourceHash, State, Message, Warning, PublishedStem string
 	Proposed                                                   Metadata
+	DraftCoverArt                                              *SelectedCoverArt         `json:",omitempty"`
+	CoverArtRefresh                                            *PublishedCoverArtRefresh `json:",omitempty"`
 	Approved                                                   *Metadata
 	ApprovedSourceHash                                         string
 	WrongMatch                                                 bool `json:",omitempty"`
 	ApprovalNote                                               string
 	Profile                                                    int
 	Owned                                                      []OwnedFile
+	OwnershipReleases                                          []OwnershipRelease `json:",omitempty"`
+	CollisionEvidence                                          *CollisionEvidence `json:",omitempty"`
 	Pending                                                    *Journal
 	// SkippedSourceHash keeps an explicit skip or cancellation through output
 	// holds. Only a new scanned source or a return to review clears it.
@@ -145,9 +149,12 @@ type Job struct {
 	// chooses to save it; it never supplies field values.
 	MusicBrainz *Evidence `json:",omitempty"`
 	// RecordingSearch is unapproved discovery evidence for the current source.
-	RecordingSearch *RecordingSearch `json:",omitempty"`
-	LRCLIBSearch    *LRCLIBSearch    `json:",omitempty"`
-	QQMusicSearch   *QQMusicSearch   `json:",omitempty"`
+	RecordingSearch *RecordingSearch        `json:",omitempty"`
+	LRCLIBSearch    *LRCLIBSearch           `json:",omitempty"`
+	LRCLIBLyrics    *LRCLIBLyricPreview     `json:",omitempty"`
+	PublishedLRCLIB *PublishedLRCLIBPreview `json:",omitempty"`
+	QQMusicSearch   *QQMusicSearch          `json:",omitempty"`
+	QQMusicApproval *QQMusicSearch          `json:",omitempty"`
 	// AcceptedRecordingIdentity grants exact identity constraints only. Its original
 	// evidence source/version never grants completed-import consent to another source.
 	AcceptedRecordingIdentity *AcceptedRecordingIdentity `json:",omitempty"`
@@ -254,6 +261,7 @@ type Lookup struct {
 	Variant                      *SearchVariantPreview `json:",omitempty"`
 	Candidates                   []Candidate
 	Skipped                      int
+	HistoryOmitted               int `json:",omitempty"`
 	Failure                      string
 	FailedAt                     time.Time
 	Attempts                     []LookupAttempt `json:",omitempty"`
@@ -684,6 +692,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
  CREATE TABLE IF NOT EXISTS itunes_cache(key TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS musicbrainz_cache(key TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS cover_art_cache(key TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREMENT, job INTEGER NOT NULL, body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS lrclib_cache(key TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS qq_music_cooldown(id INTEGER PRIMARY KEY CHECK(id=1), until TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS lrclib_cooldown(id INTEGER PRIMARY KEY CHECK(id=1), until TEXT NOT NULL);
@@ -1954,7 +1963,7 @@ func (s *Store) DecideIdentity(id int64, rev int, different bool, carry []string
 	}
 	j.Lookup, j.Selected, j.Query, j.MusicBrainz, j.AcoustID, j.Draft, j.DraftNote, j.NewIdentity, j.ChosenLyrics = nil, nil, nil, nil, nil, nil, "", "", nil
 	j.RecordingSearch = nil
-	j.LRCLIBSearch = nil
+	j.LRCLIBSearch, j.LRCLIBLyrics = nil, nil
 	j.QQMusicSearch = nil
 	j.DraftEditionReuse = nil
 	j.DraftTitle, j.DraftITunesTitle, j.DraftResolution = nil, nil, nil
@@ -2044,6 +2053,11 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 			}
 			return errors.New("the review changed; reload and try again")
 		}
+		if j.Approved != nil && j.Approved.LyricRanking != nil {
+			if err := s.checkLyricPrioritySettings(tx); err != nil {
+				return err
+			}
+		}
 		if err = checkGroupBodies(tx, bodies, release, folder, includeFolder, id); err != nil {
 			return err
 		}
@@ -2099,6 +2113,24 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	if j.DraftInstrumental != nil {
 		return errors.New("discard the existing instrumental draft in Review before approval")
 	}
+	if j.Approved == nil {
+		qq, err := j.checkedQQMusicSelection()
+		if err != nil {
+			return err
+		}
+		if qq != nil && qq.Lyric != "" && (j.LyricChoice() == nil || j.LyricChoice().LRCLIB != nil) {
+			if err = s.checkQQLyricConflict(*j); err != nil {
+				return err
+			}
+			if j.LyricChoice() != nil && j.LyricChoice().LRCLIB != nil && (qq.PriorityEpoch == nil || *qq.PriorityEpoch != s.settings.PriorityEpoch || !slices.Equal(qq.Order, s.settings.Priority)) {
+				return errors.New("lyric source order changed; review the QQ Music selection again")
+			}
+		}
+		if c := j.LyricChoice(); c != nil && c.LRCLIB != nil && j.FieldPolicies["LYRICS"].Locked {
+			return errors.New("lyrics are locked; unlock them before applying provider lyrics")
+		}
+	}
+
 	if d := j.DraftClassification; d != nil && d.AcceptConsent.IsZero() {
 		return errClassificationDraft
 	}
@@ -2235,12 +2267,43 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	if base.Verified, e = verify(identifiers, m.Verified); e != nil {
 		return e
 	}
-	// A chosen lyric file replaces the imported lyrics: the sidecar and the
-	// embedded plain text both come from its saved text.
-	lyrics := j.LyricChoice()
+	if j.Fresh() && j.DraftCoverArt != nil && j.DraftCoverArt.Source == j.Source && j.DraftCoverArt.SourceHash == j.SourceHash {
+		if e = s.applySelectedCoverArt(*j, &base); e != nil {
+			return e
+		}
+	}
+	// Validate the reviewed LRCLIB identity even when another provider wins.
+	if chosen := j.LyricChoice(); chosen != nil && chosen.LRCLIB != nil {
+		check := base
+		check.Tags = maps.Clone(base.Tags)
+		if e = chosen.apply(&check); e != nil {
+			return e
+		}
+	}
+	lyrics := j.PriorityLyricChoice(s.settings.Priority)
 	if lyrics != nil {
+		if lyrics.LRCLIB != nil && lyrics.LRCLIB.Selection.Source != j.Source {
+			return errors.New("saved LRCLIB lyrics belong to a different source; review them again")
+		}
 		if e = lyrics.apply(&base); e != nil {
 			return e
+		}
+		if lyrics.LRCLIB != nil || lyrics.Path == "QQ Music" && lyrics.Hash == "" {
+			winner := "QQ Music"
+			if lyrics.LRCLIB != nil {
+				winner = "LRCLIB"
+			}
+			var lr *LyricChoice
+			if c := j.LyricChoice(); c != nil && c.LRCLIB != nil {
+				lr = c
+			}
+			base.LyricRanking = &LyricRanking{Source: j.Source, SourceHash: j.SourceHash, Winner: winner, Order: slices.Clone(s.settings.Priority), PriorityEpoch: s.settings.PriorityEpoch, LRCLIB: lr}
+			if j.LRCLIBSearch != nil {
+				base.LyricRanking.LRCLIBSearchStatus, base.LyricRanking.LRCLIBSearchFailure = j.LRCLIBSearch.Status, j.LRCLIBSearch.Failure
+			}
+			if j.LRCLIBLyrics != nil {
+				base.LyricRanking.LRCLIBRetrievalStatus, base.LyricRanking.LRCLIBRetrievalFailure = j.LRCLIBLyrics.Status, j.LRCLIBLyrics.Failure
+			}
 		}
 	}
 	if !j.Fresh() {
@@ -2576,8 +2639,12 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 			accepted := *d
 			accepted.AcceptedAt = time.Now().UTC()
 			j.Classification = &accepted
-			classificationAudit += fmt.Sprintf(" Manual classification %s accepted for this source version with separate consent of %s; catalogue reference: %q. It changes no tags.",
-				d.Result, d.AcceptConsent.UTC().Format(time.RFC3339), truncateOutputDiagnostic(d.Reference, 600))
+			kind := "Manual"
+			if d.Automatic != nil {
+				kind = "Automatic proposal"
+			}
+			classificationAudit += fmt.Sprintf(" %s classification %s accepted for this source version with separate consent of %s; catalogue reference: %q. It changes no tags.",
+				kind, d.Result, d.AcceptConsent.UTC().Format(time.RFC3339), truncateOutputDiagnostic(d.Reference, 600))
 		}
 	}
 	j.DraftClassification = nil
@@ -2596,7 +2663,7 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	if conditional != nil {
 		j.AcceptedRecordingRelationships = conditional
 		for _, key := range conditional.Choice.Keys {
-			if key == "WORK" {
+			if key == "WORK" || key == hierarchyField {
 				j.Work = &WorkChoice{Evidence: conditionalEvidence, Note: conditional.Choice.Note, At: conditional.Choice.At}
 			} else {
 				if j.Roles == nil {
@@ -2753,7 +2820,12 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	j.WrongMatch = false
 	j.ApprovalNote = note
 	j.RecordingSearch = nil
-	j.LRCLIBSearch = nil
+	j.LRCLIBSearch, j.LRCLIBLyrics = nil, nil
+	if j.QQMusicSearch != nil && j.QQMusicSearch.Selected != nil && j.ApprovedSourceHash == j.SourceHash {
+		j.QQMusicApproval = j.QQMusicSearch
+	} else if different {
+		j.QQMusicApproval = nil
+	}
 	j.QQMusicSearch = nil
 	j.Draft, j.DraftNote, j.Query, j.Lookup, j.MusicBrainz, j.AcoustID, j.NewIdentity = nil, "", nil, nil, nil, nil, ""
 	j.queue()
@@ -2776,7 +2848,13 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 		j.Message += fmt.Sprintf(" Identifiers: %d verified, %d omitted from the listening copy.", len(base.Verified), len(identifiers)-len(base.Verified))
 	}
 	if lyrics != nil {
-		j.Message += fmt.Sprintf(" Lyrics saved from input file %s (version %s).", lyrics.Path, lyrics.Hash[:12])
+		if lyrics.LRCLIB != nil {
+			j.Message += fmt.Sprintf(" Lyrics saved from LRCLIB record %d (response %s).", lyrics.LRCLIB.Selection.Record.ID, lyrics.LRCLIB.ResponseSHA256)
+		} else if lyrics.Path == "QQ Music" && lyrics.Hash == "" {
+			j.Message += " Lyrics saved from the reviewed QQ Music selection."
+		} else {
+			j.Message += fmt.Sprintf(" Lyrics saved from input file %s (version %s).", lyrics.Path, lyrics.Hash[:12])
+		}
 	}
 	if different {
 		// Original-credit evidence of an earlier refresh or release correction
@@ -2837,7 +2915,7 @@ func (s *Store) Action(id int64, rev int, action string) error {
 		j.State = "skipped"
 		j.SkippedSourceHash = j.SourceHash
 		j.RecordingSearch = nil
-		j.LRCLIBSearch = nil
+		j.LRCLIBSearch, j.LRCLIBLyrics = nil, nil
 		j.QQMusicSearch = nil
 		j.DraftEditionReuse = nil
 		j.FirstChineseTitle, j.FirstChinesePreview = nil, nil
@@ -2963,16 +3041,46 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, jBody, e := s.getWithBody(id)
-	if e != nil {
-		return e
+	return s.linkLocked(id, rev, target, targetRev, note, false)
+}
+
+func (s *Store) linkLocked(id int64, rev int, target int64, targetRev int, note string, automatic bool) error {
+	return s.linkLockedGuarded(id, rev, target, targetRev, note, automatic, nil)
+}
+
+func (s *Store) linkLockedGuarded(id int64, rev int, target int64, targetRev int, note string, automatic bool, guard func(*sql.Tx, []Job) error) error {
+	var j, old Job
+	var jBody, oldBody string
+	var e error
+	if guard != nil {
+		tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		if err = checkRenameCapacity(tx); err == nil {
+			j, jBody, err = readJobWithBody(tx, id)
+		}
+		if err == nil {
+			old, oldBody, err = readJobWithBody(tx, target)
+		}
+		if rollbackErr := tx.Rollback(); err == nil {
+			err = rollbackErr
+		}
+		if err != nil {
+			return err
+		}
+	} else {
+		j, jBody, e = s.getWithBody(id)
+		if e != nil {
+			return e
+		}
+		old, oldBody, e = s.getWithBody(target)
+		if e != nil {
+			return e
+		}
 	}
 	jHash := sha256.Sum256([]byte(jBody))
 	jBody = ""
-	old, oldBody, e := s.getWithBody(target)
-	if e != nil {
-		return e
-	}
 	// Resolve copies so display-only snapshots do not enter the saved link.
 	for _, job := range []Job{j, old} {
 		if e = resolveChineseAlbumHistory(s.db, &job); e != nil {
@@ -3016,7 +3124,10 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	}
 	j.LinkPrior = &LinkPrior{Target: old.ID, Revision: j.Revision + 1, TargetRevision: old.Revision + 1,
 		Review: LinkReview{FieldPolicies: j.FieldPolicies, PublishedChineseGenreHistory: slices.Clone(j.PublishedChineseGenreHistory), FirstChineseGenre: j.FirstChineseGenre, ChineseGenreHistory: slices.Clone(j.ChineseGenreHistory), DateCorrection: priorDateCorrection, DateCorrectionHistory: slices.Clone(j.DateCorrectionHistory), HistoricalRecordingGenres: slices.Clone(j.HistoricalRecordingGenres), DraftRecordingGenre: j.DraftRecordingGenre, DraftGenreResolution: j.DraftGenreResolution, HistoricalITunesEditions: slices.Clone(j.HistoricalITunesEditions), HistoricalReleaseDates: slices.Clone(j.HistoricalReleaseDates), Lookup: j.Lookup, Selected: j.Selected, Draft: j.Draft, DraftNote: priorNote, Query: j.Query, SearchAttempt: j.SearchAttempt, SearchVariantPreview: j.SearchVariantPreview,
-			RecordingSearch: j.RecordingSearch, LRCLIBSearch: j.LRCLIBSearch, QQMusicSearch: j.QQMusicSearch, FirstChineseTitle: j.FirstChineseTitle, FirstChinesePreview: j.FirstChinesePreview, FirstChineseArtist: j.FirstChineseArtist, FirstChineseArtistPreview: j.FirstChineseArtistPreview, RetiredImportedArtists: slices.Clone(j.RetiredImportedArtists), RetiredImportedTitles: slices.Clone(j.RetiredImportedTitles), FirstChineseAlbumArtist: j.FirstChineseAlbumArtist, FirstChineseAlbumArtistPreview: j.FirstChineseAlbumArtistPreview, FirstChineseAlbumTitle: j.FirstChineseAlbumTitle, FirstChineseAlbumTitlePreview: j.FirstChineseAlbumTitlePreview, HistoricalAlbumTitles: slices.Clone(j.HistoricalAlbumTitles), MusicBrainz: j.MusicBrainz, AcoustID: j.AcoustID, ChosenLyrics: j.ChosenLyrics, DraftTitle: j.DraftTitle, DraftITunesTitle: j.DraftITunesTitle, DraftITunesArtist: j.DraftITunesArtist, DraftArtistResolution: j.DraftArtistResolution, DraftResolution: j.DraftResolution, DraftInstrumental: j.DraftInstrumental, DraftGenre: j.DraftGenre, DraftDate: j.DraftDate, DraftClassification: j.DraftClassification, DraftClassical: j.DraftClassical, RelationshipPreview: j.RelationshipPreview, DraftRelationships: j.DraftRelationships, DraftRelease: j.DraftRelease, DraftEditionReuse: j.DraftEditionReuse, ChineseTitleHistory: slices.Clone(j.ChineseTitleHistory), ChineseArtistHistory: slices.Clone(j.ChineseArtistHistory), HistoricalAlbumArtists: slices.Clone(j.HistoricalAlbumArtists), ChineseAlbumHistory: slices.Clone(j.ChineseAlbumHistory), Message: j.Message, Warning: j.Warning}}
+			RecordingSearch: j.RecordingSearch, DraftCoverArt: j.DraftCoverArt, LRCLIBSearch: j.LRCLIBSearch, LRCLIBLyrics: j.LRCLIBLyrics, QQMusicSearch: j.QQMusicSearch, FirstChineseTitle: j.FirstChineseTitle, FirstChinesePreview: j.FirstChinesePreview, FirstChineseArtist: j.FirstChineseArtist, FirstChineseArtistPreview: j.FirstChineseArtistPreview, RetiredImportedArtists: slices.Clone(j.RetiredImportedArtists), RetiredImportedTitles: slices.Clone(j.RetiredImportedTitles), FirstChineseAlbumArtist: j.FirstChineseAlbumArtist, FirstChineseAlbumArtistPreview: j.FirstChineseAlbumArtistPreview, FirstChineseAlbumTitle: j.FirstChineseAlbumTitle, FirstChineseAlbumTitlePreview: j.FirstChineseAlbumTitlePreview, HistoricalAlbumTitles: slices.Clone(j.HistoricalAlbumTitles), MusicBrainz: j.MusicBrainz, AcoustID: j.AcoustID, ChosenLyrics: j.ChosenLyrics, DraftTitle: j.DraftTitle, DraftITunesTitle: j.DraftITunesTitle, DraftITunesArtist: j.DraftITunesArtist, DraftArtistResolution: j.DraftArtistResolution, DraftResolution: j.DraftResolution, DraftInstrumental: j.DraftInstrumental, DraftGenre: j.DraftGenre, DraftDate: j.DraftDate, DraftClassification: j.DraftClassification, DraftClassical: j.DraftClassical, RelationshipPreview: j.RelationshipPreview, DraftRelationships: j.DraftRelationships, DraftRelease: j.DraftRelease, DraftEditionReuse: j.DraftEditionReuse, ChineseTitleHistory: slices.Clone(j.ChineseTitleHistory), ChineseArtistHistory: slices.Clone(j.ChineseArtistHistory), HistoricalAlbumArtists: slices.Clone(j.HistoricalAlbumArtists), ChineseAlbumHistory: slices.Clone(j.ChineseAlbumHistory), Message: j.Message, Warning: j.Warning}}
+	if automatic && guard != nil {
+		j.LinkPrior.Rename = &LinkRename{Source: j.Source, SourceHash: j.SourceHash, PreviousSource: old.Source, PreviousHash: old.SourceHash}
+	}
 	if e = j.retireImportedTitles(); e != nil {
 		return e
 	}
@@ -3176,6 +3287,7 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	j.RetiredEditionReuse = old.RetiredEditionReuse
 	j.RelationshipPreview, j.DraftRelationships = nil, nil
 	j.ITunesTitle, j.TitleResolution = old.ITunesTitle, old.TitleResolution
+	j.QQMusicApproval = old.QQMusicApproval
 	j.RefreshedTitleResolution = old.RefreshedTitleResolution
 	j.ITunesArtist, j.DraftITunesArtist = old.ITunesArtist, nil
 	j.ArtistResolution, j.DraftArtistResolution = old.ArtistResolution, nil
@@ -3190,15 +3302,22 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	j.FirstChineseAlbumTitle, j.FirstChineseAlbumTitlePreview, j.FirstChineseAlbumTitleRequest = nil, nil, nil
 	j.Owned, j.PublishedStem, j.Replaces = old.Owned, old.PublishedStem, old.ID
 	j.RecordingSearch = nil
-	j.LRCLIBSearch = nil
+	j.DraftCoverArt = nil
+	j.LRCLIBSearch, j.LRCLIBLyrics = nil, nil
 	j.QQMusicSearch = nil
 	j.Lookup, j.Selected, j.Draft, j.Query, j.MusicBrainz, j.AcoustID, j.ChosenLyrics = nil, nil, nil, nil, nil, nil, nil
 	j.DraftNote = note
 	j.Warning = j.Approved.Warnings()
 	j.Message = fmt.Sprintf("Linked to published job %d (%s): the administrator confirmed the same recording and exact edition. Its approved metadata, corrections, owned output and filename stem %s now belong to this source; no file changed. Approve this source to rebuild the published copy from it.", old.ID, old.Source, old.PublishedStem)
+	if automatic {
+		j.Message = fmt.Sprintf("Automatically linked to published job %d (%s): %s Its approved metadata, corrections, owned output and filename stem %s now belong to this source; no file changed. Approve this source to rebuild the published copy from it.", old.ID, old.Source, note, old.PublishedStem)
+	}
 	old.Owned, old.PublishedStem, old.ReplacedBy = nil, "", j.ID
 	old.State = "replaced"
 	old.Message = fmt.Sprintf("Replaced by job %d (%s): its owned output, filename stem and approved metadata moved there. This source file, its approval record and history are kept; scans no longer process this path.", j.ID, j.Source)
+	if automatic {
+		old.Message = fmt.Sprintf("Replaced by job %d (%s): its owned output, filename stem and approved metadata moved there. This source path was missing; its approval record and history are kept.", j.ID, j.Source)
+	}
 	if old.Release != nil {
 		j.Message += fmt.Sprintf(" Its association with release %d moved here too.", old.Release.ID)
 		old.Message += fmt.Sprintf(" Its association with release %d moved there too.", old.Release.ID)
@@ -3208,7 +3327,23 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 	if j.Release != nil {
 		release = j.Release.ID
 	}
-	jobs, bodies, e := s.listWithBodies(release, folder, j.ID, old.ID)
+	var jobs []Job
+	var bodies map[int64]reviewJobBody
+	if guard != nil {
+		tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		if err = checkRenameCapacity(tx); err == nil {
+			jobs, bodies, err = listWithGroupBodiesQuery(tx, release, folder, false, j.ID, old.ID)
+		}
+		if rollbackErr := tx.Rollback(); err == nil {
+			err = rollbackErr
+		}
+		e = err
+	} else {
+		jobs, bodies, e = s.listWithBodies(release, folder, j.ID, old.ID)
+	}
 	if e != nil {
 		return e
 	}
@@ -3222,7 +3357,12 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 			jobs[i].State = "replaced"
 		}
 	}
-	if e = s.checkReviewedDateGroupSnapshot(jobs, j, *j.Approved, bodies); e != nil {
+	if guard != nil {
+		e = checkReviewedDateGroupUsing(jobs, j, *j.Approved, s.reviewedDateBody(bodies, MaxInitialRecordBytes))
+	} else {
+		e = s.checkReviewedDateGroupSnapshot(jobs, j, *j.Approved, bodies)
+	}
+	if e != nil {
 		return e
 	}
 	if e = checkRelease(jobs, j, *j.Approved); e != nil {
@@ -3242,7 +3382,35 @@ func (s *Store) Link(id int64, rev int, target int64, targetRev int, note string
 			return e
 		}
 	}
-	return s.update(func(tx *sql.Tx) error { return checkJobBodies(tx, bodies, release, folder, j.ID, old.ID) }, &j, &old)
+	return s.update(func(tx *sql.Tx) error {
+		var renameCandidates []Job
+		if guard != nil {
+			if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
+				return err
+			}
+			var err error
+			if renameCandidates, err = renameJobs(tx); err != nil {
+				return err
+			}
+			for _, id := range []int64{j.ID, old.ID} {
+				var size int64
+				err := tx.QueryRow(`SELECT coalesce((SELECT octet_length(v.body) FROM track_versions v JOIN job_lifetimes l ON l.id=v.lifetime WHERE l.job=? ORDER BY v.id DESC LIMIT 1),0)`, id).Scan(&size)
+				if err != nil {
+					return err
+				}
+				if size > MaxInitialRecordBytes {
+					return ErrInitialCapacity
+				}
+			}
+		}
+		if err := checkJobBodies(tx, bodies, release, folder, j.ID, old.ID); err != nil {
+			return err
+		}
+		if guard != nil {
+			return guard(tx, renameCandidates)
+		}
+		return nil
+	}, &j, &old)
 }
 
 // CanRetain explains why these observed outputs cannot be retained, or returns
@@ -3503,11 +3671,23 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 	}
 	if w := j.Work; w != nil {
 		evidence := w.Evidence.checkedWork()
+		if h := w.Evidence.Hierarchy; h != nil && j.AcceptedRecordingRelationships != nil && slices.Contains(j.AcceptedRecordingRelationships.Choice.Keys, hierarchyField) {
+			if e := j.checkAcceptedRecordingRelationships(); e != nil || h.Status != "available" {
+				return safetyHold{errors.New("the approved work hierarchy lacks valid retained evidence")}
+			}
+			for key, value := range h.Values() {
+				if j.FieldSources[key] != "manual" && !slices.Equal(j.Approved.Tags[key], []string{value}) {
+					return safetyHold{fmt.Errorf("the approved %s differs from its saved work hierarchy", key)}
+				}
+			}
+			evidence.Title = h.Work
+		}
 		if evidence.Status != "available" || w.At.IsZero() || strings.TrimSpace(w.Note) == "" || !slices.Equal(j.Approved.Tags["WORK"], []string{evidence.Title}) {
-			return safetyHold{errors.New("the approved WORK differs from its saved direct relationship or lacks original-credit consent")}
+			return safetyHold{errors.New("the approved WORK differs from its saved relationship or lacks original-credit consent")}
 		}
 	}
 	recovering := j.Pending != nil
+	j.CollisionEvidence = nil
 	if recovering {
 		if e := admitJournal(j.Owned, *j.Pending); e != nil {
 			return e
@@ -3531,7 +3711,21 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 			return safetyHold{errors.New("approved source changed; scan and review again")}
 		}
 		enter("Audio preparation")
-		audio, summary, e := renderAudio(ctx, src, dir, *j.Approved, Profiles[j.Profile])
+		var selectedArtwork [][]byte
+		if j.Approved.CoverArt != nil {
+			if e := checkArtworkEdition(j.Approved.CoverArt, *j.Approved, j.AcceptedRecordingIdentity); e != nil {
+				return safetyHold{e}
+			}
+			if !coverArtEmbeddingAllowed(j.Approved.CoverArt) {
+				return safetyHold{errors.New("authorize embedding for the exact artwork digest")}
+			}
+			art, e := s.selectedCoverBytes(j.Approved.CoverArt)
+			if e != nil {
+				return safetyHold{e}
+			}
+			selectedArtwork = append(selectedArtwork, art)
+		}
+		audio, summary, e := renderAudio(ctx, src, dir, *j.Approved, Profiles[j.Profile], selectedArtwork...)
 		if e != nil {
 			return e
 		}
@@ -3592,7 +3786,7 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 			return e
 		}
 		if e = preflightContext(ctx, s.output, *journal); e != nil {
-			return e
+			return s.collisionHold(ctx, j, *journal, e)
 		}
 		enter("Publication journal")
 		for {
@@ -3605,7 +3799,8 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 			// then repeat the blanket guard.
 			s.mu.Unlock()
 			if e = preflightContext(ctx, s.output, *journal); e != nil {
-				return e
+				enter("Publication check")
+				return s.collisionHold(ctx, j, *journal, e)
 			}
 			if e = checkHashContext(ctx, s.input, j.Source, hash, "source changed during processing"); e != nil {
 				return e
@@ -3731,6 +3926,9 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 
 // checkApprovalGroup also checks a complete proposed set before any save.
 func checkApprovalGroup(jobs []Job, j Job, base Metadata) error {
+	if j.Approved == nil && len(base.VerifiedIDs("MusicBrainz release")) > 1 {
+		return errors.New("verified MusicBrainz release identifiers conflict; review the identifiers before approval")
+	}
 	different := j.Approved != nil && j.Fresh()
 	// A different identity leaves its release at approval. A track that stays in a
 	// release is checked against that release only; the folder guard compares

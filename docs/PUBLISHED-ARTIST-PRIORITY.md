@@ -18,7 +18,7 @@ It does not migrate historical approvals or widen existing named provider action
 | Applicability | Require the original independent non-classical applicability evidence and consent. Identity or an absent classical mapping cannot supply them. |
 | Historical evidence | Same-identity upgrades and links retain original evidence without granting artist lookup for a new source path or hash. |
 | Nonwinning authority | Validate every current-source saved authority before lookup, including a lower-ranked choice. Invalid evidence refuses the operation. |
-| Protected values | Refuse manual artist corrections, including equal text, classical mappings, accepted Classical edition authority and unresolved classification drafts. |
+| Protected values | Refuse locked artists, manual artist corrections including equal text, classical mappings, accepted Classical edition authority and unresolved classification drafts. |
 | Other permissions | Keep first-only artist selection and shared title, relationship, identity and classification gates unchanged. |
 
 ```mermaid
