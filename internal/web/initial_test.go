@@ -186,6 +186,9 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), `href="/initial#initial-member-1">Select for batch`) {
 			t.Fatalf("%s lost the saved review's batch action", path)
 		}
+		if !strings.Contains(w.Body.String(), `href="/review?id=1">Review individually`) {
+			t.Fatalf("%s lost the saved track's individual review action", path)
+		}
 	}
 	// A stale tab cannot transfer its edits to the saved revision.
 	form.Set("initial_note", "Stale <note>")

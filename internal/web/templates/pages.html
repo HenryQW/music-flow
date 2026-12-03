@@ -356,7 +356,10 @@
 </nav>{{end}}
 {{end}}{{end}}
 
-{{define "review-row-action"}}<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="{{if .SavedInitial}}/initial#initial-member-{{.ID}}{{else}}/review?id={{.ID}}{{if eq .MatchState "matched"}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#manual-match{{end}}{{end}}">{{if .SavedInitial}}Select for batch{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{.Track.Title}}</span></a>{{end}}
+{{define "review-row-action"}}
+{{if .SavedInitial}}<a class="btn btn-sm btn-secondary" href="/initial#initial-member-{{.ID}}">Select for batch<span class="visually-hidden"> {{.Track.Title}}</span></a>{{end}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if eq .MatchState "matched"}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#manual-match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{.Track.Title}}</span></a>
+{{end}}
 
 {{define "review-items"}}<ul class="items items-cards">
   {{- range .}}{{$t := .Track}}
