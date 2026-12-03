@@ -1576,6 +1576,20 @@ func (s *Store) VisitJobsPage(at int64, visit func(Job, string, string)) (int64,
 	return s.visitJobs(at, 100, visit)
 }
 
+// JobsContextCursor starts at the newest page when it contains the target.
+// Otherwise it leaves room for rows on both sides of the target.
+func (s *Store) JobsContextCursor(id int64) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var count, cursor int64
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT id FROM jobs WHERE id > ? ORDER BY id ASC LIMIT 100)`, id).Scan(&count)
+	if err != nil || count < 100 {
+		return 0, err
+	}
+	err = s.db.QueryRow(`SELECT id FROM jobs WHERE id > ? ORDER BY id ASC LIMIT 1 OFFSET 49`, id).Scan(&cursor)
+	return cursor, err
+}
+
 func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1783,6 +1797,22 @@ func (s *Store) SetSettings(profile int, paused bool) error {
 func (s *Store) SetSettingsReviewed(profile int, paused bool, version string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.setSettingsReviewed(profile, paused, version)
+}
+
+func (s *Store) SetProfileReviewed(profile int, version string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.setSettingsReviewed(profile, s.settings.Paused, version)
+}
+
+func (s *Store) SetPausedReviewed(paused bool, version string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.setSettingsReviewed(s.settings.Profile, paused, version)
+}
+
+func (s *Store) setSettingsReviewed(profile int, paused bool, version string) error {
 	if version != s.settings.SettingsVersion() {
 		return errors.New("settings changed; reload before saving")
 	}

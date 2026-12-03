@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -465,14 +466,23 @@ func TestRecordingIdentityApprovalRetainsPending(t *testing.T) {
 					t.Fatal("pending controls invented identity or changed unrelated state")
 				}
 				if trial == "no text" || trial == "empty text" || trial == "consents only" {
-					if w.Code != 303 || w.Header().Get("Location") != fmt.Sprintf("/jobs?at=%d#job-%d", before.ID, before.ID) {
-						t.Fatal("ordinary successful redirect without pending text changed", w.Code)
+					location, err := w.Result().Location()
+					notice := fmt.Sprintf("Approved and queued track %d.", before.ID)
+					if w.Code != 303 || err != nil || location.Path != "/jobs" || location.Fragment != fmt.Sprintf("job-%d", before.ID) || location.Query().Get("around") != strconv.FormatInt(before.ID, 10) || location.Query().Get("notice") != notice {
+						t.Fatal("missing successful approval redirect", w.Code, location)
+					}
+					jobs := f.request("GET", location.RequestURI(), "", "")
+					if jobs.Code != 200 || strings.Count(jobs.Body.String(), notice) != 1 || !strings.Contains(jobs.Body.String(), `role="status">`+notice) {
+						t.Fatal("missing approval notice at the track row", jobs.Code)
 					}
 				} else {
-					if w.Code != 200 || !strings.Contains(body, "Processing approval succeeded") || !strings.Contains(body, "queued") || !strings.Contains(body, "not saved") || (trial != "current" && !strings.Contains(body, fmt.Sprintf(`href="/jobs?at=%d#job-%d"`, before.ID, before.ID))) || strings.Contains(body, "Action not completed") {
+					if w.Code != 200 || !strings.Contains(body, "Processing approval succeeded") || !strings.Contains(body, "queued") || !strings.Contains(body, "not saved") || (trial != "current" && !strings.Contains(body, fmt.Sprintf(`href="/jobs?around=%d#job-%d"`, before.ID, before.ID))) || strings.Contains(body, "Action not completed") {
 						t.Error("successful approval lost pending inputs or gave a false failure response", w.Code)
 					}
 					assertInputs(t, body, v)
+					if !strings.Contains(body, `href="#main"`) || !strings.Contains(body, `aria-label="Main"`) || !strings.Contains(body, `<main id="main"`) {
+						t.Error("approval receipt lost navigation or its main landmark")
+					}
 					if strings.Contains(body, "<form") || strings.Contains(body, "<input") || strings.Contains(body, "<textarea") || strings.Contains(body, "<select") || strings.Contains(body, v.Get("csrf")) {
 						t.Error("successful retention restored editable controls, consent or request token")
 					}

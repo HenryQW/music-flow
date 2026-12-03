@@ -44,6 +44,31 @@ window.addEventListener('pageshow', function () {
   document.querySelectorAll('form[data-submitting]').forEach(release);
 });
 
+// Select only visible saved reviews in the initial preview form.
+const initialSelection = document.querySelector('[data-initial-selection]');
+if (initialSelection) {
+  const tools = initialSelection.querySelector('[data-initial-selection-tools]');
+  const count = tools.querySelector('[data-initial-count]');
+  function members() {
+    return Array.from(initialSelection.querySelectorAll('input[type="checkbox"][name="member"][data-initial-member]:not(:disabled)'));
+  }
+  function updateCount() {
+    count.textContent = members().filter(function (member) { return member.checked; }).length + ' selected';
+  }
+  function setVisible(checked) {
+    members().forEach(function (member) {
+      if (member.getClientRects().length && getComputedStyle(member).visibility === 'visible') member.checked = checked;
+    });
+    updateCount();
+  }
+  tools.querySelector('[data-initial-select-all]').addEventListener('click', function () { setVisible(true); });
+  tools.querySelector('[data-initial-clear]').addEventListener('click', function () { setVisible(false); });
+  initialSelection.addEventListener('change', updateCount);
+  window.addEventListener('pageshow', updateCount);
+  updateCount();
+  tools.hidden = false;
+}
+
 // Sort metadata sources with a mouse, pen, touch or keyboard. Each row carries
 // its hidden order field, so submitting the form saves the order on screen.
 // The server returns the saved list, also after a rejected order.
@@ -242,6 +267,38 @@ if (matchPanel) {
   let previous = null;
   let pending = false;
 
+  const artist = document.getElementById('match-artist');
+  const attempts = document.querySelectorAll('[data-attempt-store]');
+  function refreshAttempts() {
+    let available = false;
+    for (const button of attempts) {
+      const usesTitle = button.dataset.attemptTitle !== '';
+      const usesArtist = button.dataset.attemptArtist !== '';
+      button.hidden = usesTitle === title.disabled || usesArtist === artist.disabled;
+      available ||= !button.hidden;
+    }
+    const help = document.getElementById('attempt-search-help');
+    if (help) help.hidden = !available;
+  }
+  refreshAttempts();
+  title.addEventListener('change', refreshAttempts);
+  artist.addEventListener('change', refreshAttempts);
+  for (const button of attempts) {
+    button.addEventListener('click', function () {
+      if (pending || button.hidden) return;
+      title.value = button.dataset.attemptTitle;
+      artist.value = button.dataset.attemptArtist;
+      previous = null;
+      refreshShortcuts();
+      const store = button.dataset.attemptStore;
+      if (store) {
+        form.elements.store.value = store;
+        form.elements.by.value = 'artist';
+      }
+      form.requestSubmit(document.getElementById(store ? 'lookup-button' : 'recording-search-button'));
+    });
+  }
+
   function hasBracketedText(value) {
     const opening = '([（［【';
     const closing = ')]）］】';
@@ -400,3 +457,53 @@ if (policyEditor) {
     });
   });
 }
+
+// Keep the displayed proposal origin and details aligned with unsaved edits.
+const reviewFields = document.querySelectorAll('[data-review-field]');
+function updateReviewOrigins(row, initialValue, initialOrigin) {
+  const input = row.querySelector('textarea');
+  const origin = input.value === initialValue ? initialOrigin :
+    input.value === row.dataset.savedValue ? row.dataset.savedOrigin :
+    input.value === row.dataset.defaultValue ? row.dataset.defaultOrigin : 'Your edit';
+  const label = row.querySelector('.origin');
+  label.textContent = origin;
+  row.querySelector('.source-changed').hidden = input.value === row.dataset.fileValue;
+  label.className = 'origin origin-' + (origin === 'Imported' ? 'imported' : 'other');
+  const review = row.querySelector('[data-itunes-review]');
+  if (review) review.hidden = input.value === review.dataset.catalogueValue;
+  const detailOrigin = document.querySelector('[data-source-origin="' + row.dataset.key + '"]');
+  const detailValue = document.querySelector('[data-source-value="' + row.dataset.key + '"]');
+  detailOrigin.textContent = origin;
+  detailValue.textContent = input.value || 'Missing';
+  const origins = new Set(Array.from(reviewFields, function (field) {
+    return field.querySelector('.origin').textContent;
+  }));
+  const summary = document.querySelector('[data-source-origins]');
+  if (summary) {
+    const origin = origins.size > 1 ? 'Mixed proposal origins' : Array.from(origins)[0];
+    summary.textContent = origin && origin !== 'Imported' ? ' · ' + origin : '';
+  }
+}
+reviewFields.forEach(function (row) {
+  const input = row.querySelector('textarea');
+  const initialValue = input.value;
+  const initialOrigin = row.querySelector('.origin').textContent;
+  input.addEventListener('input', function () { updateReviewOrigins(row, initialValue, initialOrigin); });
+});
+
+// Reveal fragment targets inside collapsed review disclosures.
+function revealFragment(hash) {
+  if (!hash || hash === '#') return;
+  let id;
+  try { id = decodeURIComponent(hash.slice(1)); } catch { return; }
+  const target = document.getElementById(id);
+  for (let parent = target?.parentElement; parent; parent = parent.parentElement) {
+    if (parent.tagName === 'DETAILS') parent.open = true;
+  }
+}
+revealFragment(location.hash);
+window.addEventListener('hashchange', function () { revealFragment(location.hash); });
+document.addEventListener('click', function (event) {
+  const link = event.target.closest('a[href^="#"]');
+  if (link) revealFragment(link.hash);
+});

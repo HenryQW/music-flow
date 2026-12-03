@@ -4,8 +4,8 @@
 {{if $p.RequestBlocked}}<p role="alert">{{$p.RequestBlocked}}</p>{{else}}
 <form method="post" action="/release/itunes-album-artist-refresh/observe">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="release" value="{{$p.Release}}"><input type="hidden" name="snapshot" value="{{$p.Token}}">
-<label><input type="checkbox" name="request_consent" value="yes" required> Send the accepted collection identifier and storefront to iTunes for a fresh observation.</label>
-<button class="btn btn-secondary">Request collection credit</button></form>{{end}}</section>
+<p>iTunes receives the accepted collection identifier and storefront.</p>
+<button class="btn btn-secondary" name="action" value="observe">Request collection credit</button></form>{{end}}</section>
 {{with $p.Latest}}<section class="panel"><h2>Collection observation {{.Number}}</h2><p>{{if $p.Interrupted}}Interrupted{{else}}{{.Status}}{{end}} · {{.Store}} · collection {{.CollectionID}}</p>{{if .Failure}}<p>{{.Failure}}</p>{{end}}
 {{if .Response}}<details><summary>Native collection response</summary><pre>{{.NativeResponse}}</pre></details>{{end}}
 {{if and $p.Artist (not $p.RequestBlocked)}}<p>Collection wrapper credit: <strong>{{$p.Artist}}</strong></p>
@@ -20,5 +20,5 @@
 {{with $p.Preview}}<section class="panel"><h2>Album artist preview {{.Number}}</h2><p>Proposed credit: <strong>{{.Artist}}</strong></p><p>{{.CreditNote}} · {{.LanguageNote}} · {{.ApplicabilityNote}}</p>
 {{if $p.Blocked}}<p role="alert">{{$p.Blocked}}</p>{{else}}<table class="table"><caption>Effect on each member</caption><thead><tr><th>Member</th><th>Current album artist</th><th>Source</th><th>Effect</th></tr></thead><tbody>{{range $p.Rows}}<tr><th scope="row">{{.Job.Source}}</th><td>{{index .Current "ALBUMARTIST"}}</td><td>{{index .Sources "ALBUMARTIST"}}</td><td>{{.Effect}}</td></tr>{{end}}</tbody></table>
 <form method="post" action="/release/itunes-album-artist-refresh/apply"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="release" value="{{$p.Release}}"><input type="hidden" name="preview" value="{{.Number}}"><input type="hidden" name="token" value="{{.Token}}">
-<label><input type="checkbox" name="apply_consent" value="yes" required> Apply this credit and queue the changed published members for validated replacement.</label><button class="btn btn-primary">Apply album artist</button></form>{{end}}</section>{{end}}
+<p>Applying this credit queues changed published members for validated replacement.</p><button class="btn btn-primary" name="action" value="apply">Apply album artist</button></form>{{end}}</section>{{end}}
 {{with $p.LastApplied}}<section class="panel"><h2>Latest applied credit</h2><p>{{.Artist}} · preview {{.Number}} · applied {{.Applied}}</p><p>{{.CreditNote}} · {{.LanguageNote}} · {{.ApplicabilityNote}}</p><details><summary>Reviewed collection response</summary><pre>{{.Attempt.NativeResponse}}</pre></details></section>{{end}}{{end}}

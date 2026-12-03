@@ -204,8 +204,9 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 	members.Set("csrf", csrf)
 	t.Logf("maximum-width selection form: %d bytes", len(members.Encode()))
 	start := time.Now()
-	if w := request("POST", "/initial/preview", members); w.Code != 303 {
-		t.Fatal("target selection refused", w.Code)
+	previewResponse := request("POST", "/initial/preview", members)
+	if previewResponse.Code != 303 {
+		t.Fatal("target selection refused", previewResponse.Code)
 	}
 	var jobBytes, largest, previewBytes int64
 	if err = db.QueryRow("SELECT sum(octet_length(body)),max(octet_length(body)) FROM jobs").Scan(&jobBytes, &largest); err != nil {
@@ -222,6 +223,9 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		t.Fatal("incomplete or unsafe preview display", w.Code)
 	}
 	number := regexp.MustCompile(`name="preview" value="([0-9]+)"`).FindStringSubmatch(w.Body.String())[1]
+	if previewResponse.Header().Get("Location") != "/initial?preview="+number+"#initial-preview" {
+		t.Fatal("preview redirect missed the exact selection", previewResponse.Header().Get("Location"))
+	}
 	for _, index := range []int{0, n - 1} {
 		w = request("GET", fmt.Sprintf("/initial/member?preview=%s&member=%d", number, index), nil)
 		if w.Code != 200 || !strings.Contains(w.Body.String(), "Synthetic &lt;identity&gt; evidence.") {
@@ -449,6 +453,10 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 	start = time.Now()
 	if w = request("POST", "/initial/apply", url.Values{"csrf": {csrf}, "preview": {number}}); w.Code != 303 {
 		t.Fatal("single consent refused", w.Code)
+	}
+	location, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || location.Path != "/jobs" || location.Fragment != "" || len(location.Query()) != 1 || location.Query().Get("notice") != "Reviewed initial-library selection "+number+" approved and queued." {
+		t.Fatal("apply redirect lost the committed selection", w.Header().Get("Location"), err)
 	}
 	t.Logf("final consent handler: elapsed=%s", time.Since(start))
 	logInitialMemory(t, "final consent")

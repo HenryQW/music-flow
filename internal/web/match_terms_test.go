@@ -143,3 +143,25 @@ func TestMatchTermsITunesAlbumAndClassicFallback(t *testing.T) {
 type matchRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn matchRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func TestSavedAttemptReplay(t *testing.T) {
+	p := Page{}
+	p.Job.State = "review"
+	for _, tc := range []struct {
+		saved string
+		want  attemptQuery
+	}{
+		{"iTunes HK: 七里香 / 周杰伦", attemptQuery{"iTunes", "HK", "七里香", "周杰伦"}},
+		{"MusicBrainz: A: B / C", attemptQuery{"MusicBrainz", "", "A: B", "C"}},
+		{"iTunes GB:  / Artist", attemptQuery{"iTunes", "GB", "", "Artist"}},
+	} {
+		if got := p.AttemptQuery(tc.saved); got == nil || *got != tc.want {
+			t.Errorf("replaying %q: got %+v, want %+v", tc.saved, got, tc.want)
+		}
+	}
+	for _, saved := range []string{"iTunes XX: song / artist", "MusicBrainz skipped a variant: A / B", "MusicBrainz: A / B / C", "MusicBrainz:  / ", "iTunes HK: song / " + strings.Repeat("a", 1024) + "…"} {
+		if p.AttemptQuery(saved) != nil {
+			t.Errorf("offered replay for incomplete or ambiguous attempt %q", saved)
+		}
+	}
+}

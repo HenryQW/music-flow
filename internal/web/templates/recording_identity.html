@@ -4,7 +4,7 @@
 {{with .Job.RecordingDateChoice}}<section class="panel"><h2>Saved release date: UNAPPROVED</h2>{{template "release-date-choice-evidence" .}}</section>{{end}}
 {{with .Job.RecordingAlbumTitleChoice}}<section class="panel"><h2>Saved conditional album title: UNAPPROVED</h2>{{template "album-title-evidence" .}}</section>{{end}}
 {{with .Job.RecordingTitleChoice}}<section class="panel" aria-label="Saved conditional title choice"><h2>Saved conditional title choice: UNAPPROVED</h2><p>Separate processing approval must revalidate the complete identity reference and exact occurrence, even if another title wins.</p>{{template "conditional-title-evidence" .}}</section>{{end}}
-{{with .ReviewNext}}<p><a href="{{.}}">Continue the separate review action</a>. Submitted identity draft fields below remain unsaved.</p>{{end}}
+{{with .ReviewNext}}<p><a href="{{.}}">Continue the separate review action</a>. Submitted fields shown below remain unsaved.</p>{{end}}
 {{with .Job.RecordingIdentityDraft}}
 <section class="panel" aria-labelledby="recording-identity-saved-title">
   <h2 id="recording-identity-saved-title">Recording identity draft: UNAPPROVED</h2>
@@ -57,7 +57,7 @@
   <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body><main>
+<body>{{template "standalone-navigation" .}}<main id="main" class="container" tabindex="-1">
   <h1>Processing approval succeeded</h1>
   <p role="status">Your processing approval was saved and the job was queued. See Jobs for its current state.</p>
   <h2>Submitted identity draft inputs: not saved</h2>

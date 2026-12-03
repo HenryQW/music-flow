@@ -9,30 +9,31 @@ import (
 // jobRow keeps only Jobs display values and action eligibility. Compute it
 // from the complete saved Job; never retain metadata or provider evidence.
 type jobRow struct {
-	ID                           int64
-	Revision                     int
-	Source, State, Message       string
-	MatchState                   string
-	Track                        Track
-	HasRelease                   bool
-	ReleaseID                    int64
-	ShowMessage, Instrumental    bool
-	Unverified, MissingOptional  []string
-	Owned                        []string
-	Pending, CapacityHold        bool
-	Retry                        *flow.PublicationRetry
-	Review, Skip, ReturnToReview bool
-	Cancel, CanRetry, Archive    bool
-	CheckOutputs, Rebuild        bool
-	InstrumentalAction, Lyrics   bool
-	CorrectTrack, Verifiable     bool
-	EditFieldPolicies            bool
-	Refreshable, LyricPolicy     bool
+	ID                             int64
+	Revision                       int
+	Source, State, Message, Notice string
+	OutputOverride, MatchState     string
+	SavedInitial                   bool
+	Track                          Track
+	HasRelease                     bool
+	ReleaseID                      int64
+	ShowMessage, Instrumental      bool
+	Unverified, MissingOptional    []string
+	Owned                          []string
+	Pending, CapacityHold          bool
+	Retry                          *flow.PublicationRetry
+	Review, Skip, ReturnToReview   bool
+	Cancel, CanRetry, Archive      bool
+	CheckOutputs, Rebuild          bool
+	InstrumentalAction, Lyrics     bool
+	CorrectTrack, Verifiable       bool
+	EditFieldPolicies              bool
+	Refreshable, LyricPolicy       bool
 }
 
-func compactJob(j flow.Job) jobRow {
+func compactJob(j flow.Job, defaultProfile int) jobRow {
 	r := jobRow{
-		ID: j.ID, Revision: j.Revision, Source: j.Source, State: j.State, Message: j.Message, Track: track(j),
+		ID: j.ID, SavedInitial: j.HasSavedInitialReview(), Revision: j.Revision, Source: j.Source, State: j.State, Message: j.Message, Track: track(j),
 		ShowMessage:  j.State == "failed" || j.State == "held" || j.State == "active" || j.State == "replaced" || (j.State == "review" && (j.Approved != nil || j.Lookup != nil)),
 		Instrumental: j.Instrumental != nil, Pending: j.Pending != nil, CapacityHold: j.CapacityHold,
 		Review: j.State == "review", Skip: (j.State == "review" || j.State == "failed") && j.Pending == nil,
@@ -58,6 +59,9 @@ func compactJob(j flow.Job) jobRow {
 		r.HasRelease, r.ReleaseID = true, j.Release.ID
 	}
 	if j.Approved != nil {
+		if j.State == "queued" && j.Profile != defaultProfile && !j.CapacityHold {
+			r.OutputOverride = profileSummary(j.Profile)
+		}
 		r.Unverified = j.Approved.Unverified()
 		if j.State == "published" {
 			r.MissingOptional = j.Approved.MissingOptionalFields()

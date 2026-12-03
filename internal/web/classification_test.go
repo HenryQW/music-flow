@@ -107,6 +107,9 @@ func TestClassificationProtectedOrdinaryForm(t *testing.T) {
 			if strings.Contains(page, `formaction="/review/classification"`) {
 				t.Fatal("unreviewed catalogue check supplied authority")
 			}
+			if j.TitleProblem() != "" || !strings.Contains(page, `<a href="#title-review">Review the release-track title</a>`) {
+				t.Fatal("missing available title-review remedy")
+			}
 			form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "classification_source": {j.SourceHash}, "classification_action": {"save"}, "classification_result": {"Uncertain"}, "classification_reference": {"Catalogue <script>reference</script>"}, "classification_note": {"Separate <reasoning>"}, "note": {"Unsaved <identity>"}, "profile": {"1"}, "identifier_note": {"Unsaved <identifier>"}, "designation:COMMENT": {"uncertain"}, "relationship_note": {"Unsaved <relationship>"}, "title_note": {"Reviewed <identity>"}, "complete": {"yes"}, "keep_musicbrainz": {"yes"}}
 			for _, key := range flow.Core {
 				form.Set(key, j.Shown(key))

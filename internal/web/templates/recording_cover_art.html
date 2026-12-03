@@ -1,4 +1,4 @@
-{{define "recording-cover-art"}}<!doctype html><html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cover Art Archive release listing</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head><body><main class="container">
+{{define "recording-cover-art"}}<!doctype html><html lang="en" data-bs-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cover Art Archive release listing</title><link rel="stylesheet" href="/static/vendor/bootstrap.min.css"><link rel="stylesheet" href="/static/app.css"></head><body>{{template "standalone-navigation" .}}<main id="main" class="container" tabindex="-1">
 <h1>Cover Art Archive release listing: UNAPPROVED</h1>
 {{if .Error}}<p role="alert">{{.Error}}</p><p>Submitted fields are read-only. Reload this page before a new request.</p><dl>{{range $key,$values := .CollectionSubmitted}}<dt>{{$key}}</dt>{{range $values}}<dd>{{.}}</dd>{{end}}{{end}}</dl>{{else}}
 {{with .Job.RecordingObservation}}

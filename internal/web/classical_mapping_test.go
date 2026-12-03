@@ -122,7 +122,7 @@ func testClassicalMappingForms(t *testing.T, s *flow.Store, database string, j f
 		t.Fatal("saved review or separate unchecked consent lost", page)
 	}
 	page = request("GET", fmt.Sprintf("/review?id=%d", j.ID), nil, "").Body.String()
-	if !strings.Contains(page, "Shared composer 0") || !strings.Contains(page, "Ensemble &lt;credit&gt;") || strings.Count(page, ">Classical mapping — unapproved</span>") != 2 {
+	if !strings.Contains(page, "Shared composer 0") || !strings.Contains(page, "Ensemble &lt;credit&gt;") || !strings.Contains(page, `data-source-origin="ARTIST">Classical mapping — unapproved</span>`) || !strings.Contains(page, `data-source-origin="ALBUMARTIST">Classical mapping — unapproved</span>`) {
 		t.Fatal("ordinary review did not show mapped core values and provenance")
 	}
 

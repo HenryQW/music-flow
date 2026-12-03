@@ -57,8 +57,10 @@ type Field struct {
 	Rows, MaxLength                     int
 	// Origin says where an unapproved proposal came from; Catalogue is the
 	// chosen candidate's value when a manual edit replaces it.
-	Origin, Catalogue, SearchValue string
-	Policy                         flow.FieldPolicy
+	Origin, Catalogue, SearchValue                       string
+	SavedValue, SavedOrigin, DefaultValue, DefaultOrigin string
+	Comparison                                           string
+	Policy                                               flow.FieldPolicy
 }
 
 // Readable labels and entry hints for the six editable core tags.
@@ -265,7 +267,7 @@ type Page struct {
 	Versions                                                                                  []flow.TrackVersion
 	VersionHits                                                                               []flow.TrackVersionHit
 	VersionTerm                                                                               string
-	NextVersion                                                                               int64
+	NextVersion, VersionSearchBefore                                                          int64
 	NoSignIn                                                                                  bool
 	CapacityHold                                                                              flow.CapacityHoldReview
 	Title, CSRF, Error, Notice                                                                string
@@ -284,6 +286,7 @@ type Page struct {
 	ExtraPolicyFields                                                                         []Field
 	CanEditFieldPolicies                                                                      bool
 	Fields                                                                                    []Field
+	SourceSummary, SourceOrigins                                                              string
 	MatchTerms                                                                                map[string]string
 	MatchResult                                                                               string
 	Note                                                                                      string
@@ -347,6 +350,7 @@ type Page struct {
 	PriorityError                                                                             string
 	// Automation is the saved automatic-intake policy. AutomationError says why
 	// it cannot be read or why a change was refused.
+	SavedInitialRows      []jobRow
 	MatchedRows           []jobRow
 	InterruptedRows       []jobRow
 	AutoMatch             flow.AutoMatchResult
@@ -460,9 +464,15 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
 		"label":   func(k string) string { return fieldText[k][0] },
-		"dict":    func(p Page, c flow.Candidate) candidateView { return candidateView{p, c} },
-		"first":   func(n int, c []flow.Candidate) []flow.Candidate { return c[:min(n, len(c))] },
-		"rest":    func(n int, c []flow.Candidate) []flow.Candidate { return c[min(n, len(c)):] },
+		"reviewField": func(f Field, p Page) any {
+			return struct {
+				Field
+				Page Page
+			}{f, p}
+		},
+		"dict":  func(p Page, c flow.Candidate) candidateView { return candidateView{p, c} },
+		"first": func(n int, c []flow.Candidate) []flow.Candidate { return c[:min(n, len(c))] },
+		"rest":  func(n int, c []flow.Candidate) []flow.Candidate { return c[min(n, len(c)):] },
 	}).ParseFS(assets, "templates/*.html")
 	if e != nil {
 		return nil, e
@@ -594,6 +604,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /approve", s.auth(s.approve))
 	mux.HandleFunc("POST /approve/next", s.auth(s.approve))
 	mux.HandleFunc("POST /review/initial", s.auth(s.initialRequest(s.prepareInitial)))
+	mux.HandleFunc("POST /review/save-primary", s.auth(s.savePrimary))
 	mux.HandleFunc("GET /initial", s.auth(s.initialRequest(s.initialPage)))
 	mux.HandleFunc("GET /initial/member", s.auth(s.initialRequest(s.initialPage)))
 	mux.HandleFunc("POST /initial/preview", s.auth(s.initialRequest(s.previewInitial)))
@@ -613,6 +624,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /review/collection-observation", s.auth(s.itunesCollectionObservation))
 	mux.HandleFunc("POST /review/lookup", s.auth(s.lookup))
 	mux.HandleFunc("POST /review/search-variant/preview", s.auth(s.previewSearchVariant))
+	mux.HandleFunc("GET /review/field-policy", s.auth(s.fieldPolicyPage))
 	mux.HandleFunc("POST /review/field-policy", s.auth(s.setFieldPolicy))
 	mux.HandleFunc("POST /review/match-term", s.auth(s.matchTerm))
 	mux.HandleFunc("POST /review/search-variant/search", s.auth(s.searchVariant))
@@ -662,6 +674,8 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /review/release-values", s.auth(s.releaseValues))
 	mux.HandleFunc("POST /action", s.auth(s.action))
 	mux.HandleFunc("POST /settings", s.auth(s.saveSettings))
+	mux.HandleFunc("POST /settings/profile", s.auth(s.saveProfile))
+	mux.HandleFunc("POST /settings/worker", s.auth(s.saveWorker))
 	mux.HandleFunc("POST /settings/priority", s.auth(s.savePriority))
 	mux.HandleFunc("POST /settings/auto-match", s.auth(s.saveAutoMatch))
 	mux.HandleFunc("POST /settings/automation", s.auth(s.saveAutomation))
@@ -713,7 +727,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			case "/review/search-variant/preview", "/approve", "/approve/next", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/album-title", "/review/recordings/album-artist", "/review/recordings/date", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
 				"/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles",
 				"/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships",
-				"/review/classification", "/review/initial":
+				"/review/classification", "/review/initial", "/review/save-primary":
 				// Every button in the main approval form sends all its fields.
 				// Keep the existing allowance for other controls, plus two
 				// 64-name fields with 512-byte names and two-byte line separators.
@@ -911,6 +925,14 @@ func jobURLWithNotice(id int64, notice string) string {
 	return (&url.URL{Path: "/jobs", RawQuery: query, Fragment: fmt.Sprintf("job-%d", id)}).String()
 }
 
+func jobContextURL(id int64, notice string) string {
+	query := "around=" + strconv.FormatInt(id, 10)
+	if notice != "" {
+		query += "&notice=" + url.QueryEscape(notice)
+	}
+	return (&url.URL{Path: "/jobs", RawQuery: query, Fragment: fmt.Sprintf("job-%d", id)}).String()
+}
+
 func jobsCursor(values url.Values) (int64, error) {
 	raw, ok := values["at"]
 	if !ok {
@@ -927,16 +949,17 @@ func jobsCursor(values url.Values) (int64, error) {
 func (s *Server) jobPage(csrf string, at int64) (Page, error) {
 	// A completion during the list read must remain visible to the next poll.
 	progress := s.store.JobsProgress()
+	settings := s.store.Settings()
 	var rows []jobRow
 	next, e := s.store.VisitJobsPage(at, func(j flow.Job, stage, matchState string) {
-		row := compactJob(j)
+		row := compactJob(j, settings.Profile)
 		row.MatchState = matchState
 		if row.State == "active" && stage != "" {
 			row.Message = stage
 		}
 		rows = append(rows, row)
 	})
-	p := Page{Title: "Jobs", CSRF: csrf, JobCursor: at, Settings: s.store.Settings(), JobsProgress: progress, JobsGeneration: progress.Generation, ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
+	p := Page{Title: "Jobs", CSRF: csrf, JobCursor: at, Settings: settings, JobsProgress: progress, JobsGeneration: progress.Generation, ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
 	if e != nil {
 		return p, e
 	}
@@ -983,12 +1006,38 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	var aroundID int64
+	if around, ok := query["around"]; ok {
+		if len(around) != 1 || at != 0 || len(query["at"]) != 0 {
+			http.Error(w, "Invalid Jobs context.", http.StatusBadRequest)
+			return
+		}
+		id, parseErr := strconv.ParseInt(around[0], 10, 64)
+		if parseErr != nil || id < 1 {
+			http.Error(w, "Invalid Jobs context.", http.StatusBadRequest)
+			return
+		}
+		aroundID = id
+		at, err = s.store.JobsContextCursor(id)
+		if err != nil {
+			http.Error(w, "Cannot read Jobs context.", http.StatusInternalServerError)
+			return
+		}
+	}
 	p, e := s.jobPage(csrf, at)
 	if e != nil {
 		s.jobPageError(w, r, p, "Cannot read jobs.")
 		return
 	}
 	p.Notice = query.Get("notice")
+	if aroundID != 0 && p.Notice != "" {
+		for i := range p.JobRows {
+			if p.JobRows[i].ID == aroundID {
+				p.JobRows[i].Notice, p.Notice = p.Notice, ""
+				break
+			}
+		}
+	}
 	page, _ := strconv.Atoi(query.Get("reports"))
 	if page > 1 && page <= (len(p.Lidarr.Hints)+49)/50 {
 		p.HintPage = page
@@ -1057,6 +1106,41 @@ func number(r *http.Request, key string) (int64, error) {
 // fields lists the six core fields for review, with submitted values when a
 // rejected request is shown again.
 func fields(j flow.Job, submitted map[string]string) []Field {
+	saved := reviewFieldValues(j, nil)
+	defaultsJob := j
+	defaultsJob.Draft = nil
+	defaults := make(map[string]string, len(flow.Core))
+	for _, k := range flow.Core {
+		defaults[k] = j.Default(k)
+	}
+	base := reviewFieldValues(defaultsJob, defaults)
+	out := reviewFieldValues(j, submitted)
+	for i := range out {
+		f := &out[i]
+		f.SavedValue, f.SavedOrigin = saved[i].Proposed, saved[i].Origin
+		f.DefaultValue, f.DefaultOrigin = base[i].Proposed, base[i].Origin
+		// An explicitly cleared lookup title is saved as a manual correction.
+		if f.Key == "TITLE" && f.DefaultValue == "" && j.CanLookup() {
+			f.DefaultOrigin = "Your edit"
+			if f.SavedValue != j.Shown(f.Key) {
+				f.SavedValue, f.SavedOrigin = j.Shown(f.Key), "Your edit"
+			}
+		}
+		if _, ok := submitted[f.Key]; ok {
+			switch f.Proposed {
+			case f.SavedValue:
+				f.Origin = f.SavedOrigin
+			case f.DefaultValue:
+				f.Origin = f.DefaultOrigin
+			default:
+				f.Origin = "Your edit"
+			}
+		}
+	}
+	return out
+}
+
+func reviewFieldValues(j flow.Job, submitted map[string]string) []Field {
 	chosen := j.Selection()
 	var out []Field
 	for _, k := range flow.Core {
@@ -1074,8 +1158,24 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 		}
 		f := field(k, j.Proposed.Value(k), shown)
 		f.Policy = j.FieldPolicies[k]
+		if strings.TrimSpace(f.Current) == "" {
+			f.Comparison = "File tag missing"
+		}
 		if chosen != nil {
 			f.Catalogue = chosen.Value(k)
+			if (k == "DISCNUMBER" && chosen.Disc <= 0) || (k == "TRACKNUMBER" && chosen.Track <= 0) {
+				f.Catalogue = ""
+			}
+			switch {
+			case strings.TrimSpace(f.Current) == "" && strings.TrimSpace(f.Catalogue) == "":
+				f.Comparison = "File tag and iTunes value missing"
+			case strings.TrimSpace(f.Current) == "":
+				f.Comparison = "File tag missing"
+			case strings.TrimSpace(f.Catalogue) == "":
+				f.Comparison = "iTunes value missing"
+			case f.Current != f.Catalogue:
+				f.Comparison = "File and iTunes differ"
+			}
 		}
 		f.SearchValue = shown
 		if _, searchable := matchInputs[k]; searchable && !ok && !hasDraft && (shown == "" || filenameTitle) {
@@ -1143,7 +1243,7 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 			case k == "ARTIST" && j.DraftITunesArtist != nil && shown == j.DraftITunesArtist.Selection.Artist:
 				f.Origin = "iTunes"
 			case k == "ARTIST" && j.DraftITunesArtist != nil:
-				f.Origin, f.Catalogue = "Your edit", j.DraftITunesArtist.Selection.Artist
+				f.Origin = "Your edit"
 			case shown == "":
 			case shown == j.Proposed.Value(k):
 				f.Origin = "Imported"
@@ -1151,9 +1251,57 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 				f.Origin = "Your edit"
 			}
 		}
+		if !j.Fresh() {
+			switch j.FieldSources[k] {
+			case "manual":
+				f.Origin = "Your edit"
+			case "":
+				f.Origin = "Saved approval, origin unknown"
+			default:
+				f.Origin = "Saved approval: " + j.FieldSources[k]
+			}
+		}
+		if (!j.Fresh() && hasDraft && shown == drafted) || (ok && shown != j.Shown(k)) {
+			f.Origin = "Your edit"
+		}
+		if f.Origin == "" {
+			f.Origin = "Missing"
+		}
 		out = append(out, f)
 	}
 	return out
+}
+
+// sourceSummary describes the final displayed fields and the retained selection.
+func (p *Page) sourceSummary() {
+	p.SourceOrigins = ""
+	if p.Job.Selection() == nil {
+		p.SourceSummary = "No iTunes candidate"
+	} else {
+		agree, comparable := 0, 0
+		for _, f := range p.Fields {
+			if strings.TrimSpace(f.Current) != "" && strings.TrimSpace(f.Catalogue) != "" {
+				comparable++
+				if f.Current == f.Catalogue {
+					agree++
+				}
+			}
+		}
+		p.SourceSummary = fmt.Sprintf("iTunes: %d of %d comparable values agree (saved selection)", agree, comparable)
+	}
+	origins := map[string]bool{}
+	for _, f := range p.Fields {
+		origins[f.Origin] = true
+	}
+	if len(origins) > 1 {
+		p.SourceOrigins = "Mixed proposal origins"
+	} else {
+		for origin := range origins {
+			if origin != "Imported" {
+				p.SourceOrigins = origin
+			}
+		}
+	}
 }
 
 // submitted reads the core fields sent with a review form, normalized as
@@ -1215,6 +1363,7 @@ func (s *Server) reviewFields(p Page, submitted map[string]string) Page {
 		p.ClassificationAcceptProblem = s.store.ClassificationAcceptProblem(j)
 	}
 	p.Fields = fields(j, submitted)
+	p.sourceSummary()
 	p.CanEditFieldPolicies = canEditFieldPolicies(j)
 	if p.CanEditFieldPolicies {
 		for _, key := range j.PolicyFields() {
@@ -1359,16 +1508,18 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 		p.JobNext, p.ReviewTotal, err = s.store.VisitReviewPage(p.JobCursor, func(item flow.ReviewListItem) {
 			row := jobRow{
-				ID: item.ID, State: "review", Source: item.Source, MatchState: item.MatchState, ShowMessage: item.Message != nil,
+				ID: item.ID, State: "review", Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
 				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album},
 			}
 			if item.Message != nil {
 				row.Message = *item.Message
 			}
-			switch row.MatchState {
-			case "matched":
+			switch {
+			case row.SavedInitial:
+				p.SavedInitialRows = append(p.SavedInitialRows, row)
+			case row.MatchState == "matched":
 				p.MatchedRows = append(p.MatchedRows, row)
-			case "interrupted":
+			case row.MatchState == "interrupted":
 				p.InterruptedRows = append(p.InterruptedRows, row)
 			default:
 				p.JobRows = append(p.JobRows, row)
@@ -1541,15 +1692,18 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		receipt := Page{Job: j, RelationshipInputs: inputs}
 		if reviewNext {
 			receipt.ReviewNext = fmt.Sprintf("/review/next?id=%d", n)
+		} else {
+			receipt.ReviewNext = jobContextURL(n, "")
 		}
 		s.render(w, receipt, 200, "recording-identity-approved")
 		return
 	}
+	notice := fmt.Sprintf("Approved and queued track %d.", n)
 	if reviewNext {
-		s.redirectToNextReview(w, r, n, fmt.Sprintf("Approved and queued track %d.", n))
+		s.redirectToNextReview(w, r, n, notice)
 		return
 	}
-	http.Redirect(w, r, jobURL(n), http.StatusSeeOther)
+	http.Redirect(w, r, jobContextURL(n, notice), http.StatusSeeOther)
 }
 
 // Resolve a receipt's continuation when followed, since the queue can change.
@@ -1569,7 +1723,7 @@ func (s *Server) redirectToNextReview(w http.ResponseWriter, r *http.Request, n 
 		if err != nil {
 			message = "Could not read the next review."
 		}
-		http.Redirect(w, r, jobURLWithNotice(n, strings.TrimSpace(notice+" "+message)), http.StatusSeeOther)
+		http.Redirect(w, r, jobContextURL(n, strings.TrimSpace(notice+" "+message)), http.StatusSeeOther)
 		return
 	}
 	path := fmt.Sprintf("/review?id=%d", next)
@@ -2100,7 +2254,11 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, p, 400, "")
 		return
 	}
-	http.Redirect(w, r, jobURL(n), http.StatusSeeOther)
+	notice := ""
+	if r.FormValue("action") == "cancel" {
+		notice = "Queued work cancelled. Track moved to Skipped."
+	}
+	http.Redirect(w, r, jobContextURL(n, notice), http.StatusSeeOther)
 }
 func (s *Server) settingsPage(csrf string) Page {
 	settings, err := s.store.ValidatedSettings()
@@ -2135,6 +2293,44 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, csrf strin
 		return
 	}
 	http.Redirect(w, r, "/settings", 303)
+}
+
+func (s *Server) saveProfile(w http.ResponseWriter, r *http.Request, csrf string) {
+	profile, err := strconv.Atoi(r.PostForm.Get("profile"))
+	if len(r.PostForm["profile"]) != 1 || len(r.PostForm["settings_version"]) != 1 || r.PostForm.Get("settings_version") == "" {
+		err = errors.New("settings form is incomplete or ambiguous; reload before saving")
+	}
+	if err == nil {
+		err = s.store.SetProfileReviewed(profile, r.PostForm.Get("settings_version"))
+	}
+	if err != nil {
+		p := s.settingsPage(csrf)
+		p.Error = err.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+}
+
+func (s *Server) saveWorker(w http.ResponseWriter, r *http.Request, csrf string) {
+	var err error
+	action := r.PostForm.Get("worker")
+	if len(r.PostForm["worker"]) != 1 || (action != "pause" && action != "resume") || len(r.PostForm["settings_version"]) != 1 || r.PostForm.Get("settings_version") == "" {
+		err = errors.New("settings form is incomplete or ambiguous; reload before saving")
+	} else {
+		err = s.store.SetPausedReviewed(action == "pause", r.PostForm.Get("settings_version"))
+	}
+	if err != nil {
+		p := s.settingsPage(csrf)
+		p.Error = err.Error()
+		s.render(w, p, 400, "")
+		return
+	}
+	if r.PostForm.Get("return") == "jobs" {
+		http.Redirect(w, r, "/jobs", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
 
 // saveAutoMatch records consent for the provider requests shown in Settings.

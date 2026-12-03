@@ -265,13 +265,13 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 		t.Fatal(j.Message)
 	}
 	search := request("GET", "/versions?q=Saved+%3Ctitle%3E", nil, "")
-	match := regexp.MustCompile(`href="(/versions\?id=1&amp;version=([0-9]+))"`).FindStringSubmatch(search.Body.String())
+	match := regexp.MustCompile(`href="(/versions\?id=1&amp;version=([0-9]+)&amp;q=[^"]+)">Saved &lt;title&gt; · Job 1</a>`).FindStringSubmatch(search.Body.String())
 	if search.Code != 200 || len(match) != 3 {
 		t.Fatalf("old title search: %d, no matching version", search.Code)
 	}
 	versionPage := request("GET", html.UnescapeString(match[1]), nil, "")
 	creditURL := "/correct-track?id=1&amp;version=" + match[2]
-	if versionPage.Code != 200 || !strings.Contains(versionPage.Body.String(), creditURL) {
+	if versionPage.Code != 200 || !strings.Contains(versionPage.Body.String(), creditURL) || !strings.Contains(versionPage.Body.String(), `>Return to search results</a>`) || !strings.Contains(versionPage.Body.String(), `&amp;q=Saved%20%3ctitle%3e">Older results</a>`) {
 		t.Fatal("historical version does not offer credit correction", versionPage.Code)
 	}
 	creditPage := request("GET", html.UnescapeString(creditURL), nil, "")

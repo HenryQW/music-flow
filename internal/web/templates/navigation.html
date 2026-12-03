@@ -1,0 +1,29 @@
+{{define "sidebar"}}
+  <header class="sidebar">
+    <a href="/jobs" class="brand">{{template "icon" "mark"}}<span>Music Flow</span></a>
+    <nav class="side-nav" aria-label="Main">
+      {{- $refreshLyrics := and (eq .Title "Lyrics") (not .Job.Fresh)}}
+      <a href="/jobs" {{if eq .Title "Jobs"}}aria-current="page"{{else if or (eq .Title "History") (eq .Title "Instrumental status") (eq .Title "Outputs") (eq .Title "Archive held journal") (eq .Title "Review capacity hold") (eq .Title "Lyric content policy") (eq .Title "Refresh") (eq .Title "Identifiers") $refreshLyrics}}aria-current="true"{{end}}>{{template "icon" "jobs"}}Jobs</a>
+      <a href="/review" {{if eq .Title "Review"}}aria-current="page"{{else if or (eq .Title "Reviewed initial library") (eq .Title "Initial member") (eq .Title "Link") (eq .Title "Cancel source link") (eq .Title "Review first date") (eq .Title "Review first genre") (and (eq .Title "Lyrics") (not $refreshLyrics))}}aria-current="true"{{end}}>{{template "icon" "review"}}Review</a>
+      <a href="/releases" {{if eq .Title "Releases"}}aria-current="page"{{else if or (eq .Title "Release layout") (eq .Title "Release") (eq .Title "Leave") (eq .Title "Correct release")}}aria-current="true"{{end}}>{{template "icon" "jobs"}}Releases</a>
+      <a href="/versions" {{if eq .Title "Song versions"}}aria-current="page"{{end}}>{{template "icon" "jobs"}}Song versions</a>
+      <a href="/scan-recovery" {{if eq .Title "Scan recovery"}}aria-current="page"{{end}}>{{template "icon" "jobs"}}Scan recovery</a>
+      <a href="/settings" {{if eq .Title "Settings"}}aria-current="page"{{else if or (eq .Title "Automatic-intake dry-run") (eq .Title "Active intake results")}}aria-current="true"{{end}}>{{template "icon" "settings"}}Settings</a>
+    </nav>
+    {{if not .NoSignIn}}<form method="post" action="/logout" class="signout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="nav-button">{{template "icon" "signout"}}Sign out</button>
+    </form>{{end}}
+  </header>
+{{end}}
+
+{{define "standalone-navigation"}}
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="d-flex flex-wrap align-items-center gap-3 p-3">
+  <a class="brand" href="/jobs">Music Flow</a>
+  <nav class="d-flex flex-wrap gap-3" aria-label="Main">
+    <a href="/jobs">Jobs</a><a href="/review">Review</a><a href="/releases">Releases</a><a href="/versions">Song versions</a><a href="/scan-recovery">Scan recovery</a><a href="/settings">Settings</a>
+  </nav>
+  {{if and (not .NoSignIn) .CSRF}}<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn btn-sm btn-secondary">Sign out</button></form>{{end}}
+</header>
+{{end}}

@@ -122,6 +122,14 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 			t.Fatal("repeated approval input accepted or lost", key, w.Code)
 		}
 	}
+	// A rejected ordinary form must summarize the submitted fields, even without JavaScript.
+	rejected := clone()
+	rejected.Set("TITLE", "Edited title")
+	rejected.Set("TRACKNUMBER", "bad")
+	invalid := request("POST", "/review/initial", rejected)
+	if invalid.Code != 400 || !strings.Contains(invalid.Body.String(), "Mixed proposal origins") || !strings.Contains(invalid.Body.String(), ">Edited title</textarea>") {
+		t.Fatal("rejected initial form did not summarize submitted fields", invalid.Code)
+	}
 	history, _ := s.History(j.ID)
 	for _, trial := range []struct {
 		key    string
@@ -173,6 +181,15 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 	if !strings.Contains(page, `value="7" selected`) || !strings.Contains(page, `value="uncertain" selected`) {
 		t.Fatal("saved review inputs lost on reload")
 	}
+	for _, path := range []string{"/jobs", "/review"} {
+		w := request("GET", path, nil)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `href="/initial#initial-member-1">Select for batch`) {
+			t.Fatalf("%s lost the saved review's batch action", path)
+		}
+		if !strings.Contains(w.Body.String(), `href="/review?id=1">Review individually`) {
+			t.Fatalf("%s lost the saved track's individual review action", path)
+		}
+	}
 	// A stale tab cannot transfer its edits to the saved revision.
 	form.Set("initial_note", "Stale <note>")
 	if w = request("POST", "/review/initial", form); w.Code != 400 || !strings.Contains(w.Body.String(), "Stale &lt;note&gt;") {
@@ -190,8 +207,24 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 	if strings.Contains(page, "<song>") || !strings.Contains(page, "&lt;song&gt;.flac") || strings.Contains(page, "Identity &lt;script&gt;private&lt;/script&gt;") || !strings.Contains(page, "mono") || !strings.Contains(page, "Current traversal:") {
 		t.Fatal("preview lost exact or escaped values")
 	}
+	for _, text := range []string{"Saved preview: 1 track.", "Current checkboxes do not change the saved preview until you submit them.", "1 track. Saved", `action="/initial/apply"`, "including any details you did not open"} {
+		if !strings.Contains(page, text) {
+			t.Fatalf("saved preview lost %q", text)
+		}
+	}
 	preview, _ := s.Initial()
 	number := strconv.FormatInt(preview.Preview.Number, 10)
+	if w.Header().Get("Location") != "/initial?preview="+number+"#initial-preview" {
+		t.Fatal("preview redirect missed the exact selection", w.Header().Get("Location"))
+	}
+	previewURL, err := url.Parse(w.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page = request("GET", previewURL.RequestURI(), nil).Body.String()
+	if !strings.Contains(page, `id="initial-preview"`) || !strings.Contains(page, `id="initial-member-1" value="1:`+strconv.Itoa(saved.Revision)+`" checked`) || strings.Index(page, `action="/initial/apply"`) > strings.Index(page, `id="initial-members"`) {
+		t.Fatalf("preview lost its target, checked member or reachable approval: target=%t input=%q apply=%d members=%d", strings.Contains(page, `id="initial-preview"`), regexp.MustCompile(`id="initial-member-1"[^>]*`).FindString(page), strings.Index(page, `action="/initial/apply"`), strings.Index(page, `id="initial-members"`))
+	}
 	page = request("GET", "/initial/member?preview="+number+"&member=0", nil).Body.String()
 	if !strings.Contains(page, "Identity &lt;script&gt;private&lt;/script&gt;") || !strings.Contains(page, html.EscapeString(preview.Preview.Members[0].Evidence())) {
 		t.Fatal("detail lost exact saved evidence")
@@ -325,12 +358,21 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 	if w = request("POST", "/initial/apply", consent); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	location, err := url.Parse(w.Header().Get("Location"))
+	wantNotice := "Reviewed initial-library selection " + number + " approved and queued."
+	if err != nil || location.Path != "/jobs" || location.Fragment != "" || len(location.Query()) != 1 || location.Query().Get("notice") != wantNotice {
+		t.Fatal("apply redirect lost its exact notice", w.Header().Get("Location"), err)
+	}
+	jobsPage := request("GET", w.Header().Get("Location"), nil)
+	if jobsPage.Code != 200 || !strings.Contains(jobsPage.Body.String(), wantNotice) {
+		t.Fatal("Jobs did not show the committed selection notice", jobsPage.Code)
+	}
 	got, _ = s.Get(j.ID)
 	if got.State != "queued" || got.Profile != 7 || got.ApprovalNote != saved.InitialReview.Input.Note || got.Approved.Designated["COMMENT"] != "uncertain" {
 		t.Fatal("final consent lost reviewed decisions")
 	}
-	if w = request("POST", "/initial/apply", consent); w.Code != 400 {
-		t.Fatal("consent replay accepted")
+	if w = request("POST", "/initial/apply", consent); w.Code != 400 || w.Header().Get("Location") != "" {
+		t.Fatal("consent replay accepted or redirected to success")
 	}
 	page = request("GET", "/review?id=2", nil).Body.String()
 	individual := classicalApprovalForm(t, page)
