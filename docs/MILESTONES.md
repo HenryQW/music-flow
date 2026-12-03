@@ -4,6 +4,8 @@ The current milestone is a **working review-gated milestone with periodic discov
 
 A later release correction could erase an earlier original-credit note, although both corrected values remained. The local correction ledger retains observed notes; combined validation is in progress. The [correction evidence plan](RELEASE-CORRECTION-EVIDENCE-PLAN.md) records its scope and limits. Approval snapshots now check observed recipients, groups, previews and composer evidence; some concurrent changes remain outside their guarantees. See the [ordinary approval plan](APPROVAL-GROUP-SNAPSHOT-PLAN.md) and [bulk approval plans](BULK-APPROVAL-GROUP-PLAN.md).
 
+See the [December review workflows report](REVIEW-WORKFLOWS-REPORT.md) for current provider selection, field priority, search history, source association, classical metadata and output ownership.
+
 ## Current discovery and review slices
 
 | Slice | Delivered scope |
@@ -579,6 +581,8 @@ Review keeps earlier qualified work relationships visible with their original de
 Eligible tracks enter automatic matching by default. MusicBrainz and iTunes supply catalogue candidates. An exact identifier match or corroborating fingerprint evidence can resolve a recording. Publishing still requires approval. See [Automatic catalogue matching](OPERATIONS.md#automatic-catalogue-matching).
 
 ## Not delivered
+
+This section records the earlier baseline. The [review workflows report](REVIEW-WORKFLOWS-REPORT.md) supersedes its entries for the six areas listed above.
 
 LRCLIB metadata-only summary search and Cover Art Archive release listings are available with separate consent. Review can request one listed image after written edition and per-image rights evidence, then approve it for embedding. Live image retrieval, rights, coverage and browser acceptance remain unverified. [Selected LRCLIB lyrics](LRCLIB-LYRIC-RETRIEVAL.md) require an item-specific rights basis and a separate recording identity decision in Review. QQ Music supports consented Review candidate search. The full integrations remain open. See [provider evidence](PROVIDER-ENTRY.md).
 
