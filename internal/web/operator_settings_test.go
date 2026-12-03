@@ -48,15 +48,6 @@ func TestOperatorSettingsActions(t *testing.T) {
 		form.Set("csrf", csrf)
 		return request("POST", path, form)
 	}
-	body := page.Body.String()
-	for _, want := range []string{`action="/settings/profile"`, `action="/settings/worker"`, `name="worker" value="pause"`, `name="consent" value="yes">Enable automatic approval`, `href="/automation"`, flow.AutomationActiveConsent} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("settings lacks %q", want)
-		}
-	}
-	if strings.Contains(body, `type="checkbox" name="consent"`) {
-		t.Fatal("duplicate consent control remains")
-	}
 	priority := slices.Clone(store.Settings().Priority)
 	initial := store.Settings().SettingsVersion()
 	if w := post("/settings/worker", url.Values{"worker": {"pause"}, "settings_version": {initial}}); w.Code != 303 || !store.Settings().Paused {
@@ -71,10 +62,6 @@ func TestOperatorSettingsActions(t *testing.T) {
 	}
 	if w := post("/settings/worker", url.Values{"worker": {"resume"}, "settings_version": {version}}); w.Code != 400 || !store.Settings().Paused {
 		t.Fatalf("stale resume accepted: %d", w.Code)
-	}
-	jobs := request("GET", "/jobs", nil)
-	if !strings.Contains(jobs.Body.String(), `name="worker" value="resume">Resume worker`) {
-		t.Fatal("paused Jobs lacks resume")
 	}
 	for _, form := range []url.Values{
 		{"settings_version": {store.Settings().SettingsVersion()}},

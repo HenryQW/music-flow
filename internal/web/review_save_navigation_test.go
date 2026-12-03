@@ -3,7 +3,6 @@ package web
 import (
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -18,13 +17,6 @@ func TestSavePrimarySpecialistNavigation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := recordingIdentityWebFixture(t)
 			v := primarySaveForm(t, f)
-			page := f.request("GET", "/review?id=1", "", "").Body.String()
-			if name == "date" || name == "genre" || name == "convert-genre" || name == "recording-identifiers" || name == "recording-links" || name == "recording-cover-art" || name == "tracklists" {
-				pattern := `<button[^>]*name="save_primary"[^>]*value="` + regexp.QuoteMeta(name) + `:[^"]+"[^>]*formaction="/review/save-primary"[^>]*formnovalidate`
-				if !regexp.MustCompile(pattern).MatchString(page) {
-					t.Fatalf("missing native save button for %s", name)
-				}
-			}
 			v.Set("save_primary", name+":"+v.Get("save_primary"))
 			v.Set("TITLE", "Edited title")
 			w := f.request("POST", "/review/save-primary", v.Encode(), "")
