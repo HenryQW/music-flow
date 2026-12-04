@@ -74,8 +74,11 @@ func TestInitialPreparationGrowthAfterRouteAdmission(t *testing.T) {
 	}
 }
 
+// Contract for the protected selection form, independent of the implementation limit.
+const maxFormTracks = 1000
+
 func TestInitialCapacityOrdinaryForm(t *testing.T) {
-	for _, n := range []int{100, flow.MaxInitialTracks} {
+	for _, n := range []int{100, maxFormTracks} {
 		t.Run(strconv.Itoa(n), func(t *testing.T) { initialCapacityOrdinaryForm(t, n) })
 	}
 }
@@ -92,8 +95,8 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	// Keep the heavy-record stress case bounded. The maximum selection uses
-	// small records and saves every review through the protected form.
+	// The heavy-record case stresses the byte limit. At the track limit, the
+	// protected form saves the last review before previewing all members.
 	// No media decoder or provider is involved.
 	db, err := sql.Open("sqlite", filepath.Join(dir, "data", "music-flow.sqlite"))
 	if err != nil {
@@ -112,7 +115,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 	members := url.Values{}
 	payload := bytes.Repeat([]byte("synthetic source bytes only\n"), 40000)
 	note := strings.Repeat("Synthetic <identity> evidence. ", 60)
-	if n == flow.MaxInitialTracks {
+	if n == maxFormTracks {
 		art.Reset()
 		payload = []byte("synthetic source bytes only\n")
 		note = "Synthetic <identity> evidence."
@@ -138,12 +141,14 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		j := flow.Job{ID: id, Revision: math.MaxInt64 - 1, Source: path, SourceHash: hash, State: "review", Proposed: m}
 		j.Proposed.ArtworkSHA256, j.Proposed.ArtworkBytes = artworkSHA256, art.Len()
 		j.Proposed.Tags["COMMENT"] = []string{strings.Repeat("Synthetic exact optional evidence <credit>. ", 100)}
-		if n == flow.MaxInitialTracks {
-			j.Revision = math.MaxInt64 - 2
+		if n == maxFormTracks {
 			j.Proposed.Tags["COMMENT"] = []string{"Synthetic <credit>."}
 		}
 		j.Release = &flow.Membership{ID: 1, Note: "Explicit synthetic exact-edition membership", At: time.Unix(1, 0).UTC()}
-		if n != flow.MaxInitialTracks {
+		if n == maxFormTracks && i == n-1 {
+			j.Revision-- // The final protected save brings this to the same revision as its peers.
+		} else {
+			members.Add("member", fmt.Sprintf("%d:%d", id, j.Revision))
 			j.InitialReview = &flow.InitialReview{Revision: j.Revision, Source: path, SourceHash: hash, Order: s.Settings().Priority, Input: in, At: time.Unix(1, 0).UTC()}
 		}
 		body, err := json.Marshal(j)
@@ -153,7 +158,6 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		if _, err = tx.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", id, path, string(body)); err != nil {
 			t.Fatal(err)
 		}
-		members.Add("member", fmt.Sprintf("%d:%d", id, j.Revision))
 	}
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
@@ -184,22 +188,19 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 	}
 	page = request("GET", "/initial", nil).Body.String()
 	csrf := token.FindStringSubmatch(page)[1]
-	if n == flow.MaxInitialTracks {
-		members = url.Values{}
-		for i := range n {
-			j, err := s.Get(int64(math.MaxInt64 - n + i))
-			if err != nil {
-				t.Fatal(err)
-			}
-			form := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "initial_note": {note}, "identifier_note": {"Synthetic optional evidence"}, "profile": {"7"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}}
-			for _, key := range flow.Core {
-				form.Set(key, j.Proposed.Value(key))
-			}
-			if w := request("POST", "/review/initial", form); w.Code != 200 {
-				t.Fatal("complete review refused", i, w.Code)
-			}
-			members.Add("member", fmt.Sprintf("%d:%d", j.ID, j.Revision+1))
+	if n == maxFormTracks {
+		j, err := s.Get(math.MaxInt64 - 1)
+		if err != nil {
+			t.Fatal(err)
 		}
+		form := url.Values{"csrf": {csrf}, "id": {strconv.FormatInt(j.ID, 10)}, "revision": {strconv.Itoa(j.Revision)}, "initial_source": {hash}, "title_order": {strings.Join(s.Settings().Priority, "|")}, "initial_note": {note}, "identifier_note": {"Synthetic optional evidence"}, "profile": {"7"}, "designation:COMMENT": {"uncertain"}, "complete": {"yes"}}
+		for _, key := range flow.Core {
+			form.Set(key, j.Proposed.Value(key))
+		}
+		if w := request("POST", "/review/initial", form); w.Code != 200 {
+			t.Fatal("complete review refused", w.Code)
+		}
+		members.Add("member", fmt.Sprintf("%d:%d", j.ID, j.Revision+1))
 	}
 	members.Set("csrf", csrf)
 	t.Logf("maximum-width selection form: %d bytes", len(members.Encode()))
@@ -237,11 +238,11 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		t.Fatal("duplicate selection accepted", w.Code)
 	}
 	members["member"] = members["member"][:n]
-	for i := n; i <= flow.MaxInitialTracks; i++ {
+	for i := n; i <= maxFormTracks; i++ {
 		members.Add("member", fmt.Sprintf("%d:1", i+1))
 	}
-	if w = request("POST", "/initial/preview", members); w.Code != 400 {
-		t.Fatal("one-over request accepted", w.Code)
+	if w = request("POST", "/initial/preview", members); w.Code != 400 || !strings.Contains(w.Body.String(), "select 1 to 1000 saved reviews") {
+		t.Fatal("one-over request did not report the selection limit", w.Code)
 	}
 	// Hold a fully loaded snapshot at the response writer. No concurrent
 	// initial route may load another snapshot, even while the store is unlocked.
@@ -311,7 +312,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		t.Fatal(err)
 	}
 
-	if n != flow.MaxInitialTracks {
+	if n != maxFormTracks {
 		// This heavy-record case leaves room for unselected growth records.
 		// Keep a prior large preview durable, then grow current job data beyond
 		// admission. Refusal must precede preview decode, Get and ReleaseValues.
@@ -415,7 +416,7 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 		}
 		logInitialMemory(t, "large prior preview and refused library")
 	}
-	if n == flow.MaxInitialTracks {
+	if n == maxFormTracks {
 		consent := url.Values{"csrf": {csrf}, "preview": {number}}
 		var history int
 		var preview string
@@ -429,8 +430,8 @@ func initialCapacityOrdinaryForm(t *testing.T, n int) {
 			t.Fatal(err)
 		}
 
-		if w = request("POST", "/initial/apply", consent); w.Code != 400 {
-			t.Fatal("late transaction failure accepted", w.Code)
+		if w = request("POST", "/initial/apply", consent); w.Code != 400 || !strings.Contains(w.Body.String(), "late History write") {
+			t.Fatal("approval did not reach the injected History failure", w.Code)
 		}
 		var changed, after int
 		var retained string
