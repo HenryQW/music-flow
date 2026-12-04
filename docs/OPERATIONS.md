@@ -11,7 +11,7 @@ One runner checks formatting, runs `go vet`, tests the other packages, and build
 The workflow can use 6 runners at once. Groups wait when fewer runners are available.
 
 The [serial GitHub run](https://github.com/HenryQW/music-flow/actions/runs/46290123442) took 55 minutes and 18 seconds. An earlier layout with 19 runners used about 91 runner-minutes in [one run](https://github.com/HenryQW/music-flow/actions/runs/47043322926). Each of those runners used one of its four cores, and each repeated the container build and the compile.
-Local Linux validation covered all five test groups with four cores each, including 1,734 top-level flow tests and 285 web tests.
+Local Linux validation at commit `c3ba13dd` covered all five test groups with four cores each, including 1,734 top-level flow tests and 285 web tests.
 The longest local test group took 510 seconds, with module download and compile time. GitHub also spends time waiting for runners and building containers.
 
 To reproduce one group inside the Linux test environment, run `bash .github/ci/test-group.sh flow 1 4` or `bash .github/ci/test-group.sh web 1 1` from the repository root.
