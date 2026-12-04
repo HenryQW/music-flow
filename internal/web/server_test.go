@@ -532,7 +532,6 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	page = request("GET", "/refresh?id=1", nil).Body.String()
 	expect(page, `action="/refresh/artist"`, "changed artist not offered separately")
 	expect(page, "Original track-artist credit and same performance", "saved artist evidence not shown")
-	expect(page, "release-wide and exact-edition evidence is not implemented", "release-shared limit not shown")
 	if strings.Contains(page, `id="apply-TITLE"`) || strings.Contains(page, `id="apply-ALBUM"`) {
 		t.Fatal("unchanged or release-shared field offered")
 	}
@@ -795,7 +794,8 @@ func TestRetainOutputsNeedsConsent(t *testing.T) {
 		t.Fatal("changed output or retain form not shown")
 	}
 	form := url.Values{"csrf": {csrfPattern.FindStringSubmatch(page)[1]}, "id": {"1"}, "revision": {regexp.MustCompile(`name="revision" value="(\d+)"`).FindStringSubmatch(page)[1]}}
-	for _, m := range regexp.MustCompile(`name="seen" value="([a-f0-9]*)"`).FindAllStringSubmatch(page, -1) {
+	retain := regexp.MustCompile(`(?s)<form method="post" action="/outputs/retain".*?</form>`).FindString(page)
+	for _, m := range regexp.MustCompile(`name="seen" value="([a-f0-9]*)"`).FindAllStringSubmatch(retain, -1) {
 		form.Add("seen", m[1])
 	}
 	if j, _ = store.Get(1); j.State != "held" {

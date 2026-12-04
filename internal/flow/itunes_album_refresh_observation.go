@@ -29,7 +29,7 @@ type ITunesAlbumRefreshAttempt struct {
 func (a ITunesAlbumRefreshAttempt) NativeResponse() string { return string(a.Response) }
 
 func itunesAlbumRefreshOrderValid(order []string) bool {
-	if len(order) != len(defaultPriorityOrder) || order[0] != "iTunes" {
+	if len(order) != len(defaultPriorityOrder) {
 		return false
 	}
 	seen := map[string]bool{}
@@ -39,7 +39,7 @@ func itunesAlbumRefreshOrderValid(order []string) bool {
 		}
 		seen[name] = true
 	}
-	return true
+	return slices.Index(order, "iTunes") < slices.Index(order, "MusicBrainz")
 }
 
 func (s *Store) checkITunesAlbumRefreshPriority() error {

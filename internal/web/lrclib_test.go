@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -84,5 +86,72 @@ func TestLRCLIBOldSharedFormDoesNotApproveOtherActions(t *testing.T) {
 	j, err := f.store.Get(f.job.ID)
 	if err != nil || j.LRCLIBSearch == nil || j.Approved != nil || j.DraftClassification != nil || j.DraftITunesArtist != nil {
 		t.Fatal("search granted unrelated authority", err)
+	}
+}
+
+type selectedLyricsWebTransport struct{ calls int }
+
+func (p *selectedLyricsWebTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	p.calls++
+	var body string
+	switch r.URL.Path {
+	case "/api/v2/search":
+		body = `[{"id":5,"trackName":"Imported","artistName":"Artist","albumName":"Album","duration":1,"instrumental":false,"hasWordSync":false,"hasPlainLyrics":true,"hasSyncedLyrics":false,"hasLyricsfile":true}]`
+	case "/api/get/5":
+		body = `{"id":5,"name":"Imported","trackName":"Imported","artistName":"Artist","albumName":"Album","duration":1,"instrumental":false,"hasWordSync":false,"plainLyrics":"Synthetic <verse>","syncedLyrics":null,"lyricsfile":"fixture"}`
+	default:
+		return nil, fmt.Errorf("unexpected URL %s", r.URL)
+	}
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestLRCLIBSelectedWebRightsAndIdentity(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	p := &selectedLyricsWebTransport{}
+	old := http.DefaultTransport
+	http.DefaultTransport = p
+	defer func() { http.DefaultTransport = old }()
+	page := f.request("GET", "/review?id=1", "", "").Body.String()
+	search := classicalApprovalForm(t, page)
+	search.Set("lrclib_search", f.job.SourceHash)
+	if w := f.request("POST", "/review/lrclib", search.Encode(), ""); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	page = f.request("GET", "/review?id=1", "", "").Body.String()
+	if !strings.Contains(page, "Basis for rights for this record") {
+		t.Fatal("missing rights form")
+	}
+	j, err := f.store.Get(f.job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := url.Values{"csrf": {search.Get("csrf")}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "source": {j.SourceHash}, "action": {"retrieve"}, "record": {"5"}, "basis": {"Synthetic licence"}}
+	if w := f.request("POST", "/review/lrclib/lyrics", v.Encode(), ""); w.Code != 400 || p.calls != 1 {
+		t.Fatal("missing rights accepted", w.Code, p.calls)
+	}
+	v.Set("rights", "yes")
+	v.Add("record", "5")
+	if w := f.request("POST", "/review/lrclib/lyrics", v.Encode(), ""); w.Code != 400 || p.calls != 1 {
+		t.Fatal("repeated field accepted", w.Code, p.calls)
+	}
+	v.Set("record", "5")
+	if w := f.request("POST", "/review/lrclib/lyrics", v.Encode(), ""); w.Code != 303 || p.calls != 2 {
+		t.Fatal("retrieval failed", w.Code, p.calls, w.Body.String())
+	}
+	page = f.request("GET", "/review?id=1", "", "").Body.String()
+	if !strings.Contains(page, "Synthetic &lt;verse&gt;") || strings.Contains(page, "Synthetic <verse>") {
+		t.Fatal("lyrics not escaped")
+	}
+	j, err = f.store.Get(f.job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = url.Values{"csrf": {search.Get("csrf")}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "source": {j.SourceHash}, "action": {"choose"}, "type": {".txt"}, "identity": {"Synthetic listening evidence"}, "matches": {"yes"}, "replace": {"yes"}}
+	if w := f.request("POST", "/review/lrclib/lyrics", v.Encode(), ""); w.Code != 303 {
+		t.Fatal("choice failed", w.Code, w.Body.String())
+	}
+	j, err = f.store.Get(f.job.ID)
+	if err != nil || j.ChosenLyrics == nil || j.ChosenLyrics.LRCLIB == nil || j.Approved != nil {
+		t.Fatal("choice was not an unapproved draft", err)
 	}
 }

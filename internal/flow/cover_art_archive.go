@@ -101,9 +101,8 @@ func coverArtImageRedirect(location, release, id string, hop int) (string, strin
 	return u.String(), suffix, nil
 }
 
-// coverArtImage is one retrieved original image, bound to the requested
-// release and image identifiers. Nothing saves or embeds it: any runtime use
-// needs established reuse rights and a separate identity approval.
+// coverArtImage is one validated original image, bound to the requested
+// release and image identifiers.
 type coverArtImage struct {
 	Release, ID, Format string
 	Width, Height       int
@@ -114,8 +113,8 @@ type coverArtImage struct {
 // image retrieves one exact original image through the documented
 // /release/{mbid}/{id} endpoint, with the same pacing and cooldown as the
 // listing. It never uses front, back, thumbnail, release-group or
-// provider-supplied URLs. No service path calls it: it is disabled until
-// rights and identity approval exist, and only offline tests exercise it.
+// provider-supplied URLs. Review requests it only after per-image rights and
+// exact-edition evidence are saved.
 func (c *coverArtArchive) image(ctx context.Context, release, id string) (coverArtImage, error) {
 	if n, err := strconv.ParseUint(id, 10, 64); !mbid.MatchString(release) || err != nil || n == 0 || strconv.FormatUint(n, 10) != id {
 		return coverArtImage{}, errors.New("artwork needs a canonical MusicBrainz release and Cover Art Archive image identifier")
@@ -169,7 +168,7 @@ func (c *coverArtArchive) image(ctx context.Context, release, id string) (coverA
 	return result, nil
 }
 
-// coverArtArchive requests release listings and, offline only, exact images.
+// coverArtArchive requests release listings and exact selected images.
 // It never follows image URLs from a listing.
 type coverArtArchive struct {
 	db       *sql.DB

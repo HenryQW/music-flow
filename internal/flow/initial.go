@@ -1095,6 +1095,9 @@ func (s *Store) ApplyInitial(number int64, consent bool) error {
 		if _, err := tx.Exec("DELETE FROM job_changes WHERE 0"); err != nil {
 			return err
 		}
+		if err := s.checkLyricPrioritySettings(tx); err != nil {
+			return err
+		}
 		for _, row := range p.Members {
 			if err := s.checkEditionSupplierSnapshot(tx, row.Before); err != nil {
 				return err
@@ -1258,7 +1261,10 @@ func (m InitialMember) Evidence() string {
 		"release value decision":                                               j.DraftRelease,
 		"unapproved edition-only reuse":                                        j.DraftEditionReuse,
 		"proposed accepted edition-only reuse":                                 m.After.AcceptedEditionReuse,
-		"chosen lyrics":                                                        j.ChosenLyrics,
+		"reviewed lyric choice, which may not win priority":                    j.ChosenLyrics,
+		"proposed accepted lyric ranking":                                      m.After.Approved.LyricRanking,
+		"proposed accepted QQ Music evidence":                                  m.After.QQMusicApproval,
+		"proposed accepted LRCLIB lyric evidence":                              m.After.Approved.LRCLIBLyrics,
 		"instrumental decision":                                                j.DraftInstrumental,
 		"unapproved DATE decision":                                             j.DraftDate,
 		"proposed protected DATE correction":                                   m.After.TrackCorrections["DATE"],

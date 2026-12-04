@@ -507,3 +507,16 @@ document.addEventListener('click', function (event) {
   const link = event.target.closest('a[href^="#"]');
   if (link) revealFragment(link.hash);
 });
+
+// Keep licensed QQ text in its own request. Copy current review inputs when
+// that request is submitted, so a selection also saves the editor's core edits.
+document.addEventListener('formdata', function (event) {
+  if (!event.target.matches('form#qqmusic-selection')) return;
+  const review = document.querySelector('form[action="/approve"]');
+  if (!review) return;
+  const values = new FormData(review);
+  for (const name of new Set(values.keys())) {
+    event.formData.delete(name);
+    for (const value of values.getAll(name)) event.formData.append(name, value);
+  }
+});

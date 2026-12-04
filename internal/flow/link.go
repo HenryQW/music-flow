@@ -33,8 +33,10 @@ type LinkReview struct {
 	SearchVariantPreview           *SearchVariantPreview `json:",omitempty"`
 	MusicBrainz                    *Evidence
 	RecordingSearch                *RecordingSearch
-	LRCLIBSearch                   *LRCLIBSearch  `json:",omitempty"`
-	QQMusicSearch                  *QQMusicSearch `json:",omitempty"`
+	DraftCoverArt                  *SelectedCoverArt   `json:",omitempty"`
+	LRCLIBSearch                   *LRCLIBSearch       `json:",omitempty"`
+	LRCLIBLyrics                   *LRCLIBLyricPreview `json:",omitempty"`
+	QQMusicSearch                  *QQMusicSearch      `json:",omitempty"`
 	DraftTitle                     *TitleChoice
 	DraftITunesTitle               *ITunesTitleChoice
 	DraftITunesArtist              *ITunesArtistChoice
@@ -75,7 +77,13 @@ type LinkReview struct {
 type LinkPrior struct {
 	Target                   int64
 	Revision, TargetRevision int
+	Rename                   *LinkRename `json:",omitempty"`
 	Review                   LinkReview
+}
+
+// LinkRename records the source versions witnessed by an automatic rename.
+type LinkRename struct {
+	Source, SourceHash, PreviousSource, PreviousHash string
 }
 
 // canCancelLink checks saved decisions, not files. A legacy link without its
@@ -278,9 +286,10 @@ func restoreLink(j, old Job) (Job, Job, error) {
 	j.Lookup, j.Selected, j.Draft, j.Query = prior.Lookup, prior.Selected, prior.Draft, prior.Query
 	j.SearchAttempt, j.SearchVariantPreview = prior.SearchAttempt, prior.SearchVariantPreview
 	j.MusicBrainz, j.AcoustID, j.ChosenLyrics = prior.MusicBrainz, prior.AcoustID, prior.ChosenLyrics
-	j.RecordingSearch = prior.RecordingSearch
-	j.LRCLIBSearch = prior.LRCLIBSearch
+	j.RecordingSearch, j.DraftCoverArt = prior.RecordingSearch, prior.DraftCoverArt
+	j.LRCLIBSearch, j.LRCLIBLyrics = prior.LRCLIBSearch, prior.LRCLIBLyrics
 	j.QQMusicSearch = prior.QQMusicSearch
+	j.QQMusicApproval = nil
 	j.Title, j.DraftTitle, j.Roles, j.Work = nil, prior.DraftTitle, nil, nil
 	j.Instrumental, j.DraftInstrumental = nil, prior.DraftInstrumental
 	j.DraftGenre = prior.DraftGenre

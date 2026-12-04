@@ -29,6 +29,7 @@ type QQMusicSearch struct {
 	ResultTitle, ResultArtist      string
 	ResultAt                       time.Time
 	ResultRevision                 int
+	Selected                       *QQMusicSelection `json:",omitempty"`
 }
 type QQMusicResult struct {
 	ID                                  int64
@@ -41,6 +42,9 @@ func (s *QQMusicSearch) UnmarshalJSON(raw []byte) error {
 	type wire QQMusicSearch
 	var v wire
 	fields := []string{"Source", "SourceHash", "Number", "Status", "Failure", "Title", "Artist", "AttemptedAt", "Results", "ResultTitle", "ResultArtist", "ResultAt", "ResultRevision"}
+	if err := rejectRepeatedLayoutFields(raw, "Selected"); err != nil {
+		return err
+	}
 	if err := readSavedLRCLIB(raw, fields, "Results", &v); err != nil {
 		return err
 	}
@@ -65,12 +69,12 @@ func (j *Job) captureQQEvidence() error {
 	if j.LinkPrior != nil {
 		linked = j.LinkPrior.Review.QQMusicSearch
 	}
-	if j.QQMusicSearch == nil && linked == nil {
+	if j.QQMusicSearch == nil && linked == nil && j.QQMusicApproval == nil {
 		j.qqEvidenceSnapshot = ""
 		j.qqEvidenceSnapshotKnown = false
 		return nil
 	}
-	b, err := json.Marshal([2]*QQMusicSearch{j.QQMusicSearch, linked})
+	b, err := json.Marshal([3]*QQMusicSearch{j.QQMusicSearch, linked, j.QQMusicApproval})
 	if err != nil {
 		return err
 	}

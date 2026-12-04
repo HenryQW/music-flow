@@ -6,7 +6,7 @@ A user can request a fresh iTunes collection response for one explicitly associa
 
 Every approved member must have a current-source accepted recording and an independently accepted iTunes digital edition. The accepted editions must identify the same store and collection. The native collection and MusicBrainz release layouts must have complete matching positions and known iTunes durations. The fresh response must retain every native field except the collection title, including fields the typed parser does not use. The response is limited to 128 KiB and saved separately from older evidence. Other response changes fail closed.
 
-The source order must be complete and start with iTunes. If no settings row exists, the unchanged built-in defaults apply without saving a row. Supported historical settings use the same defaults for missing fields. Unsupported or changed saved settings block the request. Settings forms reject submissions based on stale displayed versions. This slice does not resolve a higher-priority provider. A pending request survives restart as interrupted. A late response cannot replace a later request.
+The source order must be complete and rank iTunes ahead of MusicBrainz. Other providers have no eligible edition-bound album evidence in these actions. If no settings row exists, the unchanged built-in defaults apply without saving a row. Supported historical settings use the same defaults for missing fields. Unsupported or changed saved settings block the request. Settings forms reject submissions based on stale displayed versions. This slice does not resolve a higher-priority eligible provider. A pending request survives restart as interrupted. A late response cannot replace a later request.
 
 The user must provide written original-title evidence and written evidence that the release is not mixed-language. Each needs a separate confirmation. A separate application confirmation follows the preview. Manual ALBUM values and prior reviewed titles stay protected. The application preserves other metadata and queues only eligible approved members whose ALBUM changes.
 
@@ -28,7 +28,7 @@ The refresh supports the original nine-column History table and jobs saved befor
 
 ## MusicBrainz album title
 
-An associated release can request a fresh MusicBrainz album title. Each approved member must have separately accepted recording and edition evidence. The complete fresh release layout must match those decisions. The request uses the accepted release identifier and requires MusicBrainz to be first in the configured source order.
+An associated release can request a fresh MusicBrainz album title. Each approved member must have separately accepted recording and edition evidence. The complete fresh release layout must match those decisions. The request uses the accepted release identifier and requires MusicBrainz to rank ahead of iTunes.
 
 The request, the original-title review, the non-mixed-language review and the application need separate consent. The two reviews also need written evidence. A request or preview does not approve an identity, an import or processing.
 
@@ -50,7 +50,7 @@ This separate action uses the accepted iTunes album title when MusicBrainz has n
 
 | Condition | Rule |
 | --- | --- |
-| Source order | The saved order is complete, puts MusicBrainz first and iTunes immediately second, and equals the current settings. Other directions are refused. |
+| Source order | The saved order is complete, ranks MusicBrainz ahead of iTunes, and equals the current settings. Providers without eligible album evidence do not block either position. |
 | MusicBrainz basis | The latest MusicBrainz album request is `absent`: its native response has no release title, and its complete layout matches the accepted edition of every approved member. The request binds the same members, order and order version. Its age is not limited. A newer MusicBrainz request replaces it as the basis. |
 | iTunes edition | Every approved member has the same current-source accepted iTunes digital edition. The edition is linked from the saved MusicBrainz purchase relationship and shares one store and collection. |
 | iTunes response | A fresh native collection response may differ from the accepted response only in the collection title. The response is limited to 128 KiB. |
@@ -66,7 +66,7 @@ Limitations:
 
 - An applied value is no longer `imported`. A later fallback, MusicBrainz refresh or iTunes refresh refuses it, because none of them has its own decision for that value. A later change needs a manual correction.
 - The fallback does not query MusicBrainz. Request the MusicBrainz album title first on its own page.
-- Failed, interrupted and observed MusicBrainz requests do not authorize the fallback. Other providers and orders are not supported.
+- Failed, interrupted and observed MusicBrainz requests do not authorize the fallback. Other provider evidence is not supported.
 - An external process can still change an output file after the final file check.
 
 ## Album-artist refresh
@@ -79,16 +79,18 @@ The application checks its database evidence and files again inside the transact
 
 ## Cross-provider release refresh
 
-The named album and album-artist actions require the selected provider to rank first. A lower-ranked value requires current evidence that every higher provider lacks that field for the accepted edition.
+The named album and album-artist actions require the selected provider to rank first among providers with eligible edition-bound album evidence. A lower-ranked value requires current evidence that the higher eligible provider lacks that field for the accepted edition.
 
 | Higher provider | Evidence available for a missing field |
 | --- | --- |
 | iTunes | A valid collection response requires a title and artist. A failed request, incomplete layout or missing accepted edition leaves the field unresolved. |
 | MusicBrainz | A matching release layout can record an absent title. This observation gives no evidence about an absent album artist. |
 
-An empty search cannot establish absence on a specific edition. The available observations support checking one title fallback: MusicBrainz ranks first, its exact release lacks a title, and iTunes ranks second with a title for the same edition. Neither provider supplies equivalent evidence for an album-artist fallback. Manual corrections keep priority.
+An empty search cannot establish absence on a specific edition. The available observations support one title fallback: MusicBrainz ranks ahead of iTunes, its exact release lacks a title, and iTunes has a title for the same edition. Neither provider supplies equivalent evidence for an album-artist fallback. Manual corrections keep priority.
 
 ## Local checks
+
+A focused synthetic Linux test exercised the ordinary iTunes album refresh and MusicBrainz-to-iTunes album fallback with other providers ahead or between them. Both applied only the album title and retained the saved source order and provider provenance. The focused album, title, artist, genre and lyric regression selection passed. Provider failures still do not establish absence, and a general field-priority refresh remains open.
 
 Synthetic offline Linux tests covered separate consent, native response and layout checks, source and output changes, manual protection, group membership, transactional application, generated-audio publication and restart. The combined candidate also passed relevant MusicBrainz date and imported genre checks. Scoped Go static analysis passed.
 

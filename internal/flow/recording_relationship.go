@@ -19,6 +19,7 @@ type RecordingRelationshipObservation struct {
 	AttemptedAt, At               time.Time
 	Inventory                     *RecordingReleaseObservation `json:",omitempty"`
 	Recording                     *mbRecordingRelations        `json:",omitempty"`
+	Hierarchy                     *WorkHierarchy               `json:",omitempty"`
 }
 
 func (p RecordingRelationshipObservation) EvidenceJSON() string {
@@ -172,6 +173,7 @@ func (s *Store) ObserveRecordingRelationships(ctx context.Context, id int64, rev
 	done, err := s.metadataJob(ctx)
 	var inventory *RecordingReleaseObservation
 	var recording *mbRecordingRelations
+	var hierarchy *WorkHierarchy
 	if err == nil {
 		defer done()
 		if err = check(); err == nil {
@@ -220,16 +222,17 @@ func (s *Store) ObserveRecordingRelationships(ctx context.Context, id int64, rev
 				}
 				if err == nil {
 					recording = &found
+					hierarchy, err = s.MusicBrainz.workHierarchy(ctx, found)
 				}
 			}
 		}
 	}
-	return s.finishRecordingRelationship(ctx, before, inventory, recording, err)
+	return s.finishRecordingRelationship(ctx, before, inventory, recording, hierarchy, err)
 }
 
 // Keep the final source/reference check and bounded result/failure save under
 // the same store lock. A late result cannot update a restored link snapshot.
-func (s *Store) finishRecordingRelationship(ctx context.Context, before Job, inventory *RecordingReleaseObservation, recording *mbRecordingRelations, err error) (int, error) {
+func (s *Store) finishRecordingRelationship(ctx context.Context, before Job, inventory *RecordingReleaseObservation, recording *mbRecordingRelations, hierarchy *WorkHierarchy, err error) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rev := before.Revision
@@ -243,13 +246,13 @@ func (s *Store) finishRecordingRelationship(ctx context.Context, before Job, inv
 	p := j.RecordingRelationshipObservation()
 	p.At, p.Status = time.Now().UTC(), "observed"
 	if err == nil {
-		p.Inventory, p.Recording = inventory, recording
+		p.Inventory, p.Recording, p.Hierarchy = inventory, recording, hierarchy
 		err = checkRecordingObservationSize(j)
 	}
 	if err != nil {
 		// Refuse the entire result, never truncate evidence to fit or revive
 		// an earlier observation. Local/cancelled failures are not responses.
-		p.Inventory, p.Recording, p.Status = nil, nil, "failed"
+		p.Inventory, p.Recording, p.Hierarchy, p.Status = nil, nil, nil, "failed"
 		p.Failure = err.Error()
 		if len(p.Failure) > 1000 {
 			p.Failure = "Relationship observation failed; no result was saved. Request a new observation."

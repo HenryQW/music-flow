@@ -1,6 +1,8 @@
 package flow
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -19,8 +21,9 @@ type ClassificationDraft struct {
 	Identity                TitleChoice
 	Result, Reference, Note string
 	At                      time.Time
-	AcceptConsent           time.Time `json:",omitzero"`
-	AcceptedAt              time.Time `json:",omitzero"`
+	AcceptConsent           time.Time                  `json:",omitzero"`
+	AcceptedAt              time.Time                  `json:",omitzero"`
+	Automatic               *ClassificationObservation `json:",omitempty"`
 }
 
 var errClassificationDraft = errors.New("classification draft is unapproved: explicitly discard it, or give a definite result its separate acceptance consent before individual approval; initial-library processing accepts no draft")
@@ -32,6 +35,23 @@ func (s *Store) classificationAcceptProblem(j Job) error {
 	d := j.DraftClassification
 	if d == nil {
 		return errors.New("save a classification draft before accepting it")
+	}
+	if d.Automatic != nil {
+		jobs, err := s.list()
+		if err != nil {
+			return err
+		}
+		m := Metadata{Tags: map[string][]string{}}
+		for _, key := range Core {
+			m.Tags[key] = strings.Split(j.Shown(key), "\n")
+		}
+		e, err := prospectiveITunesEdition(j, m, jobs)
+		if err != nil {
+			return err
+		}
+		if e == nil || e.Binding != d.Automatic.Edition {
+			return errors.New("automatic classification edition changed; discard the draft and review again")
+		}
 	}
 	switch d.Result {
 	case "Classical":
@@ -109,7 +129,22 @@ func (d ClassificationDraft) checkIdentity(j Job, value func(string) string) err
 	if d.Source != j.Source || d.SourceHash != j.SourceHash || !reflect.DeepEqual(*identity, d.Identity) {
 		return errors.New("classification source or reviewed identity changed; discard the draft and review again")
 	}
+	if d.Automatic != nil {
+		p := j.RecordingObservation()
+		if p == nil || p.ClassificationObservation == nil || !reflect.DeepEqual(d.Automatic, p.ClassificationObservation) || j.ITunesEditionDraft() == nil || j.ITunesEditionDraft().Binding != d.Automatic.Edition || j.CollectionObservation == nil || j.CollectionObservation.Retained == nil || !sameClassificationWire(d.Automatic.Collection, j.CollectionObservation.Retained.Wire) {
+			return errors.New("automatic classification evidence changed; discard the draft and review again")
+		}
+	}
 	return nil
+}
+
+func sameClassificationWire(a, b []byte) bool {
+	x, err := json.Marshal(json.RawMessage(a))
+	if err != nil {
+		return false
+	}
+	y, err := json.Marshal(json.RawMessage(b))
+	return err == nil && bytes.Equal(x, y)
 }
 
 // AcceptClassificationDraft records a separate acceptance consent on the exact

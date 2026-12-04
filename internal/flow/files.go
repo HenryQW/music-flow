@@ -359,6 +359,13 @@ func observeContext(ctx context.Context, root *os.Root, files []OwnedFile) []Out
 	}
 	return out
 }
+
+type collisionError struct{ file NewFile }
+
+func (e collisionError) Error() string {
+	return fmt.Sprintf("unrelated output collision: %s", e.file.Path)
+}
+
 func preflight(root *os.Root, j Journal) error {
 	return preflightContext(context.Background(), root, j)
 }
@@ -388,7 +395,7 @@ func preflightContext(ctx context.Context, root *os.Root, j Journal) error {
 		}
 		_, e := root.Lstat(f.Path)
 		if e == nil {
-			return safetyHold{fmt.Errorf("unrelated output collision: %s", f.Path)}
+			return safetyHold{collisionError{file: f}}
 		}
 		if !errors.Is(e, fs.ErrNotExist) {
 			return e

@@ -141,10 +141,10 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 			"review": j.State == "review", "skip": (j.State == "review" || j.State == "failed") && j.Pending == nil,
 			"review-again": j.State == "skipped", "cancel": j.State == "queued" && j.Pending == nil,
 			"retry":   (j.Approved != nil || j.SkippedSourceHash != "") && (j.State == "failed" || j.State == "held"),
-			"archive": j.State == "held" && j.Pending != nil, "outputs": j.State == "held" && len(j.Owned) > 0 && j.Pending == nil,
+			"archive": j.State == "held" && j.Pending != nil, "outputs": j.State == "held" && j.Pending == nil,
 			"rebuild": j.State == "published", "instrumental": j.State == "published" && j.Pending == nil,
 			"lyrics":        j.State == "published" && j.Pending == nil && j.Instrumental == nil,
-			"correct-track": j.CanCorrectTrack() == nil, "identifiers": j.Verifiable(), "refresh": j.Refreshable(),
+			"correct-track": j.CanCorrectTrack() == nil, "identifiers": j.Verifiable(), "refresh": j.Refreshable() || j.PublishedCoverArtRefreshable(),
 			"lyric-policy": j.LyricPolicyConflict() != "", "history": true, "release": j.Release != nil,
 		}
 		for action, want := range actions {

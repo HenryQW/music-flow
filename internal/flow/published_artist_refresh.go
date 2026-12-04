@@ -140,6 +140,9 @@ func (j Job) CanPriorityArtistRefresh() error {
 	if j.Source == "" || j.SourceHash == "" {
 		return errors.New("artist refresh needs an exact approved source path and hash")
 	}
+	if j.FieldPolicies["ARTIST"].Locked {
+		return errors.New("ARTIST is locked; unlock it before refreshing the artist")
+	}
 	_, corrected := j.TrackCorrections["ARTIST"]
 	if j.FieldSources["ARTIST"] == "manual" || corrected {
 		return errors.New("manual ARTIST corrections stay protected, including equal text")

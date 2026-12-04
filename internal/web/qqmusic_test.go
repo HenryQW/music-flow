@@ -1,7 +1,13 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"go.senan.xyz/taglib"
+	"os"
+	"os/exec"
+	"path/filepath"
 
 	"fmt"
 	"github.com/HenryQW/music-flow/internal/flow"
@@ -61,6 +67,34 @@ func TestQQMusicAuthenticatedReviewSearch(t *testing.T) {
 	}
 }
 
+func TestQQMusicSelectionRejectsInvalidCandidateAndRetainsEdits(t *testing.T) {
+	f := recordingIdentityWebFixtureWithTransport(t, false)
+	f.store.QQMusic.Transport = &qqMusicWebTransport{}
+	page := f.request("GET", "/review?id=1", "", "").Body.String()
+	search := classicalApprovalForm(t, page)
+	search.Set("qqmusic_search", f.job.SourceHash)
+	result := f.request("POST", "/review/qqmusic", search.Encode(), "")
+	if result.Code != http.StatusOK {
+		t.Fatalf("search: %d %s", result.Code, result.Body.String())
+	}
+	form := classicalApprovalForm(t, result.Body.String())
+	form.Set("qqmusic_select", f.job.SourceHash)
+	form.Set("qqmusic_candidate", "invalid")
+	form.Set("qqmusic_identity", "<synthetic identity>")
+	form.Set("qqmusic_lyric", "<synthetic lyric>")
+	form.Set("TITLE", "Edited title")
+	w := f.request("POST", "/review/qqmusic/select", form.Encode(), "")
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Choose a valid QQ Music candidate ID") ||
+		!strings.Contains(w.Body.String(), "&lt;synthetic identity&gt;") || !strings.Contains(w.Body.String(), "&lt;synthetic lyric&gt;") ||
+		!strings.Contains(w.Body.String(), "Edited title") {
+		t.Fatalf("selection refusal lost inputs: %d %s", w.Code, w.Body.String())
+	}
+	form.Del("csrf")
+	if w := f.request("POST", "/review/qqmusic/select", form.Encode(), ""); w.Code != http.StatusForbidden {
+		t.Fatalf("missing request token: %d", w.Code)
+	}
+}
+
 func TestQQMusicGuardErrorIsNotExposed(t *testing.T) {
 	cause := errors.New("private SQL query details")
 	err := qqMusicSearchError(&flow.QQMusicDispatchRefusal{Err: cause})
@@ -87,5 +121,122 @@ func TestQQMusicRecoveryWebPreservesDatabaseCause(t *testing.T) {
 	var underlying *url.Error
 	if !errors.Is(err, cause) || !errors.As(err, &underlying) || underlying != databaseError || !errors.As(err, &recovered) || strings.Contains(err.Error(), databaseError.Error()) || !strings.Contains(err.Error(), "manual recovery") || !strings.Contains(err.Error(), "service") {
 		t.Fatalf("lost or exposed recovery cause: %v", err)
+	}
+}
+
+func TestQQMusicSelectionReviewAndBothApprovals(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		t.Run(fmt.Sprint(batch), func(t *testing.T) {
+			f := recordingIdentityWebFixtureWithTransport(t, false)
+			sourcePath := filepath.Join(f.store.InputPath, f.job.Source)
+			output, err := exec.Command("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ac", "2", sourcePath).CombinedOutput()
+			if err != nil {
+				t.Fatalf("synthetic media: %v %s", err, output)
+			}
+			bytes, err := os.ReadFile(sourcePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.job.SourceHash = fmt.Sprintf("%x", sha256.Sum256(bytes))
+			f.job.RecordingSearch = nil
+			raw, err := json.Marshal(f.job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = f.db.Exec("UPDATE jobs SET body=? WHERE id=?", string(raw), f.job.ID); err != nil {
+				t.Fatal(err)
+			}
+			f.store.QQMusic.Transport = &qqMusicWebTransport{}
+			page := f.request("GET", "/review?id=1", "", "").Body.String()
+			search := classicalApprovalForm(t, page)
+			search.Set("qqmusic_search", f.job.SourceHash)
+			result := f.request("POST", "/review/qqmusic", search.Encode(), "")
+			if result.Code != 200 {
+				t.Fatalf("search status %d", result.Code)
+			}
+			form := classicalApprovalForm(t, result.Body.String())
+			form.Set("qqmusic_select", f.job.SourceHash)
+			form.Set("qqmusic_candidate", "42")
+			form.Set("qqmusic_identity", "Synthetic recording matches")
+			form.Set("qqmusic_title_evidence", "Synthetic original title")
+			form.Set("qqmusic_artist_evidence", "Synthetic original artist")
+			form.Set("qqmusic_lyric_ext", ".lrc")
+			form.Set("qqmusic_lyric", "[00:01.00] Synthetic line")
+			form.Set("qqmusic_lyric_identity", "Synthetic recording lyric")
+			form.Set("qqmusic_lyric_rights", "Licensed to retain and embed")
+			selected := f.request("POST", "/review/qqmusic/select", form.Encode(), "")
+			if selected.Code != 200 {
+				t.Fatalf("selection status %d: %s", selected.Code, selected.Body.String())
+			}
+			j, err := f.store.Get(1)
+			if err != nil || j.QQMusicSearch.Selected == nil || j.Approved != nil {
+				t.Fatal("selection not saved", err)
+			}
+			page = f.request("GET", "/review?id=1", "", "").Body.String()
+			approval := classicalApprovalForm(t, page)
+			approval.Set("complete", "yes")
+			approval.Set("profile", "1")
+			approval.Set("designation:COMMENT", "keep")
+			approval.Set("note", "Independent approval identity")
+			if batch {
+				approval.Set("initial_note", "Independent batch identity")
+				w := f.request("POST", "/review/initial", approval.Encode(), "")
+				if w.Code != 200 {
+					t.Fatalf("prepare status %d: %s", w.Code, w.Body.String())
+				}
+				j, _ = f.store.Get(1)
+				w = f.request("POST", "/initial/preview", url.Values{"csrf": {approval.Get("csrf")}, "member": {fmt.Sprintf("1:%d", j.Revision)}}.Encode(), "")
+				if w.Code != 303 {
+					t.Fatalf("preview status %d: %s", w.Code, w.Body.String())
+				}
+				initial, err := f.store.Initial()
+				if err != nil || initial.Preview == nil {
+					t.Fatal("preview", err)
+				}
+				w = f.request("POST", "/initial/apply", url.Values{"csrf": {approval.Get("csrf")}, "preview": {fmt.Sprint(initial.Preview.Number)}}.Encode(), "")
+				if w.Code != 303 {
+					t.Fatalf("apply status %d: %s", w.Code, w.Body.String())
+				}
+			} else {
+				w := f.request("POST", "/approve", approval.Encode(), "")
+				if w.Code != 303 {
+					t.Fatalf("approval status %d: %s", w.Code, w.Body.String())
+				}
+			}
+			j, err = f.store.Get(1)
+			if err != nil || j.Approved == nil || j.Approved.Value("TITLE") != "<script>bad</script>" || j.Approved.Value("ARTIST") != "Artist" || j.FieldSources["TITLE"] != "QQ Music" || j.FieldSources["ARTIST"] != "QQ Music" || j.Approved.Lyrics != "[00:01.00] Synthetic line" || (j.QQMusicApproval == nil || j.QQMusicApproval.Selected == nil || j.QQMusicApproval.Selected.LyricRights != "Licensed to retain and embed") {
+				t.Fatalf("approved evidence: %+v, %v", j, err)
+			}
+			if ran, err := f.store.ProcessOne(t.Context()); !ran || err != nil {
+				t.Fatalf("publish: ran %v err %v", ran, err)
+			}
+			j, err = f.store.Get(1)
+			if err != nil || j.State != "published" || len(j.Owned) == 0 {
+				t.Fatalf("publication: %s %s %v", j.State, j.Message, err)
+			}
+			tags, err := taglib.ReadTags(filepath.Join(f.store.OutputPath, j.Owned[0].Path))
+			if err != nil || len(tags["TITLE"]) == 0 || tags["TITLE"][0] != "<script>bad</script>" {
+				t.Fatalf("copy tags %v %v", tags, err)
+			}
+
+			var lyricSidecar string
+			for _, owned := range j.Owned {
+				if filepath.Ext(owned.Path) == ".lrc" {
+					lyricSidecar = owned.Path
+				}
+			}
+			if lyricSidecar == "" {
+				t.Fatal("published timed lyric sidecar missing")
+			}
+			lyric, err := os.ReadFile(filepath.Join(f.store.OutputPath, lyricSidecar))
+			if err != nil || string(lyric) != "[00:01.00] Synthetic line\n" {
+				t.Fatalf("published lyric %q: %v", lyric, err)
+			}
+			original, err := os.ReadFile(sourcePath)
+			if err != nil || fmt.Sprintf("%x", sha256.Sum256(original)) != f.job.SourceHash {
+				t.Fatal("source changed", err)
+			}
+
+		})
 	}
 }

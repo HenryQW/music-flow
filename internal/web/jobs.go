@@ -39,11 +39,11 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 		Review: j.State == "review", Skip: (j.State == "review" || j.State == "failed") && j.Pending == nil,
 		ReturnToReview: j.State == "skipped", Cancel: j.State == "queued" && j.Pending == nil,
 		CanRetry: (j.Approved != nil || j.SkippedSourceHash != "") && (j.State == "failed" || j.State == "held"),
-		Archive:  j.State == "held" && j.Pending != nil, CheckOutputs: j.State == "held" && len(j.Owned) > 0 && j.Pending == nil,
+		Archive:  j.State == "held" && j.Pending != nil, CheckOutputs: j.State == "held" && j.Pending == nil,
 		EditFieldPolicies: j.Approved != nil && canEditFieldPolicies(j),
 		Rebuild:           j.State == "published", InstrumentalAction: j.State == "published" && j.Pending == nil,
 		Lyrics:       j.State == "published" && j.Pending == nil && j.Instrumental == nil,
-		CorrectTrack: j.CanCorrectTrack() == nil, Verifiable: j.Verifiable(), Refreshable: j.Refreshable(), LyricPolicy: j.LyricPolicyConflict() != "",
+		CorrectTrack: j.CanCorrectTrack() == nil, Verifiable: j.Verifiable(), Refreshable: j.Refreshable() || j.PublishedCoverArtRefreshable(), LyricPolicy: j.LyricPolicyConflict() != "",
 	}
 	if j.CapacityHold && j.Source == "" {
 		r.Track.Title = fmt.Sprintf("Saved job %d", j.ID)

@@ -27,10 +27,13 @@ const maxArtworkBytes = 2 << 20
 
 type Metadata struct {
 	Tags          map[string][]string
-	ArtworkSHA256 string `json:",omitempty"`
-	ArtworkBytes  int    `json:",omitempty"`
+	ArtworkSHA256 string            `json:",omitempty"`
+	ArtworkBytes  int               `json:",omitempty"`
+	CoverArt      *SelectedCoverArt `json:",omitempty"`
 	Lyrics        string
 	TimedLyrics   bool
+	LRCLIBLyrics  *LRCLIBLyricEvidence `json:",omitempty"`
+	LyricRanking  *LyricRanking        `json:",omitempty"`
 	// Verified holds the explicit verification of each identifier tag that
 	// listening copies may carry; other identifier tags stay saved but are
 	// omitted from output.
@@ -350,10 +353,16 @@ func fileHash(p string) (string, error) {
 
 // renderAudio returns the validated staged file and a short description of
 // how its audio was produced, for the job history.
-func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile) (string, string, error) {
+func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, selected ...[]byte) (string, string, error) {
 	art, e := taglib.ReadImage(src)
 	if e != nil {
 		return "", "", e
+	}
+	if m.CoverArt != nil {
+		if len(selected) != 1 {
+			return "", "", safetyHold{errors.New("approved archive artwork is unavailable")}
+		}
+		art = selected[0]
 	}
 	if len(art) > maxArtworkBytes || len(art) != m.ArtworkBytes || artworkHash(art) != m.ArtworkSHA256 {
 		return "", "", safetyHold{errors.New("source artwork differs from the approved artwork")}

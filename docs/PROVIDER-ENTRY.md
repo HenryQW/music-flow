@@ -45,7 +45,7 @@ No lyrics, credentials, registration or private library data were requested.
 The beta interface can change; this observation does not establish an immutable lyric revision.
 Do not enable permanent lyric acquisition until applicable content-use conditions are established.
 
-A disabled, test-only [by-ID retrieval](LRCLIB-LYRIC-RETRIEVAL.md) sends each ambiguity to Review.
+[Selected by-ID retrieval](LRCLIB-LYRIC-RETRIEVAL.md) requires the operator to record rights for each record and sends ambiguities to Review.
 
 ## Cover Art Archive
 
@@ -59,7 +59,7 @@ The listing request itself returned a temporary redirect to an Internet Archive 
 
 A public example returned six summaries through the application client. Focused non-root tests covered consent, source and review changes, redirect validation, saved evidence, restart and link cancellation. An authenticated synthetic page showed the separate unchecked consent and escaped provider text. The page check used saved HTML, not a live submission. These checks do not establish broad coverage, player behavior or permission to use artwork.
 
-Requests are serialized and spaced. The service holds the store lock until each response's headers arrive, for up to the client timeout. A stopped request or a transport failure after dispatch can leave a persistent cooldown marked `pending`; the Jobs recovery form replaces it with a 1-hour pause and sends no request. Keep the database and its companion files together for investigation. Exact image retrieval exists only as the disabled client method below. Artwork selection, saving, embedding and rights checks remain unimplemented.
+Requests are serialized and spaced. The service holds the store lock until each response's headers arrive, for up to the client timeout. A stopped request or a transport failure after dispatch can leave a persistent cooldown marked `pending`; the Jobs recovery form replaces it with a 1-hour pause and sends no request. Keep the database and its companion files together for investigation.
 
 A validated listing stays in the `cover_art_cache` table for one hour, keyed by the release identifier. A repeat observation of that release in that hour sends no request and saves the original observation time. On reuse, the saved release must match the requested release, and its image summaries must pass the listing checks. An inconsistent entry fails the observation and preserves the previous preview. A pending or invalid cooldown still refuses it. Failures and invalid listings are not cached.
 
@@ -67,11 +67,11 @@ A validated listing stays in the `cover_art_cache` table for one hour, keyed by 
 curl --silent --show-error --max-time 12 --head 'https://coverartarchive.org/release/76df3287-6cda-33eb-8e9a-044b5e15ffdd/front'
 ```
 
-The archive says it collects covers for archival use and advises users to [use images at their own risk](https://musicbrainz.org/doc/Cover_Art_Archive). That statement does not establish rights to embed a particular image. Artwork permission checks remain unimplemented.
+The archive says it collects covers for archival use and advises users to [use images at their own risk](https://musicbrainz.org/doc/Cover_Art_Archive). That statement does not establish rights to embed a particular image. Review requires the user to write a rights basis for each selected image; the service does not verify that assertion.
 
-### Exact image retrieval (disabled)
+### Exact image retrieval
 
-Status: offline only. No page, job, setting, environment variable or startup path calls it. Enabling it needs established reuse rights and a separate identity approval of the exact release and image.
+Review offers one image from the current inspected release listing. Before a request, the operator records exact-edition evidence and a rights basis for retaining the image. A successful request stores validated bytes separately in SQLite. A separate action records the embedding rights basis for the displayed SHA-256 digest. Ordinary approval and rebuild require that exact permission. Each refresh requires a new retention basis and a new embedding decision for the fetched digest. A missing, changed or unauthorized staged image holds publication. The written evidence is a user assertion, not a legal or provider verification.
 
 The client method `coverArtArchive.image` in `internal/flow/cover_art_archive.go` retrieves one original image by release and image identifier. It uses the documented `GET https://coverartarchive.org/release/<release>/<image>` endpoint. It never uses `front`, `back`, thumbnails, release groups or image URLs from a listing, because those can change or name another edition.
 
@@ -83,11 +83,11 @@ The client method `coverArtArchive.image` in `internal/flow/cover_art_archive.go
 | Final response | HTTP 200 only after both redirects. The suffix is `jpg` or `png`, with the matching `Content-Type`. |
 | Bytes | At most 2 MiB, the existing embedding limit, checked against `Content-Length` and while reading. |
 | Image | The decoder must agree with the suffix. Each side is at most 6,000 pixels and the area at most 16,777,216 pixels; the whole image must decode. |
-| Result | Release, image, format, dimensions, SHA-256 and bytes are returned in memory. Nothing is saved or cached. |
+| Result | Release, image, format, dimensions, SHA-256 and validated bytes. Review stores the bytes outside the job snapshot. |
 
 Redirect targets need HTTPS and no credentials, port, query, fragment or alternative path encoding. Thumbnails (`_thumb250`, `-250`), another image, another release and a changed suffix are refused. Requests share the listing client: one request at a time, one-second spacing, `Retry-After`, the persistent cooldown and the `pending` marker after a transport failure.
 
-The redirect service can resolve a merged release during lookup and still build the image redirect with the identifier in the request. Before enabling retrieval, verify that the selected release is still the current edition. The image redirect alone cannot establish that identity. [Upstream lookup](https://github.com/metabrainz/coverart_redirect/blob/c07cada5b7a1325d6859987461712b46144e18a8/artwork_redirect/request.py#L286-L314) and [redirect construction](https://github.com/metabrainz/coverart_redirect/blob/c07cada5b7a1325d6859987461712b46144e18a8/artwork_redirect/request.py#L476-L485).
+The redirect service can resolve a merged release during lookup and still build the image redirect with the identifier in the request. The user must review the current edition before requesting an image. The image redirect alone cannot establish that identity. [Upstream lookup](https://github.com/metabrainz/coverart_redirect/blob/c07cada5b7a1325d6859987461712b46144e18a8/artwork_redirect/request.py#L286-L314) and [redirect construction](https://github.com/metabrainz/coverart_redirect/blob/c07cada5b7a1325d6859987461712b46144e18a8/artwork_redirect/request.py#L476-L485).
 
 Generated images exercise the expected second redirect and archive `Content-Type`. Live image responses remain unverified. The client accepts JPEG and PNG files. The decoders ignore bytes after a complete image.
 

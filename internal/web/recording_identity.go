@@ -44,7 +44,7 @@ func (s *Server) recordingIdentityInputs(r *http.Request, before flow.Job, p *Pa
 		return
 	}
 	checkReview := s.store.CheckRelationshipDraftReview
-	if r.URL.Path == "/review/qqmusic" {
+	if r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" {
 		checkReview = s.store.CheckQQMusicRelationshipDraftReview
 	}
 	bound = bound && before.RecordingIdentityToken() != "" && before.RecordingIdentityToken() == p.Job.RecordingIdentityToken() &&

@@ -80,7 +80,7 @@ func newITunes(db *sql.DB) *ITunes {
 		client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// Search returns up to 25 songs for free-text terms in one storefront.
+// Search requests 25 songs for free-text terms in one storefront.
 func (c *ITunes) Search(ctx context.Context, store, term string, fresh bool) ([]Candidate, int, error) {
 	query := url.Values{"term": {term}, "country": {store}, "media": {"music"}, "entity": {"song"}, "limit": {"25"}}
 	results, e := c.get(ctx, "/search", query, fresh)

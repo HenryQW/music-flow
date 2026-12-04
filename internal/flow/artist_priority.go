@@ -32,6 +32,7 @@ type ArtistOutcome struct {
 	ITunes                                                  *ITunesArtistChoice     `json:",omitempty"`
 	MusicBrainz                                             *TrackArtistChoice      `json:",omitempty"`
 	Observation                                             *TrackCreditObservation `json:",omitempty"`
+	QQMusic                                                 *QQMusicSelection       `json:",omitempty"`
 }
 
 type ArtistResolution struct {
@@ -351,6 +352,11 @@ func (j Job) resolveArtists(order []string, value func(string) string) *ArtistRe
 			if o.Reason == "" {
 				o.Eligibility = "eligible"
 			}
+		case "QQ Music":
+			o.QQMusic, _ = j.checkedQQMusicSelection()
+			if o.QQMusic != nil && o.QQMusic.ArtistEvidence != "" && !j.FieldPolicies["ARTIST"].Locked {
+				o.Attempt, o.Presence, o.Eligibility, o.Reason = "succeeded", "supplied", "eligible", ""
+			}
 		case "MusicBrainz":
 			o.Observation = j.TrackCreditObservation()
 			if p := o.Observation; p != nil {
@@ -376,6 +382,8 @@ func (j Job) resolveArtists(order []string, value func(string) string) *ArtistRe
 			r.Provider = source
 			if source == "iTunes" {
 				r.Values = []string{o.ITunes.Selection.Artist}
+			} else if source == "QQ Music" {
+				r.Values = []string{o.QQMusic.Candidate.Artist}
 			} else {
 				r.Values = slices.Clone(o.MusicBrainz.Values)
 			}

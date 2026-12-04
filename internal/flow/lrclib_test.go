@@ -177,23 +177,68 @@ func TestLRCLIBSavedEvidenceGuardAndLink(t *testing.T) {
 		t.Fatal(e)
 	}
 	j = jobAt(t, s, j.Source)
-	prior := j.LRCLIBSearch
+	j.Draft = nil
+	j.Lookup, j.Selected, j.DraftTitle, j.DraftITunesTitle, j.DraftITunesArtist, j.DraftResolution = nil, nil, nil, nil, nil, nil
+	j.Duration = 15.4
+	j.Proposed.Tags["TITLE"] = []string{"Lanterns on Still Water"}
+	j.Proposed.Tags["ARTIST"] = []string{"Fixture Ensemble"}
+	j.Proposed.Tags["ALBUM"] = []string{"Offline Samples"}
+	j.LRCLIBSearch.Results = []LRCLIBResult{lanternResult}
+	j.LRCLIBSearch.Title, j.LRCLIBSearch.ResultTitle = "Lanterns on Still Water", "Lanterns on Still Water"
+	j.LRCLIBSearch.Artist, j.LRCLIBSearch.ResultArtist = "Fixture Ensemble", "Fixture Ensemble"
+	if e := s.save(&j); e != nil {
+		t.Fatal(e)
+	}
+	j = jobAt(t, s, j.Source)
+	s.LRCLIB.client = lrclibFixtureClient(lrclibFixtures)
+	if _, e := s.RetrieveLRCLIBLyrics(t.Context(), j.ID, j.Revision, j.SourceHash, 4101, "Synthetic rights basis", true); e != nil {
+		t.Fatal(e)
+	}
+	j = jobAt(t, s, j.Source)
+	if e := s.ChooseLRCLIBLyrics(j.ID, j.Revision, j.SourceHash, ".lrc", "Compared synthetic recording", true, true); e != nil {
+		t.Fatal(e)
+	}
+	j = jobAt(t, s, j.Source)
+	prior, preview, choice := j.LRCLIBSearch, j.LRCLIBLyrics, j.ChosenLyrics
+	if choice == nil || choice.LRCLIB == nil || choice.LRCLIB.Basis != "Synthetic rights basis" || choice.LRCLIB.ResponseSHA256 == "" {
+		t.Fatal("selected lyrics lack source or rights evidence")
+	}
 	if e := s.Link(j.ID, j.Revision, old.ID, old.Revision, "Explicit source-link evidence"); e != nil {
 		t.Fatal(e)
 	}
 	linked, replaced, blocked, e := s.LinkCancellation(j.ID)
-	if e != nil || blocked != nil || linked.LRCLIBSearch != nil || !reflect.DeepEqual(linked.LinkPrior.Review.LRCLIBSearch, prior) {
+	if e != nil || blocked != nil || linked.LRCLIBSearch != nil || linked.LRCLIBLyrics != nil || linked.ChosenLyrics != nil || !reflect.DeepEqual(linked.LinkPrior.Review.LRCLIBSearch, prior) || !reflect.DeepEqual(linked.LinkPrior.Review.LRCLIBLyrics, preview) || !reflect.DeepEqual(linked.LinkPrior.Review.ChosenLyrics, choice) {
 		t.Fatal(e, blocked)
 	}
 	if e = s.CancelLink(linked.ID, linked.Revision, replaced.ID, replaced.Revision, true); e != nil {
 		t.Fatal(e)
 	}
 	j = jobAt(t, s, j.Source)
-	if !reflect.DeepEqual(j.LRCLIBSearch, prior) {
-		t.Fatal("link cancellation lost evidence")
+	if !reflect.DeepEqual(j.LRCLIBSearch, prior) || !reflect.DeepEqual(j.LRCLIBLyrics, preview) || !reflect.DeepEqual(j.ChosenLyrics, choice) {
+		t.Fatal("link cancellation lost selected lyrics or their evidence")
+	}
+	j.ChosenLyrics.LRCLIB.Selection.Source = "different.flac"
+	if e = s.save(&j); e != nil {
+		t.Fatal(e)
+	}
+	j = jobAt(t, s, j.Source)
+	if e = s.Approve(j.ID, j.Revision, j.Proposed, "Synthetic recording identity", false, false, false, true, j.Profile); e == nil || !strings.Contains(e.Error(), "different source") {
+		t.Fatal("approval accepted lyrics bound to another source")
+	}
+	j.ChosenLyrics.LRCLIB.Selection.Source = j.Source
+	if e = s.save(&j); e != nil {
+		t.Fatal(e)
+	}
+	j = jobAt(t, s, j.Source)
+	if e = s.Approve(j.ID, j.Revision, j.Proposed, "Synthetic recording identity", false, false, false, true, j.Profile); e != nil {
+		t.Fatal("approval after cancellation failed", e)
+	}
+	approved := jobAt(t, s, j.Source)
+	if approved.Approved == nil || !reflect.DeepEqual(approved.Approved.LRCLIBLyrics, choice.LRCLIB) || approved.Approved.Lyrics != choice.Text {
+		t.Fatal("approval lost selected lyrics or their evidence")
 	}
 	raw := recoveryBody(t, s, j.ID)
-	edited := strings.Replace(raw, `"LRCLIBSearch":{`, `"LRCLIBSearch":{"futureEvidence":"keep",`, 1)
+	edited := strings.Replace(raw, `"LRCLIBLyrics":{`, `"LRCLIBLyrics":{"futureEvidence":"keep",`, 1)
 	if edited == raw {
 		t.Fatal("no marker")
 	}

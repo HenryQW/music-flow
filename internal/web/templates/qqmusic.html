@@ -11,7 +11,42 @@
 {{if eq .Status "incomplete"}}<p>The attempt did not complete. Search again for the current review.</p>{{end}}
 {{with .Failure}}<p class="warn">{{.}}</p>{{end}}
 {{if eq .Status "empty"}}<p>No candidates returned for this attempt.</p>{{end}}
+{{with .Selected}}<p>Saved selection: {{.Candidate.Title}} by {{.Candidate.Artist}}. Identity evidence: {{.Identity}}.</p>
+<p>Title evidence: {{.TitleEvidence}}. Artist evidence: {{.ArtistEvidence}}. Lyric identity evidence: {{.LyricIdentity}}. Lyric rights evidence: {{.LyricRights}}.</p>
+<label><input form="qqmusic-selection" type="checkbox" name="qqmusic_discard" value="yes"> Discard the saved QQ Music selection</label>
+<button form="qqmusic-selection" class="btn btn-secondary" name="qqmusic_select" value="{{$.Job.SourceHash}}" formaction="/review/qqmusic/select" formnovalidate>Save this choice</button>{{end}}
 {{if .Results}}{{if ne .Status "results"}}<p>Earlier results retained:</p>{{end}}
 <p>Results for {{.ResultTitle}} by {{.ResultArtist}}.</p>
-<ol>{{range .Results}}<li><strong>{{.Title}}</strong> by {{.Artist}}{{with .Album}}, {{.}}{{end}}. Duration: {{.Duration}} seconds. QQ Music identifiers: {{.ID}}, {{.MID}}. Payment codes: play {{.PayPlay}}, download {{.PayDownload}}, track price {{.PayTrackPrice}}.</li>{{end}}</ol>{{end}}
+<ol>{{range .Results}}<li><strong>{{.Title}}</strong> by {{.Artist}}{{with .Album}}, {{.}}{{end}}. Duration: {{.Duration}} seconds. QQ Music identifiers: {{.ID}}, {{.MID}}. Payment codes: play {{.PayPlay}}, download {{.PayDownload}}, track price {{.PayTrackPrice}}.</li>{{end}}</ol>
+{{if eq .Status "results"}}
+<h3>Review one candidate</h3>
+<noscript><p>Save your core review edits before choosing a QQ Music candidate.</p></noscript>
+<p>Save the selection and core edits unapproved. Processing approval remains separate.</p>
+<label class="form-label" for="qqmusic-candidate">Candidate ID</label>
+<input form="qqmusic-selection" class="form-control" id="qqmusic-candidate" name="qqmusic_candidate" type="text" inputmode="numeric">
+<label class="form-label" for="qqmusic-identity">Independent recording identity evidence</label>
+<textarea form="qqmusic-selection" class="form-control" id="qqmusic-identity" name="qqmusic_identity" maxlength="1024" rows="2"></textarea>
+<label class="form-label" for="qqmusic-title-evidence">Original title evidence, optional</label>
+<textarea form="qqmusic-selection" class="form-control" id="qqmusic-title-evidence" name="qqmusic_title_evidence" maxlength="1024" rows="2"></textarea>
+<label class="form-label" for="qqmusic-artist-evidence">Original artist evidence, optional</label>
+<textarea form="qqmusic-selection" class="form-control" id="qqmusic-artist-evidence" name="qqmusic_artist_evidence" maxlength="1024" rows="2"></textarea>
+<label class="form-label" for="qqmusic-lyric-ext">Licensed original lyric format, optional</label>
+<select form="qqmusic-selection" class="form-select" id="qqmusic-lyric-ext" name="qqmusic_lyric_ext"><option value="">No lyric</option><option value=".txt">Plain text (.txt)</option><option value=".lrc">Timed text (.lrc)</option></select>
+<label class="form-label" for="qqmusic-lyric">Licensed original lyric text, optional</label>
+<textarea form="qqmusic-selection" class="form-control" id="qqmusic-lyric" name="qqmusic_lyric" rows="5"></textarea>
+<label class="form-label" for="qqmusic-lyric-identity">Lyric recording identity evidence</label>
+<textarea form="qqmusic-selection" class="form-control" id="qqmusic-lyric-identity" name="qqmusic_lyric_identity" maxlength="1024" rows="2"></textarea>
+<label class="form-label" for="qqmusic-lyric-rights">Lyric rights evidence</label>
+<textarea form="qqmusic-selection" class="form-control" id="qqmusic-lyric-rights" name="qqmusic_lyric_rights" maxlength="1024" rows="2"></textarea>
+<button form="qqmusic-selection" class="btn btn-secondary" name="qqmusic_select" value="{{$.Job.SourceHash}}" formaction="/review/qqmusic/select" formnovalidate>Save reviewed QQ Music selection</button>
+{{end}}{{end}}
 {{else}}<p>Saved QQ Music evidence belongs to a different source and is not displayed.</p>{{end}}{{end}}</div></section>{{end}}{{end}}
+
+{{define "qqmusic-selection-form"}}{{if and .Job.CanLookup .Job.QQMusicSearch (not .Job.Approved)}}
+<form id="qqmusic-selection" method="post" action="/review/qqmusic/select">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
+  {{range .Fields}}<input type="hidden" name="{{.Key}}" value="{{.Proposed}}">{{end}}
+  <input type="hidden" name="identifier_note" value="{{.EvidenceNote}}">
+  {{range .Job.IdentifierTags}}{{if not .Designated}}{{$choice := index $.Decisions .Key}}{{if not $choice}}{{if and .Verified (not .Conflict)}}{{$choice = "verify"}}{{else if not .Conflict}}{{$choice = "omit"}}{{end}}{{end}}{{if $choice}}<input type="hidden" name="identifier:{{.Key}}" value="{{$choice}}">{{end}}{{end}}{{end}}
+</form>
+{{end}}{{end}}

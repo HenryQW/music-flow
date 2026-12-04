@@ -225,6 +225,8 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 		return 0, e
 	}
 	cursor, count, attempted, entries := d.Cursor, 0, 0, 0
+	renames := renameScan{files: make(map[string]renameFile), directories: make(map[string]fs.FileInfo), complete: cursor == ""}
+	ctx = context.WithValue(ctx, renameScanKey{}, &renames)
 	problem := func(rel string, e error) {
 		d.Errors++
 		d.Problem = fmt.Sprintf("%q: %v", rel, e)
@@ -257,6 +259,17 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 			return s.saveDiscovery(d)
 		}
 		if entry.IsDir() {
+			f, err := openDirectory(s.input, rel)
+			if err != nil {
+				renames.complete = false
+			} else {
+				info, statErr := f.Stat()
+				if errors.Join(statErr, f.Close()) != nil {
+					renames.complete = false
+				} else {
+					renames.directories[rel] = info
+				}
+			}
 			if rel != "." {
 				d.Cursor = rel
 			}
@@ -313,6 +326,11 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 	}
 	if d.Errors > 0 {
 		return count, fmt.Errorf("scan has %d errors; latest: %s", d.Errors, d.Problem)
+	}
+	if renames.complete && len(renames.files) == attempted {
+		if err := s.linkScannedRenames(ctx, renames); err != nil {
+			return count, fmt.Errorf("automatic source rename check: %w", err)
+		}
 	}
 	return count, nil
 }
@@ -650,6 +668,9 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	if !sameSource(witness, now) {
 		return false, errSourceChangedBeforeSave
 	}
+	if scan, ok := ctx.Value(renameScanKey{}).(*renameScan); ok {
+		scan.files[rel] = renameFile{hash: sourceHash, info: now}
+	}
 	save := func(jobs ...*Job) error {
 		if hint == nil {
 			if len(jobs) == 0 {
@@ -697,7 +718,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	j.Retry = nil
 	j.Duration, j.Proposed, j.State, j.Warning = duration, m, "review", m.Warnings()
 	j.RecordingSearch = nil
-	j.LRCLIBSearch = nil
+	j.LRCLIBSearch, j.LRCLIBLyrics = nil, nil
 	j.QQMusicSearch = nil
 	j.DraftEditionReuse = nil
 	j.Lookup, j.Selected, j.Draft, j.DraftNote, j.Query, j.MusicBrainz, j.AcoustID, j.NewIdentity, j.Refresh, j.ChosenLyrics, j.LyricRefresh = nil, nil, nil, "", nil, nil, nil, "", nil, nil, nil

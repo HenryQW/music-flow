@@ -546,6 +546,18 @@ func (s *Store) stagedMetadata(j Journal, m Metadata, approval *Job) ([]string, 
 			if e != nil {
 				return nil, e
 			}
+			if m.CoverArt != nil {
+				var identity *AcceptedRecordingIdentity
+				if approval != nil {
+					identity = approval.AcceptedRecordingIdentity
+				}
+				if err := checkArtworkEdition(m.CoverArt, m, identity); err != nil {
+					return nil, safetyHold{err}
+				}
+			}
+			if m.CoverArt != nil && (!coverArtEmbeddingAllowed(m.CoverArt) || m.ArtworkSHA256 != m.CoverArt.EmbedSHA256 || got.ArtworkSHA256 != m.CoverArt.EmbedSHA256 || got.ArtworkBytes != m.ArtworkBytes) {
+				return nil, safetyHold{errors.New("staged artwork differs from the authorized artwork digest")}
+			}
 			if approval != nil && approval.Classical != nil {
 				if err := checkMappedMetadata(*approval, got); err != nil {
 					return nil, safetyHold{fmt.Errorf("staged classical metadata differs from approval: %w", err)}

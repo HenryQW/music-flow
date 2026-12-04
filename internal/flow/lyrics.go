@@ -38,8 +38,22 @@ type LyricChoice struct {
 	LyricFile
 	SourceHash string
 	At         time.Time
-	Replaced   []string `json:",omitempty"`
-	Seen       []string `json:",omitempty"`
+	Replaced   []string             `json:",omitempty"`
+	Seen       []string             `json:",omitempty"`
+	LRCLIB     *LRCLIBLyricEvidence `json:",omitempty"`
+}
+
+// LyricRanking keeps the reviewed alternatives and order with an approval.
+type LyricRanking struct {
+	Source, SourceHash, Winner string
+	Order                      []string
+	PriorityEpoch              uint64
+	LRCLIB                     *LyricChoice `json:",omitempty"`
+	ResponseSHA256             string       `json:",omitempty"`
+	LRCLIBSearchStatus         string       `json:",omitempty"`
+	LRCLIBSearchFailure        string       `json:",omitempty"`
+	LRCLIBRetrievalStatus      string       `json:",omitempty"`
+	LRCLIBRetrievalFailure     string       `json:",omitempty"`
 }
 
 // apply replaces the lyrics of m with the chosen text: the sidecar and the
@@ -49,7 +63,17 @@ func (c LyricChoice) apply(m *Metadata) error {
 	if e != nil {
 		return e
 	}
+	if c.LRCLIB != nil {
+		if !c.LRCLIB.valid() || c.LRCLIB.Selection.SourceHash != c.SourceHash {
+			return errors.New("saved LRCLIB lyric permission or provenance is incomplete")
+		}
+		if m.Value("TITLE") != c.LRCLIB.Title || m.Value("ARTIST") != c.LRCLIB.Artist || m.Value("ALBUM") != c.LRCLIB.Album {
+			return errors.New("the reviewed lyric identity changed; review the LRCLIB lyrics again")
+		}
+	}
 	m.Lyrics, m.TimedLyrics, m.Tags["LYRICS"] = raw, c.Ext == ".lrc", []string{plain}
+	m.LRCLIBLyrics = c.LRCLIB
+	m.LyricRanking = nil
 	return nil
 }
 
@@ -202,6 +226,38 @@ func (j Job) LyricChoice() *LyricChoice {
 	return nil
 }
 
+func (s *Store) checkLyricPrioritySettings(q albumReadQuery) error {
+	saved, _, err := readSettingsUsing(q)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(saved.Priority, s.settings.Priority) || saved.PriorityEpoch != s.settings.PriorityEpoch {
+		return errors.New("source order changed; reload and review lyrics again")
+	}
+	return nil
+}
+
+// PriorityLyricChoice ranks independently reviewed provider lyrics. A local
+// choice remains an explicit replacement and is never ranked as a provider.
+func (j Job) PriorityLyricChoice(order []string) *LyricChoice {
+	chosen := j.LyricChoice()
+	if j.Approved != nil || j.FieldPolicies["LYRICS"].Locked || (chosen != nil && chosen.LRCLIB == nil) {
+		return chosen
+	}
+	qq, err := j.checkedQQMusicSelection()
+	if err != nil || qq == nil || qq.Lyric == "" {
+		return chosen
+	}
+	if chosen != nil && len(qq.Order) != 0 {
+		order = qq.Order
+	}
+	candidate := &LyricChoice{LyricFile: LyricFile{Path: "QQ Music", Ext: qq.LyricExt, Text: qq.Lyric}, SourceHash: j.SourceHash}
+	if chosen == nil || (candidate.Ext == ".lrc" && chosen.Ext != ".lrc") || (candidate.Ext == chosen.Ext && slices.Index(order, "QQ Music") >= 0 && slices.Index(order, "QQ Music") < slices.Index(order, "LRCLIB")) {
+		return candidate
+	}
+	return chosen
+}
+
 // CanChooseLyrics explains why a track cannot choose a lyric file, or returns
 // nil. A review chooses lyrics for its approval. A published track whose
 // current source is approved can preview a lyric refresh, which needs its own
@@ -300,7 +356,7 @@ func (s *Store) LyricFiles(id int64) (Job, []LyricFile, error) {
 func (s *Store) ChooseLyrics(id int64, rev int, ext string, seen []string, matches, replace bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, e := s.get(id)
+	j, body, e := s.getWithBody(id)
 	if e != nil {
 		return e
 	}
@@ -315,8 +371,18 @@ func (s *Store) ChooseLyrics(id int64, rev int, ext string, seen []string, match
 			return errors.New("no lyric file is chosen")
 		}
 		j.ChosenLyrics = nil
-		j.Message = "Lyric file choice discarded; the lyrics imported with the source apply again."
-		return s.save(&j)
+		if j.QQMusicSearch != nil && j.QQMusicSearch.Selected != nil {
+			c := j.QQMusicSearch.Selected
+			c.LyricExt, c.Lyric, c.LyricIdentity, c.LyricRights = "", "", "", ""
+			if j.DraftResolution != nil {
+				j.DraftResolution = j.resolveTitles(j.DraftResolution.Order, j.Shown)
+			}
+			if j.DraftArtistResolution != nil {
+				j.DraftArtistResolution = j.resolveArtists(j.DraftArtistResolution.Order, j.Shown)
+			}
+		}
+		j.Message = "Lyric choice discarded; the lyrics imported with the source apply again."
+		return s.saveIfBody(&j, body)
 	}
 	files := lyricFiles(s.input, j.Source)
 	i := slices.IndexFunc(files, func(f LyricFile) bool { return f.Ext == ext })

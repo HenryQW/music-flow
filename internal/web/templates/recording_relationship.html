@@ -26,7 +26,8 @@
  </table></div>
  {{end}}
  {{with .Recording}}<h3>Exact returned recording: UNAPPROVED</h3><p class="value">{{.Title}}</p><p class="path">Returned recording identifier: {{.ID}}</p>{{end}}
- <details><summary>Complete supported inventory and recording relationship evidence, never accepted field provenance</summary><pre class="value">{{.EvidenceJSON}}</pre></details>
+{{with .Hierarchy}}<h3>Work hierarchy: {{.Status}}</h3><p>{{.Reason}}</p>{{if eq .Status "available"}}<p>Work: {{.Work}}. Movement: {{.Movement}}. Order: {{.Number}} of {{.Count}}.</p>{{end}}<p>This observation does not classify the recording.</p>{{end}}
+ <details><summary>Complete supported inventory, recording relationships and work hierarchy, never accepted field provenance</summary><pre class="value">{{.EvidenceJSON}}</pre></details>
  {{end}}
 </section>
 {{end}}

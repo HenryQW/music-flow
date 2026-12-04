@@ -45,9 +45,8 @@ type RefreshField struct {
 	Offered                     bool
 }
 
-// Only the track's own title and artists can be refreshed. Release-shared
-// fields, dates, artwork and lyrics need release-wide and exact-edition
-// evidence that is not implemented; positions belong to accepted identity.
+// Only the track's own title and artists use these metadata refresh actions.
+// Artwork has a separate exact-image refresh; positions belong to accepted identity.
 var refreshable = []string{"TITLE", "ARTIST"}
 
 // CanRefresh explains why a track cannot preview or apply a metadata refresh,

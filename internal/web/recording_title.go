@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/HenryQW/music-flow/internal/flow"
 )
@@ -9,7 +10,7 @@ import (
 var recordingTitleOrdinaryFields = []string{"recording_date_note", "recording_title_note", "recording_album_title_note", "recording_album_language_note", "recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note"}
 
 func recordingPendingTextFields() []string {
-	return append(append([]string{}, recordingIdentityOrdinaryFields[:4]...), "recording_date_note", "recording_title_note", "recording_album_title_note", "recording_album_language_note", "recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note", "relationship_note", "conditional_relationship_note", "conditional_relationship_field", "track_artist_note", "track_artist_applicability_note")
+	return append(append(append([]string{}, recordingIdentityOrdinaryFields[:4]...), qqMusicSelectionFields...), "recording_date_note", "recording_title_note", "recording_album_title_note", "recording_album_language_note", "recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note", "relationship_note", "conditional_relationship_note", "conditional_relationship_field", "track_artist_note", "track_artist_applicability_note")
 }
 
 // Apply the existing body-only singleton allowlist to ordinary buttons when
@@ -33,7 +34,7 @@ func recordingTitleReviewFields(r *http.Request, j flow.Job) error {
 	}
 	action := map[string]string{
 		"/review/lookup": "lookup", "/review/select": "candidate", "/review/musicbrainz": "musicbrainz",
-		"/review/acoustid": "acoustid", "/review/lrclib": "lrclib_search", "/review/qqmusic": "qqmusic_search",
+		"/review/acoustid": "acoustid", "/review/lrclib": "lrclib_search", "/review/qqmusic": "qqmusic_search", "/review/qqmusic/select": "qqmusic_select",
 		"/review/relationships": "relationship_action", "/review/release-values": "release_action",
 		"/review/classification": "classification_action",
 	}[r.URL.Path]
@@ -43,7 +44,11 @@ func recordingTitleReviewFields(r *http.Request, j flow.Job) error {
 // Pending title evidence stays escaped read-only. No other button can consume
 // its consent or attach repeated or stale text to current controls.
 func recordingTitleInputs(r *http.Request, p *Page) {
-	for _, key := range []string{"recording_date_note", "recording_title_note", "recording_album_title_note", "recording_album_language_note", "recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note", "relationship_note", "conditional_relationship_note", "conditional_relationship_field", "track_artist_note", "track_artist_applicability_note"} {
+	keys := append([]string{"recording_date_note", "recording_title_note", "recording_album_title_note", "recording_album_language_note", "recording_album_artist_note", "recording_album_artist_language_note", "recording_album_artist_applicability_note", "relationship_note", "conditional_relationship_note", "conditional_relationship_field", "track_artist_note", "track_artist_applicability_note"}, qqMusicSelectionFields...)
+	for _, key := range keys {
+		if r.URL.Path == "/review/qqmusic/select" && p.Error == "" && slices.Contains(qqMusicSelectionFields, key) {
+			continue
+		}
 		if key == "relationship_note" && p.Job.RecordingIdentityDraft() == nil && p.Job.RecordingRelationshipObservation() == nil {
 			continue // Keep the independent legacy relationship form unchanged.
 		}

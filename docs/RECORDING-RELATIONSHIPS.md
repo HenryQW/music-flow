@@ -18,7 +18,7 @@ The observation request itself still consumes no field consent.
 | Fresh inventory | Save every supported fresh position, separate recording/release-track identifiers, totals, exact titles and supplied durations. |
 | Exact recording | Require the exact requested returned recording identifier; save its complete supported direct recording/work relationship evidence. |
 | Authority | Supply no accepted field provenance, title resolution, role/work decision, layout, classification or classical mapping authority. |
-| Requests | Reuse existing fresh release and exact recording operations, bounded parsers, pacing, timeout, one transport retry and two-job admission. |
+| Requests | Reuse existing fresh release and exact recording operations, bounded parsers, pacing, timeout, one transport retry and two-job admission. If the performed work has a parent, request up to eight exact work relationship lists. |
 | Limits | Keep 131,072 encoded selected-observation bytes and 524,288 encoded job bytes. Check current and projected state. |
 
 The application saves core edits against the earlier displayed proposal before it retires this path's previous relationship observation.
@@ -34,8 +34,9 @@ flowchart TD
     D --> E[Fresh complete supported inventory]
     E --> F[Compare every position and supplied duration]
     F --> G[Request exact bound recording]
-    G --> H[Save complete UNAPPROVED observation only]
-    H --> I[Read-only escaped display]
+    G --> H[Fetch bounded parent work lists when present]
+    H --> J[Save complete UNAPPROVED observation only]
+    J --> I[Read-only escaped display]
 ```
 
 ## Revalidation and failures

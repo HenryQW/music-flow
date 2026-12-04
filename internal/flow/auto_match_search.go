@@ -13,10 +13,23 @@ import (
 
 // AutoMatchResult contains discovery evidence only; it does not approve identity.
 type AutoMatchResult struct {
-	Status     string
-	Summary    string
-	Attempts   []string
-	Candidates []string
+	Status           string
+	Summary          string
+	Attempts         []string
+	Candidates       []string
+	Searches         []AutoMatchSearch `json:",omitempty"`
+	MatchingToken    string            `json:",omitempty"`
+	HistoryTruncated bool              `json:",omitempty"`
+	OmittedSearches  int               `json:",omitempty"`
+}
+
+// AutoMatchSearch retains one ordered provider response, including non-matches.
+type AutoMatchSearch struct {
+	Provider, Store, Title, Artist, Query, Failure string
+	Skipped                                        int
+	Omitted                                        int                     `json:",omitempty"`
+	ITunes                                         []Candidate             `json:",omitempty"`
+	Recordings                                     []RecordingSearchResult `json:",omitempty"`
 }
 
 type autoSearchTerms struct{ title, artist string }
@@ -211,6 +224,11 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 				var skipped int
 				var err error
 				found, skipped, err = s.Catalogue.Search(ctx, store, itunesQuery, false)
+				attempt := AutoMatchSearch{Provider: "iTunes", Store: store, Title: term.title, Artist: term.artist, Query: itunesQuery, Skipped: skipped, ITunes: found}
+				if err != nil {
+					attempt.Failure = clip(err.Error())
+				}
+				result.Searches = append(result.Searches, attempt)
 				result.Attempts = append(result.Attempts, fmt.Sprintf("iTunes %s: %s / %s", store, term.title, term.artist))
 				if err != nil {
 					found = nil
@@ -248,6 +266,11 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 		}
 		if !failed["MusicBrainz"] {
 			records, err := s.MusicBrainz.searchRecordings(ctx, query)
+			attempt := AutoMatchSearch{Provider: "MusicBrainz", Title: term.title, Artist: term.artist, Query: query, Recordings: records}
+			if err != nil {
+				attempt.Failure = clip(err.Error())
+			}
+			result.Searches = append(result.Searches, attempt)
 			result.Attempts = append(result.Attempts, fmt.Sprintf("MusicBrainz: %s / %s", term.title, term.artist))
 			if err != nil {
 				if err := fail("MusicBrainz", err); err != nil {

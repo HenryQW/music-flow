@@ -39,6 +39,7 @@ type LRCLIBLyricSelection struct {
 // approves lyrics, a field or an instrumental decision.
 type LRCLIBLyricOutcome struct {
 	Selection LRCLIBLyricSelection
+	Record    LRCLIBResult
 	// Status is "candidate" (exact match with lyrics), "review" (Reasons
 	// name each ambiguity) or "instrumental-flag" (provider flag only).
 	Status  string
@@ -200,7 +201,7 @@ func readLRCLIBRecord(body []byte, id int64) (lrclibRecord, error) {
 // consistent lyrics, becomes a candidate.
 func evaluateLRCLIBRecord(j Job, sel LRCLIBLyricSelection, rec lrclibRecord, body []byte) LRCLIBLyricOutcome {
 	sum := sha256.Sum256(body)
-	out := LRCLIBLyricOutcome{Selection: sel, ResponseSHA256: hex.EncodeToString(sum[:])}
+	out := LRCLIBLyricOutcome{Selection: sel, Record: rec.LRCLIBResult, ResponseSHA256: hex.EncodeToString(sum[:])}
 	var reasons []string
 	title, artist, album := j.Shown("TITLE"), j.Shown("ARTIST"), j.Shown("ALBUM")
 	// The summary hasLyricsfile flag has no record counterpart to compare.

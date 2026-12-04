@@ -1,6 +1,6 @@
-# LRCLIB lyric retrieval (disabled)
+# Selected LRCLIB lyric retrieval
 
-This slice retrieves one explicitly selected LRCLIB record by its ID and classifies it for review. It is **disabled**: no route, form, setting or runtime client calls it. Only tests call it, through a fixture transport with synthetic records. LRCLIB lyric content-use stays blocked (see [provider entry](PROVIDER-ENTRY.md#lrclib)).
+Review retrieves one selected LRCLIB record only after the operator records a rights basis and confirms rights for retrieval, retention, embedding and publication, including rebuilds. The operator must establish these rights for each record. Save the primary fields before retrieval; the record action uses saved fields. The service does not establish them. Tests use synthetic records only. See [provider entry](PROVIDER-ENTRY.md#lrclib).
 
 ## Native interface
 
@@ -11,10 +11,12 @@ The [interface reference](https://lrclib.net/docs.txt), read on 28 November 2026
 ```mermaid
 flowchart LR
   S[Saved v2 summary search] -->|operator picks one ID| B[Selection bound to source, summary and search]
-  B -->|recheck at retrieval; stale = refused, no request| F[GET /api/get/id via caller's client]
+  B -->|item rights and recheck| F[GET /api/get/id with shared cooldown]
   F --> P[Strict v1 record parse]
   P --> E{Evaluation}
   E -->|exact, consistent lyrics| C[candidate, unapproved]
+  C -->|identity evidence and choice| A[Normal approval and rebuild snapshot]
+  R -->|identity evidence and choice| A
   E -->|any ambiguity| R[review, with reasons]
   E -->|provider flag only| I[instrumental-flag, no lyrics]
 ```
@@ -26,13 +28,14 @@ flowchart LR
 | Explicit selection | `selectLRCLIBRecord` binds one operator-chosen ID from the saved results. It never chooses a record. |
 | Current result set | Selection needs status `results` from the latest attempt. Results kept after a later failed, empty or interrupted attempt cannot be selected. The retained set must be nonempty, at most 20 results, with unique positive IDs, nonblank titles and artists, valid text and durations, and a result time, query and revision. |
 | Binding | The selection holds the source path and hash, the exact selected summary, and the original query title, artist, time and result revision. Any change, an approval, or missing evidence refuses retrieval before a request. |
-| Request | `retrieveLRCLIBLyrics` takes the HTTP client from its caller and refuses a missing client. It uses a copy of that client with redirects off, so the caller's transport and timeout still apply. A redirect response is refused, and the redirect target gets no request. |
+| Request | Review requires a rights basis and confirmation for this record before dispatch. Record requests share LRCLIB pacing, the durable cooldown and `Retry-After` handling with summary search. Redirects are refused. |
 | Record shape | All 11 documented fields are required, with no unknown or repeated fields. `lyricsfile` must be a string, but its presence shows nothing about lyrics, and the summary `hasLyricsfile` flag is not compared. The ID must equal the selected ID, and `name` must equal `trackName`. The response has a 512 KiB limit, and each lyric text a 64 KiB limit. |
+| Identity changes | The identity shown at retrieval must still match at choice. Approval refuses a changed title, artist or album. |
 | Draft match | The record title and artist must match the current draft title and artist. The record album must match the current draft album; an empty record album cannot confirm the edition. The record duration must be within 2 seconds of the measured source. Otherwise the outcome is `review`. |
 | Competing results | Another saved result is competing when its title and artist match the draft, its album is empty or matches the draft, and its duration is within 2 seconds of the source (or the source is unmeasured). Each competing result sends the outcome to `review`. |
 | Review | The outcome is also `review` when: the record differs from the selected summary; the current title or artist differs from the query; the source duration is unmeasured; the plain or timed text is invalid; the plain and timed texts disagree; or a non-instrumental record has no text. |
 | Instrumental flag | `instrumental: true` with both lyric fields `null` and `hasWordSync: false` gives `instrumental-flag`. It carries no lyric text and is not a Music Flow instrumental decision. A flag with any lyric text, even blank, or with `hasWordSync: true` goes to `review`. A flag on a review with chosen lyrics, or a non-instrumental record on a review with an instrumental draft, also goes to `review`. |
-| No authority | No status approves lyrics, a field or an instrumental decision. Nothing is saved, and the job, files and queue do not change. |
+| Choice and approval | Retrieval saves unapproved evidence. A separate identity confirmation and written evidence select plain or timed text. Normal approval saves the lyrics and provenance for rebuilds. |
 
 The timed and plain text checks reuse the lyric-file rules in `parseLyrics`.
 
@@ -53,8 +56,8 @@ Evidence on 28 November 2026: this command (all 16 LRCLIB tests), `go vet ./inte
 
 ## Limits
 
-- Enabling needs established content rights and an owner decision. It also needs new code: the shared LRCLIB pacing, durable cooldown and `Retry-After` handling, a recheck of actual source bytes under the store lock (as the summary search does), and a reviewed save and approval path.
-- The fixture transport returns only HTTP 200 or 404. The redirect check uses one test transport that counts requests. Rate-limit and server-error handling for this endpoint are not exercised.
+- The operator must establish rights for every record before retrieval. The interface and software licence do not establish third-party rights.
+- Synthetic tests cover record retrieval, review, approval, rebuild, rate limits and stale reviews. No live lyric requests were made for this change.
 - Live response shape, coverage and correct-version matching are not verified.
 - The code does not parse the `lyricsfile` YAML. It cannot show that an instrumental record's Lyricsfile has no lyric lines; only the documented `hasWordSync` flag is checked. The `instrumental-flag` status is therefore a provider observation, never an instrumental decision.
 - Matching uses exact summary equality, word-normalized names and a 2-second duration tolerance. Live data can contain other ambiguities.

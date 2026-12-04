@@ -44,6 +44,7 @@ type RecordingSearch struct {
 	ResultTitle, ResultArtist    string
 	ResultAt                     time.Time
 	ResultRevision               int
+	HistoryOmitted               int                   `json:",omitempty"`
 	Selected                     *RecordingObservation `json:",omitempty"`
 }
 
@@ -449,7 +450,7 @@ func (s *Store) searchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 		p.Status, p.Results, p.ResultTitle, p.ResultArtist, p.ResultAt = "results", results, p.Title, p.Artist, time.Now().UTC()
 		p.ResultMethod, p.ResultImportedID = p.Method, p.ImportedID
 		current.discardConditionalTitleConversion()
-		p.ResultRevision, p.Selected = current.Revision+1, nil
+		p.ResultRevision, p.Selected, p.HistoryOmitted = current.Revision+1, nil, 0
 		current.DraftEditionReuse = nil
 		current.FirstChineseAlbumArtist, current.FirstChineseAlbumArtistPreview, current.FirstChineseAlbumArtistRequest = nil, nil, nil
 		current.DraftDate = nil
