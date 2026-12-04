@@ -5,14 +5,16 @@ This guide covers the local build, a private synthetic run, configuration, revie
 ## Continuous integration
 
 Pull requests and pushes to `main` run the full Linux suite. A new pull request commit cancels older runs for that pull request.
-Sixteen runners share the flow tests. Two runners share the web tests. Each group takes equally spaced names from Go’s sorted list and runs each selected test with all its subtests.
+Four runners share the flow tests. One runner runs the web tests. Each group takes equally spaced names from Go’s sorted list and runs each selected test with all its subtests.
+One package test process uses about one core. Each group builds the test binary once, then runs one process for each core. Each process gets an equal share of the group’s test names. Set `TEST_SLICES` to change the process count.
 One runner checks formatting, runs `go vet`, tests the other packages, and builds the production image. The `linux` check requires every group to pass.
-The workflow can use 19 runners at once. Groups wait when fewer runners are available.
+The workflow can use 6 runners at once. Groups wait when fewer runners are available.
 
-The [serial GitHub run](https://github.com/HenryQW/music-flow/actions/runs/46290123442) took 55 minutes and 18 seconds. Local Linux validation covered all 19 groups, including 1,716 top-level flow tests and 259 web tests.
-The longest local test group took 199.5 seconds. This measures package tests only. GitHub also spends time waiting for runners, building containers, and compiling Go code.
+The [serial GitHub run](https://github.com/HenryQW/music-flow/actions/runs/46290123442) took 55 minutes and 18 seconds. An earlier layout with 19 runners used about 91 runner-minutes in [one run](https://github.com/HenryQW/music-flow/actions/runs/47043322926). Each of those runners used one of its four cores, and each repeated the container build and the compile.
+Local Linux validation at commit `c3ba13dd` covered all five test groups with four cores each, including 1,734 top-level flow tests and 285 web tests.
+The longest local test group took 510 seconds, with module download and compile time. GitHub also spends time waiting for runners and building containers.
 
-To reproduce one group inside the Linux test environment, run `bash .github/ci/test-group.sh flow 1 16` or `bash .github/ci/test-group.sh web 1 2` from the repository root.
+To reproduce one group inside the Linux test environment, run `bash .github/ci/test-group.sh flow 1 4` or `bash .github/ci/test-group.sh web 1 1` from the repository root.
 Use `bash .github/ci/test-group.sh other 1 1` for the formatting, static analysis, and other package tests. The workflow builds the production image separately.
 
 ## Numeric iTunes collection discovery
@@ -739,7 +741,7 @@ The runtime containers had no external network, a read-only checkout and depende
 
 The successful response bodies were 8,040,738–10,489,634 bytes. This remains a client-memory and review-usability concern; no browser layout, browser memory or human review-quality measurement was made. Current regression fixtures use small records for the protected 1,000-member flow and retain bounded 100-member heavy-record stress. Exact final-boundary tests retain both byte limits, preview-number growth, rollback, later unselected growth, malformed previews, stored identity and unknown structured evidence.
 
-**Current limit-change checks.** The full Go suite, `go vet`, focused race checks and independent source review passed offline under the one-GiB limit. The 1,000-member web test saves each complete review through the protected form, refuses duplicate and 1,001-member selections, checks response-gate concurrency and stale display, rolls back a last-member History failure, then approves all members with one consent. It checks saved values, source hashes, queued History, preview consumption, replay refusal, resulting capacity and pause. The bounded heavy-record cases retain current and projected growth refusals.
+**Current limit-change checks.** The full Go suite, `go vet`, focused race checks and independent source review passed offline under the one-GiB limit. The 1,000-member web test starts with 999 saved reviews and saves the last review through the protected form. It refuses duplicate and 1,001-member selections, checks concurrent requests and stale display, rolls back a last-member History failure, then approves all members with one consent. It checks saved values, source hashes, queued History, preview consumption, replay refusal, resulting capacity and pause. The bounded heavy-record cases retain current and projected growth refusals.
 
 A separate synthetic probe used the exact current implementation with normal garbage collection. Three 1,000-member selections passed, with final saved job totals of 3,010,679, 8,380,325 and 8,379,507 bytes; all 3,000 projected records matched the committed records. Two larger results were refused with the prior preview retained. A 25,164,798-byte preview with duplicate member fields was refused before typed member decoding. Across six runtime cases, container peaks ranged from 149,811,200 to 392,773,632 bytes, with no memory-limit or swap events. The worker was paused; no output was published. These measurements do not establish browser usability, real-media performance or whole-service capacity.
 

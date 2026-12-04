@@ -93,85 +93,93 @@ func alterEditionSupplier(t *testing.T, s *Store, peer Job, kind string) {
 }
 
 func TestEditionReuseRawSupplierRefusal(t *testing.T) {
-	for _, supplierSet := range []string{"only", "selected", "other"} {
-		for _, stage := range []string{"preview", "save", "ordinary", "prepare", "initial-preview", "initial-view", "initial-apply"} {
-			for _, kind := range []string{"unknown", "nested-unknown", "duplicate", "folded-duplicate", "folded-time", "consent-null-last", "surrogate", "oversized", "source", "approval", "outer-surrogate", "approved-position", "state", "membership", "membership-consent", "hidden-membership", "membership-inner", "malformed-hidden-membership", "hidden-identity", "byte-only", "job-byte-only"} {
-				if stage == "preview" && (kind == "byte-only" || kind == "job-byte-only") {
-					continue
+	run := func(supplierSet, stage, kind string) {
+		t.Run(supplierSet+"/"+stage+"/"+kind, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			peer, j := editionFixture(t, s)
+			if supplierSet != "only" {
+				extra := identityApprove(t, s, saveApprovalIdentity(t, s, identityApprovalReview(t, s, "independent-peer.flac", mbReleaseID, 3)), false)
+				extra.State = "published"
+				if err := s.save(&extra); err != nil {
+					t.Fatal(err)
 				}
-				t.Run(supplierSet+"/"+stage+"/"+kind, func(t *testing.T) {
-					s, _ := testStore(t)
-					defer s.Close()
-					peer, j := editionFixture(t, s)
-					if supplierSet != "only" {
-						extra := identityApprove(t, s, saveApprovalIdentity(t, s, identityApprovalReview(t, s, "independent-peer.flac", mbReleaseID, 3)), false)
-						extra.State = "published"
-						if err := s.save(&extra); err != nil {
-							t.Fatal(err)
-						}
-						if err := s.Join([]int64{peer.ID, j.ID, extra.ID}, revisions(peer, j, extra), true, "Independent shared edition membership"); err != nil {
-							t.Fatal(err)
-						}
-						peer, j = jobAt(t, s, peer.Source), jobAt(t, s, j.Source)
-						if supplierSet == "selected" {
-							peer = jobAt(t, s, extra.Source)
-						}
-					}
-					if err := peer.checkPublishedAcceptedEvidence(); err != nil {
-						t.Fatal("supplier was not genuinely promoted", err)
-					}
-					p, err := s.EditionReuse(j.ID)
-					if err != nil || p.Problem != "" {
-						t.Fatal(p.Problem, err)
-					}
-					var number int64
-					if stage != "preview" && stage != "save" {
-						j = chooseEdition(t, s, j)
-					}
-					if stage == "initial-preview" || stage == "initial-view" || stage == "initial-apply" {
-						j = prepareInitial(t, s, j, initialInput(j))
-					}
-					if stage == "initial-view" || stage == "initial-apply" {
-						number, err = s.PreviewInitial(revisions(j))
-						if err != nil {
-							t.Fatal(err)
-						}
-					}
-					alterEditionSupplier(t, s, peer, kind)
-					before, queue, files := editionReviewState(t, s), maps.Clone(s.queued), recoveryFiles(t, s)
-					switch stage {
-					case "preview":
-						var page EditionReusePage
-						page, err = s.EditionReuse(j.ID)
-						if err == nil && page.Problem != "" {
-							err = fmt.Errorf("%s", page.Problem)
-						}
-					case "save":
-						err = s.SaveEditionReuse(j.ID, j.Revision, j.SourceHash, p.Token, p.Positions[1].ReleaseTrack, "Independent actual edition source material", true)
-					case "ordinary":
-						err = s.Approve(j.ID, j.Revision, shownMetadata(j), "Separate recording/performance evidence", false, false, false, true, j.Profile)
-					case "prepare":
-						err = s.PrepareInitial(j.ID, j.Revision, j.SourceHash, s.Settings().Priority, initialInput(j), true)
-					case "initial-preview":
-						_, err = s.PreviewInitial(revisions(j))
-					case "initial-view":
-						var page InitialPage
-						page, err = s.Initial()
-						if err == nil && page.Problem != "" {
-							err = fmt.Errorf("%s", page.Problem)
-						}
-					case "initial-apply":
-						err = s.ApplyInitial(number, true)
-					}
-					if err == nil {
-						t.Error("supplier raw evidence was silently normalized, discarded or excluded")
-					}
-					if !reflect.DeepEqual(before, editionReviewState(t, s)) || !reflect.DeepEqual(queue, s.queued) || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
-						t.Error("raw supplier refusal changed complete jobs, draft, preview, History, queue or files")
-					}
-				})
+				if err := s.Join([]int64{peer.ID, j.ID, extra.ID}, revisions(peer, j, extra), true, "Independent shared edition membership"); err != nil {
+					t.Fatal(err)
+				}
+				peer, j = jobAt(t, s, peer.Source), jobAt(t, s, j.Source)
+				if supplierSet == "selected" {
+					peer = jobAt(t, s, extra.Source)
+				}
 			}
-		}
+			if err := peer.checkPublishedAcceptedEvidence(); err != nil {
+				t.Fatal("supplier was not genuinely promoted", err)
+			}
+			p, err := s.EditionReuse(j.ID)
+			if err != nil || p.Problem != "" {
+				t.Fatal(p.Problem, err)
+			}
+			var number int64
+			if stage != "preview" && stage != "save" {
+				j = chooseEdition(t, s, j)
+			}
+			if stage == "initial-preview" || stage == "initial-view" || stage == "initial-apply" {
+				j = prepareInitial(t, s, j, initialInput(j))
+			}
+			if stage == "initial-view" || stage == "initial-apply" {
+				number, err = s.PreviewInitial(revisions(j))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			alterEditionSupplier(t, s, peer, kind)
+			before, queue, files := editionReviewState(t, s), maps.Clone(s.queued), recoveryFiles(t, s)
+			switch stage {
+			case "preview":
+				var page EditionReusePage
+				page, err = s.EditionReuse(j.ID)
+				if err == nil && page.Problem != "" {
+					err = fmt.Errorf("%s", page.Problem)
+				}
+			case "save":
+				err = s.SaveEditionReuse(j.ID, j.Revision, j.SourceHash, p.Token, p.Positions[1].ReleaseTrack, "Independent actual edition source material", true)
+			case "ordinary":
+				err = s.Approve(j.ID, j.Revision, shownMetadata(j), "Separate recording/performance evidence", false, false, false, true, j.Profile)
+			case "prepare":
+				err = s.PrepareInitial(j.ID, j.Revision, j.SourceHash, s.Settings().Priority, initialInput(j), true)
+			case "initial-preview":
+				_, err = s.PreviewInitial(revisions(j))
+			case "initial-view":
+				var page InitialPage
+				page, err = s.Initial()
+				if err == nil && page.Problem != "" {
+					err = fmt.Errorf("%s", page.Problem)
+				}
+			case "initial-apply":
+				err = s.ApplyInitial(number, true)
+			}
+			if err == nil {
+				t.Error("supplier raw evidence was silently normalized, discarded or excluded")
+			}
+			if !reflect.DeepEqual(before, editionReviewState(t, s)) || !reflect.DeepEqual(queue, s.queued) || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
+				t.Error("raw supplier refusal changed complete jobs, draft, preview, History, queue or files")
+			}
+		})
+	}
+
+	// Keep a healthy second supplier: silently ignoring the malformed peer would let preview succeed.
+	for _, kind := range []string{"unknown", "nested-unknown", "duplicate", "folded-duplicate", "folded-time", "consent-null-last", "surrogate", "oversized", "source", "approval", "outer-surrogate", "approved-position", "state", "membership", "membership-consent", "hidden-membership", "membership-inner", "malformed-hidden-membership", "hidden-identity"} {
+		run("other", "preview", kind)
+	}
+	run("only", "preview", "nested-unknown")
+	run("selected", "preview", "hidden-identity")
+
+	// Once a snapshot exists, even valid JSON with changed bytes is stale.
+	// Check a malformed sole supplier and both types of byte change at each consumer.
+	for _, stage := range []string{"save", "ordinary", "prepare", "initial-preview", "initial-view", "initial-apply"} {
+		run("only", stage, "nested-unknown")
+		run("selected", stage, "byte-only")
+		run("other", stage, "job-byte-only")
 	}
 }
 

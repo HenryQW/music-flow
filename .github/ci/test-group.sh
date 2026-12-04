@@ -29,16 +29,37 @@ if ! [[ $package == flow || $package == web ]] ||
   exit 1
 fi
 
+# One package test process uses one core. Build the test binary once, then run
+# one process per core, each with its own slice of the group.
+slices=${TEST_SLICES:-$(nproc)}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+go test -vet=off -c -o "$work/package.test" "./internal/$package"
+cd "internal/$package"
+
 # Go lists complete top-level names. Each matching parent runs all its subtests.
-pattern=$(go test -vet=off -list '^(Test|Example|Fuzz)' "./internal/$package" |
-  LC_ALL=C sort |
-  awk -v group="$group" -v groups="$groups" '
+names=$("$work/package.test" -test.list '^(Test|Example|Fuzz)')
+mapfile -t patterns < <(LC_ALL=C sort <<< "$names" |
+  awk -v group="$group" -v groups="$groups" -v slices="$slices" '
     /^(Test|Example|Fuzz)[^[:space:]]*$/ && (count++ % groups + 1 == group) {
-      printf "%s%s", separator, $0
-      separator = "|"
-    }')
-if [[ -z $pattern ]]; then
+      slice = selected++ % slices
+      pattern[slice] = pattern[slice] (pattern[slice] == "" ? "" : "|") $0
+    }
+    END { for (slice = 0; slice < slices; slice++) if (pattern[slice] != "") print pattern[slice] }')
+if (( ${#patterns[@]} == 0 )); then
   echo "No $package tests selected for group $group." >&2
   exit 1
 fi
-go test -vet=off -count=1 -timeout=75m -run "^($pattern)$" "./internal/$package"
+pids=()
+for slice in "${!patterns[@]}"; do
+  "$work/package.test" -test.timeout=75m ${TEST_VERBOSE:+-test.v} \
+    -test.run "^(${patterns[slice]})$" > "$work/$slice.log" 2>&1 &
+  pids+=("$!")
+done
+status=0
+for slice in "${!pids[@]}"; do
+  wait "${pids[slice]}" || status=1
+  printf 'Slice %d of %d:\n' "$((slice + 1))" "${#pids[@]}"
+  cat "$work/$slice.log"
+done
+exit "$status"
