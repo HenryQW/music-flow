@@ -11,13 +11,38 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func settleNow(t *testing.T) {
+	witnessOn(t)
 	settle := witnessSettle
 	witnessSettle = 0
 	t.Cleanup(func() { witnessSettle = settle })
+}
+
+// witnessOn admits the file system of the test temp folder, which may be overlay or tmpfs.
+func witnessOn(t *testing.T) {
+	var st unix.Statfs_t
+	if e := unix.Statfs(os.TempDir(), &st); e != nil {
+		t.Fatal(e)
+	}
+	listed := witnessFileSystems
+	witnessFileSystems = map[int64]bool{int64(st.Type): true}
+	t.Cleanup(func() { witnessFileSystems = listed })
+}
+
+func witnessCtx(t *testing.T, s *Store) context.Context {
+	return context.WithValue(t.Context(), statWitnessKey{}, &statWitness{db: s.db})
+}
+
+func sha(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 func countReads(t *testing.T) map[string]int {
@@ -256,7 +281,8 @@ func TestWitnessNotWrittenForFileChangedDuringHash(t *testing.T) {
 	if e := os.WriteFile(p, []byte("first bytes"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	ctx := context.WithValue(t.Context(), statWitnessKey{}, &statWitness{db: s.db})
+	witnessOn(t)
+	ctx := witnessCtx(t, s)
 	reads := countReads(t)
 	check := func(step string, wantReads int) error {
 		t.Helper()
@@ -294,5 +320,151 @@ func TestWitnessNotWrittenForFileChangedDuringHash(t *testing.T) {
 	}
 	if e := check("settled and unchanged", 0); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestRepeatedParentStopAtSameFileMovesOn(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	putSource(t, s, "A/Album/01 A.m4a", releaseTags("1/1", "1/1", "A"))
+	putSource(t, s, "B/Album/01 B.m4a", releaseTags("1/1", "1/1", "B"))
+	original := digest
+	defer func() { digest = original }()
+	var stop context.CancelFunc
+	digest = func(r io.Reader) (string, error) {
+		if cr, ok := r.(contextReader); ok {
+			if f := hashReaderFile(cr.r); f != nil && f.Name() == "A/Album/01 A.m4a" {
+				stop()
+				<-cr.ctx.Done()
+			}
+		}
+		return original(r)
+	}
+	for pass := 1; pass <= 3; pass++ {
+		var ctx context.Context
+		ctx, stop = context.WithCancel(t.Context())
+		s.Scan(ctx)
+		stop()
+	}
+	if j := jobAt(t, s, "B/Album/01 B.m4a"); j.ID == 0 {
+		t.Fatal("after 3 passes stopped at A, B has no job: the scan stalls at A")
+	}
+}
+
+func TestWitnessComparesEveryStatValue(t *testing.T) {
+	settleNow(t)
+	s, _ := testStore(t)
+	defer s.Close()
+	p := filepath.Join(s.OutputPath, "witness.bin")
+	data := []byte("saved bytes")
+	if e := os.WriteFile(p, data, 0600); e != nil {
+		t.Fatal(e)
+	}
+	ctx := witnessCtx(t, s)
+	if _, _, e := scanHash(ctx, s.output, "witness.bin"); e != nil {
+		t.Fatal(e)
+	}
+	for _, field := range []string{"", "dev", "ino", "size", "mtime_ns", "ctime_ns"} {
+		t.Run("changed "+field, func(t *testing.T) {
+			// The row vouches for other bytes; only a full read returns the real hash.
+			q := "UPDATE file_witness SET hash='stale'"
+			if field != "" {
+				q += fmt.Sprintf(", %s=%s+1", field, field)
+			}
+			if _, e := s.db.Exec(q); e != nil {
+				t.Fatal(e)
+			}
+			got, _, e := scanHash(ctx, s.output, "witness.bin")
+			if e != nil {
+				t.Fatal(e)
+			}
+			want := sha(data)
+			if field == "" {
+				want = "stale"
+			}
+			if got != want {
+				t.Fatalf("row with %q changed returned %q, want %q", field, got, want)
+			}
+		})
+	}
+	t.Run("stat of the open file, not the path", func(t *testing.T) {
+		if e := os.WriteFile(filepath.Join(s.OutputPath, "other.bin"), []byte("other"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if _, _, e := scanHash(ctx, s.output, "witness.bin"); e != nil {
+			t.Fatal(e)
+		}
+		f, e := openRegular(s.output, "other.bin")
+		if e != nil {
+			t.Fatal(e)
+		}
+		// The path still matches its row, but the open file is another one.
+		got, _, e := (&statWitness{db: s.db}).hash(t.Context(), s.output, "witness.bin", f)
+		if e != nil || got != sha([]byte("other")) {
+			t.Fatalf("open file other.bin at the witness.bin row: %q, %v", got, e)
+		}
+	})
+}
+
+func TestWitnessOnlyOnListedFileSystems(t *testing.T) {
+	settleNow(t)
+	witnessFileSystems = map[int64]bool{}
+	s, _ := testStore(t)
+	defer s.Close()
+	if e := os.WriteFile(filepath.Join(s.OutputPath, "witness.bin"), []byte("bytes"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	ctx := witnessCtx(t, s)
+	reads := countReads(t)
+	for range 2 {
+		if _, _, e := scanHash(ctx, s.output, "witness.bin"); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var rows int
+	if e := s.db.QueryRow("SELECT count(*) FROM file_witness").Scan(&rows); e != nil {
+		t.Fatal(e)
+	}
+	if reads["witness.bin"] != 2 || rows != 0 {
+		t.Fatalf("unlisted file system: %d full reads of 2, %d rows", reads["witness.bin"], rows)
+	}
+}
+
+// A write to a mapped page that is still dirty changes bytes without a new ctime.
+func TestWitnessReadsDirtyMappedPage(t *testing.T) {
+	witnessOn(t)
+	s, _ := testStore(t)
+	defer s.Close()
+	p := filepath.Join(s.OutputPath, "mapped.bin")
+	if e := os.WriteFile(p, make([]byte, 64<<10), 0600); e != nil {
+		t.Fatal(e)
+	}
+	f, e := os.OpenFile(p, os.O_RDWR, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer f.Close()
+	m, e := unix.Mmap(int(f.Fd()), 0, 64<<10, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer unix.Munmap(m)
+	m[100] = 'X'
+	info, e := os.Stat(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	time.Sleep(time.Until(time.Unix(0, info.Sys().(*syscall.Stat_t).Ctim.Nano()).Add(2100 * time.Millisecond)))
+	ctx := witnessCtx(t, s)
+	if _, _, e = scanHash(ctx, s.output, "mapped.bin"); e != nil {
+		t.Fatal(e)
+	}
+	m[100] = 'Y'
+	got, _, e := scanHash(ctx, s.output, "mapped.bin")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if want := sha(m); got != want {
+		t.Fatal("a second write to a dirty mapped page returned the hash of the earlier bytes")
 	}
 }

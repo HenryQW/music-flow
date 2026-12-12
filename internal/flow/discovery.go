@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 const DiscoveryInterval = 5 * time.Minute
@@ -290,10 +292,13 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 		if errors.Is(fileErr, errScanNotInspected) {
 			return fileErr
 		}
-		// A stopped pass keeps the cursor before this file so the next pass reads it.
-		if fileErr != nil && ctx.Err() != nil {
+		// A stopped pass keeps the cursor before this file so the next pass reads it,
+		// but a second stop in a row at the same file moves on so it cannot stall the scan.
+		if fileErr != nil && ctx.Err() != nil && s.scanStoppedAt != rel {
+			s.scanStoppedAt = rel
 			return errors.Join(ctx.Err(), fileErr)
 		}
+		s.scanStoppedAt = ""
 		if fileErr != nil {
 			problem(rel, fileErr)
 		}
@@ -397,10 +402,20 @@ type statWitness struct {
 	pending [][]any
 }
 
-// A write in the same timestamp tick as the read keeps ctime, so a fresh file gets no row; covers 2-second filesystem timestamps.
-var witnessSettle = 2 * time.Second
+// A write through a dirty mapped page, or one write call that spans the read, changes bytes
+// without a new ctime. Only a file whose ctime is older than the default 30-second dirty
+// page expiry, with a wide margin, gets a row.
+var witnessSettle = 10 * time.Minute
+
+// Witness-sound file systems update ctime on every write fault after writeback, keep it
+// apart from mtime, and keep inode numbers stable. vfat and exfat set ctime with mtime;
+// tmpfs never writes back a mapped page. All other types hash in full every time.
+var witnessFileSystems = map[int64]bool{unix.EXT4_SUPER_MAGIC: true, unix.XFS_SUPER_MAGIC: true, unix.BTRFS_SUPER_MAGIC: true}
 
 func (w *statWitness) hash(ctx context.Context, root *os.Root, rel string, f *os.File) (string, fs.FileInfo, error) {
+	if !witnessSound(f) {
+		return scanHashOpened(ctx, f)
+	}
 	if info, e := f.Stat(); e == nil {
 		st := info.Sys().(*syscall.Stat_t)
 		var dev, ino, size, mtime, ctime int64
@@ -430,6 +445,19 @@ func (w *statWitness) hash(ctx context.Context, root *os.Root, rel string, f *os
 		}
 	}
 	return hash, after, nil
+}
+
+func witnessSound(f *os.File) bool {
+	c, err := f.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var st unix.Statfs_t
+	var statErr error
+	if err = c.Control(func(fd uintptr) { statErr = unix.Fstatfs(int(fd), &st) }); err != nil || statErr != nil {
+		return false
+	}
+	return witnessFileSystems[int64(st.Type)]
 }
 
 const witnessInsert = "INSERT OR REPLACE INTO file_witness VALUES(?, ?, ?, ?, ?, ?, ?, ?)"

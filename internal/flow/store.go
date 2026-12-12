@@ -529,6 +529,7 @@ type Store struct {
 	autoMatchSearch       func(context.Context, Job) (AutoMatchResult, error)
 	autoMatchCursor       int64
 	scanMu                sync.Mutex
+	scanStoppedAt         string         // Last file where a stopped pass kept the cursor, protected by scanMu.
 	scanWake              chan struct{}  // Wakes scheduled discovery after a scan intent acknowledgement.
 	activeScanIntent      atomic.Int64   // Intent of the scan copy that this process is inspecting now.
 	lidarrInspections     map[int64]bool // Active report IDs, protected by mu.
