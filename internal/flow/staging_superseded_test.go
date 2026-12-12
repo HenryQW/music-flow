@@ -248,6 +248,38 @@ func TestSupersededStagingKeepsUnverifiedCopies(t *testing.T) {
 		t.Fatalf("archive read failure: removed %t, log %q", removed, logged)
 	}
 
+	if os.Geteuid() == 0 {
+		t.Fatal("non-root required")
+	}
+	unreadable := stage("unreadable", string(sourceBytes))
+	if err := os.Chmod(filepath.Join(staging, unreadable, "source.flac"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if removed, _ := pass(unreadable); removed {
+		t.Fatal("copy that cannot be read was removed")
+	}
+
+	// Several folders, so a check order that unlinks early cannot depend on one directory order.
+	var mixed []string
+	for _, suffix := range []string{"mixed-a", "mixed-b", "mixed-c"} {
+		name := stage(suffix, string(sourceBytes))
+		for _, f := range []string{"source.m4a", "source.mp3", "source.wav"} {
+			if err := os.WriteFile(filepath.Join(staging, name, f), sourceBytes, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(staging, name, "source.ogg"), []byte("bytes that differ"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		mixed = append(mixed, name)
+	}
+	s.removeSupersededStaging()
+	for _, name := range mixed {
+		if entries, err := os.ReadDir(filepath.Join(staging, name)); err != nil || len(entries) != 5 {
+			t.Fatalf("mixed folder %s: %d entries left, %v", name, len(entries), err)
+		}
+	}
+
 	shared := stage("shared", string(sourceBytes))
 	source(t, s, "mp3")
 	if _, err := s.Scan(context.Background()); err != nil {
@@ -265,5 +297,14 @@ func TestSupersededStagingKeepsUnverifiedCopies(t *testing.T) {
 	save(other)
 	if removed, _ := pass(shared); removed {
 		t.Fatal("stage named by the pending journal of another job was removed")
+	}
+
+	unsafe := stage("unsafe", string(sourceBytes))
+	if _, err := s.db.Exec("UPDATE jobs SET body=json_set(body, '$.Pending', 'not an object') WHERE id=?", other.ID); err != nil {
+		t.Fatal(err)
+	}
+	removed, logged = pass(unsafe)
+	if removed || !strings.Contains(logged, "kept publication staging "+unsafe+": journal check:") {
+		t.Fatalf("journal check failure: removed %t, log %q", removed, logged)
 	}
 }
