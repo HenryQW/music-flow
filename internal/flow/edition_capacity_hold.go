@@ -292,18 +292,70 @@ type publicationGuardConflict struct{ error }
 
 func (e publicationGuardConflict) Unwrap() error { return e.error }
 
-// Both a database and its writer transaction run the same blanket guard.
-func checkOtherPublications(q interface {
-	Query(string, ...any) (*sql.Rows, error)
-}, currentID int64) error {
-	rows, err := q.Query(`SELECT j.id, j.source, json_valid(j.body),
+// lower equals strings.EqualFold here because "pending" folds only in ASCII;
+// instr on a BLOB finds a NUL that text functions stop at.
+const publicationGuardJob = `CASE WHEN json_valid(NEW.body) THEN json_type(NEW.body) <> 'object' OR EXISTS(SELECT 1
+	FROM json_each(CASE WHEN json_valid(NEW.body) THEN NEW.body ELSE '{}' END)
+	WHERE instr(CAST(key AS BLOB), x'00') > 0 OR (lower(key) = 'pending' AND type <> 'null')) ELSE 1 END`
+
+// INSERT OR REPLACE skips the delete trigger, so the insert trigger clears NEW.id.
+const publicationGuardSchema = `
+ CREATE TABLE IF NOT EXISTS publication_guard(job INTEGER PRIMARY KEY);
+ CREATE TRIGGER IF NOT EXISTS publication_guard_insert AFTER INSERT ON jobs BEGIN
+  DELETE FROM publication_guard WHERE job=NEW.id;
+  INSERT INTO publication_guard(job) SELECT NEW.id WHERE ` + publicationGuardJob + `;
+ END;
+ CREATE TRIGGER IF NOT EXISTS publication_guard_update AFTER UPDATE ON jobs BEGIN
+  DELETE FROM publication_guard WHERE job IN (OLD.id, NEW.id);
+  INSERT INTO publication_guard(job) SELECT NEW.id WHERE ` + publicationGuardJob + `;
+ END;
+ CREATE TRIGGER IF NOT EXISTS publication_guard_delete AFTER DELETE ON jobs BEGIN
+  DELETE FROM publication_guard WHERE job=OLD.id;
+ END;
+`
+
+func createPublicationGuard(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var present int
+	if err = tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE (type='table' AND name='publication_guard')
+		OR (type='trigger' AND tbl_name='jobs' AND name IN ('publication_guard_insert','publication_guard_update','publication_guard_delete'))`).Scan(&present); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(publicationGuardSchema); err != nil {
+		return err
+	}
+	if present < 4 { // the table and its three triggers
+		if _, err = tx.Exec(`INSERT OR IGNORE INTO publication_guard(job) SELECT NEW.id FROM jobs AS NEW WHERE ` + publicationGuardJob); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+const publicationGuardSQL = `SELECT j.id, j.source, json_valid(j.body),
 		CASE WHEN json_valid(j.body) THEN json_type(j.body) END,
 		h.body_hash,
 		CASE WHEN h.body_hash IS NOT NULL AND octet_length(j.body) <= ? THEN j.body END,
 		CASE WHEN length(k.key) <= 256 THEN k.key END, k.type
 		FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
 		LEFT JOIN json_each(CASE WHEN json_valid(j.body) THEN j.body ELSE '{}' END) k ON true
-		WHERE j.id<>? ORDER BY j.id`, MaxInitialRecordBytes, currentID)
+		WHERE j.id IN (SELECT job FROM publication_guard UNION SELECT job FROM edition_capacity_holds) AND j.id<>? ORDER BY j.id`
+
+// Both a database and its writer transaction run the same blanket guard.
+func checkOtherPublications(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, currentID int64) error {
+	return checkPublicationRows(q, publicationGuardSQL, currentID)
+}
+
+func checkPublicationRows(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, query string, currentID int64) error {
+	rows, err := q.Query(query, MaxInitialRecordBytes, currentID)
 	if err != nil {
 		return err
 	}
