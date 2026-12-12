@@ -290,6 +290,10 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 		if errors.Is(fileErr, errScanNotInspected) {
 			return fileErr
 		}
+		// A stopped pass keeps the cursor before this file so the next pass reads it.
+		if fileErr != nil && ctx.Err() != nil {
+			return errors.Join(ctx.Err(), fileErr)
+		}
 		if fileErr != nil {
 			problem(rel, fileErr)
 		}
@@ -378,7 +382,71 @@ func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMis
 		}
 		return "", nil, e
 	}
+	if w, ok := ctx.Value(statWitnessKey{}).(*statWitness); ok {
+		return w.hash(ctx, root, rel, f)
+	}
 	return scanHashOpened(ctx, f)
+}
+
+type statWitnessKey struct{}
+
+type statWitness struct {
+	db *sql.DB
+	// Startup collects rows and commits them in one transaction: one fsync, not one per file.
+	batch   bool
+	pending [][]any
+}
+
+// A write in the same timestamp tick as the read keeps ctime, so a fresh file gets no row; covers 2-second filesystem timestamps.
+var witnessSettle = 2 * time.Second
+
+func (w *statWitness) hash(ctx context.Context, root *os.Root, rel string, f *os.File) (string, fs.FileInfo, error) {
+	if info, e := f.Stat(); e == nil {
+		st := info.Sys().(*syscall.Stat_t)
+		var dev, ino, size, mtime, ctime int64
+		var hash string
+		e = w.db.QueryRowContext(ctx, "SELECT dev, ino, size, mtime_ns, ctime_ns, hash FROM file_witness WHERE root=? AND path=?", root.Name(), rel).
+			Scan(&dev, &ino, &size, &mtime, &ctime, &hash)
+		if e == nil && dev == int64(st.Dev) && ino == int64(st.Ino) && size == info.Size() && mtime == info.ModTime().UnixNano() && ctime == st.Ctim.Nano() {
+			if e := f.Close(); e != nil {
+				return "", nil, scanHashCloseError{fmt.Errorf("close hashed file: %w", e)}
+			}
+			return hash, info, nil
+		}
+	}
+	start := time.Now()
+	hash, after, e := scanHashOpened(ctx, f)
+	if e != nil {
+		return "", nil, e
+	}
+	st := after.Sys().(*syscall.Stat_t)
+	if start.Sub(time.Unix(0, st.Ctim.Nano())) >= witnessSettle {
+		row := []any{root.Name(), rel, int64(st.Dev), int64(st.Ino), after.Size(), after.ModTime().UnixNano(), st.Ctim.Nano(), hash}
+		if w.batch {
+			w.pending = append(w.pending, row)
+		} else {
+			// A failed write only costs a full hash at the next check.
+			_, _ = w.db.ExecContext(ctx, witnessInsert, row...)
+		}
+	}
+	return hash, after, nil
+}
+
+const witnessInsert = "INSERT OR REPLACE INTO file_witness VALUES(?, ?, ?, ?, ?, ?, ?, ?)"
+
+// A failed flush only costs full hashes at the next start.
+func (w *statWitness) flush() {
+	tx, err := w.db.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	for _, row := range w.pending {
+		if _, err = tx.Exec(witnessInsert, row...); err != nil {
+			return
+		}
+	}
+	_ = tx.Commit()
 }
 
 func scanHashOpened(ctx context.Context, f *os.File) (hash string, witness fs.FileInfo, resultErr error) {
@@ -459,7 +527,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	if !utf8.ValidString(rel) {
 		return false, errors.New("source path is not valid UTF-8; skipped without saving a job")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithValue(ctx, statWitnessKey{}, &statWitness{db: s.db}), 30*time.Second)
 	defer cancel()
 	s.mu.Lock()
 	if e := s.scanHold(); e != nil {
