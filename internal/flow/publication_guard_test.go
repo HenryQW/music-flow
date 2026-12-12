@@ -99,6 +99,24 @@ func TestPublicationGuardSeesEveryBlock(t *testing.T) {
 	}
 }
 
+func TestPublicationGuardTriggersFollowJobRows(t *testing.T) {
+	s, _ := testStore(t)
+	execAll(t, s, `INSERT INTO jobs VALUES(1,'a','{"Pending":{}}'),(2,'b','{"ID":2,"Pending":null}')`)
+	if guardRows(t, s, `WHERE job=2`) != 0 {
+		t.Fatal("a null Pending field added a guard row")
+	}
+	requireGuardAgrees(t, s, 0, true)
+	// The update trigger's OLD.id branch cannot run: renumbering aborts first.
+	if _, err := s.db.Exec(`UPDATE jobs SET id=3 WHERE id=1`); err == nil || guardRows(t, s, `WHERE job=1`) != 1 {
+		t.Fatalf("a renumbered job moved its guard row: %v", err)
+	}
+	execAll(t, s, `DELETE FROM jobs WHERE id=1`)
+	if guardRows(t, s, ``) != 0 {
+		t.Fatal("a deleted job kept its guard row")
+	}
+	requireGuardAgrees(t, s, 0, false)
+}
+
 func TestPublicationGuardBackfillsOnceAfterUpgrade(t *testing.T) {
 	s, reopen, j := retryFixture(t, true)
 	defer func() { s.Close() }()
