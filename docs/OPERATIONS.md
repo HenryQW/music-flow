@@ -863,7 +863,7 @@ flowchart LR
   Source[Current source proposal] --> Approval[Explicit approval]
   Approval --> Saved[Saved tags]
   Saved --> Check[Write and read back in staging]
-  Check -->|Exact values and valid audio|Publish[Publish copy]
+  Check -->|Matching values and valid audio|Publish[Publish copy]
   Check -->|Changed or missing value|Stop[Fail and keep previous copy]
 ```
 
@@ -876,12 +876,13 @@ The probe used `go.senan.xyz/taglib v0.15.0`, whose bundled TagLib is 2.1.1, wit
 | Two distinct values with Chinese or Japanese text in each of `COMPOSER`, `CONDUCTOR`, `PERFORMER`, `WORK`, `MOVEMENTNAME` | Exact values and order | Exact values and order |
 | `MOVEMENTNUMBER=2`, `MOVEMENTCOUNT=4` | Exact | Exact |
 | Two values in `PERFORMER:VIOLIN` | Exact | Key absent, although the write reports success |
+| `TRACKNUMBER=03`, `DISCNUMBER=01/02` | Exact | `3`, `1/2` |
 | `MOVEMENTNUMBER`: `02`, `2/4`, `Allegro` | Exact | `2`, `2`, `0`, respectively |
 | `MOVEMENTCOUNT`: `04`, `4/8`, `Allegro`, `65536`, `-1` | Exact | `4`, `4`, `0`, `0`, `-1`, respectively |
 | `MOVEMENTNUMBER=[2,3]`, `MOVEMENTCOUNT=[4,5]` | Both values kept | Only the first value kept |
 | One synthetic `MUSICBRAINZ_WORKID` | Exact in the library probe | Exact in the library probe; application output still requires explicit identifier verification |
 
-The service does not normalize numbers, collapse values or rename unsupported keys to make a write pass. Its existing exact read-back check fails with `tag validation failed for KEY` before publication. Tests cover a FLAC source published as MP3, then a failed M4A rebuild for `PERFORMER:VIOLIN`, `MOVEMENTNUMBER=02` and multiple `MOVEMENTCOUNT` values; the published files remain unchanged. An MP3 profile can preserve these tested FLAC tags, but a compatible M4A source stays M4A regardless of the selected profile.
+On M4A output only, the read-back compares `TRACKNUMBER`, `DISCNUMBER` and `MOVEMENTNUMBER` by integer value: each value needs the same number of `/` parts, and each part the same integer. So `03` passes as `3` and `01/02` as `1/2`, but `2/4` read back as `2` and `Allegro` read back as `0` still fail. The approval keeps its zeros; only the M4A file holds the integers. Every other key, and every key in MP3 output, needs an exact read-back. The service does not collapse values or rename unsupported keys to make a write pass. A failed check stops with `tag validation failed for KEY` before publication; for `BPM` in M4A output it adds `M4A stores BPM as a whole number`, so a fractional BPM fails and is not rounded. Tests cover a FLAC source published as MP3, then a failed M4A rebuild for `PERFORMER:VIOLIN`, `MOVEMENTNUMBER=2/4` and multiple `MOVEMENTCOUNT` values; the published files remain unchanged. An MP3 profile can preserve these tested FLAC tags, but a compatible M4A source stays M4A regardless of the selected profile.
 
 Tests also cover approval, restart, validated output and rebuild from all three source formats, unchanged artist fields and other raw tags, omitted unverified work identifiers, a different-identity composer replacement, and role preservation through metadata refresh using a local fake provider. No live provider is called. Preservation covers only tags exposed by `ReadTags`; other native fields, aliases, qualified performer suffixes and numeric boundaries are not comprehensively tested. The new review panel has Go test evidence, not browser acceptance. Real media, broader role evidence, full classical mapping, Plex/Plexamp display and gapless playback remain separate gates.
 
