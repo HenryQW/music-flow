@@ -86,7 +86,7 @@ func TestCreditsStaySeparateThroughApprovalAndRebuild(t *testing.T) {
 func TestCreditTagValidationKeepsPublishedCopy(t *testing.T) {
 	for key, values := range map[string][]string{
 		"PERFORMER:VIOLIN": {"奏者 A", "Player B"},
-		"MOVEMENTNUMBER":   {"02"},
+		"MOVEMENTNUMBER":   {"2/4"},
 		"MOVEMENTCOUNT":    {"4", "5"},
 	} {
 		t.Run(key, func(t *testing.T) {
