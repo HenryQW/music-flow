@@ -37,15 +37,27 @@ func (s *Store) removeSupersededStaging() {
 	}
 }
 
-// Only source.* copies qualify: retained external output keeps audio.*, lyrics.* or obsolete-* names.
+// Only source.* copies with the approved hash qualify, as in cleanupStage: retained external
+// output keeps audio.*, lyrics.* or obsolete-* names, and a differing copy may be the only one left.
 // Hold s.mu so no publication changes the job state between the check and the removal.
 func (s *Store) removeSupersededStage(parent *os.File, name string, id int64) {
 	j, err := s.get(id)
-	if err != nil || j.State != "published" || j.Pending != nil {
+	if err != nil || j.State != "published" || j.Pending != nil || j.ApprovedSourceHash == "" {
+		return
+	}
+	directory := filepath.Join(".staging", name)
+	probe := j
+	probe.Pending = &Journal{Directory: directory}
+	if _, err = otherJournalForArchiveFrom(s.db, probe); err != nil {
+		log.Printf("kept publication staging %s: journal check: %v", name, err)
 		return
 	}
 	var archived int
-	if err = s.db.QueryRow("SELECT count(*) FROM journal_archives WHERE directory=?", filepath.Join(".staging", name)).Scan(&archived); err != nil || archived != 0 {
+	if err = s.db.QueryRow("SELECT count(*) FROM journal_archives WHERE directory=?", directory).Scan(&archived); err != nil {
+		log.Printf("kept publication staging %s: archive check: %v", name, err)
+		return
+	}
+	if archived != 0 {
 		return
 	}
 	stage, err := openConfinedAt(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, true)
@@ -61,6 +73,9 @@ func (s *Store) removeSupersededStage(parent *os.File, name string, id int64) {
 	for _, f := range files {
 		var st unix.Stat_t
 		if !strings.HasPrefix(f, "source.") || unix.Fstatat(int(stage.Fd()), f, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+			return
+		}
+		if h, err := (publicationEntry{path: f, parent: stage}).hash(); err != nil || h != j.ApprovedSourceHash {
 			return
 		}
 		size += st.Size

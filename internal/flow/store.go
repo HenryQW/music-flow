@@ -659,7 +659,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	}
 	// Report before opening the database so a database failure cannot hide it.
 	staging := scanStartupStaging(s)
-	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. After recovery, startup removes each superseded job-* folder: a folder of a published job that has no pending or archived journal and holds only regular source.* copies. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
+	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. After recovery, startup removes each superseded job-* folder: a folder of a published job that no pending or archived journal names and that holds only regular source.* copies with the approved source hash. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
 	s.db, e = sql.Open("sqlite", sqliteDSN(filepath.Join(paths[0], "music-flow.sqlite"), 5000, true))
 	if e != nil {
 		return fail(e)

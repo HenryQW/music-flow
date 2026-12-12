@@ -3,6 +3,8 @@ package flow
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -93,23 +96,28 @@ func TestSupersededStagingAtStartup(t *testing.T) {
 	linked := filepath.Join(s.InputPath, "linked", "source.flac")
 	write(linked, "linked source")
 	sourceHash, _ := fileHash(src)
+	sourceBytes, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := string(sourceBytes)
 	linkedHash, _ := fileHash(linked)
 
-	write(filepath.Join(staging, "job-"+n+"-superseded", "source.flac"), "copy")
-	write(filepath.Join(staging, "job-"+n+"-obsolete", "source.flac"), "copy")
+	write(filepath.Join(staging, "job-"+n+"-superseded", "source.flac"), copied)
+	write(filepath.Join(staging, "job-"+n+"-obsolete", "source.flac"), copied)
 	write(filepath.Join(staging, "job-"+n+"-obsolete", "obsolete-0"), "retired external bytes")
 	write(filepath.Join(staging, "job-"+n+"-retained", "audio.m4a"), "replaced external bytes")
-	write(filepath.Join(staging, "job-"+n+"-nested", "source.flac"), "copy")
-	write(filepath.Join(staging, "job-"+n+"-nested", "source.d", "source.flac"), "copy")
-	write(filepath.Join(staging, "job-"+n+"-archived", "source.flac"), "copy")
+	write(filepath.Join(staging, "job-"+n+"-nested", "source.flac"), copied)
+	write(filepath.Join(staging, "job-"+n+"-nested", "source.d", "source.flac"), copied)
+	write(filepath.Join(staging, "job-"+n+"-archived", "source.flac"), copied)
 	link(src, filepath.Join(staging, "job-"+n+"-inner", "source.flac"))
 	link(src, filepath.Join(staging, "job-"+n+"-filelink"))
 	link(filepath.Dir(linked), filepath.Join(staging, "job-"+n+"-dirlink"))
-	write(filepath.Join(staging, "other-"+n+"-x", "source.flac"), "copy")
-	write(filepath.Join(staging, "job-0"+n+"-x", "source.flac"), "copy")
-	write(filepath.Join(staging, n+"-x", "source.flac"), "copy")
-	write(filepath.Join(staging, "job-"+n, "source.flac"), "copy")
-	write(filepath.Join(staging, "job-999-x", "source.flac"), "copy")
+	write(filepath.Join(staging, "other-"+n+"-x", "source.flac"), copied)
+	write(filepath.Join(staging, "job-0"+n+"-x", "source.flac"), copied)
+	write(filepath.Join(staging, n+"-x", "source.flac"), copied)
+	write(filepath.Join(staging, "job-"+n, "source.flac"), copied)
+	write(filepath.Join(staging, "job-999-x", "source.flac"), copied)
 	if _, err := s.db.Exec("INSERT INTO journal_archives(job, revision, directory, at, prohibited, body) VALUES(?, ?, ?, ?, '', '{}')",
 		j.ID, j.Revision, ".staging/job-"+n+"-archived", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
@@ -135,7 +143,7 @@ func TestSupersededStagingAtStartup(t *testing.T) {
 	// publication in progress names.
 	for _, state := range []string{"active", "queued", "failed"} {
 		name := "job-" + n + "-" + state
-		write(filepath.Join(staging, name, "source.flac"), "copy")
+		write(filepath.Join(staging, name, "source.flac"), copied)
 		j = mustJob(t, s)
 		j.State, j.Pending = state, nil
 		if state == "active" {
@@ -153,5 +161,109 @@ func TestSupersededStagingAtStartup(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(staging, name, "source.flac")); err != nil {
 			t.Fatalf("%s job: %v", state, err)
 		}
+	}
+}
+
+func TestSupersededStagingKeepsUnverifiedCopies(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	src := source(t, s, "flac")
+	if _, err := s.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	j := mustJob(t, s)
+	if err := s.Approve(j.ID, j.Revision, j.Proposed, "Synthetic identity", false, false, false, true, j.Profile); err != nil {
+		t.Fatal(err)
+	}
+	if j = runJob(t, s); j.State != "published" {
+		t.Fatalf("%s: %s", j.State, j.Message)
+	}
+	sourceBytes, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := strconv.FormatInt(j.ID, 10)
+	staging := filepath.Join(s.OutputPath, ".staging")
+	stage := func(suffix, text string) string {
+		t.Helper()
+		name := "job-" + n + "-" + suffix
+		if err := os.Mkdir(filepath.Join(staging, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(staging, name, "source.flac"), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	save := func(j Job) {
+		t.Helper()
+		s.mu.Lock()
+		err := s.save(&j)
+		s.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass := func(name string) (removed bool, logged string) {
+		t.Helper()
+		var b bytes.Buffer
+		old := log.Writer()
+		log.SetOutput(&b)
+		s.removeSupersededStaging()
+		log.SetOutput(old)
+		_, err := os.Stat(filepath.Join(staging, name))
+		return errors.Is(err, fs.ErrNotExist), b.String()
+	}
+
+	verified := stage("verified", string(sourceBytes))
+	changed := stage("changed", "bytes that differ from the approved source")
+	if removed, _ := pass(verified); !removed {
+		t.Fatal("copy with the approved source hash was kept")
+	}
+	if removed, _ := pass(changed); removed {
+		t.Fatal("copy that differs from the approved source hash was removed")
+	}
+	if b, err := os.ReadFile(filepath.Join(staging, changed, "source.flac")); err != nil || string(b) != "bytes that differ from the approved source" {
+		t.Fatalf("differing copy changed: %q %v", b, err)
+	}
+
+	own := stage("own", string(sourceBytes))
+	j.Pending = &Journal{Old: j.Owned, Directory: ".staging/" + own}
+	save(j)
+	if removed, _ := pass(own); removed {
+		t.Fatal("stage of a published job with a pending journal was removed")
+	}
+	j.Pending = nil
+	save(j)
+
+	archive := stage("archive", string(sourceBytes))
+	if _, err := s.db.Exec("ALTER TABLE journal_archives RENAME TO journal_archives_away"); err != nil {
+		t.Fatal(err)
+	}
+	removed, logged := pass(archive)
+	if _, err := s.db.Exec("ALTER TABLE journal_archives_away RENAME TO journal_archives"); err != nil {
+		t.Fatal(err)
+	}
+	if removed || !strings.Contains(logged, "kept publication staging "+archive+": archive check:") {
+		t.Fatalf("archive read failure: removed %t, log %q", removed, logged)
+	}
+
+	shared := stage("shared", string(sourceBytes))
+	source(t, s, "mp3")
+	if _, err := s.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.List()
+	if err != nil || len(jobs) != 2 {
+		t.Fatalf("jobs %v: %v", jobs, err)
+	}
+	other := jobs[0]
+	if other.ID == j.ID {
+		other = jobs[1]
+	}
+	other.Pending = &Journal{Directory: ".staging/" + shared}
+	save(other)
+	if removed, _ := pass(shared); removed {
+		t.Fatal("stage named by the pending journal of another job was removed")
 	}
 }
