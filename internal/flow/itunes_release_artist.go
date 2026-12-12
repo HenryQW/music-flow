@@ -177,7 +177,7 @@ func checkArtistWriteSchema(tx *sql.Tx) error {
 		}
 		// SQLite omits IF NOT EXISTS in the stored trigger definition.
 		known := strings.Replace(ddl, "CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS ", 1) + ";"
-		if !strings.Contains(jobChangeTriggers, known) && !strings.Contains(automationDryRunSchema, known) && !strings.Contains(correctionLedgerSchema, known) && !strings.Contains(reviewListSchema, known) && !strings.Contains(autoMatchSchema, known) {
+		if !strings.Contains(jobChangeTriggers, known) && !strings.Contains(automationDryRunSchema, known) && !strings.Contains(correctionLedgerSchema, known) && !strings.Contains(reviewListSchema, known) && !strings.Contains(autoMatchSchema, known) && !strings.Contains(publicationGuardSchema, known) {
 			return errors.New("unsupported trigger on album artist evidence or History")
 		}
 	}

@@ -757,6 +757,9 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
 	if _, e = s.db.Exec(automationDryRunSchema); e != nil {
 		return fail(e)
 	}
+	if e = createPublicationGuard(s.db); e != nil {
+		return fail(e)
+	}
 	if e = s.createScanIntentTables(); e != nil {
 		return fail(e)
 	}
