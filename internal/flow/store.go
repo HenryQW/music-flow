@@ -529,6 +529,7 @@ type Store struct {
 	autoMatchSearch       func(context.Context, Job) (AutoMatchResult, error)
 	autoMatchCursor       int64
 	scanMu                sync.Mutex
+	scanStoppedAt         string         // Last file where a stopped pass kept the cursor, protected by scanMu.
 	scanWake              chan struct{}  // Wakes scheduled discovery after a scan intent acknowledgement.
 	activeScanIntent      atomic.Int64   // Intent of the scan copy that this process is inspecting now.
 	lidarrInspections     map[int64]bool // Active report IDs, protected by mu.
@@ -735,7 +736,8 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
  CREATE TABLE IF NOT EXISTS release_album_artist_previews(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS release_album_artist_previews_release ON release_album_artist_previews(release);
  CREATE TABLE IF NOT EXISTS release_album_artist_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS release_album_artist_applications_release ON release_album_artist_applications(release);`)
+ CREATE INDEX IF NOT EXISTS release_album_artist_applications_release ON release_album_artist_applications(release);
+ CREATE TABLE IF NOT EXISTS file_witness(root TEXT NOT NULL, path TEXT NOT NULL, dev INTEGER NOT NULL, ino INTEGER NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(root, path));`)
 	if e != nil {
 		return fail(e)
 	}
@@ -852,6 +854,8 @@ func (s *Store) recoverStartupJobs() error {
 	// save needs the single connection. Use the row key, not the decoded ID.
 	query := "SELECT id, body, (SELECT body_hash FROM edition_capacity_holds WHERE job=jobs.id) FROM jobs ORDER BY id DESC LIMIT 1"
 	var args []any
+	witnessRows := &statWitness{db: s.db, batch: true}
+	witness := context.WithValue(context.Background(), statWitnessKey{}, witnessRows)
 	for {
 		var id int64
 		var hold sql.NullString
@@ -907,7 +911,7 @@ func (s *Store) recoverStartupJobs() error {
 			}
 		}
 		if j.State == "published" || j.State == "skipped" {
-			if err := checkOwned(s.output, j.Owned); err != nil {
+			if err := checkOwnedContext(witness, s.output, j.Owned); err != nil {
 				j.State = "held"
 				j.Message = err.Error()
 				if e = recoverySave(); e != nil {
@@ -923,6 +927,7 @@ func (s *Store) recoverStartupJobs() error {
 			}
 		}
 	}
+	witnessRows.flush()
 	return nil
 }
 

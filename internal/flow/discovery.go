@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 const DiscoveryInterval = 5 * time.Minute
@@ -290,6 +292,13 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 		if errors.Is(fileErr, errScanNotInspected) {
 			return fileErr
 		}
+		// A stopped pass keeps the cursor before this file so the next pass reads it,
+		// but a second stop in a row at the same file moves on so it cannot stall the scan.
+		if fileErr != nil && ctx.Err() != nil && s.scanStoppedAt != rel {
+			s.scanStoppedAt = rel
+			return errors.Join(ctx.Err(), fileErr)
+		}
+		s.scanStoppedAt = ""
 		if fileErr != nil {
 			problem(rel, fileErr)
 		}
@@ -378,7 +387,94 @@ func scanHashAtInputOpen(ctx context.Context, root *os.Root, rel string, markMis
 		}
 		return "", nil, e
 	}
+	if w, ok := ctx.Value(statWitnessKey{}).(*statWitness); ok {
+		return w.hash(ctx, root, rel, f)
+	}
 	return scanHashOpened(ctx, f)
+}
+
+type statWitnessKey struct{}
+
+type statWitness struct {
+	db *sql.DB
+	// Startup collects rows and commits them in one transaction: one fsync, not one per file.
+	batch   bool
+	pending [][]any
+}
+
+// A write through a dirty mapped page, or one write call that spans the read, changes bytes
+// without a new ctime. Only a file whose ctime is older than the default 30-second dirty
+// page expiry, with a wide margin, gets a row.
+var witnessSettle = 10 * time.Minute
+
+// Witness-sound file systems update ctime on every write fault after writeback, keep it
+// apart from mtime, and keep inode numbers stable. vfat and exfat set ctime with mtime;
+// tmpfs never writes back a mapped page. All other types hash in full every time.
+var witnessFileSystems = map[int64]bool{unix.EXT4_SUPER_MAGIC: true, unix.XFS_SUPER_MAGIC: true, unix.BTRFS_SUPER_MAGIC: true}
+
+func (w *statWitness) hash(ctx context.Context, root *os.Root, rel string, f *os.File) (string, fs.FileInfo, error) {
+	if !witnessSound(f) {
+		return scanHashOpened(ctx, f)
+	}
+	if info, e := f.Stat(); e == nil {
+		st := info.Sys().(*syscall.Stat_t)
+		var dev, ino, size, mtime, ctime int64
+		var hash string
+		e = w.db.QueryRowContext(ctx, "SELECT dev, ino, size, mtime_ns, ctime_ns, hash FROM file_witness WHERE root=? AND path=?", root.Name(), rel).
+			Scan(&dev, &ino, &size, &mtime, &ctime, &hash)
+		if e == nil && dev == int64(st.Dev) && ino == int64(st.Ino) && size == info.Size() && mtime == info.ModTime().UnixNano() && ctime == st.Ctim.Nano() {
+			if e := f.Close(); e != nil {
+				return "", nil, scanHashCloseError{fmt.Errorf("close hashed file: %w", e)}
+			}
+			return hash, info, nil
+		}
+	}
+	start := time.Now()
+	hash, after, e := scanHashOpened(ctx, f)
+	if e != nil {
+		return "", nil, e
+	}
+	st := after.Sys().(*syscall.Stat_t)
+	if start.Sub(time.Unix(0, st.Ctim.Nano())) >= witnessSettle {
+		row := []any{root.Name(), rel, int64(st.Dev), int64(st.Ino), after.Size(), after.ModTime().UnixNano(), st.Ctim.Nano(), hash}
+		if w.batch {
+			w.pending = append(w.pending, row)
+		} else {
+			// A failed write only costs a full hash at the next check.
+			_, _ = w.db.ExecContext(ctx, witnessInsert, row...)
+		}
+	}
+	return hash, after, nil
+}
+
+func witnessSound(f *os.File) bool {
+	c, err := f.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var st unix.Statfs_t
+	var statErr error
+	if err = c.Control(func(fd uintptr) { statErr = unix.Fstatfs(int(fd), &st) }); err != nil || statErr != nil {
+		return false
+	}
+	return witnessFileSystems[int64(st.Type)]
+}
+
+const witnessInsert = "INSERT OR REPLACE INTO file_witness VALUES(?, ?, ?, ?, ?, ?, ?, ?)"
+
+// A failed flush only costs full hashes at the next start.
+func (w *statWitness) flush() {
+	tx, err := w.db.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	for _, row := range w.pending {
+		if _, err = tx.Exec(witnessInsert, row...); err != nil {
+			return
+		}
+	}
+	_ = tx.Commit()
 }
 
 func scanHashOpened(ctx context.Context, f *os.File) (hash string, witness fs.FileInfo, resultErr error) {
@@ -459,7 +555,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	if !utf8.ValidString(rel) {
 		return false, errors.New("source path is not valid UTF-8; skipped without saving a job")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithValue(ctx, statWitnessKey{}, &statWitness{db: s.db}), 30*time.Second)
 	defer cancel()
 	s.mu.Lock()
 	if e := s.scanHold(); e != nil {
