@@ -476,6 +476,9 @@ func TestRetainExternalOutputChanges(t *testing.T) {
 	if e := checkOwned(s.output, j.Owned); e != nil {
 		t.Fatal(e)
 	}
+	// Startup removal of superseded staging keeps them too.
+	s.Close()
+	s = reopen()
 	var kept bool
 	filepath.WalkDir(filepath.Join(s.OutputPath, ".staging"), func(p string, d os.DirEntry, e error) error {
 		if b, err := os.ReadFile(p); e == nil && err == nil && string(b) == "fourth edit" {

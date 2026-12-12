@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,9 +14,8 @@ import (
 	"time"
 )
 
-var supersededLine = regexp.MustCompile(`superseded publication staging (\S+): (\d+) bytes`)
+var supersededLine = regexp.MustCompile(`superseded publication staging (\S+)(?:: \d+ bytes| failed)`)
 
-// superseded returns the stage names that f logged as superseded.
 func superseded(t *testing.T, f func()) []string {
 	t.Helper()
 	var b bytes.Buffer
@@ -28,6 +28,31 @@ func superseded(t *testing.T, f func()) []string {
 		names = append(names, m[1])
 	}
 	return names
+}
+
+func staged(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		var content []byte
+		switch {
+		case d.Type()&os.ModeSymlink != 0:
+			target, e := os.Readlink(p)
+			content, err = []byte(target), e
+		case d.Type().IsRegular():
+			content, err = os.ReadFile(p)
+		}
+		entries[rel] = d.Type().String() + " " + string(content)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }
 
 func TestSupersededStagingAtStartup(t *testing.T) {
@@ -75,21 +100,29 @@ func TestSupersededStagingAtStartup(t *testing.T) {
 	write(filepath.Join(staging, "job-"+n+"-obsolete", "obsolete-0"), "retired external bytes")
 	write(filepath.Join(staging, "job-"+n+"-retained", "audio.m4a"), "replaced external bytes")
 	write(filepath.Join(staging, "job-"+n+"-nested", "source.flac"), "copy")
-	write(filepath.Join(staging, "job-"+n+"-nested", "sub", "source.flac"), "copy")
+	write(filepath.Join(staging, "job-"+n+"-nested", "source.d", "source.flac"), "copy")
 	write(filepath.Join(staging, "job-"+n+"-archived", "source.flac"), "copy")
 	link(src, filepath.Join(staging, "job-"+n+"-inner", "source.flac"))
 	link(src, filepath.Join(staging, "job-"+n+"-filelink"))
 	link(filepath.Dir(linked), filepath.Join(staging, "job-"+n+"-dirlink"))
 	write(filepath.Join(staging, "other-"+n+"-x", "source.flac"), "copy")
 	write(filepath.Join(staging, "job-0"+n+"-x", "source.flac"), "copy")
+	write(filepath.Join(staging, n+"-x", "source.flac"), "copy")
+	write(filepath.Join(staging, "job-"+n, "source.flac"), "copy")
 	write(filepath.Join(staging, "job-999-x", "source.flac"), "copy")
 	if _, err := s.db.Exec("INSERT INTO journal_archives(job, revision, directory, at, prohibited, body) VALUES(?, ?, ?, ?, '', '{}')",
 		j.ID, j.Revision, ".staging/job-"+n+"-archived", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
+	before := staged(t, staging)
 	if got, want := superseded(t, func() { s = reopen() }), []string{"job-" + n + "-superseded"}; !slices.Equal(got, want) {
 		t.Fatalf("startup superseded %v, want %v", got, want)
+	}
+	delete(before, filepath.Join("job-"+n+"-superseded", "source.flac"))
+	delete(before, "job-"+n+"-superseded")
+	if after := staged(t, staging); !maps.Equal(after, before) {
+		t.Fatalf("staging after startup %v, want %v", after, before)
 	}
 	if h, err := fileHash(src); err != nil || h != sourceHash {
 		t.Fatal("source changed:", err)
@@ -100,11 +133,11 @@ func TestSupersededStagingAtStartup(t *testing.T) {
 
 	// A job that is not published keeps every stage, including one that a
 	// publication in progress names.
-	for _, state := range []string{"queued", "failed", "active"} {
+	for _, state := range []string{"active", "queued", "failed"} {
 		name := "job-" + n + "-" + state
 		write(filepath.Join(staging, name, "source.flac"), "copy")
 		j = mustJob(t, s)
-		j.State = state
+		j.State, j.Pending = state, nil
 		if state == "active" {
 			j.Pending = &Journal{Old: j.Owned, Directory: ".staging/" + name}
 		}
@@ -114,8 +147,11 @@ func TestSupersededStagingAtStartup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := superseded(t, s.logSupersededStaging); slices.Contains(got, name) {
+		if got := superseded(t, s.removeSupersededStaging); slices.Contains(got, name) {
 			t.Fatalf("%s job: superseded %v", state, got)
+		}
+		if _, err := os.Stat(filepath.Join(staging, name, "source.flac")); err != nil {
+			t.Fatalf("%s job: %v", state, err)
 		}
 	}
 }

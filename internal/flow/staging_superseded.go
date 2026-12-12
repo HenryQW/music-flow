@@ -10,7 +10,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// stageJobID returns N for a publication stage name job-N-*.
 func stageJobID(name string) (int64, bool) {
 	rest, ok := strings.CutPrefix(name, "job-")
 	digits, _, found := strings.Cut(rest, "-")
@@ -18,8 +17,7 @@ func stageJobID(name string) (int64, bool) {
 	return id, ok && found && err == nil && strconv.FormatInt(id, 10) == digits
 }
 
-// logSupersededStaging runs after startup recovery, before any worker starts.
-func (s *Store) logSupersededStaging() {
+func (s *Store) removeSupersededStaging() {
 	parent, err := openDirectory(s.output, ".staging")
 	if err != nil {
 		log.Printf("superseded publication staging check failed: %v", err)
@@ -33,17 +31,15 @@ func (s *Store) logSupersededStaging() {
 	for _, name := range names {
 		if id, ok := stageJobID(name); ok {
 			s.mu.Lock()
-			s.supersededStage(parent, name, id)
+			s.removeSupersededStage(parent, name, id)
 			s.mu.Unlock()
 		}
 	}
 }
 
-// supersededStage logs a stage of a published job when no journal or archive
-// needs it and it holds only regular source.* copies. Retained external
-// output keeps its stage name (audio.*, lyrics.*) or an obsolete-* name, so
-// any other entry keeps the folder. Run it under s.mu.
-func (s *Store) supersededStage(parent *os.File, name string, id int64) {
+// Only source.* copies qualify: retained external output keeps audio.*, lyrics.* or obsolete-* names.
+// Hold s.mu so no publication changes the job state between the check and the removal.
+func (s *Store) removeSupersededStage(parent *os.File, name string, id int64) {
 	j, err := s.get(id)
 	if err != nil || j.State != "published" || j.Pending != nil {
 		return
@@ -69,5 +65,17 @@ func (s *Store) supersededStage(parent *os.File, name string, id int64) {
 		}
 		size += st.Size
 	}
-	log.Printf("superseded publication staging %s: %d bytes", name, size)
+	for _, f := range files {
+		if err = unix.Unlinkat(int(stage.Fd()), f, 0); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
+	}
+	if err != nil {
+		log.Printf("remove superseded publication staging %s failed: %v", name, err)
+		return
+	}
+	log.Printf("removed superseded publication staging %s: %d bytes", name, size)
 }
