@@ -351,6 +351,29 @@ func fileHash(p string) (string, error) {
 	return digest(f)
 }
 
+// M4A stores these positions as integers, so leading zeros do not read back.
+var m4aPositionKeys = map[string]bool{"TRACKNUMBER": true, "DISCNUMBER": true, "MOVEMENTNUMBER": true}
+
+func samePositions(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range want {
+		g, w := strings.Split(got[i], "/"), strings.Split(want[i], "/")
+		if len(g) != len(w) {
+			return false
+		}
+		for j := range w {
+			a, e1 := strconv.Atoi(g[j])
+			b, e2 := strconv.Atoi(w[j])
+			if e1 != nil || e2 != nil || a != b {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // renderAudio returns the validated staged file and a short description of
 // how its audio was produced, for the job history.
 func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, selected ...[]byte) (string, string, error) {
@@ -444,9 +467,13 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 		if ext == "mp3" && k == "MUSICBRAINZ RELEASE TRACK ID" {
 			readKey = "MUSICBRAINZ_RELEASETRACKID"
 		}
-		if !reflect.DeepEqual(got.Tags[readKey], v) {
-			return "", "", fmt.Errorf("tag validation failed for %s", k)
+		if reflect.DeepEqual(got.Tags[readKey], v) || ext == "m4a" && m4aPositionKeys[k] && samePositions(got.Tags[readKey], v) {
+			continue
 		}
+		if ext == "m4a" && k == "BPM" {
+			return "", "", errors.New("tag validation failed for BPM: M4A stores BPM as a whole number")
+		}
+		return "", "", fmt.Errorf("tag validation failed for %s", k)
 	}
 	if u := append(fingerprints(got.Tags), checkedMetadata.unverified(got.Tags)...); u != nil {
 		return "", "", safetyHold{fmt.Errorf("tag validation failed: fingerprint or unverified identifier tags read back: %s", strings.Join(u, ", "))}

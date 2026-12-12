@@ -863,7 +863,7 @@ flowchart LR
   Source[Current source proposal] --> Approval[Explicit approval]
   Approval --> Saved[Saved tags]
   Saved --> Check[Write and read back in staging]
-  Check -->|Exact values and valid audio|Publish[Publish copy]
+  Check -->|Matching values and valid audio|Publish[Publish copy]
   Check -->|Changed or missing value|Stop[Fail and keep previous copy]
 ```
 
@@ -876,12 +876,13 @@ The probe used `go.senan.xyz/taglib v0.15.0`, whose bundled TagLib is 2.1.1, wit
 | Two distinct values with Chinese or Japanese text in each of `COMPOSER`, `CONDUCTOR`, `PERFORMER`, `WORK`, `MOVEMENTNAME` | Exact values and order | Exact values and order |
 | `MOVEMENTNUMBER=2`, `MOVEMENTCOUNT=4` | Exact | Exact |
 | Two values in `PERFORMER:VIOLIN` | Exact | Key absent, although the write reports success |
+| `TRACKNUMBER=03`, `DISCNUMBER=01/02` | Exact | `3`, `1/2` |
 | `MOVEMENTNUMBER`: `02`, `2/4`, `Allegro` | Exact | `2`, `2`, `0`, respectively |
 | `MOVEMENTCOUNT`: `04`, `4/8`, `Allegro`, `65536`, `-1` | Exact | `4`, `4`, `0`, `0`, `-1`, respectively |
 | `MOVEMENTNUMBER=[2,3]`, `MOVEMENTCOUNT=[4,5]` | Both values kept | Only the first value kept |
 | One synthetic `MUSICBRAINZ_WORKID` | Exact in the library probe | Exact in the library probe; application output still requires explicit identifier verification |
 
-The service does not normalize numbers, collapse values or rename unsupported keys to make a write pass. Its existing exact read-back check fails with `tag validation failed for KEY` before publication. Tests cover a FLAC source published as MP3, then a failed M4A rebuild for `PERFORMER:VIOLIN`, `MOVEMENTNUMBER=02` and multiple `MOVEMENTCOUNT` values; the published files remain unchanged. An MP3 profile can preserve these tested FLAC tags, but a compatible M4A source stays M4A regardless of the selected profile.
+On M4A output only, the read-back compares `TRACKNUMBER`, `DISCNUMBER` and `MOVEMENTNUMBER` by integer value: each value needs the same number of `/` parts, and each part the same integer. So `03` passes as `3` and `01/02` as `1/2`, but `2/4` read back as `2` and `Allegro` read back as `0` still fail. The approval keeps its zeros; only the M4A file holds the integers. Every other key, and every key in MP3 output, needs an exact read-back. The service does not collapse values or rename unsupported keys to make a write pass. A failed check stops with `tag validation failed for KEY` before publication; for `BPM` in M4A output it adds `M4A stores BPM as a whole number`, so a fractional BPM fails and is not rounded. Tests cover a FLAC source published as MP3, then a failed M4A rebuild for `PERFORMER:VIOLIN`, `MOVEMENTNUMBER=2/4` and multiple `MOVEMENTCOUNT` values; the published files remain unchanged. An MP3 profile can preserve these tested FLAC tags, but a compatible M4A source stays M4A regardless of the selected profile.
 
 Tests also cover approval, restart, validated output and rebuild from all three source formats, unchanged artist fields and other raw tags, omitted unverified work identifiers, a different-identity composer replacement, and role preservation through metadata refresh using a local fake provider. No live provider is called. Preservation covers only tags exposed by `ReadTags`; other native fields, aliases, qualified performer suffixes and numeric boundaries are not comprehensively tested. The new review panel has Go test evidence, not browser acceptance. Real media, broader role evidence, full classical mapping, Plex/Plexamp display and gapless playback remain separate gates.
 
@@ -1784,7 +1785,9 @@ A journal saved before identifier verification can hold a staged copy whose iden
 
 Do not delete the database or journal to bypass a hold. A differing collision must be resolved outside the application without overwriting the unrelated file. A matching collision can use the checked adoption action above.
 
-After the completed state is durable, successful jobs check known private staging files against saved hashes before removing them. A writer can replace a file after its hash check and before removal, so this is not a guarantee against concurrent staging changes. Keep other writers out of private staging. Retained external bytes and archived journal directories are excluded from cleanup. Failed stages and stages orphaned before a journal was saved remain private for inspection. There is no automatic age-based cleanup. Stop the service and inspect the database and file ownership before removing such files; never delete staging that a pending or archived journal needs.
+After the completed state is durable, successful jobs check known private staging files against saved hashes before removing them. A writer can replace a file after its hash check and before removal, so this is not a guarantee against concurrent staging changes. Keep other writers out of private staging. Retained external bytes and archived journal directories are excluded from cleanup. Failed stages and stages orphaned before a journal was saved remain private for inspection until startup removes them as superseded, as described below. There is no automatic age-based cleanup. Stop the service and inspect the database and file ownership before removing such files; never delete staging that a pending or archived journal needs.
+
+After startup recovery and before any worker starts, the service removes each superseded publication stage and logs its name and size. A stage is superseded only when it is a directory named `job-N-*` directly under `.staging`, job N is published with no pending journal, neither another job's pending journal nor an archived journal names it, and it holds only regular files named `source.*` whose SHA-256 equals the job's approved source hash, the same check that publication cleanup uses. Any other entry keeps the whole folder: a subfolder, a symbolic link, retained external bytes, which keep their stage name (`audio.*`, `lyrics.*`) or an `obsolete-*` name, or any other file. A copy that differs from that hash or cannot be read keeps the folder, because it can be the only copy left. A database error keeps the folder and logs one line. Symbolic links are never followed, and a `job-N-*` symbolic link is left alone. Every file is checked before any file is removed. The check and the removal hold the job-state lock, so a publication cannot start between them. A failed removal is logged and does not stop startup. A copy with the approved hash is removed even when the input source was later changed or removed, as publication cleanup also does.
 
 ### Archive a held journal
 
