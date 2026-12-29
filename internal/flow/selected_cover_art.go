@@ -166,7 +166,7 @@ func (s *Store) RequestSelectedCoverArt(ctx context.Context, id int64, rev int, 
 }
 
 func (s *Store) selectedCoverBytes(d *SelectedCoverArt) ([]byte, error) {
-	if d == nil || d.Status != "staged" || d.BlobID < 1 || d.OwnerID < 1 || d.Bytes < 1 || d.Bytes > maxArtworkBytes || !coverArtEvidence(d.EditionEvidence) || !coverArtEvidence(d.RightsBasis) || !d.RetentionAuthorized || !mbid.MatchString(d.Release) {
+	if d == nil || d.Status != "staged" || d.BlobID < 1 || d.OwnerID < 1 || d.Bytes < 1 || d.Bytes > maxArchiveArtworkBytes || !coverArtEvidence(d.EditionEvidence) || !coverArtEvidence(d.RightsBasis) || !d.RetentionAuthorized || !mbid.MatchString(d.Release) {
 		return nil, errors.New("saved archive artwork evidence is incomplete")
 	}
 	var data []byte

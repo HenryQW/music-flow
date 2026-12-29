@@ -18,8 +18,8 @@ type CapacityHoldReview struct {
 // the detailed cause for the server log.
 type CapacityHoldRefusal struct {
 	Reason string
-	// Final means that the saved bytes cause the refusal, so each later release
-	// fails too. The record must come from a backup, or the database must be new.
+	// Final means that the saved bytes cause the refusal, so no retry can
+	// succeed.
 	Final bool
 	cause error
 }

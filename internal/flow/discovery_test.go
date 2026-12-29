@@ -689,7 +689,6 @@ func TestDiscoveryTextCheckpointRestartsTraversal(t *testing.T) {
 	}
 }
 
-// The time limit of a pass is no fault of a file: the next pass continues.
 func TestScanPassTimeLimitIsNoError(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
@@ -738,7 +737,6 @@ func TestScanListsEachRefusedFile(t *testing.T) {
 	if err != nil || len(list) != 2 || list[1].Path != "folder.mp3" || list[1].Reason == "" || list[1].Reason == list[0].Reason {
 		t.Fatalf("complete list: %+v %v", list, err)
 	}
-	// A repaired file and a deleted file both leave the list.
 	good, err := os.ReadFile(filepath.Join(s.InputPath, "Artist/Album/03 Track.flac"))
 	if err = errors.Join(err, os.WriteFile(broken, good, 0600), os.Remove(pretend)); err != nil {
 		t.Fatal(err)

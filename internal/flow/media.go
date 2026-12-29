@@ -24,8 +24,7 @@ import (
 	"go.senan.xyz/taglib"
 )
 
-// maxArtworkBytes limits covers from the Cover Art Archive.
-const maxArtworkBytes = 2 << 20
+const maxArchiveArtworkBytes = 2 << 20
 
 // A cover in a source file goes unchanged into the listening copy. One FLAC
 // picture holds at most 16 MiB. Players must decode every pixel.
@@ -313,8 +312,8 @@ func readMetadata(p string) (Metadata, error) {
 	return Metadata{Tags: tags, ArtworkSHA256: artworkHash(art), ArtworkBytes: len(art), Lyrics: raw, TimedLyrics: timed}, nil
 }
 
-// checkSourceArtwork reads only the header of the picture. A format without a
-// known header keeps its size limit; FFmpeg still refuses to decode it.
+// checkSourceArtwork reads only the header of the picture. An unknown format
+// gets only the size check here; -max_pixels bounds its decode.
 func checkSourceArtwork(art []byte) error {
 	if len(art) > maxSourceArtworkBytes {
 		return fmt.Errorf("the cover has %d MiB; the limit is %d MiB. Embed a smaller cover in the source file", (len(art)+1<<20-1)>>20, maxSourceArtworkBytes>>20)

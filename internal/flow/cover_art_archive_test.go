@@ -659,10 +659,10 @@ func TestCoverArtImageRefusesUnsafeResponses(t *testing.T) {
 		"wrong content type": {"jpg", "jpg", coverArtImageResponse("text/html", jpg)},
 		"declared oversize": {"jpg", "jpg", func() *http.Response {
 			r := coverArtImageResponse("image/jpeg", jpg)()
-			r.ContentLength = maxArtworkBytes + 1
+			r.ContentLength = maxArchiveArtworkBytes + 1
 			return r
 		}},
-		"streamed oversize": {"jpg", "jpg", streamed(append(append([]byte(nil), jpg...), make([]byte, maxArtworkBytes)...))},
+		"streamed oversize": {"jpg", "jpg", streamed(append(append([]byte(nil), jpg...), make([]byte, maxArchiveArtworkBytes)...))},
 		"empty":             {"jpg", "jpg", streamed(nil)},
 		"truncated":         {"jpg", "jpg", coverArtImageResponse("image/jpeg", jpg[:len(jpg)/2])},
 		"png labelled jpeg": {"jpg", "jpg", coverArtImageResponse("image/jpeg", pngData)},

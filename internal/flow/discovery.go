@@ -48,8 +48,7 @@ func (s *Store) Discovery() Discovery {
 	return s.discovery
 }
 
-// Healthy reports if the database accepted the latest scan progress. Each scan
-// writes it at least once. The check waits for no lock and reads no storage.
+// Healthy reports if the last write of scan progress succeeded. It takes no lock.
 func (s *Store) Healthy() bool { return !s.writeFailed.Load() }
 
 // JobsProgress reads live progress without reading the saved track list.
@@ -180,7 +179,6 @@ func (s *Store) discover(ctx context.Context, interval time.Duration) error {
 	return nil
 }
 
-// scanPassLimit is replaceable in tests.
 var scanPassLimit = 2 * time.Minute
 
 var errScanPartial = errors.New("scan pass limit reached; the next pass continues from the saved path")
@@ -337,7 +335,7 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		return saveErr
 	})
 	if e == nil {
-		// Files that this traversal did not meet are gone.
+		// Drop refusals left from earlier traversals.
 		_, e = s.db.Exec("DELETE FROM scan_refusals WHERE traversal<>?", d.Started.UnixNano())
 	} else if ctx.Err() != nil && outer.Err() == nil && !errors.Is(e, errScanHeld) && !errors.Is(e, errScanNotInspected) {
 		e = errScanPartial
@@ -345,7 +343,6 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	switch {
 	case e != nil:
 		d.State = "partial"
-		// Neither the limit of a pass nor a shutdown is a fault of the library.
 		if !errors.Is(e, errScanPartial) && outer.Err() == nil {
 			problem("Scan stopped", e)
 		}

@@ -112,8 +112,6 @@ func TestArtworkChangedAfterApprovalHoldsPublication(t *testing.T) {
 	assertHeld("source artwork differs from the approved artwork")
 }
 
-// Real covers can carry damaged EXIF data. FFmpeg then writes a warning and
-// still succeeds, and the warning is no part of its answer.
 func TestCoverWithDamagedExifStaysReadableInOutput(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 64, 64))
 	var cover bytes.Buffer
