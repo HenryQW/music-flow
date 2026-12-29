@@ -235,8 +235,9 @@ func TestCapacityHoldResolutionRefusesUnknownJournalField(t *testing.T) {
 		t.Fatal(err)
 	}
 	review, err := s.CapacityHoldReview(j.ID)
-	if err != nil {
-		t.Fatal(err)
+	var final CapacityHoldRefusal
+	if !errors.As(err, &final) || !final.Final || review.Token == "" {
+		t.Fatalf("the review does not say that no release can work: %+v %v", review, err)
 	}
 	before, err := s.History(j.ID)
 	if err != nil {

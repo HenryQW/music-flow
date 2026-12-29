@@ -715,3 +715,58 @@ func TestScanPassTimeLimitIsNoError(t *testing.T) {
 		t.Fatalf("the traversal did not complete: %+v", d)
 	}
 }
+
+func TestScanListsEachRefusedFile(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	source(t, s, "flac")
+	broken, pretend := filepath.Join(s.InputPath, "broken.flac"), filepath.Join(s.InputPath, "folder.mp3")
+	if err := os.WriteFile(broken, []byte("no audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(broken, pretend); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Scan(t.Context()); n != 1 || err == nil {
+		t.Fatalf("scan: %d %v", n, err)
+	}
+	list, total, err := s.ScanRefusals(1)
+	if err != nil || total != 2 || len(list) != 1 || list[0].Path != "broken.flac" || !strings.Contains(list[0].Reason, "expected one audio stream") {
+		t.Fatalf("limited list: %d %+v %v", total, list, err)
+	}
+	list, _, err = s.ScanRefusals(10)
+	if err != nil || len(list) != 2 || list[1].Path != "folder.mp3" || list[1].Reason == "" || list[1].Reason == list[0].Reason {
+		t.Fatalf("complete list: %+v %v", list, err)
+	}
+	// A repaired file and a deleted file both leave the list.
+	good, err := os.ReadFile(filepath.Join(s.InputPath, "Artist/Album/03 Track.flac"))
+	if err = errors.Join(err, os.WriteFile(broken, good, 0600), os.Remove(pretend)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Scan(t.Context()); n != 1 || err != nil {
+		t.Fatalf("scan after the repair: %d %v", n, err)
+	}
+	if list, total, err = s.ScanRefusals(10); err != nil || total != 0 || len(list) != 0 {
+		t.Fatalf("list after the repair: %+v %v", list, err)
+	}
+}
+
+func TestHealthFollowsLatestDatabaseWrite(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	scan := func(want bool) {
+		t.Helper()
+		if _, err := s.Scan(t.Context()); (err == nil) != want || s.Healthy() != want {
+			t.Fatalf("healthy: %v, want %v: %v", s.Healthy(), want, err)
+		}
+	}
+	scan(true)
+	if _, err := s.db.Exec("PRAGMA query_only = 1"); err != nil {
+		t.Fatal(err)
+	}
+	scan(false)
+	if _, err := s.db.Exec("PRAGMA query_only = 0"); err != nil {
+		t.Fatal(err)
+	}
+	scan(true)
+}

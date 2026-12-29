@@ -25,7 +25,7 @@ func TestStartupStatusHealth(t *testing.T) {
 		{"startup failed", func() { h.Fail(errors.New(reason)) }, http.StatusServiceUnavailable, "startup failed", http.StatusServiceUnavailable},
 		{"started", func() {
 			mux := http.NewServeMux()
-			mux.HandleFunc("GET /healthz", processHealth)
+			mux.HandleFunc("GET /healthz", (&Server{}).health)
 			mux.HandleFunc("POST /scan", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 			h.Activate(mux)
 		}, http.StatusOK, "ok\n", http.StatusNoContent},

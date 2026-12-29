@@ -48,6 +48,10 @@ func (s *Store) Discovery() Discovery {
 	return s.discovery
 }
 
+// Healthy reports if the database accepted the latest scan progress. Each scan
+// writes it at least once. The check waits for no lock and reads no storage.
+func (s *Store) Healthy() bool { return !s.writeFailed.Load() }
+
 // JobsProgress reads live progress without reading the saved track list.
 type JobsProgress struct {
 	Discovery  Discovery
@@ -108,7 +112,7 @@ func (s *Store) loadDiscovery() error {
 	return nil
 }
 
-func (s *Store) saveDiscovery(d Discovery) error {
+func (s *Store) saveDiscovery(d Discovery) (e error) {
 	d.Updated = time.Now().UTC()
 	b, e := json.Marshal(discoveryRecord{Discovery: d, CursorBytes: []byte(d.Cursor)})
 	if e != nil {
@@ -116,6 +120,7 @@ func (s *Store) saveDiscovery(d Discovery) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer func() { s.writeFailed.Store(e != nil) }()
 	if _, e = s.db.Exec("INSERT INTO discovery VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", string(b)); e != nil {
 		s.discovery.State, s.discovery.Problem = "error", "Cannot save scan progress; the next pass retries from the last saved path."
 		return e
@@ -218,8 +223,8 @@ func (s *Store) Scan(ctx context.Context) (int, error) {
 	return n, errors.Join(outputErr, e, s.drainLidarrHints(ctx))
 }
 
-func (s *Store) scanDirectory(ctx context.Context) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, scanPassLimit)
+func (s *Store) scanDirectory(outer context.Context) (int, error) {
+	ctx, cancel := context.WithTimeout(outer, scanPassLimit)
 	defer cancel()
 	d := s.Discovery()
 	if d.Cursor == "" {
@@ -232,12 +237,20 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 	cursor, count, attempted, entries := d.Cursor, 0, 0, 0
 	renames := renameScan{files: make(map[string]renameFile), directories: make(map[string]fs.FileInfo), complete: cursor == ""}
 	ctx = context.WithValue(ctx, renameScanKey{}, &renames)
+	shorten := func(text string) string {
+		if len(text) > 1024 {
+			text = strings.ToValidUTF8(text[:1024], "") + " [truncated]"
+		}
+		return text
+	}
 	problem := func(rel string, e error) {
 		d.Errors++
-		d.Problem = fmt.Sprintf("%q: %v", rel, e)
-		if len(d.Problem) > 1024 {
-			d.Problem = strings.ToValidUTF8(d.Problem[:1024], "") + " [truncated]"
-		}
+		d.Problem = shorten(fmt.Sprintf("%q: %v", rel, e))
+	}
+	refuse := func(rel string, e error) error {
+		problem(rel, e)
+		_, err := s.db.Exec("INSERT OR REPLACE INTO scan_refusals(path, reason, traversal) VALUES(?, ?, ?)", []byte(rel), shorten(e.Error()), d.Started.UnixNano())
+		return err
 	}
 	e := fs.WalkDir(s.input.FS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
 		if e := ctx.Err(); e != nil {
@@ -259,9 +272,8 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 		}
 		entries++
 		if walkErr != nil {
-			problem(rel, walkErr)
 			d.Cursor = rel
-			return s.saveDiscovery(d)
+			return errors.Join(refuse(rel, walkErr), s.saveDiscovery(d))
 		}
 		if entry.IsDir() {
 			f, err := openDirectory(s.input, rel)
@@ -302,8 +314,14 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 			return errors.Join(ctx.Err(), fileErr)
 		}
 		s.scanStoppedAt = ""
+		var refusalErr error
 		if fileErr != nil {
-			problem(rel, fileErr)
+			if errors.Is(fileErr, context.DeadlineExceeded) {
+				fileErr = fmt.Errorf("the check of this file did not finish in time; slow storage or a very large file can cause this: %w", fileErr)
+			}
+			refusalErr = refuse(rel, fileErr)
+		} else {
+			_, refusalErr = s.db.Exec("DELETE FROM scan_refusals WHERE path=?", []byte(rel))
 		}
 		if changed {
 			count++
@@ -311,17 +329,24 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 		}
 		d.Visited++
 		d.Cursor = rel
-		saveErr := s.saveDiscovery(d)
+		saveErr := errors.Join(refusalErr, s.saveDiscovery(d))
 		if errors.Is(fileErr, errScanHeld) {
 			// A new unresolved scan copy stops this traversal as well.
 			return errors.Join(fileErr, saveErr)
 		}
 		return saveErr
 	})
+	if e == nil {
+		// Files that this traversal did not meet are gone.
+		_, e = s.db.Exec("DELETE FROM scan_refusals WHERE traversal<>?", d.Started.UnixNano())
+	} else if ctx.Err() != nil && outer.Err() == nil && !errors.Is(e, errScanHeld) && !errors.Is(e, errScanNotInspected) {
+		e = errScanPartial
+	}
 	switch {
 	case e != nil:
 		d.State = "partial"
-		if !errors.Is(e, errScanPartial) {
+		// Neither the limit of a pass nor a shutdown is a fault of the library.
+		if !errors.Is(e, errScanPartial) && outer.Err() == nil {
 			problem("Scan stopped", e)
 		}
 	case d.Errors > 0:
@@ -345,6 +370,32 @@ func (s *Store) scanDirectory(ctx context.Context) (int, error) {
 		}
 	}
 	return count, nil
+}
+
+const scanRefusalSchema = `CREATE TABLE IF NOT EXISTS scan_refusals(path BLOB PRIMARY KEY, reason TEXT NOT NULL, traversal INTEGER NOT NULL);`
+
+// ScanRefusal names one path that the latest scan could not read, and why.
+type ScanRefusal struct{ Path, Reason string }
+
+// ScanRefusals returns at most limit paths in order, and the number of all.
+func (s *Store) ScanRefusals(limit int) (list []ScanRefusal, total int, err error) {
+	rows, err := s.db.Query("SELECT path, reason, count(*) OVER () FROM scan_refusals ORDER BY path LIMIT ?", limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var path []byte
+		var r ScanRefusal
+		if err = rows.Scan(&path, &r.Reason, &total); err != nil {
+			return nil, 0, err
+		}
+		if r.Path = string(path); !utf8.ValidString(r.Path) {
+			r.Path = fmt.Sprintf("%q", r.Path)
+		}
+		list = append(list, r)
+	}
+	return list, total, rows.Err()
 }
 
 // contextReader stops local copying and hashing between reads on shutdown.

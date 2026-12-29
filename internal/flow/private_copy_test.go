@@ -2,8 +2,10 @@ package flow
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,6 +108,19 @@ func TestStartupPrivateCopiesAfterHardStop(t *testing.T) {
 			{"second entry", func(t *testing.T, copied, _ string) {
 				write(t, filepath.Join(filepath.Dir(copied), "unrelated"), foreignBytes)
 			}, false},
+			{"earlier second entry", func(t *testing.T, copied, _ string) {
+				b, err := os.ReadFile(copied)
+				if err = errors.Join(err, os.Remove(copied)); err != nil {
+					t.Fatal(err)
+				}
+				write(t, filepath.Join(filepath.Dir(copied), "unrelated"), foreignBytes)
+				write(t, copied, string(b))
+			}, false},
+			{"other name", func(t *testing.T, copied, _ string) {
+				if err := os.Rename(copied, filepath.Join(filepath.Dir(copied), "kept"+filepath.Ext(copied))); err != nil {
+					t.Fatal(err)
+				}
+			}, false},
 			{"changed source", func(t *testing.T, _, source string) { write(t, source, "another source") }, false},
 			{"lost source", func(t *testing.T, _, source string) {
 				if err := os.Remove(source); err != nil {
@@ -134,7 +149,18 @@ func TestStartupPrivateCopiesAfterHardStop(t *testing.T) {
 				}
 				tc.change(t, copied, source)
 				before, _ := os.ReadFile(source)
+				entries := func() (names []string) {
+					list, _ := os.ReadDir(filepath.Dir(copied))
+					for _, entry := range list {
+						names = append(names, entry.Name())
+					}
+					return names
+				}
+				saved := entries()
 				s := openImage(t, image)
+				if !tc.removed && !slices.Equal(entries(), saved) {
+					t.Errorf("a kept folder lost a file: %v, before %v", entries(), saved)
+				}
 				_, err := os.Lstat(filepath.Dir(copied))
 				if removed := os.IsNotExist(err); removed != tc.removed {
 					t.Errorf("removed: %v, want %v (%v)", removed, tc.removed, err)
@@ -171,5 +197,20 @@ func TestPrivateCopyRecordOutlivesFailedRemoval(t *testing.T) {
 		if strings.HasPrefix(name, "check-") {
 			t.Errorf("the next start kept %s", name)
 		}
+	}
+}
+
+// Without a record first, a hard stop leaves a folder that no start recognizes.
+func TestPrivateCopyNeedsItsRecordFirst(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	if _, err := s.db.Exec("DROP TABLE private_copies"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.createPrivateCopy("check-", "output", "library/a.m4a", "audio.m4a"); err == nil {
+		t.Fatal("a private copy started without its record")
+	}
+	if names := stagingNames(t, s); len(names) != 0 {
+		t.Fatalf("a folder without a record exists: %v", names)
 	}
 }

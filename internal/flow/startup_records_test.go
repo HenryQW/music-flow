@@ -161,3 +161,23 @@ func TestStartupRecoveryKeepsChangedHold(t *testing.T) {
 		assertHeldEvidence(t, s, j.ID, body, digest, "")
 	}
 }
+
+func TestFailedDatabaseReadIsNoUnusableRecord(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := Job{Source: "good", State: "queued"}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	raw := recoveryBody(t, s, j.ID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, unusable, err := readQueueRecord(tx, j.ID, j.Source, raw); unusable != nil || err == nil {
+		t.Fatalf("a failed read marks a good record as unusable: %v %v", unusable, err)
+	}
+}
