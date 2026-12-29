@@ -413,7 +413,7 @@ func TestPagesWorkBesideUnusableRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(`INSERT INTO jobs(id,source,body) VALUES(1,'bad.flac','{"ID":1,"State":"queued","Attempt":"invalid"}'),(2,'good.flac','{"ID":2,"Source":"good.flac","State":"review"}')`)
+	_, err = db.Exec(`INSERT INTO jobs(id,source,body) VALUES(1,'bad.flac','{"ID":1,"State":"queued","Attempt":"invalid"}'),(2,'good.flac','{"ID":2,"Source":"good.flac","State":"review"}'),(3,'other.flac','{"ID":7,"Source":"other.flac","State":"review"}')`)
 	if err = errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -435,6 +435,9 @@ func TestPagesWorkBesideUnusableRecord(t *testing.T) {
 			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
 				t.Errorf("%s answers %d without %q", page, w.Code, want)
 			}
+		}
+		if page == "/review" && strings.Contains(w.Body.String(), "other.flac") {
+			t.Error("Review shows a held record, whose link can open another job")
 		}
 	}
 }

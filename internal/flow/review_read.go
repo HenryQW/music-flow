@@ -233,10 +233,11 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 			return 0, 0, err
 		}
 		var j Job
-		if err := unmarshalJob(body, &j); err != nil {
-			if held {
-				continue // Jobs shows it.
-			}
+		err := unmarshalJob(body, &j)
+		if held && (err != nil || j.ID != id) {
+			continue // Jobs shows it. A wrong saved ID would open another job here.
+		}
+		if err != nil {
 			return 0, 0, err
 		}
 		if j.State != "review" || enabled && !j.HasSavedInitialReview() && autoMatchHidden(j, token.String, status.String, stopped.Bool) {
@@ -406,8 +407,8 @@ func (s *Store) readReviewBatch(cursor *int64) (batch []reviewProjection, done b
 		}
 		*cursor = p.id
 		var j Job
-		if unmarshalJob(p.body, &j) != nil {
-			// The page snapshot reports the current error, if it remains.
+		if unmarshalJob(p.body, &j) != nil || j.ID != p.id {
+			// The page snapshot decides about the current record.
 			continue
 		}
 		p.eligible = j.ID == p.id && j.Source == p.source && autoMatchEligible(j)
