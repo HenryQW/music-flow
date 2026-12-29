@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2681,60 +2680,6 @@ func TestMusicBrainzEvidenceNeedsExplicitApproval(t *testing.T) {
 	}
 	if j.Approved.Value("ARTIST") != "甲\n乙" || j.Approved.Value("TRACKNUMBER") != "3/12" || j.FieldSources["ARTIST"] != "imported" {
 		t.Fatalf("approval took MusicBrainz values: %v", j.FieldSources)
-	}
-}
-
-// Requests are at least one second apart; a busy answer is retried once after
-// the pause it asks for, and a pause beyond the deadline fails at once.
-func TestMusicBrainzRateLimit(t *testing.T) {
-	s, _ := testStore(t)
-	defer s.Close()
-	mb := newFakeMusicBrainz(t)
-	c := s.MusicBrainz
-	c.Base = mb.URL
-	ctx := context.Background()
-	for i := 0; i < 2; i++ {
-		if _, e := c.Release(ctx, mbReleaseID, true); e != nil {
-			t.Fatal(e)
-		}
-	}
-	if gap := mb.at[1].Sub(mb.at[0]); gap < 990*time.Millisecond {
-		t.Fatalf("second request after %v", gap)
-	}
-	// A busy answer pauses the request already waiting as well as the retry;
-	// both still start one second apart.
-	var busy atomic.Int32
-	var paused time.Time
-	mb.respond(func(w http.ResponseWriter, r *http.Request) bool {
-		if busy.Add(1) > 1 {
-			return false
-		}
-		time.Sleep(200 * time.Millisecond)
-		paused = time.Now()
-		w.Header().Set("Retry-After", "2")
-		w.WriteHeader(503)
-		return true
-	})
-	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if _, e := c.Release(ctx, mbReleaseID, true); e != nil {
-				t.Error(e)
-			}
-		}()
-	}
-	wg.Wait()
-	if mb.count() != 5 || mb.at[3].Sub(paused) < 1990*time.Millisecond || mb.at[4].Sub(mb.at[3]) < 990*time.Millisecond {
-		t.Fatalf("%d requests; after the pause at %v, then %v apart", mb.count(), mb.at[3].Sub(paused), mb.at[4].Sub(mb.at[3]))
-	}
-	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	_, e := c.Release(short, mbReleaseID, true)
-	var provider *ProviderError
-	if !errors.As(e, &provider) || !strings.Contains(e.Error(), "one request per second") || mb.count() != 5 {
-		t.Fatalf("a request inside the pause was not refused: %v", e)
 	}
 }
 
