@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -48,8 +49,8 @@ func (s *Store) Discovery() Discovery {
 	return s.discovery
 }
 
-// Healthy reports if the last write of scan progress succeeded. It takes no lock.
-func (s *Store) Healthy() bool { return !s.writeFailed.Load() }
+// Healthy reports if the database worked in the latest scan. It takes no lock.
+func (s *Store) Healthy() bool { return !s.databaseFailed.Load() }
 
 // JobsProgress reads live progress without reading the saved track list.
 type JobsProgress struct {
@@ -119,7 +120,7 @@ func (s *Store) saveDiscovery(d Discovery) (e error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer func() { s.writeFailed.Store(e != nil) }()
+	defer func() { s.databaseFailed.Store(e != nil) }()
 	if _, e = s.db.Exec("INSERT INTO discovery VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", string(b)); e != nil {
 		s.discovery.State, s.discovery.Problem = "error", "Cannot save scan progress; the next pass retries from the last saved path."
 		return e
@@ -181,6 +182,10 @@ func (s *Store) discover(ctx context.Context, interval time.Duration) error {
 
 var scanPassLimit = 2 * time.Minute
 
+// scanIdle is the problem of a pass that ended where it started. Such a
+// library is never read to its end.
+const scanIdle = "The last pass reached no new file or folder before its time limit. The next pass tries again. If this message stays, the storage is too slow or one folder has too many entries."
+
 var errScanPartial = errors.New("scan pass limit reached; the next pass continues from the saved path")
 
 // Scan shares one admission gate with scheduled discovery. Before source
@@ -207,10 +212,19 @@ func (s *Store) Scan(ctx context.Context) (int, error) {
 		s.scanMu.Unlock()
 	}()
 	// Check durable scan intents before every stage of the pass.
-	if e := s.scanHold(); e != nil {
-		return 0, e
+	e := s.scanHold()
+	if e == nil {
+		e = s.holdInvalidLidarrReports()
 	}
-	if e := s.holdInvalidLidarrReports(); e != nil {
+	if e != nil {
+		// This pass saves no progress. After a failure, only a write that works
+		// proves the database again; it changes no value.
+		if errors.As(e, new(scanReadError)) {
+			s.databaseFailed.Store(true)
+		} else if !s.Healthy() {
+			_, err := s.db.Exec("UPDATE discovery SET body=body")
+			s.databaseFailed.Store(err != nil)
+		}
 		return 0, e
 	}
 	outputErr := s.scanAbsentOutputs(ctx)
@@ -235,7 +249,9 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	cursor, count, attempted, entries := d.Cursor, 0, 0, 0
 	renames := renameScan{files: make(map[string]renameFile), directories: make(map[string]fs.FileInfo), complete: cursor == ""}
 	ctx = context.WithValue(ctx, renameScanKey{}, &renames)
+	private := regexp.MustCompile(`(?:` + regexp.QuoteMeta(s.OutputPath) + `/)?\.staging(?:/[^\s:"]*)?`)
 	shorten := func(text string) string {
+		text = private.ReplaceAllString(toolAddress.ReplaceAllString(text, "]"), "the private copy")
 		if len(text) > 1024 {
 			text = strings.ToValidUTF8(text[:1024], "") + " [truncated]"
 		}
@@ -340,6 +356,11 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	} else if ctx.Err() != nil && outer.Err() == nil && !errors.Is(e, errScanHeld) && !errors.Is(e, errScanNotInspected) {
 		e = errScanPartial
 	}
+	if errors.Is(e, errScanPartial) && d.Cursor == cursor {
+		d.Problem, e = scanIdle, fmt.Errorf("%s: %w", scanIdle, errScanPartial)
+	} else if d.Problem == scanIdle && (e == nil || d.Cursor != cursor) {
+		d.Problem = ""
+	}
 	switch {
 	case e != nil:
 		d.State = "partial"
@@ -368,6 +389,9 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	}
 	return count, nil
 }
+
+// toolAddress is the memory address that FFmpeg adds to the name of a part.
+var toolAddress = regexp.MustCompile(` @ 0x[0-9a-f]+\]`)
 
 const scanRefusalSchema = `CREATE TABLE IF NOT EXISTS scan_refusals(path BLOB PRIMARY KEY, reason TEXT NOT NULL, traversal INTEGER NOT NULL);`
 

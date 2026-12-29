@@ -146,10 +146,10 @@ func TestUnusableRecordHoldsOnlyItself(t *testing.T) {
 // these records fails, so the review must say so.
 func TestReviewOffersNoReleaseOfUnusableRecord(t *testing.T) {
 	for name, fields := range map[string]string{
-		"wrong profile":     `"Profile":99`,
-		"two journals":      `"Pending":null,"Pending":null`,
-		"two decisions":     `"Classical":null,"Classical":null`,
-		"unsafe key":        `"a\u0000b":1`,
+		"wrong profile": `"Profile":99`,
+		"two journals":  `"Pending":null,"Pending":null`,
+		"two decisions": `"Classical":null,"Classical":null`,
+		"unsafe key":    `"a\u0000b":1`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, reopen := testStore(t)

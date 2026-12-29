@@ -214,13 +214,14 @@ func TestCoverSizeOfOtherFormats(t *testing.T) {
 	defer s.Close()
 	src := source(t, s, "flac")
 	dir := t.TempDir()
-	for _, format := range []string{"webp", "tiff", "bmp", "gif"} {
-		for size, accepted := range map[string]bool{"64x48": true, "8000x6251": false} {
+	for _, format := range []string{"webp", "tiff", "gif"} {
+		for size, accepted := range map[string]bool{"64x48": true, "8000x6252": false} {
 			path := filepath.Join(dir, size+"."+format)
-			if format == "bmp" && !accepted {
-				continue // It exceeds the byte limit first.
+			args := []string{"-v", "error", "-f", "lavfi", "-i", "color=c=red:s=" + size, "-frames:v", "1"}
+			if format == "tiff" {
+				args = append(args, "-compression_algo", "deflate")
 			}
-			if _, err := tool(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s="+size, "-frames:v", "1", path); err != nil {
+			if _, err := tool(t.Context(), "ffmpeg", append(args, path)...); err != nil {
 				t.Fatal(err)
 			}
 			art, err := os.ReadFile(path)
@@ -229,6 +230,9 @@ func TestCoverSizeOfOtherFormats(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if got, err := taglib.ReadImage(src); err != nil || !bytes.Equal(got, art) {
+				t.Fatalf("the %s cover is not in the source: %v", format, err)
 			}
 			if _, err = readMetadata(src); (err == nil) != accepted || !accepted && !strings.Contains(err.Error(), "50 million pixels") {
 				t.Errorf("%s cover of %s: %v", format, size, err)

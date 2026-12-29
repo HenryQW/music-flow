@@ -241,7 +241,8 @@ func readQueue(tx *sql.Tx, query string, queued map[int64]queuedJob) error {
 }
 
 // readQueueRecord reports a bad record as unusable and a failed read as e.
-func readQueueRecord(tx *sql.Tx, id int64, source, raw string) (j Job, unusable, e error) {
+// The review of a hold uses it too: a release never makes the record usable.
+func readQueueRecord(tx holdQuery, id int64, source, raw string) (j Job, unusable, e error) {
 	if _, e = checkRawPendingJournal(tx, id, raw); e != nil {
 		var read rawJournalReadError
 		if errors.As(e, &read) {

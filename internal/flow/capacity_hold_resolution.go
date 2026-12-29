@@ -55,16 +55,28 @@ func readHeldJob(q holdQuery, id int64, source, raw string) (Job, error) {
 	if err := rejectRepeatedLayoutFields([]byte(raw), "ID", "Source", "SourceHash", "ApprovedSourceHash"); err != nil {
 		return Job{}, CapacityHoldRefusal{Reason: "the saved job has ambiguous identity or source evidence", Final: true, cause: err}
 	}
-	if _, err := checkRawPendingJournal(q, id, raw); err != nil {
-		var read rawJournalReadError
-		return Job{}, CapacityHoldRefusal{Reason: "the saved journal still needs review", Final: !errors.As(err, &read), cause: err}
-	}
-	j, err := decodeJob(id, raw)
+	j, unusable, err := readQueueRecord(q, id, source, raw)
 	if err != nil {
-		return Job{}, CapacityHoldRefusal{Reason: "the saved job still cannot be read safely", Final: true, cause: err}
+		return Job{}, CapacityHoldRefusal{Reason: "the saved job could not be read; try again", cause: err}
 	}
-	if j.Source == "" || j.Source != source {
-		return Job{}, CapacityHoldRefusal{Reason: "the saved source path does not match the job", Final: true}
+	if unusable != nil {
+		reason := "the saved job cannot be used safely"
+		if errors.Is(unusable, errUnsupportedPendingJournal) || errors.Is(unusable, errAmbiguousJournal) {
+			reason = "the saved journal still needs review"
+		}
+		return Job{}, CapacityHoldRefusal{Reason: reason, Final: true, cause: unusable}
+	}
+	if j.Source == "" {
+		return Job{}, CapacityHoldRefusal{Reason: "the saved job has no source path", Final: true}
+	}
+	if j.Pending != nil {
+		if !slices.Equal(j.Owned, j.Pending.Old) {
+			return Job{}, CapacityHoldRefusal{Reason: "the saved journal does not match the owned file set", Final: true}
+		}
+		approval := j
+		if err := approval.requireSourceApproval(); err != nil {
+			return Job{}, CapacityHoldRefusal{Reason: "the saved journal has no matching source approval", Final: true, cause: err}
+		}
 	}
 	return j, nil
 }
@@ -132,9 +144,6 @@ func (s *Store) ReleaseCapacityHold(id int64, token, note string, consent bool) 
 			return err
 		}
 		if j.Pending != nil {
-			if !slices.Equal(j.Owned, j.Pending.Old) {
-				return CapacityHoldRefusal{Reason: "the saved journal does not match the owned file set; keep the hold for offline recovery"}
-			}
 			if err := unusedJournal(s.output, *j.Pending); err != nil {
 				return CapacityHoldRefusal{Reason: "the saved journal still needs review", cause: err}
 			}
@@ -155,8 +164,6 @@ func (s *Store) ReleaseCapacityHold(id int64, token, note string, consent bool) 
 				if err := j.Approved.checkLyricContent(); err != nil {
 					return CapacityHoldRefusal{Reason: "the saved lyric approval still needs attention", cause: err}
 				}
-			} else if j.Pending != nil {
-				return CapacityHoldRefusal{Reason: "the saved journal has no matching source approval", cause: err}
 			}
 		}
 		if _, err := tx.Exec("DELETE FROM edition_capacity_holds WHERE job=?", id); err != nil {

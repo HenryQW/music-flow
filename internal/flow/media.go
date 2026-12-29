@@ -312,14 +312,40 @@ func readMetadata(p string) (Metadata, error) {
 	return Metadata{Tags: tags, ArtworkSHA256: artworkHash(art), ArtworkBytes: len(art), Lyrics: raw, TimedLyrics: timed}, nil
 }
 
-// checkSourceArtwork reads only the header of the picture. An unknown format
-// gets only the size check here; -max_pixels bounds its decode.
 func checkSourceArtwork(art []byte) error {
+	if len(art) == 0 {
+		return nil
+	}
 	if len(art) > maxSourceArtworkBytes {
 		return fmt.Errorf("the cover has %d MiB; the limit is %d MiB. Embed a smaller cover in the source file", (len(art)+1<<20-1)>>20, maxSourceArtworkBytes>>20)
 	}
-	if size, _, e := image.DecodeConfig(bytes.NewReader(art)); e == nil && int64(size.Width)*int64(size.Height) > maxSourceArtworkPixels {
+	if size, _, e := image.DecodeConfig(bytes.NewReader(art)); e != nil {
+		return checkOtherArtwork(art)
+	} else if int64(size.Width)*int64(size.Height) > maxSourceArtworkPixels {
 		return fmt.Errorf("the cover has %d x %d pixels; the limit is %d million pixels. Embed a smaller cover in the source file", size.Width, size.Height, maxSourceArtworkPixels/1_000_000)
+	}
+	return nil
+}
+
+// checkOtherArtwork asks FFmpeg for the size of a cover that is no JPEG or PNG
+// file. FFmpeg gives no size above the limit. It gets the picture as a file,
+// because it cannot read a TIFF picture from a pipe.
+func checkOtherArtwork(art []byte) error {
+	f, e := os.CreateTemp("", "cover-")
+	if e != nil {
+		return fmt.Errorf("cannot check the size of the cover: %w", withoutPath(e))
+	}
+	defer os.Remove(f.Name())
+	_, e = f.Write(art)
+	if e = errors.Join(e, f.Close()); e != nil {
+		return fmt.Errorf("cannot check the size of the cover: %w", withoutPath(e))
+	}
+	b, e := tool(context.Background(), "ffprobe", "-v", "error", "-max_pixels", maxPixels, "-protocol_whitelist", "file",
+		"-format_whitelist", "bmp_pipe,gif,gif_pipe,j2k_pipe,jpeg_pipe,png_pipe,tiff_pipe,webp_pipe",
+		"-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", f.Name())
+	var width, height int
+	if _, scanErr := fmt.Sscanf(string(b), "%d,%d", &width, &height); e != nil || scanErr != nil || width < 1 || height < 1 {
+		return fmt.Errorf("the cover has more than %d million pixels, or its size cannot be read. Embed a smaller JPEG or PNG cover in the source file", maxSourceArtworkPixels/1_000_000)
 	}
 	return nil
 }

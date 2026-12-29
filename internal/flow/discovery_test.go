@@ -865,10 +865,12 @@ func TestHealthFollowsDatabase(t *testing.T) {
 	exec("ALTER TABLE scan_intents RENAME TO unreadable")
 	scan(false, false)
 	exec("ALTER TABLE unreadable RENAME TO scan_intents")
-	scan(true, false)
+	// A held pass saves no progress, but the answer must still recover.
 	exec("INSERT INTO scan_intents(body) VALUES('{}')")
 	exec("PRAGMA query_only = 1")
 	scan(false, true)
 	exec("PRAGMA query_only = 0")
 	scan(true, true)
+	exec("DELETE FROM scan_intents")
+	scan(true, false)
 }

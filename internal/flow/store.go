@@ -559,10 +559,10 @@ type Store struct {
 	// slots admits at most two on-request metadata jobs at once, whichever
 	// provider they ask, so concurrent requests cannot fill staging, exhaust
 	// processes or queue unbounded provider work.
-	slots         chan struct{}
-	dateRequests  map[int64]int64
-	albumRequests map[int64]int64
-	writeFailed   atomic.Bool
+	slots          chan struct{}
+	dateRequests   map[int64]int64
+	albumRequests  map[int64]int64
+	databaseFailed atomic.Bool
 }
 
 func sqliteDSN(filename string, busyMillis int, setWAL bool) string {
