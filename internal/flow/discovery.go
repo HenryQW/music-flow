@@ -252,6 +252,7 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	private := regexp.MustCompile(`(?:` + regexp.QuoteMeta(s.OutputPath) + `/)?\.staging(?:/[^\s:"]*)?`)
 	shorten := func(text string) string {
 		text = private.ReplaceAllString(toolAddress.ReplaceAllString(text, "]"), "the private copy")
+		text = strings.ReplaceAll(text, "\n", "; ")
 		if len(text) > 1024 {
 			text = strings.ToValidUTF8(text[:1024], "") + " [truncated]"
 		}
