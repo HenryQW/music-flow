@@ -210,15 +210,15 @@ func readQueue(tx *sql.Tx, query string, queued map[int64]queuedJob) error {
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
-		var raw, hold sql.NullString
-		if e = rows.Scan(&id, &raw, &hold); e != nil {
+		var source, raw, hold sql.NullString
+		if e = rows.Scan(&id, &source, &raw, &hold); e != nil {
 			return e
 		}
 		delete(queued, id)
 		if !raw.Valid || hold.Valid { // A deleted row, the old key of a key change, or a held record.
 			continue
 		}
-		j, unusable, e := readQueueRecord(tx, id, raw.String)
+		j, unusable, e := readQueueRecord(tx, id, source.String, raw.String)
 		if e != nil {
 			return e
 		}
@@ -241,7 +241,8 @@ func readQueue(tx *sql.Tx, query string, queued map[int64]queuedJob) error {
 }
 
 // readQueueRecord reports a bad record as unusable and a failed read as e.
-func readQueueRecord(tx *sql.Tx, id int64, raw string) (j Job, unusable, e error) {
+// The review of a hold uses it too: a release never makes the record usable.
+func readQueueRecord(tx holdQuery, id int64, source, raw string) (j Job, unusable, e error) {
 	if _, e = checkRawPendingJournal(tx, id, raw); e != nil {
 		var read rawJournalReadError
 		if errors.As(e, &read) {
@@ -251,6 +252,9 @@ func readQueueRecord(tx *sql.Tx, id int64, raw string) (j Job, unusable, e error
 	}
 	if j, e = decodeJob(id, raw); e != nil {
 		return Job{}, fmt.Errorf("cannot decode saved edition, search or recording evidence, or another field in the same job; actions that need all saved jobs may also be unavailable: %w", e), nil
+	}
+	if j.Source != source {
+		return Job{}, errors.New("the saved source path does not match the row of the job"), nil
 	}
 	if e = checkSavedProfile([]byte(raw), j); e != nil {
 		return j, e, nil
@@ -265,7 +269,7 @@ func readQueueRecord(tx *sql.Tx, id int64, raw string) (j Job, unusable, e error
 func (s *Store) initializeQueue() error {
 	queued := make(map[int64]queuedJob)
 	e := s.update(func(tx *sql.Tx) error {
-		if e := readQueue(tx, "SELECT j.id, j.body, h.body_hash FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id ORDER BY j.id DESC", queued); e != nil {
+		if e := readQueue(tx, "SELECT j.id, j.source, j.body, h.body_hash FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id ORDER BY j.id DESC", queued); e != nil {
 			return e
 		}
 		_, e := tx.Exec("DELETE FROM job_changes")
@@ -361,6 +365,8 @@ func (s *Store) publicationConflict(q publicationQuery) (*publicationGuardConfli
 type PublicationBlock struct {
 	JobID  int64
 	Reason string
+	// Final means that no action in the service can end the block.
+	Final bool
 }
 
 func (s *Store) PublicationBlock() (*PublicationBlock, error) {
@@ -370,7 +376,9 @@ func (s *Store) PublicationBlock() (*PublicationBlock, error) {
 	if conflict == nil {
 		return nil, err
 	}
-	return &PublicationBlock{JobID: conflict.id, Reason: conflict.Error()}, nil
+	var refusal CapacityHoldRefusal
+	_, err = reviewCapacityHold(s.db, conflict.id)
+	return &PublicationBlock{JobID: conflict.id, Reason: conflict.Error(), Final: errors.As(err, &refusal) && refusal.Final}, nil
 }
 
 func (j *Job) prepareReservation() {
@@ -390,7 +398,7 @@ func (s *Store) reserveJob() (*Job, error) {
 	var job *Job
 	var held bool
 	e := s.update(func(tx *sql.Tx) error {
-		if e := readQueue(tx, `SELECT c.id, j.body, h.body_hash FROM job_changes c
+		if e := readQueue(tx, `SELECT c.id, j.source, j.body, h.body_hash FROM job_changes c
 			LEFT JOIN jobs j ON j.id=c.id LEFT JOIN edition_capacity_holds h ON h.job=c.id ORDER BY c.id DESC`, queued); e != nil {
 			return e
 		}

@@ -60,7 +60,11 @@ func (s *StartupStatus) Activate(next http.Handler) {
 	s.next = next
 }
 
-func processHealth(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
+	if s.store != nil && !s.store.Healthy() {
+		http.Error(w, "the database failed in the latest scan; read the log for the reason", http.StatusServiceUnavailable)
+		return
+	}
 	_, _ = w.Write([]byte("ok\n"))
 }
 

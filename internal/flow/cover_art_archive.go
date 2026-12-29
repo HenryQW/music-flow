@@ -66,7 +66,7 @@ func archiveURL(location string) (*url.URL, bool) {
 var coverArtImageFormats = map[string][2]string{"jpg": {"image/jpeg", "jpeg"}, "png": {"image/png", "png"}}
 
 // Decoding allocates memory for every pixel, so the decoded size is bounded
-// as well as the encoded size (maxArtworkBytes, the embedding limit).
+// as well as the encoded size (maxArchiveArtworkBytes).
 const (
 	maxCoverArtSide   = 6000
 	maxCoverArtPixels = 16 << 20
@@ -145,11 +145,11 @@ func (c *coverArtArchive) image(ctx context.Context, release, id string) (coverA
 		if mimeErr != nil || mediaType != format[0] {
 			return &ProviderError{"Cover Art Archive returned an unexpected image type."}
 		}
-		if resp.ContentLength > maxArtworkBytes {
+		if resp.ContentLength > maxArchiveArtworkBytes {
 			return &ProviderError{"Cover Art Archive image exceeds the 2 MiB artwork limit."}
 		}
-		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxArtworkBytes+1))
-		if readErr != nil || len(data) == 0 || len(data) > maxArtworkBytes {
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxArchiveArtworkBytes+1))
+		if readErr != nil || len(data) == 0 || len(data) > maxArchiveArtworkBytes {
 			return &ProviderError{"Cover Art Archive returned an unreadable, empty or oversized image."}
 		}
 		cfg, name, e := image.DecodeConfig(bytes.NewReader(data))

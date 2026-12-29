@@ -55,10 +55,14 @@ func (s *Server) capacityHold(w http.ResponseWriter, r *http.Request, csrf strin
 	review, err := s.store.CapacityHoldReview(n)
 	if err != nil {
 		reason := capacityHoldReason(n, err)
+		var refusal flow.CapacityHoldRefusal
+		p.HoldFinal = errors.As(err, &refusal) && refusal.Final
 		if p.Blocked == "" {
 			p.Blocked = reason
 		}
-		status = http.StatusBadRequest
+		if review.Token == "" {
+			status = http.StatusBadRequest
+		}
 	}
 	p.CapacityHold = review
 	fragment := ""

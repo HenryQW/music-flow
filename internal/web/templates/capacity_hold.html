@@ -14,6 +14,17 @@
   <p>Saved reason</p>
   <p>{{or .CapacityHold.Cause "No diagnostic was saved."}}</p>
   <p>Saved job digest <code class="path">{{.CapacityHold.Digest}}</code></p>
+  {{end}}
+  {{if .HoldFinal}}
+  <h2>This record cannot be released</h2>
+  <p>The service cannot repair this saved record. It keeps the record and all files as they are. Other jobs and scans continue. New publications can wait, because the record can hide an interrupted publication.</p>
+  <p>To continue publication:</p>
+  <ol>
+    <li>Stop the service. Keep the data folder and the output folder together as a backup.</li>
+    <li>Restore a data folder and an output folder that were saved together before the damage. Start the service.</li>
+    <li>Without such a backup, start the service with a new, empty data folder and a new, empty output folder. The new database has no approvals, corrections or history.</li>
+  </ol>
+  {{else if .CapacityHold.Token}}
   <p>The service checks the current job again before release. It cannot repeat an earlier update when the update was never saved.</p>
   <p>Release keeps the saved job, journal and files. Queued work can run again. An interrupted active job needs a service restart.</p>
   <form method="post" action="/jobs/capacity-hold" class="panel approve-panel"

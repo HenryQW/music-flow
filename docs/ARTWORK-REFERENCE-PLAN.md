@@ -20,7 +20,7 @@ bound to the job by `SourceHash`.
 
 - `Metadata` saves `ArtworkSHA256` (hex) and `ArtworkBytes` instead of the image bytes.
   The image bytes are not saved in SQLite.
-- The scan reads the image, checks the existing 2 MiB limit and saves the hash and size.
+- The scan reads the image, checks the size limit and saves the hash and size.
 - The renderer reads the image again from the source. It refuses publication with a
   hold when the image hash differs from the approved hash. It then compares the
   read-back output image hash with the approved hash.

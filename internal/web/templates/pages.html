@@ -217,7 +217,18 @@
   <div class="callout callout-warn">{{template "icon" "warning"}}<div><p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker.</p><form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="jobs"><button id="jobs-resume" class="btn btn-secondary" name="worker" value="resume">Resume worker</button></form></div></div>
   {{- end}}
   {{- with .PublicationBlock}}
-  <div class="callout callout-warn" id="publication-block" role="status">{{template "icon" "warning"}}<div><p><strong>New publications wait.</strong> Reason: {{.Reason}}. Approved tracks stay queued and keep their approval. Other work continues.{{if .JobID}} <a href="/jobs?around={{.JobID}}#job-{{.JobID}}">Resolve job {{.JobID}}</a> first.{{end}}</p></div></div>
+  <div class="callout callout-warn" id="publication-block" role="status">{{template "icon" "warning"}}<div><p><strong>New publications wait.</strong> Reason: {{.Reason}}. Approved tracks stay queued and keep their approval. Other work continues.{{if .Final}} The service cannot repair this record. <a href="/jobs/capacity-hold?id={{.JobID}}">See what to do about job {{.JobID}}</a>.{{else if .JobID}} <a href="/jobs?around={{.JobID}}#job-{{.JobID}}">Resolve job {{.JobID}}</a> first.{{end}}</p></div></div>
+  {{- end}}
+  {{- if .Refusals}}
+  <div class="group" id="scan-refusals">
+    <h3 class="group-head">{{template "status-icon" "failed"}}Files that the scan refused<span class="count">{{.RefusalCount}}</span></h3>
+    <p class="group-note">These files did not change and have no new review. Correct the cause; the next scan reads the file again.{{if gt .RefusalCount (len .Refusals)}} The list shows the first {{len .Refusals}} paths.{{end}}</p>
+    <ul class="items">
+      {{- range .Refusals}}
+      <li class="item">{{template "status-icon" "failed"}}<div class="item-main"><p class="item-meta"><span class="path">{{.Path}}</span></p><p class="item-message">{{.Reason}}</p></div></li>
+      {{- end}}
+    </ul>
+  </div>
   {{- end}}
   {{- range groups .JobRows}}
   <div class="group">

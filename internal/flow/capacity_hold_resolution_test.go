@@ -235,8 +235,9 @@ func TestCapacityHoldResolutionRefusesUnknownJournalField(t *testing.T) {
 		t.Fatal(err)
 	}
 	review, err := s.CapacityHoldReview(j.ID)
-	if err != nil {
-		t.Fatal(err)
+	var final CapacityHoldRefusal
+	if !errors.As(err, &final) || !final.Final || review.Token == "" {
+		t.Fatalf("the review does not say that no release can work: %+v %v", review, err)
 	}
 	before, err := s.History(j.ID)
 	if err != nil {
@@ -254,6 +255,27 @@ func TestCapacityHoldResolutionRefusesUnknownJournalField(t *testing.T) {
 	var refusal CapacityHoldRefusal
 	if restart || !errors.Is(err, errUnsupportedPendingJournal) || !errors.As(err, &refusal) || refusal.Reason != "the saved journal still needs review" {
 		t.Fatalf("expected a journal-specific release refusal: restart=%v err=%v", restart, err)
+	}
+}
+
+// These refusals depend only on the saved bytes, so no release can work.
+func TestCapacityHoldReviewFinalForUnusableJournal(t *testing.T) {
+	for name, path := range map[string]string{"other owned files": "$.Owned", "no source approval": "$.ApprovedSourceHash"} {
+		t.Run(name, func(t *testing.T) {
+			s, _, j := retryFixture(t, true)
+			defer s.Close()
+			if _, err := s.db.Exec("UPDATE jobs SET body=json_remove(body, ?) WHERE id=?", path, j.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.holdCurrentEditionCapacity(j, recoveryBody(t, s, j.ID), errors.New("Synthetic rejected update exceeded capacity")); err != nil {
+				t.Fatal(err)
+			}
+			review, err := s.CapacityHoldReview(j.ID)
+			var refusal CapacityHoldRefusal
+			if review.Token == "" || !errors.As(err, &refusal) || !refusal.Final {
+				t.Fatalf("the review offers a release: %v", err)
+			}
+		})
 	}
 }
 

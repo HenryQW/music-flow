@@ -271,6 +271,9 @@ type Page struct {
 	NextVersion, VersionSearchBefore                                                          int64
 	NoSignIn                                                                                  bool
 	CapacityHold                                                                              flow.CapacityHoldReview
+	HoldFinal                                                                                 bool
+	Refusals                                                                                  []flow.ScanRefusal
+	RefusalCount                                                                              int
 	Title, CSRF, Error, Notice                                                                string
 	InitialNote                                                                               string
 	Store, By                                                                                 string
@@ -498,7 +501,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
-	mux.HandleFunc("GET /healthz", processHealth)
+	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
 	mux.HandleFunc("GET /{$}", s.auth(s.jobs))
@@ -989,6 +992,9 @@ func (s *Server) jobPage(csrf string, at int64) (Page, error) {
 	if p.PublicationBlock, e = s.store.PublicationBlock(); e != nil {
 		log.Printf("publication check failed: %v", e)
 		p.PublicationBlock = &flow.PublicationBlock{Reason: "the saved jobs could not be checked for an interrupted publication"}
+	}
+	if p.Refusals, p.RefusalCount, e = s.store.ScanRefusals(500); e != nil {
+		return p, e
 	}
 	p.HintPage = 1
 	p.Lidarr, e = s.store.LidarrStatus()

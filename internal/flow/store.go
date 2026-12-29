@@ -559,9 +559,10 @@ type Store struct {
 	// slots admits at most two on-request metadata jobs at once, whichever
 	// provider they ask, so concurrent requests cannot fill staging, exhaust
 	// processes or queue unbounded provider work.
-	slots         chan struct{}
-	dateRequests  map[int64]int64
-	albumRequests map[int64]int64
+	slots          chan struct{}
+	dateRequests   map[int64]int64
+	albumRequests  map[int64]int64
+	databaseFailed atomic.Bool
 }
 
 func sqliteDSN(filename string, busyMillis int, setWAL bool) string {
@@ -602,20 +603,32 @@ var scanStartupStaging = (*Store).ScanStaging
 // Flow has no conversion: another number means a new database.
 const databaseFormat = 1
 
-func checkDatabaseFormat(db *sql.DB) error {
-	var format, tables int
-	if err := db.QueryRow("SELECT user_version, (SELECT count(*) FROM sqlite_schema) FROM pragma_user_version").Scan(&format, &tables); err != nil {
-		return err
-	}
-	if format == databaseFormat {
+// refuseOtherDatabase reads the format through a read-only connection. A normal
+// connection writes: it sets the journal mode and merges the -wal file.
+func refuseOtherDatabase(filename string) error {
+	dsn := url.URL{Scheme: "file", Path: filename, RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
 		return nil
 	}
-	if tables != 0 {
+	defer db.Close()
+	format, tables, err := readDatabaseFormat(db)
+	if err != nil {
+		return nil // No database yet, or a fault that the normal connection reports.
+	}
+	return checkDatabaseFormat(format, tables)
+}
+
+func readDatabaseFormat(db *sql.DB) (format, tables int, err error) {
+	err = db.QueryRow("SELECT user_version, (SELECT count(*) FROM sqlite_schema) FROM pragma_user_version").Scan(&format, &tables)
+	return format, tables, err
+}
+
+func checkDatabaseFormat(format, tables int) error {
+	if format != databaseFormat && tables != 0 {
 		return fmt.Errorf("the saved database comes from another version of Music Flow (format %d, this version needs %d), and Music Flow does not convert databases. Stop the service, keep the data folder and the output folder together as a backup, and start the service with an empty data folder and an empty output folder", format, databaseFormat)
 	}
-	// Before the first table: an interrupted creation then continues at the next start.
-	_, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", databaseFormat))
-	return err
+	return nil
 }
 
 func openStoreGuarded(data, input, output string, asynchronous bool, beforeValidation, admit func() error) (_ *Store, err error) {
@@ -681,6 +694,9 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	// Report before opening the database so a database failure cannot hide it.
 	staging := scanStartupStaging(s)
 	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. After recovery, startup removes each superseded job-* folder: a folder of a published job that no pending or archived journal names and that holds only regular source.* copies with the approved source hash. Startup also removes each recorded private copy that still repeats its source; the next lines name what it removed or kept. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
+	if e = refuseOtherDatabase(filepath.Join(paths[0], "music-flow.sqlite")); e != nil {
+		return fail(e)
+	}
 	s.db, e = sql.Open("sqlite", sqliteDSN(filepath.Join(paths[0], "music-flow.sqlite"), 5000, true))
 	if e != nil {
 		return fail(e)
@@ -693,7 +709,15 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	s.QQMusic = newQQMusic(s.db)
 	s.coverArt = newCoverArtArchive(s.db)
 	s.AcoustID, s.slots = newAcoustID(), make(chan struct{}, 2)
-	if e = checkDatabaseFormat(s.db); e != nil {
+	format, tables, e := readDatabaseFormat(s.db)
+	if e == nil {
+		e = checkDatabaseFormat(format, tables)
+	}
+	if e == nil && format != databaseFormat {
+		// Before the first table: an interrupted creation then continues at the next start.
+		_, e = s.db.Exec(fmt.Sprintf("PRAGMA user_version = %d", databaseFormat))
+	}
+	if e != nil {
 		return fail(e)
 	}
 	_, e = s.db.Exec(`
@@ -782,7 +806,7 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
 	if _, e = s.db.Exec(automationDryRunSchema); e != nil {
 		return fail(e)
 	}
-	if _, e = s.db.Exec(publicationGuardSchema + privateCopySchema); e != nil {
+	if _, e = s.db.Exec(publicationGuardSchema + privateCopySchema + scanRefusalSchema); e != nil {
 		return fail(e)
 	}
 	if e = s.createScanIntentTables(); e != nil {

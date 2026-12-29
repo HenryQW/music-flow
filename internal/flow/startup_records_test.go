@@ -1,6 +1,10 @@
 package flow
 
 import (
+	"bytes"
+	"database/sql"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +17,32 @@ func TestOpenRefusesDatabaseOfOtherVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
+	// A hard stop leaves the last changes in the -wal file.
+	image := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(base, "data", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	path := filepath.Join(base, "data", "music-flow.sqlite")
+	db, err := sql.Open("sqlite", sqliteDSN(path, 1000, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("INSERT INTO releases(id) VALUES(1)"); err != nil {
+		t.Fatal(err)
+	}
+	main, wal := image("music-flow.sqlite"), image("music-flow.sqlite-wal")
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{"music-flow.sqlite": main, "music-flow.sqlite-wal": wal} {
+		if err = os.WriteFile(filepath.Join(base, "data", name), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	open := func(data string) (*Store, error) {
 		return Open(filepath.Join(base, data), s.InputPath, s.OutputPath)
 	}
@@ -25,6 +55,9 @@ func TestOpenRefusesDatabaseOfOtherVersion(t *testing.T) {
 		if !strings.Contains(err.Error(), words) {
 			t.Errorf("the message does not say %q: %v", words, err)
 		}
+	}
+	if len(wal) == 0 || !bytes.Equal(image("music-flow.sqlite"), main) || !bytes.Equal(image("music-flow.sqlite-wal"), wal) {
+		t.Error("the refused database changed")
 	}
 	fresh, err := open("new-data")
 	if err != nil {
@@ -57,6 +90,7 @@ func TestUnusableRecordHoldsOnlyItself(t *testing.T) {
 		"wrong type":      `{"ID":1,"State":"published","Attempt":"invalid"}`,
 		"wrong time":      `{"ID":1,"State":"review","Retry":{"Due":"invalid"}}`,
 		"other identity":  `{"ID":7,"State":"review"}`,
+		"other source":    `{"ID":1,"Source":"another","State":"queued"}`,
 		"unknown journal": `{"ID":1,"State":"queued","Pending":{"Directory":".staging/job-1-a","Unknown":true}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -75,6 +109,11 @@ func TestUnusableRecordHoldsOnlyItself(t *testing.T) {
 					t.Fatal("the record changed")
 				}
 				requireRecordHeld(t, s, bad.ID)
+				// The page must not offer a release that these bytes always refuse.
+				var refusal CapacityHoldRefusal
+				if _, err := s.CapacityHoldReview(bad.ID); !errors.As(err, &refusal) || !refusal.Final {
+					t.Fatalf("the review offers a release: %v", err)
+				}
 			}
 			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", body, bad.ID); err != nil {
 				t.Fatal(err)
@@ -103,6 +142,52 @@ func TestUnusableRecordHoldsOnlyItself(t *testing.T) {
 	}
 }
 
+// The hold and the review of the hold use the same checks. Each release of
+// these records fails, so the review must say so.
+func TestReviewOffersNoReleaseOfUnusableRecord(t *testing.T) {
+	for name, fields := range map[string]string{
+		"wrong profile": `"Profile":99`,
+		"two journals":  `"Pending":null,"Pending":null`,
+		"two decisions": `"Classical":null,"Classical":null`,
+		"unsafe key":    `"a\u0000b":1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, reopen := testStore(t)
+			defer func() { s.Close() }()
+			j := Job{Source: "bad", State: "held"}
+			if err := s.save(&j); err != nil {
+				t.Fatal(err)
+			}
+			body := `{"ID":1,"Source":"bad","State":"held",` + fields + `}`
+			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", body, j.ID); err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+			s = reopen()
+			var held bool
+			if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM edition_capacity_holds)").Scan(&held); err != nil {
+				t.Fatal(err)
+			}
+			if !held { // The queue accepts this record; an earlier hold can still name it.
+				if err := s.holdCurrentEditionCapacity(j, body, errors.New("synthetic hold")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			review, err := s.CapacityHoldReview(j.ID)
+			var refusal CapacityHoldRefusal
+			if review.Token == "" || !errors.As(err, &refusal) || !refusal.Final {
+				t.Fatalf("held by the queue: %v; the review offers a release: %v", held, err)
+			}
+			if _, err = s.ReleaseCapacityHold(j.ID, review.Token, "Synthetic note.", true); err == nil {
+				t.Fatal("the release worked")
+			}
+			if recoveryBody(t, s, j.ID) != body {
+				t.Fatal("the record changed")
+			}
+		})
+	}
+}
+
 // A hold that no longer matches its record keeps both unchanged after a restart.
 func TestStartupRecoveryKeepsChangedHold(t *testing.T) {
 	s, reopen := testStore(t)
@@ -126,5 +211,25 @@ func TestStartupRecoveryKeepsChangedHold(t *testing.T) {
 		s.Close()
 		s = reopen()
 		assertHeldEvidence(t, s, j.ID, body, digest, "")
+	}
+}
+
+func TestFailedDatabaseReadIsNoUnusableRecord(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := Job{Source: "good", State: "queued"}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	raw := recoveryBody(t, s, j.ID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, unusable, err := readQueueRecord(tx, j.ID, j.Source, raw); unusable != nil || err == nil {
+		t.Fatalf("a failed read marks a good record as unusable: %v %v", unusable, err)
 	}
 }

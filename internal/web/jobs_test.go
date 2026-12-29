@@ -417,15 +417,21 @@ func TestPagesWorkBesideUnusableRecord(t *testing.T) {
 	if err = errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
+	if err = os.WriteFile(filepath.Join(input, "refused.flac"), []byte("no audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	store := open()
 	defer store.Close()
+	if _, err = store.Scan(t.Context()); err == nil {
+		t.Fatal("the scan accepted a file without audio")
+	}
 	handler, err := NewWithAnonymousAccess(store, "", "http://localhost:8080", LidarrConfig{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for page, wanted := range map[string][]string{
-		"/jobs":                    {"bad.flac", "good.flac", `href="/jobs/capacity-hold?id=1"`},
-		"/jobs/capacity-hold?id=1": {"bad.flac"},
+		"/jobs":                    {"bad.flac", "good.flac", `href="/jobs/capacity-hold?id=1"`, "See what to do about job", "Files that the scan refused", `<span class="path">refused.flac</span>`, "expected one audio stream"},
+		"/jobs/capacity-hold?id=1": {"bad.flac", "This record cannot be released", "empty data folder"},
 		"/review":                  {"good.flac"},
 		"/review?id=2":             {"good.flac"},
 	} {
@@ -435,6 +441,9 @@ func TestPagesWorkBesideUnusableRecord(t *testing.T) {
 			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
 				t.Errorf("%s answers %d without %q", page, w.Code, want)
 			}
+		}
+		if strings.Contains(w.Body.String(), `name="rationale"`) {
+			t.Errorf("%s offers a release that is always refused", page)
 		}
 		if page == "/review" && strings.Contains(w.Body.String(), "other.flac") {
 			t.Error("Review shows a held record, whose link can open another job")
