@@ -529,8 +529,8 @@ func (s *Store) stagedMetadata(j Journal, m Metadata, approval *Job) ([]string, 
 			if checked = e == nil && h == f.Hash; checked {
 				got, e = inspectStaged(snapshot)
 			}
-			if created {
-				if err := os.Remove(snapshot); err != nil {
+			if created != nil {
+				if err := removeCreated(snapshot, created); err != nil {
 					logPrivateStagingRemoval("check", dir, err)
 				}
 			}

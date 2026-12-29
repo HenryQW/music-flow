@@ -174,17 +174,20 @@ const toolFileLimit = 1 << 30
 // no core dumps, and no written file over toolFileLimit. Memory and CPU are
 // limited by the container.
 func tool(ctx context.Context, name string, args ...string) ([]byte, error) {
+	var out limitedBuffer
+	if err := runTool(ctx, &out, &out, name, args...); err != nil {
+		return nil, fmt.Errorf("%s failed: %w: %s", name, err, strings.TrimSpace(out.String()))
+	}
+	return out.Bytes(), nil
+}
+
+func runTool(ctx context.Context, stdout, stderr io.Writer, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	limited := append([]string{"--core=0", fmt.Sprintf("--fsize=%d", toolFileLimit), "--", name}, args...)
 	cmd := exec.CommandContext(ctx, "/usr/bin/prlimit", limited...)
-	var out limitedBuffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("%s failed: %w: %s", name, err, strings.TrimSpace(out.String()))
-	}
-	return out.Bytes(), nil
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	return cmd.Run()
 }
 func inspect(ctx context.Context, p string) (audioInfo, error) {
 	b, e := tool(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,mp3,flac,wav", "-show_entries", "stream=codec_name,codec_type,profile,sample_rate,channels:stream_disposition=attached_pic:format=duration,format_name", "-of", "json", p)
@@ -252,20 +255,17 @@ var chromaprintText = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // with FFmpeg's default matrix. Input is limited to a
 // local file in the scanned container formats, so a crafted file cannot make
 // FFmpeg open a playlist, another file or the network; fpcalc has no such
-// limit. The fingerprint goes to the private file out, never to arguments or
+// limit. FFmpeg writes the fingerprint to standard output, never to a file or
 // logs.
-func chromaprint(ctx context.Context, src, out string) (string, error) {
-	if _, e := tool(ctx, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp3,flac,wav",
-		"-t", "120", "-i", src, "-map", "0:a:0", "-ac", "1", "-f", "chromaprint", "-fp_format", "base64", "-n", out); e != nil {
-		return "", e
+func chromaprint(ctx context.Context, src string) (string, error) {
+	var out bytes.Buffer
+	var problem limitedBuffer
+	if e := runTool(ctx, &out, &problem, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp3,flac,wav",
+		"-t", "120", "-i", src, "-map", "0:a:0", "-ac", "1", "-f", "chromaprint", "-fp_format", "base64", "pipe:1"); e != nil {
+		return "", fmt.Errorf("ffmpeg failed: %w: %s", e, strings.TrimSpace(problem.String()))
 	}
-	f, e := os.Open(out)
-	if e != nil {
-		return "", e
-	}
-	defer f.Close()
-	b, e := io.ReadAll(io.LimitReader(f, 65537))
-	if e != nil || len(b) > 65536 || !chromaprintText.Match(b) {
+	b := out.Bytes()
+	if len(b) > 65536 || !chromaprintText.Match(b) {
 		return "", errors.New("the audio fingerprint could not be computed")
 	}
 	// The compressed form starts with the algorithm and a 24-bit item count.

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -84,5 +85,51 @@ func TestPrivateCopyCleanupKeepsReplacement(t *testing.T) {
 		}
 		runJob(t, s)
 		requireForeign(t, onlyPath(t, filepath.Join(s.OutputPath, ".staging", "check-*", "audio.m4a")))
+	})
+}
+
+// Another process replaces a staged name after the last check of its bytes.
+func TestPublicationCleanupKeepsReplacement(t *testing.T) {
+	replaceBefore := func(t *testing.T, pattern string) {
+		beforePrivateRemoval = func(name string) {
+			if strings.HasPrefix(name, "source.") {
+				replaceName(t, filepath.Join(onlyPath(t, pattern), name))
+			}
+		}
+		t.Cleanup(func() { beforePrivateRemoval = func(string) {} })
+	}
+	t.Run("completed", func(t *testing.T) {
+		s, _ := testStore(t)
+		defer s.Close()
+		const rel = "A/Album/01 A.m4a"
+		putSource(t, s, rel, releaseTags("1/1", "1/1", "A"))
+		if _, err := s.Scan(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		stage := filepath.Join(s.OutputPath, ".staging", "job-*")
+		replaceBefore(t, stage)
+		approveAndPublish(t, s, rel)
+		requireForeign(t, onlyPath(t, filepath.Join(stage, "*")))
+	})
+	t.Run("superseded", func(t *testing.T) {
+		s, reopen := testStore(t)
+		defer func() { s.Close() }()
+		const rel = "A/Album/01 A.m4a"
+		putSource(t, s, rel, releaseTags("1/1", "1/1", "A"))
+		if _, err := s.Scan(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		j := approveAndPublish(t, s, rel)
+		dir := filepath.Join(s.OutputPath, ".staging", fmt.Sprintf("job-%d-superseded", j.ID))
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := copySource(s.input, rel, filepath.Join(dir, "source.m4a")); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		replaceBefore(t, dir)
+		s = reopen()
+		requireForeign(t, filepath.Join(dir, "source.m4a"))
 	})
 }

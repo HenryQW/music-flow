@@ -250,19 +250,13 @@ func (s *Store) CheckFingerprint(ctx context.Context, id int64, rev int, draft m
 func (s *Store) fingerprintSource(ctx context.Context, j Job, parent string) (float64, string, error) {
 	var seconds float64
 	var print string
-	e := s.snapshotIn(ctx, j, parent, "fingerprint-", func(dir, p string) error {
+	e := s.snapshotIn(ctx, j, parent, "fingerprint-", func(_, p string) error {
 		info, e := inspect(ctx, p)
 		if e != nil {
 			return e
 		}
 		seconds = info.Duration
-		fingerprint := filepath.Join(dir, "fingerprint")
-		defer func() {
-			if err := os.Remove(fingerprint); err != nil && !errors.Is(err, os.ErrNotExist) {
-				logPrivateStagingRemoval("fingerprint", dir, err)
-			}
-		}()
-		print, e = chromaprint(ctx, p, fingerprint)
+		print, e = chromaprint(ctx, p)
 		return e
 	})
 	return seconds, print, e

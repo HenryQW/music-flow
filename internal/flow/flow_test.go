@@ -2999,7 +2999,7 @@ func TestAcoustIDEvidenceNeedsExplicitApproval(t *testing.T) {
 	ctx := context.Background()
 	// One second of audio gives no fingerprint items, so it is never sent.
 	short := source(t, s, "flac")
-	if _, e := chromaprint(ctx, short, filepath.Join(t.TempDir(), "fingerprint")); e == nil || !strings.Contains(e.Error(), "too short") {
+	if _, e := chromaprint(ctx, short); e == nil || !strings.Contains(e.Error(), "too short") {
 		t.Fatalf("empty fingerprint accepted: %v", e)
 	}
 	// Ten seconds of six-channel synthetic noise replace it: the scan accepts

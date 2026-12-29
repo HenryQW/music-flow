@@ -631,7 +631,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		}
 		s.activeScanIntent.Store(intent.id)
 		snapshot := filepath.Join(dir, "source"+ext)
-		created := false
+		var created *os.File
 		defer func() {
 			var cleanupErr error
 			var removal bool

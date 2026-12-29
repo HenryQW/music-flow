@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -70,18 +71,21 @@ func (s *Store) removeSupersededStage(parent *os.File, name string, id int64) {
 		return
 	}
 	var size int64
-	for _, f := range files {
-		var st unix.Stat_t
-		if !strings.HasPrefix(f, "source.") || unix.Fstatat(int(stage.Fd()), f, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+	copies := make([]fs.FileInfo, len(files))
+	for i, f := range files {
+		if !strings.HasPrefix(f, "source.") {
 			return
 		}
-		if h, err := (publicationEntry{path: f, parent: stage}).hash(); err != nil || h != j.ApprovedSourceHash {
+		held, info, err := openVerified(stage, f, j.ApprovedSourceHash)
+		if err != nil {
 			return
 		}
-		size += st.Size
+		defer held.Close()
+		copies[i] = info
+		size += info.Size()
 	}
-	for _, f := range files {
-		if err = unix.Unlinkat(int(stage.Fd()), f, 0); err != nil {
+	for i, f := range files {
+		if err = removeOwned(stage, f, copies[i]); err != nil {
 			break
 		}
 	}
