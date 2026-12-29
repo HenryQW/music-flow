@@ -108,16 +108,11 @@ func (s *Store) createScanIntentTables() error {
 	return tx.Commit()
 }
 
-// scanReadError separates a failed database read from a hold.
-type scanReadError struct{ error }
-
-func (e scanReadError) Unwrap() error { return e.error }
-
 // scanHold refuses a scan while any intent exists or cannot be checked.
 func (s *Store) scanHold() error {
 	var held bool
 	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM scan_intents)").Scan(&held); err != nil {
-		return scanReadError{fmt.Errorf("cannot check private scan intents: %w; %w", err, errScanHeld)}
+		return fmt.Errorf("cannot check private scan intents: %w; %w", err, errScanHeld)
 	}
 	if held {
 		return errScanHeld
@@ -129,7 +124,7 @@ func (s *Store) scanHold() error {
 func (s *Store) holdInvalidLidarrReports() error {
 	rows, err := s.db.Query("SELECT " + lidarrPathRead + ", " + lidarrBodyRead + " FROM lidarr_hints LIMIT 1001")
 	if err != nil {
-		return scanReadError{errors.Join(errScanHeld, err)}
+		return errors.Join(errScanHeld, err)
 	}
 	defer rows.Close()
 	count := 0
@@ -141,7 +136,7 @@ func (s *Store) holdInvalidLidarrReports() error {
 		var raw, rowPath string
 		var hint LidarrHint
 		if err := rows.Scan(&rowPath, &raw); err != nil {
-			return scanReadError{errors.Join(errScanHeld, err)}
+			return errors.Join(errScanHeld, err)
 		}
 		if err := decodeLidarrHint(raw, &hint); err != nil {
 			return fmt.Errorf("saved Lidarr report is invalid: %w; %w", err, errScanHeld)
@@ -151,7 +146,7 @@ func (s *Store) holdInvalidLidarrReports() error {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return scanReadError{errors.Join(errScanHeld, err)}
+		return errors.Join(errScanHeld, err)
 	}
 	return nil
 }

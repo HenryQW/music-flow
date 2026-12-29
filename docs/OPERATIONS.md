@@ -227,7 +227,7 @@ Sign-in allows ten failed attempts per directly connected IPv4 address or IPv6 `
 | 200 `ok` | Startup succeeded, and the database worked in the latest scan. |
 | 200 `starting` | Startup checks run. A large library can need minutes. Do not restart. |
 | 503 `startup failed` | Startup failed. The service does no work until a person acts. |
-| 503 `the database failed in the latest scan` | The service runs, but the latest scan could not read its scan records or save its progress. The next scan that can do both returns the answer to `ok`. |
+| 503 `the database failed in the latest scan` | The service runs, but a database read or write failed in the latest scan. The next scan without such a failure returns the answer to `ok`. |
 
 `ok` does not test the storage at the time of the request. Each scan reads and writes the database, normally at least every five minutes; the answer repeats that result. While scans are held for Scan recovery, each pass only reads its scan records. The answer does not cover a part of the database that the scan does not use. It says nothing about providers, the worker pause or held jobs, and nothing about the source and output storage: Jobs shows these.
 

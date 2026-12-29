@@ -873,4 +873,16 @@ func TestHealthFollowsDatabase(t *testing.T) {
 	scan(true, true)
 	exec("DELETE FROM scan_intents")
 	scan(true, false)
+	source(t, s, "flac")
+	// A later write that works does not hide an earlier failure of the pass.
+	for _, trigger := range []string{
+		"UPDATE ON discovery WHEN json_extract(NEW.body, '$.Outputs.State')='running'",
+		"INSERT ON jobs",
+	} {
+		exec("DELETE FROM jobs") // The source is new in each pass.
+		exec("CREATE TRIGGER broken BEFORE " + trigger + " BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END")
+		scan(false, false)
+		exec("DROP TRIGGER broken")
+		scan(true, false)
+	}
 }

@@ -290,6 +290,10 @@ func chromaprint(ctx context.Context, src string) (string, error) {
 	return string(b), nil
 }
 func readMetadata(p string) (Metadata, error) {
+	return readMetadataContext(context.Background(), p)
+}
+
+func readMetadataContext(ctx context.Context, p string) (Metadata, error) {
 	tags, e := taglib.ReadTags(p)
 	if e != nil {
 		return Metadata{}, e
@@ -301,7 +305,7 @@ func readMetadata(p string) (Metadata, error) {
 	if e != nil {
 		return Metadata{}, e
 	}
-	if e = checkSourceArtwork(art); e != nil {
+	if e = checkSourceArtwork(ctx, art); e != nil {
 		return Metadata{}, e
 	}
 	raw := strings.Join(tags["LYRICS"], "\n")
@@ -312,7 +316,7 @@ func readMetadata(p string) (Metadata, error) {
 	return Metadata{Tags: tags, ArtworkSHA256: artworkHash(art), ArtworkBytes: len(art), Lyrics: raw, TimedLyrics: timed}, nil
 }
 
-func checkSourceArtwork(art []byte) error {
+func checkSourceArtwork(ctx context.Context, art []byte) error {
 	if len(art) == 0 {
 		return nil
 	}
@@ -320,7 +324,7 @@ func checkSourceArtwork(art []byte) error {
 		return fmt.Errorf("the cover has %d MiB; the limit is %d MiB. Embed a smaller cover in the source file", (len(art)+1<<20-1)>>20, maxSourceArtworkBytes>>20)
 	}
 	if size, _, e := image.DecodeConfig(bytes.NewReader(art)); e != nil {
-		return checkOtherArtwork(art)
+		return checkOtherArtwork(ctx, art)
 	} else if int64(size.Width)*int64(size.Height) > maxSourceArtworkPixels {
 		return fmt.Errorf("the cover has %d x %d pixels; the limit is %d million pixels. Embed a smaller cover in the source file", size.Width, size.Height, maxSourceArtworkPixels/1_000_000)
 	}
@@ -330,7 +334,7 @@ func checkSourceArtwork(art []byte) error {
 // checkOtherArtwork asks FFmpeg for the size of a cover that is no JPEG or PNG
 // file. FFmpeg gives no size above the limit. It gets the picture as a file,
 // because it cannot read a TIFF picture from a pipe.
-func checkOtherArtwork(art []byte) error {
+func checkOtherArtwork(ctx context.Context, art []byte) error {
 	f, e := os.CreateTemp("", "cover-")
 	if e != nil {
 		return fmt.Errorf("cannot check the size of the cover: %w", withoutPath(e))
@@ -340,9 +344,14 @@ func checkOtherArtwork(art []byte) error {
 	if e = errors.Join(e, f.Close()); e != nil {
 		return fmt.Errorf("cannot check the size of the cover: %w", withoutPath(e))
 	}
-	b, e := tool(context.Background(), "ffprobe", "-v", "error", "-max_pixels", maxPixels, "-protocol_whitelist", "file",
+	probe, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	b, e := tool(probe, "ffprobe", "-v", "error", "-max_pixels", maxPixels, "-protocol_whitelist", "file",
 		"-format_whitelist", "bmp_pipe,gif,gif_pipe,j2k_pipe,jpeg_pipe,png_pipe,tiff_pipe,webp_pipe",
 		"-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", f.Name())
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	var width, height int
 	if _, scanErr := fmt.Sscanf(string(b), "%d,%d", &width, &height); e != nil || scanErr != nil || width < 1 || height < 1 {
 		return fmt.Errorf("the cover has more than %d million pixels, or its size cannot be read. Embed a smaller JPEG or PNG cover in the source file", maxSourceArtworkPixels/1_000_000)
@@ -505,7 +514,7 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 	if before != after {
 		return "", "", safetyHold{errors.New("tag writing changed encoded audio")}
 	}
-	got, e := readMetadata(dest)
+	got, e := readMetadataContext(ctx, dest)
 	if e != nil {
 		return "", "", e
 	}

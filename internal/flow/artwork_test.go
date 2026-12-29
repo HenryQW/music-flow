@@ -2,6 +2,8 @@ package flow
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -244,6 +246,14 @@ func TestCoverSizeOfOtherFormats(t *testing.T) {
 	}
 	if n, err := s.Scan(t.Context()); n != 0 || err == nil || !strings.Contains(err.Error(), "its size cannot be read") {
 		t.Fatalf("a cover without a known size: %d %v", n, err)
+	}
+}
+
+func TestCoverSizeCheckStopsWithItsCaller(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := checkSourceArtwork(ctx, []byte("no picture")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a stopped check: %v", err)
 	}
 }
 

@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -19,6 +20,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const DiscoveryInterval = 5 * time.Minute
@@ -51,6 +54,16 @@ func (s *Store) Discovery() Discovery {
 
 // Healthy reports if the database worked in the latest scan. It takes no lock.
 func (s *Store) Healthy() bool { return !s.databaseFailed.Load() }
+
+// databaseError returns the database failure in err, if any. A read that the
+// end of a pass interrupted is no failure.
+func databaseError(err error) error {
+	var failure *sqlite.Error
+	if errors.As(err, &failure) && failure.Code()&0xff != sqlite3.SQLITE_INTERRUPT {
+		return failure
+	}
+	return nil
+}
 
 // JobsProgress reads live progress without reading the saved track list.
 type JobsProgress struct {
@@ -112,7 +125,7 @@ func (s *Store) loadDiscovery() error {
 	return nil
 }
 
-func (s *Store) saveDiscovery(d Discovery) (e error) {
+func (s *Store) saveDiscovery(d Discovery) error {
 	d.Updated = time.Now().UTC()
 	b, e := json.Marshal(discoveryRecord{Discovery: d, CursorBytes: []byte(d.Cursor)})
 	if e != nil {
@@ -120,7 +133,6 @@ func (s *Store) saveDiscovery(d Discovery) (e error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer func() { s.databaseFailed.Store(e != nil) }()
 	if _, e = s.db.Exec("INSERT INTO discovery VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", string(b)); e != nil {
 		s.discovery.State, s.discovery.Problem = "error", "Cannot save scan progress; the next pass retries from the last saved path."
 		return e
@@ -194,7 +206,7 @@ var errScanPartial = errors.New("scan pass limit reached; the next pass continue
 // Source traversal attempts at most 500 supported paths or
 // 2000 new directory entries in two minutes. File errors advance the cursor, so
 // one invalid source cannot prevent the rest of the library from being read.
-func (s *Store) Scan(ctx context.Context) (int, error) {
+func (s *Store) Scan(ctx context.Context) (n int, e error) {
 	if err := s.StartupValidationError(); err != nil {
 		return 0, err
 	}
@@ -205,6 +217,7 @@ func (s *Store) Scan(ctx context.Context) (int, error) {
 	s.scanning = true
 	s.mu.Unlock()
 	defer func() {
+		s.databaseFailed.Store(databaseError(e) != nil)
 		s.mu.Lock()
 		s.scanning = false
 		s.jobsGeneration++
@@ -212,23 +225,20 @@ func (s *Store) Scan(ctx context.Context) (int, error) {
 		s.scanMu.Unlock()
 	}()
 	// Check durable scan intents before every stage of the pass.
-	e := s.scanHold()
-	if e == nil {
+	if e = s.scanHold(); e == nil {
 		e = s.holdInvalidLidarrReports()
 	}
 	if e != nil {
 		// This pass saves no progress. After a failure, only a write that works
 		// proves the database again; it changes no value.
-		if errors.As(e, new(scanReadError)) {
-			s.databaseFailed.Store(true)
-		} else if !s.Healthy() {
-			_, err := s.db.Exec("UPDATE discovery SET body=body")
-			s.databaseFailed.Store(err != nil)
+		if !s.Healthy() {
+			_, writeErr := s.db.Exec("UPDATE discovery SET body=body")
+			e = errors.Join(e, writeErr)
 		}
 		return 0, e
 	}
 	outputErr := s.scanAbsentOutputs(ctx)
-	n, e := s.scanDirectory(ctx)
+	n, e = s.scanDirectory(ctx)
 	if errors.Is(e, errScanHeld) || errors.Is(e, errScanNotInspected) {
 		return n, errors.Join(outputErr, e)
 	}
@@ -258,7 +268,9 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		}
 		return text
 	}
+	var broken error // The list and the problem keep only the text of a failure.
 	problem := func(rel string, e error) {
+		broken = cmp.Or(broken, databaseError(e))
 		d.Errors++
 		d.Problem = shorten(fmt.Sprintf("%q: %v", rel, e))
 	}
@@ -378,10 +390,10 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		return count, saveErr
 	}
 	if e != nil {
-		return count, e
+		return count, errors.Join(e, broken)
 	}
 	if d.Errors > 0 {
-		return count, fmt.Errorf("scan has %d errors; latest: %s", d.Errors, d.Problem)
+		return count, errors.Join(fmt.Errorf("scan has %d errors; latest: %s", d.Errors, d.Problem), broken)
 	}
 	if renames.complete && len(renames.files) == attempted {
 		if err := s.linkScannedRenames(ctx, renames); err != nil {
@@ -763,7 +775,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		if e != nil {
 			return false, e
 		}
-		if m, e = readMetadata(snapshot); e != nil {
+		if m, e = readMetadataContext(ctx, snapshot); e != nil {
 			return false, e
 		}
 		duration = info.Duration
