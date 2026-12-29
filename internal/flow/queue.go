@@ -139,6 +139,17 @@ func checkIndependentLookupRemainder(raw string, cause error) error {
 	return strict([]byte(raw), &job)
 }
 
+// queuedJob keeps what selection needs, so that waiting work is not decoded again.
+type queuedJob struct {
+	due       time.Time
+	journal   bool // an interrupted publication to finish
+	publishes bool // processing would start a new publication
+}
+
+func queueEntry(j Job) queuedJob {
+	return queuedJob{due: queueDeadline(j), journal: j.Pending != nil, publishes: j.Pending == nil && j.requireSourceApproval() == nil}
+}
+
 func queueDeadline(j Job) time.Time {
 	if j.Retry != nil {
 		return j.Retry.Due
@@ -308,7 +319,7 @@ func readHeldProfileDiagnostic(id int64, source, raw string, hold, cause sql.Nul
 // upgrade can fail with a stale snapshot despite the database busy timeout.
 // Decode complete records, including nonqueued jobs; SQL field extraction
 // does not have Go's duplicate-key and case-insensitive decoding rules.
-func readQueue(tx *sql.Tx, query string, queued map[int64]time.Time) error {
+func readQueue(tx *sql.Tx, query string, queued map[int64]queuedJob) error {
 	if _, e := tx.Exec("DELETE FROM job_changes WHERE 0"); e != nil {
 		return e
 	}
@@ -327,17 +338,15 @@ func readQueue(tx *sql.Tx, query string, queued map[int64]time.Time) error {
 		if !raw.Valid { // Deleted row, including the old key of a key change.
 			continue
 		}
-		if hold.Valid {
-			if err := checkHoldHash(hold.String); err != nil {
-				return err
-			}
+		if hold.Valid && hold.String != editionBodyDigest(raw.String) {
+			continue // Jobs shows the changed hold; both records stay as they are.
 		}
 		_, journalErr := checkRawPendingJournal(tx, id, raw.String)
 		if journalErr != nil {
 			if !errors.Is(journalErr, errUnsupportedPendingJournal) {
 				return journalErr
 			}
-			if !hold.Valid || hold.String != editionBodyDigest(raw.String) {
+			if !hold.Valid {
 				// The diagnostic masks Pending in memory. Save only the hold,
 				// never an event derived from that projected job.
 				if _, err := saveEditionCapacityHold(tx, id, raw.String, journalErr); err != nil {
@@ -537,10 +546,7 @@ func readQueue(tx *sql.Tx, query string, queued map[int64]time.Time) error {
 			continue
 		}
 		if j.State == "queued" {
-			queued[id] = queueDeadline(j)
-		} else if j.State == "active" && hold.Valid {
-			// A held active row changed. Re-run interrupted-work recovery first.
-			queued[id] = time.Time{}
+			queued[id] = queueEntry(j)
 		}
 	}
 	return rows.Err()
@@ -549,7 +555,7 @@ func readQueue(tx *sql.Tx, query string, queued map[int64]time.Time) error {
 // initializeQueue validates all rows, including rows from before trigger
 // installation. Recovery saves leave new marks for the first worker poll.
 func (s *Store) initializeQueue() error {
-	queued := make(map[int64]time.Time)
+	queued := make(map[int64]queuedJob)
 	e := s.update(func(tx *sql.Tx) error {
 		if e := readQueue(tx, "SELECT j.id, j.body, h.body_hash FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id ORDER BY j.id DESC", queued); e != nil {
 			return e
@@ -566,7 +572,7 @@ func (s *Store) initializeQueue() error {
 // retryJournalOwner grants queue priority only to one unambiguous, saved
 // automatic retry. The normal publication guards remain authoritative.
 func (s *Store) retryJournalOwner(tx *sql.Tx) (int64, time.Time, bool, error) {
-	err := checkOtherPublications(tx, 0)
+	err := s.checkOtherPublicationsIn(tx, 0)
 	var block publicationJournalBlock
 	if err == nil {
 		return 0, time.Time{}, false, nil
@@ -616,7 +622,7 @@ func (s *Store) retryJournalOwner(tx *sql.Tx) (int64, time.Time, bool, error) {
 	if admitJournal(j.Owned, *j.Pending) != nil {
 		return 0, time.Time{}, false, nil
 	}
-	if err = checkOtherPublications(tx, j.ID); err != nil {
+	if err = s.checkOtherPublicationsIn(tx, j.ID); err != nil {
 		var conflict publicationGuardConflict
 		if errors.As(err, &conflict) {
 			return 0, time.Time{}, false, nil
@@ -624,6 +630,39 @@ func (s *Store) retryJournalOwner(tx *sql.Tx) (int64, time.Time, bool, error) {
 		return 0, time.Time{}, false, err
 	}
 	return j.ID, j.Retry.Due, true, nil
+}
+
+// publicationConflict returns the saved evidence that prevents a new
+// publication, except the journal of a publication that is running now.
+func (s *Store) publicationConflict(q publicationQuery) (*publicationGuardConflict, error) {
+	err := s.checkOtherPublicationsIn(q, 0)
+	var block publicationJournalBlock
+	if errors.As(err, &block) {
+		if p := s.processing[block.id].publication; p != nil && p.journalBody != "" {
+			err = s.checkOtherPublicationsIn(q, block.id)
+		}
+	}
+	var conflict publicationGuardConflict
+	if errors.As(err, &conflict) {
+		return &conflict, nil
+	}
+	return nil, err
+}
+
+// PublicationBlock names the job whose saved evidence keeps approved work queued.
+type PublicationBlock struct {
+	JobID  int64
+	Reason string
+}
+
+func (s *Store) PublicationBlock() (*PublicationBlock, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	conflict, err := s.publicationConflict(s.db)
+	if conflict == nil {
+		return nil, err
+	}
+	return &PublicationBlock{JobID: conflict.id, Reason: conflict.Error()}, nil
 }
 
 func (j *Job) prepareReservation() {
@@ -653,8 +692,9 @@ func (s *Store) reserveJob() (*Job, error) {
 		var owner int64
 		var due time.Time
 		var deferQueue, ready bool
-		for id, deadline := range queued {
-			if _, busy := s.processing[id]; !busy && !now.Before(deadline) {
+		var conflict *publicationGuardConflict
+		for id, waiting := range queued {
+			if _, busy := s.processing[id]; !busy && !now.Before(waiting.due) {
 				ready = true
 				break
 			}
@@ -663,6 +703,9 @@ func (s *Store) reserveJob() (*Job, error) {
 			var err error
 			owner, due, deferQueue, err = s.retryJournalOwner(tx)
 			if err != nil {
+				return err
+			}
+			if conflict, err = s.publicationConflict(tx); err != nil {
 				return err
 			}
 		}
@@ -675,11 +718,14 @@ func (s *Store) reserveJob() (*Job, error) {
 					id, found = owner, !busy
 				}
 			} else {
-				for key, due := range queued {
-					if _, busy := s.processing[key]; busy {
+				// Jobs with a journal go first. New publications stay queued while
+				// publicationConflict reports evidence; other work continues.
+				for key, waiting := range queued {
+					if _, busy := s.processing[key]; busy || now.Before(waiting.due) || waiting.publishes && conflict != nil {
 						continue
 					}
-					if !now.Before(due) && (!found || key < id) {
+					first := queued[id]
+					if !found || waiting.journal && !first.journal || waiting.journal == first.journal && key < id {
 						id, found = key, true
 					}
 				}
@@ -699,15 +745,10 @@ func (s *Store) reserveJob() (*Job, error) {
 				return e
 			}
 			original := j
-			if j.State == "active" {
-				j.State = "queued"
-				j.Message = "Recovered after interruption; saved approval is unchanged."
-			} else {
-				if j.State != "queued" || now.Before(queueDeadline(j)) {
-					return errors.New("stored job is no longer eligible for its queued reservation")
-				}
-				j.prepareReservation()
+			if j.State != "queued" || now.Before(queueDeadline(j)) {
+				return errors.New("stored job is no longer eligible for its queued reservation")
 			}
+			j.prepareReservation()
 			job = &j
 			job.reservedFrom = raw
 			if e = saveJobs(tx, job); e != nil {
@@ -730,7 +771,7 @@ func (s *Store) reserveJob() (*Job, error) {
 			}
 			delete(queued, id)
 			if j.State == "queued" {
-				queued[id] = queueDeadline(j)
+				queued[id] = queueEntry(j)
 			}
 			break
 		}

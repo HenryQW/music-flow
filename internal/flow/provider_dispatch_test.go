@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -273,4 +275,47 @@ func TestProviderTransportCancellation(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Requests are one second apart; a busy answer is retried once after the pause
+// it asks for, and a wait beyond the caller's deadline fails at once.
+func TestMusicBrainzRateLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sent []time.Duration
+		start, busy := time.Now(), 2
+		c := newMusicBrainz(nil)
+		c.client = &http.Client{Transport: dispatchTransport(func(*http.Request) (*http.Response, error) {
+			sent = append(sent, time.Since(start))
+			response := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}
+			if len(sent) == busy+1 {
+				time.Sleep(200 * time.Millisecond)
+				response.StatusCode = 503
+				response.Header.Set("Retry-After", "2")
+			}
+			return response, nil
+		})}
+		ask := func() {
+			if _, err := c.get(t.Context(), "/release"); err != nil {
+				t.Error(err)
+			}
+		}
+		ask()
+		ask()
+		// The pause delays the request that already waits as well as the retry.
+		var wg sync.WaitGroup
+		wg.Go(ask)
+		wg.Go(ask)
+		wg.Wait()
+		want := []time.Duration{0, time.Second, 2 * time.Second, 4200 * time.Millisecond, 5200 * time.Millisecond}
+		if !slices.Equal(sent, want) {
+			t.Fatalf("requests at %v, want %v", sent, want)
+		}
+		short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		_, err := c.get(short, "/release")
+		var provider *ProviderError
+		if !errors.As(err, &provider) || !strings.Contains(err.Error(), "one request per second") || len(sent) != 5 {
+			t.Fatalf("a request inside the pause was not refused: %v", err)
+		}
+	})
 }

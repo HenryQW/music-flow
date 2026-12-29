@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -270,54 +271,64 @@ func copySource(root *os.Root, rel, dest string) (string, error) {
 }
 
 func copySourceContext(ctx context.Context, root *os.Root, rel, dest string) (string, error) {
-	hash, _, err := copySourceTracked(ctx, root, rel, dest)
+	hash, created, err := copySourceTracked(ctx, root, rel, dest)
+	if created != nil {
+		created.Close()
+	}
 	return hash, err
 }
 
-// copySourceTracked reports whether this call created the destination. A failed
-// exclusive create must never authorize removal of an existing destination.
-func copySourceTracked(ctx context.Context, root *os.Root, rel, dest string) (string, bool, error) {
+// copySourceTracked returns the open destination that this call created, also
+// after a later failure. A failed exclusive create returns no file and must never
+// authorize removal of an existing destination. The caller closes the file.
+func copySourceTracked(ctx context.Context, root *os.Root, rel, dest string) (string, *os.File, error) {
 	in, e := openRegular(root, rel)
 	if e != nil {
-		return "", false, holdMissing(e)
+		return "", nil, holdMissing(e)
 	}
 	defer in.Close()
 	info, e := in.Stat()
 	if e != nil {
-		return "", false, e
+		return "", nil, e
 	}
 	if info.Size() > 512<<20 {
-		return "", false, safetyHold{errors.New("source exceeds 512 MiB")}
+		return "", nil, safetyHold{errors.New("source exceeds 512 MiB")}
 	}
 	out, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
-		return "", false, e
+		return "", nil, e
 	}
+	// Closing one descriptor reports write errors. The other keeps the identity.
+	fd, e := unix.FcntlInt(out.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if e != nil {
+		return "", out, e
+	}
+	created := os.NewFile(uintptr(fd), dest)
 	_, e = io.Copy(out, contextReader{ctx, io.LimitReader(in, (512<<20)+1)})
 	closeErr := out.Close()
 	if e != nil {
-		return "", true, e
+		return "", created, e
 	}
 	if closeErr != nil {
-		return "", true, closeErr
+		return "", created, closeErr
 	}
 	snapshot, e := os.Open(dest)
 	if e != nil {
-		return "", true, e
+		return "", created, e
 	}
 	hash, e := digest(contextReader{ctx, snapshot})
 	snapshot.Close()
 	if e != nil {
-		return "", true, e
+		return "", created, e
 	}
 	current, _, e := scanHash(ctx, root, rel)
 	if e != nil {
-		return "", true, holdMissing(e)
+		return "", created, holdMissing(e)
 	}
 	if current != hash {
-		return "", true, safetyHold{errSourceChangedDuringCopy}
+		return "", created, safetyHold{errSourceChangedDuringCopy}
 	}
-	return hash, true, nil
+	return hash, created, nil
 }
 func checkOwned(root *os.Root, files []OwnedFile) error {
 	return checkOwnedContext(context.Background(), root, files)
@@ -739,9 +750,13 @@ func (s *Store) cleanupStage(j Journal, source, sourceHash string) {
 		if filepath.Dir(p) != j.Directory || filepath.Clean(p) != p {
 			return
 		}
-		entry := publicationEntry{path: p, parent: stage}
-		if got, e := entry.hash(); e == nil && got == h {
-			_ = unix.Unlinkat(int(stage.Fd()), filepath.Base(p), 0)
+		f, info, e := openVerified(stage, filepath.Base(p), h)
+		if e == nil {
+			e = removeOwned(stage, filepath.Base(p), info)
+			f.Close()
+		}
+		if e != nil && !errors.Is(e, fs.ErrNotExist) {
+			log.Printf("kept publication staging %s: %v", p, e)
 		}
 	}
 	// Retained external bytes stay in staging after they are replaced or retired.

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -43,8 +42,5 @@ func TestHeldRecordingJournalDoesNotLoseDestination(t *testing.T) {
 	if recoveryBody(t, s, a.ID) != raw {
 		t.Fatal("held journal changed")
 	}
-	b, err = s.Get(b.ID)
-	if err != nil || b.State != "held" || b.Pending != nil || !strings.Contains(b.Message, "cannot be checked for an interrupted publication") {
-		t.Fatalf("queued job did not enter a hold without creating a journal: state=%s message=%q error=%v", b.State, b.Message, err)
-	}
+	requirePublicationWait(t, s, b.ID, a.ID)
 }

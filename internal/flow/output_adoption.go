@@ -225,7 +225,7 @@ func (s *Store) AdoptCollision(id int64, rev int, path, seen string, confirmed b
 		if err != nil || currentPath != path || currentJob.CollisionEvidence.Hash != seen {
 			return errors.New("validated collision evidence changed; check the output again")
 		}
-		if err := checkOtherPublications(tx, id); err != nil {
+		if err := s.checkOtherPublicationsIn(tx, id); err != nil {
 			return err
 		}
 		if err := checkUnowned(tx, id, path); err != nil {

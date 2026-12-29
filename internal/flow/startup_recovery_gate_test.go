@@ -131,7 +131,7 @@ func TestStartupRecoveryAvailableWhenStagingInvalid(t *testing.T) {
 	}
 }
 
-func TestStartupRecoveryRefusesMismatchedHeldJob(t *testing.T) {
+func TestStartupRecoveryKeepsMismatchedHeldJob(t *testing.T) {
 	s, _ := testStore(t)
 	source(t, s, "flac")
 	if _, err := s.Scan(t.Context()); err != nil {
@@ -141,6 +141,7 @@ func TestStartupRecoveryRefusesMismatchedHeldJob(t *testing.T) {
 	if _, err := s.db.Exec("INSERT INTO edition_capacity_holds(job,body_hash,cause) VALUES(?,?,?)", j.ID, strings.Repeat("a", 64), "synthetic hold"); err != nil {
 		t.Fatal(err)
 	}
+	body := recoveryBody(t, s, j.ID)
 	base := filepath.Dir(s.OutputPath)
 	s.Close()
 	s, err := OpenForRecovery(filepath.Join(base, "data"), filepath.Join(base, "input"), filepath.Join(base, "output"))
@@ -153,7 +154,8 @@ func TestStartupRecoveryRefusesMismatchedHeldJob(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("validation did not finish")
 	}
-	if err := s.StartupValidationError(); err == nil || !strings.Contains(err.Error(), "held job body does not match its saved digest") {
-		t.Fatalf("startup accepted changed held job: %v", err)
+	if err := s.StartupValidationError(); err != nil {
+		t.Fatalf("a changed held job stopped startup: %v", err)
 	}
+	assertHeldEvidence(t, s, j.ID, body, strings.Repeat("a", 64), "synthetic hold")
 }

@@ -407,6 +407,25 @@ type statWitness struct {
 // page expiry, with a wide margin, gets a row.
 var witnessSettle = 10 * time.Minute
 
+// openForWriting reports a write descriptor or writable mapping held by any process. The
+// kernel grants a read lease only when there is none, so each later write changes ctime.
+// Without CAP_LEASE it refuses the probe for another user's file; only the settle time
+// protects such a file.
+func openForWriting(f *os.File) bool {
+	c, err := f.SyscallConn()
+	if err != nil {
+		return true
+	}
+	if ctlErr := c.Control(func(fd uintptr) {
+		if _, err = unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_RDLCK); err == nil {
+			_, err = unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_UNLCK)
+		}
+	}); ctlErr != nil {
+		return true
+	}
+	return errors.Is(err, unix.EAGAIN)
+}
+
 // Witness-sound file systems update ctime on every write fault after writeback, keep it
 // apart from mtime, and keep inode numbers stable. vfat and exfat set ctime with mtime;
 // tmpfs never writes back a mapped page. All other types hash in full every time.
@@ -430,12 +449,13 @@ func (w *statWitness) hash(ctx context.Context, root *os.Root, rel string, f *os
 		}
 	}
 	start := time.Now()
+	writing := openForWriting(f)
 	hash, after, e := scanHashOpened(ctx, f)
 	if e != nil {
 		return "", nil, e
 	}
 	st := after.Sys().(*syscall.Stat_t)
-	if start.Sub(time.Unix(0, st.Ctim.Nano())) >= witnessSettle {
+	if !writing && start.Sub(time.Unix(0, st.Ctim.Nano())) >= witnessSettle {
 		row := []any{root.Name(), rel, int64(st.Dev), int64(st.Ino), after.Size(), after.ModTime().UnixNano(), st.Ctim.Nano(), hash}
 		if w.batch {
 			w.pending = append(w.pending, row)
@@ -612,7 +632,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		}
 		s.activeScanIntent.Store(intent.id)
 		snapshot := filepath.Join(dir, "source"+ext)
-		created := false
+		var created *os.File
 		defer func() {
 			var cleanupErr error
 			var removal bool

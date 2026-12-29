@@ -751,10 +751,10 @@ func (s *Store) snapshotIn(ctx context.Context, j Job, parent, prefix string, us
 		return e
 	}
 	p := filepath.Join(dir, "source"+strings.ToLower(filepath.Ext(j.Source)))
-	created := false
+	var created *os.File
 	defer func() {
-		if created {
-			if err := os.Remove(p); err != nil {
+		if created != nil {
+			if err := removeCreated(p, created); err != nil {
 				logPrivateStagingRemoval("metadata", dir, err)
 			}
 		}

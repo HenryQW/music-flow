@@ -117,7 +117,7 @@ func (s *Store) ReleaseOutputs(id int64, rev int, seen []string, confirmed bool)
 		if source != j.Source || current != body {
 			return errors.New("track changed; check its outputs again")
 		}
-		if err := checkOtherPublications(tx, j.ID); err != nil {
+		if err := s.checkOtherPublicationsIn(tx, j.ID); err != nil {
 			return err
 		}
 		for i, c := range observe(s.output, released) {

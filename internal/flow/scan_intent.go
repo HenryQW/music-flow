@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -253,10 +254,10 @@ func (s *Store) createScanDirectory(i scanIntent) (string, error) {
 // before retirement, including unsupported synchronization, keep the intent.
 // Removal reports whether a removal step failed. Unexpected entries make
 // the directory removal fail; they are never removed.
-func (s *Store) cleanupScanCopy(i scanIntent, snapshot string, created bool) (removal bool, err error) {
+func (s *Store) cleanupScanCopy(i scanIntent, snapshot string, created *os.File) (removal bool, err error) {
 	rel := path.Join(".staging", i.name)
-	if created {
-		if e := s.output.Remove(path.Join(rel, snapshot)); e != nil {
+	if created != nil {
+		if e := removeCreated(filepath.Join(s.OutputPath, rel, snapshot), created); e != nil {
 			return true, scanCleanupError{fmt.Errorf("remove private scan copy: %w", e)}
 		}
 	}

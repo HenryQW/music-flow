@@ -215,13 +215,10 @@ func TestNonIntegerProfilePendingJournalBlocksPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	damaged := corruptProfile(t, s, j, `"Profile":"broken"`)
-	if ran, err := s.ProcessOne(context.Background()); err != nil || !ran {
+	if ran, err := s.ProcessOne(context.Background()); err != nil || ran {
 		t.Fatalf("worker ran=%t error=%v", ran, err)
 	}
-	got, err := s.Get(ready.ID)
-	if err != nil || got.State != "held" || len(got.Owned) != 0 || !strings.Contains(got.Message, "journal") {
-		t.Fatalf("pending journal did not block publication: %+v %v", got, err)
-	}
+	requirePublicationWait(t, s, ready.ID, j.ID)
 	if got, err := os.Lstat(readyTarget); !os.IsNotExist(err) {
 		t.Errorf("independent output appeared despite pending journal: %v %v", got, err)
 	}
