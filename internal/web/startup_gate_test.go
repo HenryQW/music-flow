@@ -8,29 +8,41 @@ import (
 	"testing"
 )
 
-func TestStartupStatusHealthDuringHold(t *testing.T) {
+func TestStartupStatusHealth(t *testing.T) {
 	h, err := NewStartupStatus("synthetic-password-for-tests", "http://localhost:8080")
 	if err != nil {
 		t.Fatal(err)
 	}
+	const reason = "synthetic private reason"
 	for _, tc := range []struct {
 		state   string
-		failure error
+		change  func()
+		code    int
+		says    string
+		service int
 	}{
-		{"opening storage", nil},
-		{"startup failed", errors.New("synthetic startup failure")},
+		{"opening storage", func() {}, http.StatusOK, "starting\n", http.StatusServiceUnavailable},
+		{"startup failed", func() { h.Fail(errors.New(reason)) }, http.StatusServiceUnavailable, "startup failed", http.StatusServiceUnavailable},
+		{"started", func() {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /healthz", processHealth)
+			mux.HandleFunc("POST /scan", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+			h.Activate(mux)
+		}, http.StatusOK, "ok\n", http.StatusNoContent},
 	} {
-		h.Fail(tc.failure)
+		tc.change()
 		t.Run(tc.state, func(t *testing.T) {
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-			if w.Code != http.StatusOK || w.Body.String() != "ok\n" || w.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("unexpected process health during hold: %d %q", w.Code, w.Body.String())
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(method, "/healthz", nil))
+				if w.Code != tc.code || !strings.HasPrefix(w.Body.String(), tc.says) || strings.Contains(w.Body.String(), reason) {
+					t.Fatalf("%s health: %d %q", method, w.Code, w.Body.String())
+				}
 			}
-			w = httptest.NewRecorder()
+			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/scan", nil))
-			if w.Code != http.StatusServiceUnavailable {
-				t.Fatalf("startup hold admitted scan: %d", w.Code)
+			if w.Code != tc.service {
+				t.Fatalf("scan answered %d", w.Code)
 			}
 		})
 	}

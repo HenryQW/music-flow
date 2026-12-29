@@ -188,7 +188,12 @@ func TestStartupMissingInputServesStatus(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	resp, err := client.PostForm(root+"/logout", url.Values{"csrf": {"wrong"}})
+	resp, err := client.Get(root + "/healthz")
+	if err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("health after a failed startup: %v %v", resp, err)
+	}
+	resp.Body.Close()
+	resp, err = client.PostForm(root+"/logout", url.Values{"csrf": {"wrong"}})
 	if err != nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("logout accepted invalid token: %v %v", resp, err)
 	}
