@@ -1,7 +1,9 @@
 package flow
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,7 +94,7 @@ func TestPrivateCopyCleanupKeepsReplacement(t *testing.T) {
 func TestPublicationCleanupKeepsReplacement(t *testing.T) {
 	replaceBefore := func(t *testing.T, pattern string) {
 		beforePrivateRemoval = func(name string) {
-			if strings.HasPrefix(name, "source.") {
+			if strings.HasPrefix(name, "source.") && !strings.Contains(name, ".remove-") {
 				replaceName(t, filepath.Join(onlyPath(t, pattern), name))
 			}
 		}
@@ -132,4 +134,30 @@ func TestPublicationCleanupKeepsReplacement(t *testing.T) {
 		s = reopen()
 		requireForeign(t, filepath.Join(dir, "source.m4a"))
 	})
+}
+
+// Two processes write to one private name while a removal is under way: the
+// first replacement cannot return over the second.
+func TestPrivateRemovalKeepsBothReplacements(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "source.flac")
+	created, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const second = "bytes of a second process"
+	beforePrivateRemoval = func(name string) {
+		if name == filepath.Base(path) {
+			replaceName(t, path)
+		} else if err := os.WriteFile(path, []byte(second), 0600); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { beforePrivateRemoval = func(string) {} })
+	if err := removeCreated(path, created); !errors.Is(err, errPrivateCopyReplaced) || !errors.Is(err, fs.ErrExist) {
+		t.Errorf("the collision was not reported: %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != second {
+		t.Errorf("the second file was overwritten: %q %v", got, err)
+	}
+	requireForeign(t, onlyPath(t, path+".remove-*"))
 }

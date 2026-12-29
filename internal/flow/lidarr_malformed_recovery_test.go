@@ -65,6 +65,10 @@ func TestRepairedReportKeepsPendingCleanupEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	copies := stagingNames(t, s)
+	// Startup removes its own unchanged copy, so another process changes this one.
+	if err := os.WriteFile(filepath.Join(staging, copies[0], "source.flac"), []byte("other bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.Exec("UPDATE lidarr_hints SET body=?", original); err != nil {
 		t.Fatal(err)
 	}

@@ -123,10 +123,11 @@ func TestArrayJournalDoesNotHideOtherErrors(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if ran, err := s.ProcessOne(t.Context()); ran || err == nil {
-					t.Errorf("array journal concealed another error: ran=%v err=%v", ran, err)
+				if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+					t.Errorf("array journal ran or stopped the queue: ran=%v err=%v", ran, err)
 				}
-				if recoveryBody(t, s, j.ID) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) || s.checkOtherPublications(0) == nil {
+				requireRecordHeld(t, s, j.ID)
+				if recoveryBody(t, s, j.ID) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
 					t.Fatal("diagnostic changed evidence or allowed publication")
 				}
 			})
@@ -176,11 +177,12 @@ func TestAmbiguousMissingJournalFieldFailsClosed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if ran, err := s.ProcessOne(t.Context()); ran || err == nil {
-				t.Errorf("ambiguous journal did not fail closed: ran=%v err=%v", ran, err)
+			if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+				t.Errorf("ambiguous journal ran or stopped the queue: ran=%v err=%v", ran, err)
 			}
-			if recoveryBody(t, s, j.ID) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) || s.checkOtherPublications(0) == nil {
-				t.Fatal("ambiguous journal changed or allowed publication")
+			requireRecordHeld(t, s, j.ID)
+			if recoveryBody(t, s, j.ID) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
+				t.Fatal("ambiguous journal changed")
 			}
 		})
 	}

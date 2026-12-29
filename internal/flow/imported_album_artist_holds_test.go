@@ -1,7 +1,6 @@
 package flow
 
 import (
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -121,35 +120,13 @@ func TestImportedHeldGenreRestartAndPublication(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.Close()
-		s = nil
-		unsafeStore, openErr := Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
-		if openErr == nil {
-			unsafeStore.Close()
-			t.Fatalf("restart accepted %s", kind)
-		}
-		db, err := sql.Open("sqlite", filepath.Join(root, "data", "music-flow.sqlite"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var after string
-		if err = db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&after); err != nil || after != bad {
-			db.Close()
-			t.Fatalf("restart changed %s: %v", kind, err)
-		}
-		if _, err = db.Exec("UPDATE jobs SET body=? WHERE id=?", raw, j.ID); err != nil {
-			db.Close()
-			t.Fatal(err)
-		}
-		if _, err = db.Exec("UPDATE edition_capacity_holds SET body_hash=? WHERE job=?", editionBodyDigest(raw), j.ID); err != nil {
-			db.Close()
-			t.Fatal(err)
-		}
-		if err = db.Close(); err != nil {
-			t.Fatal(err)
-		}
 		s, err = Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
 		if err != nil {
-			t.Fatalf("restore after %s: %v", kind, err)
+			t.Fatalf("%s stopped startup: %v", kind, err)
+		}
+		requireRecordHeld(t, s, j.ID)
+		if recoveryBody(t, s, j.ID) != bad {
+			t.Fatalf("restart changed %s", kind)
 		}
 	}
 }

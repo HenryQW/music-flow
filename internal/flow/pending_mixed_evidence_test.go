@@ -81,21 +81,21 @@ func TestPendingMixedGenreHistoryStartup(t *testing.T) {
 	const correction = `{"Before":null,"Values":["synthetic"],"Source":"manual","SourceHash":"hash","Note":"note","At":"2025-01-01T00:00:00Z"}`
 	for _, tc := range []struct {
 		name, prior, field, suffix string
-		linked, reject             bool
+		linked                     bool
 	}{
-		{"valid-correction", correction, `"manual"`, "", false, false},
-		{"invalid-correction", strings.Replace(correction, `["synthetic"]`, `42`, 1), `"manual"`, "", false, true},
-		{"invalid-later-correction", strings.Replace(correction, `["synthetic"]`, `42`, 1), `"manual"`, "", false, true},
-		{"preheld-invalid-correction", strings.Replace(correction, `["synthetic"]`, `42`, 1), `"manual"`, "", false, true},
-		{"invalid-correction-and-genre", strings.TrimSuffix(strings.Replace(correction, `["synthetic"]`, `42`, 1), "}") + `,"GenreConversion":{"At":"bad"}}`, `"manual"`, "", false, true},
-		{"linked-invalid-correction", strings.Replace(correction, `["synthetic"]`, `42`, 1), `"manual"`, "", true, true},
-		{"linked-valid-correction", correction, `"manual"`, "", true, false},
-		{"duplicate-journal-invalid-correction", strings.Replace(correction, `["synthetic"]`, `42`, 1), `"manual"`, `,"pending":null`, false, true},
-		{"duplicate-journal-valid-correction", correction, `"manual"`, `,"pending":null`, false, false},
-		{"invalid-field-source", correction, `42`, "", false, true},
-		{"null-field-source", correction, `null`, "", false, true},
-		{"null-accepted-at", correction, `"manual"`, "", false, true},
-		{"invalid-nested-genre", strings.TrimSuffix(correction, "}") + `,"GenreConversion":{"At":"bad"}}`, `"manual"`, "", false, false},
+		{"valid-correction", correction, `"manual"`, "", false},
+		{"invalid-correction", strings.Replace(correction, `["synthetic"]`, `42`, 1), `"manual"`, "", false},
+		{"invalid-later-correction", strings.Replace(correction, `["synthetic"]`, `42`, 1), `"manual"`, "", false},
+		{"preheld-invalid-correction", strings.Replace(correction, `["synthetic"]`, `42`, 1), `"manual"`, "", false},
+		{"invalid-correction-and-genre", strings.TrimSuffix(strings.Replace(correction, `["synthetic"]`, `42`, 1), "}") + `,"GenreConversion":{"At":"bad"}}`, `"manual"`, "", false},
+		{"linked-invalid-correction", strings.Replace(correction, `["synthetic"]`, `42`, 1), `"manual"`, "", true},
+		{"linked-valid-correction", correction, `"manual"`, "", true},
+		{"duplicate-journal-invalid-correction", strings.Replace(correction, `["synthetic"]`, `42`, 1), `"manual"`, `,"pending":null`, false},
+		{"duplicate-journal-valid-correction", correction, `"manual"`, `,"pending":null`, false},
+		{"invalid-field-source", correction, `42`, "", false},
+		{"null-field-source", correction, `null`, "", false},
+		{"null-accepted-at", correction, `"manual"`, "", false},
+		{"invalid-nested-genre", strings.TrimSuffix(correction, "}") + `,"GenreConversion":{"At":"bad"}}`, `"manual"`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := testStore(t)
@@ -133,26 +133,6 @@ func TestPendingMixedGenreHistoryStartup(t *testing.T) {
 				return Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
 			}
 			s, err := open()
-			if tc.reject {
-				if err == nil {
-					s.Close()
-					t.Fatal("startup hid unrelated correction evidence")
-				}
-				db, err := sql.Open("sqlite", filepath.Join(root, "data", "music-flow.sqlite"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer db.Close()
-				var saved string
-				var hash sql.NullString
-				if err := db.QueryRow(`SELECT body, (SELECT body_hash FROM edition_capacity_holds WHERE job=jobs.id) FROM jobs WHERE id=?`, j.ID).Scan(&saved, &hash); err != nil || saved != raw {
-					t.Fatalf("rejected startup changed body: %v", err)
-				}
-				if hash.Valid != strings.HasPrefix(tc.name, "preheld-") || hash.Valid && hash.String != editionBodyDigest(raw) {
-					t.Fatalf("rejected startup changed hold: %v", hash)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -188,51 +168,41 @@ func TestPendingMalformedRootStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	defer func() {
-		if p := recover(); p != nil {
-			t.Errorf("startup panicked on non-object job: %v", p)
-		}
-	}()
 	s, err := Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
-	if err == nil {
-		s.Close()
-		t.Fatal("startup accepted a non-object job")
-	}
-	db, err := sql.Open("sqlite", filepath.Join(root, "data", "music-flow.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	var saved string
-	if err := db.QueryRow(`SELECT body FROM jobs WHERE id=?`, j.ID).Scan(&saved); err != nil || saved != raw {
-		t.Fatalf("startup changed non-object job: %v", err)
+	defer s.Close()
+	requireRecordHeld(t, s, j.ID)
+	if recoveryBody(t, s, j.ID) != raw {
+		t.Fatal("startup changed a non-object job")
 	}
 }
 
 func TestPendingGenreHistoryShapeStartup(t *testing.T) {
 	for _, tc := range []struct {
 		name, history, extra string
-		linked, reject       bool
+		linked               bool
 	}{
-		{"number", `42`, "", false, false},
-		{"duplicate-journal-number", `42`, `,"pending":null`, false, false},
-		{"linked-number", `42`, "", true, false},
-		{"null", `null`, "", false, false},
-		{"string", `"future"`, "", false, false},
-		{"boolean", `true`, "", false, false},
-		{"scalar-unrelated", `42`, `,"Message":42`, false, true},
-		{"scalar-imported-credit-alias", `42`, `,"FirstChineseAlbumArtist":{"Imported":{"Source":"a","source":"b"}}`, false, true},
-		{"object-preview", `{"Preview":{"At":"bad"}}`, "", false, false},
-		{"linked-object-preview", `{"Preview":{"At":"bad"}}`, "", true, false},
-		{"scalar-entries", `[42,null,"future",true]`, "", false, false},
-		{"linked-scalar-entries", `[42,null]`, "", true, false},
-		{"scalar-then-invalid-correction", `[42,{"PriorCorrection":{"Values":42}}]`, "", false, true},
-		{"nested-array-correction", `[[{"PriorCorrection":{"Values":42}}]]`, "", false, true},
-		{"object-alias", `{"Preview":{"At":"bad"},"PriorFieldSource":"manual","priorfieldsource":"manual"}`, "", false, true},
-		{"object-correction", `{"PriorCorrection":{"Values":42}}`, "", false, true},
-		{"object-unknown", `{"Future":1}`, "", false, true},
-		{"unknown-object-entry", `[{"Preview":{"At":"bad"},"Future":1}]`, "", false, true},
-		{"hidden-correction", `[{"Preview":{"At":"bad"},"PriorCorrection":{"Values":42}}]`, "", false, true},
+		{"number", `42`, "", false},
+		{"duplicate-journal-number", `42`, `,"pending":null`, false},
+		{"linked-number", `42`, "", true},
+		{"null", `null`, "", false},
+		{"string", `"future"`, "", false},
+		{"boolean", `true`, "", false},
+		{"scalar-unrelated", `42`, `,"Message":42`, false},
+		{"scalar-imported-credit-alias", `42`, `,"FirstChineseAlbumArtist":{"Imported":{"Source":"a","source":"b"}}`, false},
+		{"object-preview", `{"Preview":{"At":"bad"}}`, "", false},
+		{"linked-object-preview", `{"Preview":{"At":"bad"}}`, "", true},
+		{"scalar-entries", `[42,null,"future",true]`, "", false},
+		{"linked-scalar-entries", `[42,null]`, "", true},
+		{"scalar-then-invalid-correction", `[42,{"PriorCorrection":{"Values":42}}]`, "", false},
+		{"nested-array-correction", `[[{"PriorCorrection":{"Values":42}}]]`, "", false},
+		{"object-alias", `{"Preview":{"At":"bad"},"PriorFieldSource":"manual","priorfieldsource":"manual"}`, "", false},
+		{"object-correction", `{"PriorCorrection":{"Values":42}}`, "", false},
+		{"object-unknown", `{"Future":1}`, "", false},
+		{"unknown-object-entry", `[{"Preview":{"At":"bad"},"Future":1}]`, "", false},
+		{"hidden-correction", `[{"Preview":{"At":"bad"},"PriorCorrection":{"Values":42}}]`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := testStore(t)
@@ -258,23 +228,6 @@ func TestPendingGenreHistoryShapeStartup(t *testing.T) {
 				return Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
 			}
 			s, err := open()
-			if tc.reject {
-				if err == nil {
-					s.Close()
-					t.Fatal("startup hid unrelated evidence")
-				}
-				db, err := sql.Open("sqlite", filepath.Join(root, "data", "music-flow.sqlite"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer db.Close()
-				var saved string
-				var hold sql.NullString
-				if err := db.QueryRow(`SELECT body,(SELECT body_hash FROM edition_capacity_holds WHERE job=jobs.id) FROM jobs WHERE id=?`, j.ID).Scan(&saved, &hold); err != nil || saved != raw || hold.Valid {
-					t.Fatalf("rejected startup changed evidence or hold: %v", err)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -303,26 +256,25 @@ func TestPendingMixedCollectionPathsStartup(t *testing.T) {
 	paths := []string{"Lookup", "DraftResolution", "TitleResolution", "RefreshedTitleResolution", "LinkPrior.Review.Lookup", "LinkPrior.Review.DraftResolution"}
 	type collectionCase struct {
 		name, attempt, extra string
-		reject               bool
 	}
 	for _, path := range paths {
 		cases := []collectionCase{
-			{"unsupported-plan", collection, ``, false},
-			{"plan-alias", strings.Replace(collection, `"Plan":`, `"plan":`, 1), ``, false},
-			{"invalid-parent", strings.Replace(collection, `"Fresh":true`, `"Fresh":"bad"`, 1), ``, true},
-			{"invalid-time", strings.Replace(collection, `2025-01-01T00:00:00Z`, `bad`, 1), ``, true},
-			{"unknown-parent", strings.Replace(collection, `"Fresh":true`, `"Fresh":true,"Future":1`, 1), ``, true},
-			{"duplicate-parent", strings.Replace(collection, `"Fresh":true`, `"Fresh":true,"fresh":false`, 1), ``, true},
-			{"duplicate-plan", strings.Replace(collection, `"Plan":`, `"plan":[],"Plan":`, 1), ``, true},
-			{"object-plan-alias", strings.Replace(collection, `[{"Store":"CN","Status":"empty","Future":"preserve"},{"Store":"HK","Status":"empty"},{"Store":"TW","Status":"empty"}]`, `{"Store":"CN","store":"HK"}`, 1), ``, true},
-			{"nested-plan-alias", strings.Replace(collection, `[{"Store":"CN","Status":"empty","Future":"preserve"},{"Store":"HK","Status":"empty"},{"Store":"TW","Status":"empty"}]`, `[[{"Store":"CN","store":"HK"}]]`, 1), ``, true},
-			{"unrelated-field", collection, `,"Message":42`, true},
+			{"unsupported-plan", collection, ``},
+			{"plan-alias", strings.Replace(collection, `"Plan":`, `"plan":`, 1), ``},
+			{"invalid-parent", strings.Replace(collection, `"Fresh":true`, `"Fresh":"bad"`, 1), ``},
+			{"invalid-time", strings.Replace(collection, `2025-01-01T00:00:00Z`, `bad`, 1), ``},
+			{"unknown-parent", strings.Replace(collection, `"Fresh":true`, `"Fresh":true,"Future":1`, 1), ``},
+			{"duplicate-parent", strings.Replace(collection, `"Fresh":true`, `"Fresh":true,"fresh":false`, 1), ``},
+			{"duplicate-plan", strings.Replace(collection, `"Plan":`, `"plan":[],"Plan":`, 1), ``},
+			{"object-plan-alias", strings.Replace(collection, `[{"Store":"CN","Status":"empty","Future":"preserve"},{"Store":"HK","Status":"empty"},{"Store":"TW","Status":"empty"}]`, `{"Store":"CN","store":"HK"}`, 1), ``},
+			{"nested-plan-alias", strings.Replace(collection, `[{"Store":"CN","Status":"empty","Future":"preserve"},{"Store":"HK","Status":"empty"},{"Store":"TW","Status":"empty"}]`, `[[{"Store":"CN","store":"HK"}]]`, 1), ``},
+			{"unrelated-field", collection, `,"Message":42`},
 		}
 		if path == "Lookup" {
 			cases = append(cases,
-				collectionCase{"multiple-plans", collection, `,"TitleResolution":{"Collection":` + collection + `}`, false},
-				collectionCase{"other-parent-invalid", collection, `,"TitleResolution":{"Collection":` + strings.Replace(collection, `"Fresh":true`, `"Fresh":"bad"`, 1) + `}`, true},
-				collectionCase{"unknown-resolution-field", collection, `,"TitleResolution":{"Future":42}`, true},
+				collectionCase{"multiple-plans", collection, `,"TitleResolution":{"Collection":` + collection + `}`},
+				collectionCase{"other-parent-invalid", collection, `,"TitleResolution":{"Collection":` + strings.Replace(collection, `"Fresh":true`, `"Fresh":"bad"`, 1) + `}`},
+				collectionCase{"unknown-resolution-field", collection, `,"TitleResolution":{"Future":42}`},
 			)
 		}
 		for _, tc := range cases {
@@ -351,23 +303,6 @@ func TestPendingMixedCollectionPathsStartup(t *testing.T) {
 					return Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
 				}
 				s, err := open()
-				if tc.reject {
-					if err == nil {
-						s.Close()
-						t.Fatal("startup hid unrelated evidence")
-					}
-					db, err := sql.Open("sqlite", filepath.Join(root, "data", "music-flow.sqlite"))
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer db.Close()
-					var saved string
-					var hash sql.NullString
-					if err := db.QueryRow(`SELECT body,(SELECT body_hash FROM edition_capacity_holds WHERE job=jobs.id) FROM jobs WHERE id=?`, j.ID).Scan(&saved, &hash); err != nil || saved != raw || hash.Valid {
-						t.Fatalf("rejected startup changed evidence or hold: %v", err)
-					}
-					return
-				}
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -433,7 +368,7 @@ func TestPendingChangedHeldBodyKeepsDigest(t *testing.T) {
 	}
 }
 
-func TestPendingSupportedDuplicateRejectsAmbiguousIdentityStartup(t *testing.T) {
+func TestPendingDuplicateWithAmbiguousIdentityStartup(t *testing.T) {
 	for _, tc := range []struct{ name, identity string }{
 		{"source-mismatch", `,"Source":"wrong.flac"`},
 		{"duplicate-id", `,"ID":99999`},
@@ -466,19 +401,13 @@ func TestPendingSupportedDuplicateRejectsAmbiguousIdentityStartup(t *testing.T) 
 			}
 			s.Close()
 			s, err := Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
-			if err == nil {
-				s.Close()
-				t.Fatal("startup accepted a duplicate journal with unsafe identity")
-			}
-			db, err := sql.Open("sqlite", filepath.Join(root, "data", "music-flow.sqlite"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.Close()
-			var saved string
-			var hash sql.NullString
-			if err := db.QueryRow(`SELECT body,(SELECT body_hash FROM edition_capacity_holds WHERE job=jobs.id) FROM jobs WHERE id=?`, j.ID).Scan(&saved, &hash); err != nil || saved != raw || hash.Valid {
-				t.Fatalf("startup changed unsafe evidence or hold: %v", err)
+			defer s.Close()
+			requireRecordHeld(t, s, j.ID)
+			if recoveryBody(t, s, j.ID) != raw {
+				t.Fatal("startup changed unsafe evidence")
 			}
 		})
 	}

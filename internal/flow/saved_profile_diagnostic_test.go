@@ -93,39 +93,38 @@ func TestNonIntegerProfileDoesNotStopIndependentQueue(t *testing.T) {
 	}
 }
 
-func TestNonIntegerProfileDoesNotMaskOtherDamage(t *testing.T) {
+func TestNonIntegerProfileWithOtherDamageIsHeld(t *testing.T) {
 	cases := []struct {
 		name      string
 		change    func(string, Job) string
 		rowSource bool
-		want      string
 	}{
 		{"wrong-id", func(raw string, j Job) string {
 			return strings.Replace(raw, fmt.Sprintf(`"ID":%d`, j.ID), fmt.Sprintf(`"ID":%d`, j.ID+99), 1)
-		}, false, "identifier"},
-		{"duplicate-id", func(raw string, j Job) string { return strings.TrimSuffix(raw, "}") + fmt.Sprintf(`,"id":%d}`, j.ID) }, false, "duplicate"},
-		{"wrong-source", func(raw string, _ Job) string { return raw }, true, "source"},
+		}, false},
+		{"duplicate-id", func(raw string, j Job) string { return strings.TrimSuffix(raw, "}") + fmt.Sprintf(`,"id":%d}`, j.ID) }, false},
+		{"wrong-source", func(raw string, _ Job) string { return raw }, true},
 		{"duplicate-source", func(raw string, j Job) string {
 			return strings.TrimSuffix(raw, "}") + fmt.Sprintf(`,"source":%q}`, j.Source)
-		}, false, "duplicate"},
-		{"duplicate-pending", func(raw string, _ Job) string { return strings.TrimSuffix(raw, "}") + `,"pending":null}` }, false, "duplicate"},
-		{"duplicate-profile", func(raw string, _ Job) string { return strings.TrimSuffix(raw, "}") + `,"profile":0}` }, false, "duplicate"},
-		{"duplicate-attempt", func(raw string, _ Job) string { return strings.TrimSuffix(raw, "}") + `,"attempt":0}` }, false, "duplicate"},
+		}, false},
+		{"duplicate-pending", func(raw string, _ Job) string { return strings.TrimSuffix(raw, "}") + `,"pending":null}` }, false},
+		{"duplicate-profile", func(raw string, _ Job) string { return strings.TrimSuffix(raw, "}") + `,"profile":0}` }, false},
+		{"duplicate-attempt", func(raw string, _ Job) string { return strings.TrimSuffix(raw, "}") + `,"attempt":0}` }, false},
 		{"invalid-attempt", func(raw string, j Job) string {
 			return strings.Replace(raw, fmt.Sprintf(`"Attempt":%d`, j.Attempt), `"Attempt":"broken"`, 1)
-		}, false, "Attempt"},
+		}, false},
 		{"invalid-recording", func(raw string, j Job) string {
 			if j.RecordingSearch == nil {
 				return strings.TrimSuffix(raw, "}") + `,"RecordingSearch":"broken"}`
 			}
 			value, _ := json.Marshal(j.RecordingSearch)
 			return strings.Replace(raw, `"RecordingSearch":`+string(value), `"RecordingSearch":"broken"`, 1)
-		}, false, "RecordingSearch"},
-		{"unsafe-key", func(raw string, _ Job) string { return strings.TrimSuffix(raw, "}") + `,"\u0000hidden":1}` }, false, "unsafe"},
+		}, false},
+		{"unsafe-key", func(raw string, _ Job) string { return strings.TrimSuffix(raw, "}") + `,"\u0000hidden":1}` }, false},
 		{"unsafe-nested-key", func(raw string, _ Job) string {
 			return strings.TrimSuffix(raw, "}") + `,"Other":{"unsafe\u0000key":1}}`
-		}, false, "unsafe"},
-		{"invalid-unicode", func(raw string, _ Job) string { return strings.TrimSuffix(raw, "}") + `,"other":"\ud800"}` }, false, "Profile"},
+		}, false},
+		{"invalid-unicode", func(raw string, _ Job) string { return strings.TrimSuffix(raw, "}") + `,"other":"\ud800"}` }, false},
 	}
 	for _, tc := range cases {
 		for _, existing := range []bool{false, true} {
@@ -154,25 +153,13 @@ func TestNonIntegerProfileDoesNotMaskOtherDamage(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if existing {
-					if err := s.checkOtherPublications(peer.ID); err == nil {
-						t.Error("publication accepted unsafe held evidence")
-					}
-				}
 				beforePeer := savedRaw(t, s, "SELECT body FROM jobs WHERE id=?", peer.ID)
-				_, err := s.ProcessOne(context.Background())
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Errorf("expected %q failure, got %v", tc.want, err)
+				if _, err := s.ProcessOne(context.Background()); err != nil {
+					t.Error(err)
 				}
+				requireRecordHeld(t, s, j.ID)
 				if savedRaw(t, s, "SELECT body FROM jobs WHERE id=?", j.ID) != damaged || savedRaw(t, s, "SELECT body FROM jobs WHERE id=?", peer.ID) != beforePeer {
 					t.Error("job evidence changed")
-				}
-				var count int
-				if err := s.db.QueryRow("SELECT count(*) FROM edition_capacity_holds WHERE job=?", j.ID).Scan(&count); err != nil {
-					t.Fatal(err)
-				}
-				if count != map[bool]int{false: 0, true: 1}[existing] {
-					t.Errorf("hold count=%d", count)
 				}
 			})
 		}
@@ -233,21 +220,18 @@ func TestNonIntegerProfilePendingJournalBlocksPublication(t *testing.T) {
 	}
 }
 
-func TestNonIntegerProfileRejectsZeroIDWithDuplicateJournal(t *testing.T) {
+func TestNonIntegerProfileWithZeroIDIsHeld(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
 	raw := `{"ID":0,"Source":"zero.flac","Profile":"broken","Pending":null,"pending":null}`
 	if _, err := s.db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", 0, "zero.flac", raw); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ProcessOne(context.Background()); err == nil {
-		t.Error("zero identifier bypassed the duplicate journal guard")
+	if _, err := s.ProcessOne(context.Background()); err != nil {
+		t.Error(err)
 	}
+	requireRecordHeld(t, s, 0)
 	if savedRaw(t, s, "SELECT body FROM jobs WHERE id=?", 0) != raw {
 		t.Error("zero-ID evidence changed")
-	}
-	var count int
-	if err := s.db.QueryRow("SELECT count(*) FROM edition_capacity_holds WHERE job=0").Scan(&count); err != nil || count != 0 {
-		t.Errorf("unexpected hold: count=%d error=%v", count, err)
 	}
 }

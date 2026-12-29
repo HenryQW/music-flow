@@ -36,9 +36,10 @@ func TestJournalImportedAlbumRejectsUnrelatedEvidence(t *testing.T) {
 			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", bad, j.ID); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.initializeQueue(); err == nil {
-				t.Fatal("accepted unrelated invalid evidence")
+			if err := s.initializeQueue(); err != nil {
+				t.Fatal(err)
 			}
+			requireRecordHeld(t, s, j.ID)
 			if recoveryBody(t, s, j.ID) != bad {
 				t.Fatal("rewrote saved body")
 			}

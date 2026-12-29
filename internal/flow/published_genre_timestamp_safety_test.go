@@ -83,7 +83,7 @@ func TestPublishedGenreInvalidTimestampDoesNotBlockQueue(t *testing.T) {
 	}
 }
 
-func TestPublishedGenreErrorDoesNotHideLaterUnrelatedTypeError(t *testing.T) {
+func TestPublishedGenreErrorWithUnrelatedTypeErrorIsHeld(t *testing.T) {
 	s, _, j, _ := publishedTimeProbeFixture(t)
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(recoveryBody(t, s, j.ID)), &body); err != nil {
@@ -111,40 +111,45 @@ func TestPublishedGenreErrorDoesNotHideLaterUnrelatedTypeError(t *testing.T) {
 	root := filepath.Dir(s.InputPath)
 	s.Close()
 	reopened, err := Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
-	if err == nil {
-		reopened.Close()
-		t.Fatal("unsupported genre evidence concealed an unrelated bad field")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "Message") {
-		t.Fatalf("error did not identify unrelated field: %v", err)
+	defer reopened.Close()
+	requireRecordHeld(t, reopened, j.ID)
+	if recoveryBody(t, reopened, j.ID) != changed {
+		t.Fatal("startup changed the record")
+	}
+	var cause string
+	if err := reopened.db.QueryRow("SELECT cause FROM edition_capacity_holds WHERE job=?", j.ID).Scan(&cause); err != nil || !strings.Contains(cause, "decode") {
+		t.Fatalf("the hold does not name the reason: %q %v", cause, err)
 	}
 }
 
 func TestPublishedGenreDecodeKeepsUnrelatedErrorsAndJournal(t *testing.T) {
 	for _, tc := range []struct {
-		name, prefix     string
-		wantError        string
-		journal, preheld bool
+		name, prefix string
+		preheld      bool
+		publishes    bool // a journal-free hold that lets other work publish
 	}{
-		{"genre-first", `"PublishedChineseGenrePreview":{"Index":"bad"},"Message":42,`, "Message", false, false},
-		{"preheld-genre-first", `"PublishedChineseGenrePreview":{"Index":"bad"},"Message":42,`, "Message", false, true},
-		{"preheld-message-first", `"Message":42,"PublishedChineseGenrePreview":{"Index":"bad"},`, "Message", false, true},
-		{"preheld-valid-genre", `"Message":42,"PublishedChineseGenrePreview":{"Index":0},`, "Message", false, true},
-		{"preheld-protected-first", `"RecordingSearch":42,"Message":42,"PublishedChineseGenrePreview":{"Index":0},`, "RecordingSearch", false, true},
-		{"preheld-independent-time-message", `"Lookup":{"At":"bad","Variant":{"Revision":1}},"Message":42,"PublishedChineseGenrePreview":{"Index":0},`, "Message", false, true},
-		{"new-independent-time-message", `"Lookup":{"At":"bad","Variant":{"Revision":1}},"Message":42,"PublishedChineseGenrePreview":{"Index":0},`, "Message", false, false},
-		{"preheld-independent-time-lookup-number", `"Lookup":{"At":"bad","Variant":{"Revision":1},"Number":"wrong"},"PublishedChineseGenrePreview":{"Index":0},`, "Number", false, true},
-		{"preheld-oversized", `"Message":42,"PublishedChineseGenrePreview":{"Index":"bad"},"DraftNote":"` + strings.Repeat("x", MaxInitialRecordBytes) + `",`, "too large", false, true},
-		{"message-first", `"Message":42,"PublishedChineseGenrePreview":{"Index":"bad"},`, "Message", false, false},
-		{"bad-date-first", `"PublishedChineseGenrePreview":{"At":"bad"},"Message":42,`, "Message", false, false},
-		{"unknown-field", `"PublishedChineseGenrePreview":{"Index":"bad"},"UnknownFuture":42,`, "unknown field", false, false},
-		{"unrelated-date", `"PublishedChineseGenrePreview":{"Index":0},"Lookup":{"At":"bad"},`, "parsing time", false, false},
-		{"linked-review", `"LinkPrior":{"Review":{"PublishedChineseGenreHistory":[{"Preview":{"Index":"bad"}}],"Message":42}},`, "Message", false, false},
-		{"linked-genre-only", `"LinkPrior":{"Review":{"PublishedChineseGenreHistory":[{"Preview":{"Index":"bad"}}]}},`, "", false, false},
-		{"correction-unrelated", `"TrackCorrections":{"GENRE":{"Before":null,"Values":[],"Source":"s","SourceHash":"h","Note":42,"At":"2025-01-01T00:00:00Z","GenreConversion":{"Index":"bad"}}},`, "track correction", false, false},
-		{"correction-genre-only", `"TrackCorrections":{"GENRE":{"Before":null,"Values":[],"Source":"s","SourceHash":"h","Note":"n","At":"2025-01-01T00:00:00Z","GenreConversion":{"Index":"bad"}}},`, "", false, false},
-		{"journal", `"PublishedChineseGenrePreview":{"At":"bad"},"Pending":{"Directory":".staging/synthetic"},`, "", true, false},
-		{"duplicate-journal", `"PublishedChineseGenrePreview":{"At":"bad"},"Pending":{"Directory":".staging/synthetic"},"pending":null,`, "", true, false},
+		{"genre-first", `"PublishedChineseGenrePreview":{"Index":"bad"},"Message":42,`, false, false},
+		{"preheld-genre-first", `"PublishedChineseGenrePreview":{"Index":"bad"},"Message":42,`, true, false},
+		{"preheld-message-first", `"Message":42,"PublishedChineseGenrePreview":{"Index":"bad"},`, true, false},
+		{"preheld-valid-genre", `"Message":42,"PublishedChineseGenrePreview":{"Index":0},`, true, false},
+		{"preheld-protected-first", `"RecordingSearch":42,"Message":42,"PublishedChineseGenrePreview":{"Index":0},`, true, false},
+		{"preheld-independent-time-message", `"Lookup":{"At":"bad","Variant":{"Revision":1}},"Message":42,"PublishedChineseGenrePreview":{"Index":0},`, true, false},
+		{"new-independent-time-message", `"Lookup":{"At":"bad","Variant":{"Revision":1}},"Message":42,"PublishedChineseGenrePreview":{"Index":0},`, false, false},
+		{"preheld-independent-time-lookup-number", `"Lookup":{"At":"bad","Variant":{"Revision":1},"Number":"wrong"},"PublishedChineseGenrePreview":{"Index":0},`, true, false},
+		{"preheld-oversized", `"Message":42,"PublishedChineseGenrePreview":{"Index":"bad"},"DraftNote":"` + strings.Repeat("x", MaxInitialRecordBytes) + `",`, true, false},
+		{"message-first", `"Message":42,"PublishedChineseGenrePreview":{"Index":"bad"},`, false, false},
+		{"bad-date-first", `"PublishedChineseGenrePreview":{"At":"bad"},"Message":42,`, false, false},
+		{"unknown-field", `"PublishedChineseGenrePreview":{"Index":"bad"},"UnknownFuture":42,`, false, false},
+		{"unrelated-date", `"PublishedChineseGenrePreview":{"Index":0},"Lookup":{"At":"bad"},`, false, false},
+		{"linked-review", `"LinkPrior":{"Review":{"PublishedChineseGenreHistory":[{"Preview":{"Index":"bad"}}],"Message":42}},`, false, false},
+		{"linked-genre-only", `"LinkPrior":{"Review":{"PublishedChineseGenreHistory":[{"Preview":{"Index":"bad"}}]}},`, false, true},
+		{"correction-unrelated", `"TrackCorrections":{"GENRE":{"Before":null,"Values":[],"Source":"s","SourceHash":"h","Note":42,"At":"2025-01-01T00:00:00Z","GenreConversion":{"Index":"bad"}}},`, false, false},
+		{"correction-genre-only", `"TrackCorrections":{"GENRE":{"Before":null,"Values":[],"Source":"s","SourceHash":"h","Note":"n","At":"2025-01-01T00:00:00Z","GenreConversion":{"Index":"bad"}}},`, false, true},
+		{"journal", `"PublishedChineseGenrePreview":{"At":"bad"},"Pending":{"Directory":".staging/synthetic"},`, false, false},
+		{"duplicate-journal", `"PublishedChineseGenrePreview":{"At":"bad"},"Pending":{"Directory":".staging/synthetic"},"pending":null,`, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := testStore(t)
@@ -177,16 +182,6 @@ func TestPublishedGenreDecodeKeepsUnrelatedErrorsAndJournal(t *testing.T) {
 			root := filepath.Dir(s.InputPath)
 			s.Close()
 			s, err = Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
-			if tc.wantError != "" {
-				if err == nil {
-					s.Close()
-					t.Fatal("unrelated error was hidden")
-				}
-				if !strings.Contains(err.Error(), tc.wantError) {
-					t.Fatalf("unexpected error: %v", err)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -195,10 +190,8 @@ func TestPublishedGenreDecodeKeepsUnrelatedErrorsAndJournal(t *testing.T) {
 			if recoveryBody(t, s, j.ID) != raw {
 				t.Fatal("hold changed saved bytes")
 			}
-			if err := s.checkOtherPublications(0); tc.journal && err == nil {
-				t.Fatal("journal did not block publication")
-			} else if !tc.journal && err != nil {
-				t.Fatalf("journal-free hold blocked publication: %v", err)
+			if err := s.checkOtherPublications(0); (err == nil) != tc.publishes {
+				t.Fatalf("publication beside the hold: %v", err)
 			}
 		})
 	}

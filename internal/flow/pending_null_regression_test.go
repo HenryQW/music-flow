@@ -146,9 +146,10 @@ func TestMalformedJournalDoesNotHideOtherErrors(t *testing.T) {
 			if _, err := s.db.Exec(`INSERT INTO edition_capacity_holds(job, body_hash) VALUES(?, ?)`, j.ID, editionBodyDigest(raw)); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.ProcessOne(t.Context()); err == nil {
-				t.Fatal("malformed journal concealed another error")
+			if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+				t.Fatalf("malformed journal ran or stopped the queue: %v %v", ran, err)
 			}
+			requireRecordHeld(t, s, j.ID)
 			if recoveryBody(t, s, j.ID) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
 				t.Fatal("diagnostic changed evidence or files")
 			}
@@ -156,7 +157,7 @@ func TestMalformedJournalDoesNotHideOtherErrors(t *testing.T) {
 	}
 }
 
-func TestAmbiguousPendingWithMalformedOrNullEvidenceStopsQueue(t *testing.T) {
+func TestAmbiguousPendingWithMalformedOrNullEvidenceIsHeld(t *testing.T) {
 	for _, mutation := range []struct{ name, sql string }{
 		{"wrong-type", `json_set(body, '$.Pending.Old', 'invalid')`},
 		{"null", `json_set(body, '$.Pending.Old[0]', NULL)`},
@@ -172,11 +173,12 @@ func TestAmbiguousPendingWithMalformedOrNullEvidenceStopsQueue(t *testing.T) {
 			if _, err := s.db.Exec(`UPDATE jobs SET body=? WHERE id=?`, raw, j.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.ProcessOne(t.Context()); err == nil {
-				t.Fatal("ambiguous pending journal did not stop the queue")
+			if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+				t.Fatalf("ambiguous pending journal ran or stopped the queue: %v %v", ran, err)
 			}
-			if recoveryBody(t, s, j.ID) != raw || s.checkOtherPublications(0) == nil {
-				t.Fatal("ambiguous evidence changed or publication was allowed")
+			requireRecordHeld(t, s, j.ID)
+			if recoveryBody(t, s, j.ID) != raw {
+				t.Fatal("ambiguous evidence changed")
 			}
 		})
 	}

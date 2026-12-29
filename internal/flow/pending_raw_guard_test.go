@@ -84,9 +84,10 @@ func TestUnsupportedJournalDoesNotHideOtherErrors(t *testing.T) {
 			if _, err := s.db.Exec(`INSERT INTO edition_capacity_holds(job, body_hash) VALUES(?, ?)`, j.ID, editionBodyDigest(raw)); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.ProcessOne(t.Context()); err == nil {
-				t.Fatal("unsupported journal concealed a separate error")
+			if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+				t.Fatalf("unsupported journal ran or stopped the queue: %v %v", ran, err)
 			}
+			requireRecordHeld(t, s, j.ID)
 			if recoveryBody(t, s, j.ID) != raw {
 				t.Fatal("error changed journal evidence")
 			}
@@ -132,9 +133,10 @@ func TestUnsupportedJournalRejectsAliasedIdentityAndHiddenPending(t *testing.T) 
 			if _, err := s.db.Exec(`UPDATE jobs SET body=? WHERE id=?`, raw, j.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.ProcessOne(t.Context()); err == nil {
-				t.Fatal("ambiguous evidence did not stop the worker")
+			if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+				t.Fatalf("ambiguous evidence ran or stopped the queue: %v %v", ran, err)
 			}
+			requireRecordHeld(t, s, j.ID)
 			if recoveryBody(t, s, j.ID) != raw {
 				t.Fatal("ambiguous evidence was rewritten")
 			}

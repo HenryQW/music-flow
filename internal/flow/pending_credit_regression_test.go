@@ -50,10 +50,11 @@ func TestMixedImportedCreditAndJournalDoesNotHideOtherErrors(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if ran, err := s.ProcessOne(t.Context()); ran || err == nil {
-					t.Errorf("mixed evidence concealed another error: ran=%v err=%v", ran, err)
+				if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+					t.Errorf("mixed evidence ran or stopped the queue: ran=%v err=%v", ran, err)
 				}
-				if recoveryBody(t, s, j.ID) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) || s.checkOtherPublications(0) == nil {
+				requireRecordHeld(t, s, j.ID)
+				if recoveryBody(t, s, j.ID) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
 					t.Fatal("mixed evidence changed or allowed publication")
 				}
 			})
@@ -114,10 +115,11 @@ func TestHeldAmbiguousJournalDoesNotHideOtherErrors(t *testing.T) {
 				t.Fatal(err)
 			}
 			files := recoveryFiles(t, s)
-			if ran, err := s.ProcessOne(t.Context()); ran || err == nil {
-				t.Errorf("ambiguous journal concealed another error: ran=%v err=%v", ran, err)
+			if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+				t.Errorf("ambiguous journal ran or stopped the queue: ran=%v err=%v", ran, err)
 			}
-			if recoveryBody(t, s, j.ID) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) || s.checkOtherPublications(0) == nil {
+			requireRecordHeld(t, s, j.ID)
+			if recoveryBody(t, s, j.ID) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
 				t.Fatal("ambiguous evidence changed or allowed publication")
 			}
 		})

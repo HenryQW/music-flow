@@ -19,10 +19,6 @@ func hasEditionRecord(j Job) bool {
 	return j.Correction != nil || len(j.ChineseAlbumHistory) > 0 || j.LinkPrior != nil && len(j.LinkPrior.Review.ChineseAlbumHistory) > 0 || j.AcceptedITunesEdition != nil || len(j.HistoricalITunesEditions) > 0 || j.LinkPrior != nil && len(j.LinkPrior.Review.HistoricalITunesEditions) > 0 || len(j.DateCorrectionHistory) > 0 || len(j.DraftEditionReuse) > 0 || j.AcceptedEditionReuse != nil || j.RetiredEditionReuse != nil || j.DraftGenre != nil || j.DraftDate != nil || len(j.TrackCorrections) > 0 || j.LinkPrior != nil && (len(j.LinkPrior.Review.DateCorrectionHistory) > 0 || j.LinkPrior.Review.DateCorrection != nil || len(j.LinkPrior.Review.DraftEditionReuse) > 0 || j.LinkPrior.Review.DraftGenre != nil || j.LinkPrior.Review.DraftDate != nil)
 }
 
-func publishedGenreField(name string) bool {
-	return strings.EqualFold(name, "PublishedChineseGenrePreview") || strings.EqualFold(name, "PublishedChineseGenreRequest") || strings.EqualFold(name, "PublishedChineseGenreHistory")
-}
-
 func recordingGenreField(name string) bool {
 	for _, field := range []string{"DraftRecordingGenre", "DraftGenreResolution", "AcceptedRecordingGenre", "HistoricalRecordingGenres", "FirstChineseGenre", "ChineseGenreHistory", "PublishedChineseGenrePreview", "PublishedChineseGenreRequest", "PublishedChineseGenreHistory"} {
 		if strings.EqualFold(name, field) {
@@ -112,12 +108,6 @@ func checkRawEditionFields(raw string, proposed bool) (bool, error) {
 func storedEditionMarker(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, id int64) (bool, error) {
-	return storedEditionMarkerExceptPublishedGenre(q, id, false)
-}
-
-func storedEditionMarkerExceptPublishedGenre(q interface {
-	Query(string, ...any) (*sql.Rows, error)
-}, id int64, excludePublishedGenre bool) (bool, error) {
 	rows, err := q.Query(`WITH fields AS (SELECT id,parent,key FROM json_tree((SELECT body FROM jobs WHERE id=?)))
  SELECT CASE WHEN octet_length(c.key)<=256 THEN c.key END,
  CASE WHEN octet_length(p.key)<=256 THEN p.key END,
@@ -135,7 +125,7 @@ func storedEditionMarkerExceptPublishedGenre(q interface {
 		if err = rows.Scan(&key, &parent, &grand, &root); err != nil {
 			return false, err
 		}
-		if (!excludePublishedGenre || !publishedGenreField(key.String)) && (root && editionField(key.String) || !root && strings.EqualFold(grand.String, "LinkPrior") && strings.EqualFold(parent.String, "Review") && (recordingGenreField(key.String) || strings.EqualFold(key.String, "HistoricalITunesEditions") || strings.EqualFold(key.String, "DraftEditionReuse") || strings.EqualFold(key.String, "DraftGenre") || strings.EqualFold(key.String, "DraftDate") || strings.EqualFold(key.String, "DateCorrection") || strings.EqualFold(key.String, "DateCorrectionHistory") || strings.EqualFold(key.String, "Correction") || strings.EqualFold(key.String, "CorrectionHistory") || strings.EqualFold(key.String, "ChineseAlbumHistory") || strings.EqualFold(key.String, "QQMusicSearch"))) {
+		if root && editionField(key.String) || !root && strings.EqualFold(grand.String, "LinkPrior") && strings.EqualFold(parent.String, "Review") && (recordingGenreField(key.String) || strings.EqualFold(key.String, "HistoricalITunesEditions") || strings.EqualFold(key.String, "DraftEditionReuse") || strings.EqualFold(key.String, "DraftGenre") || strings.EqualFold(key.String, "DraftDate") || strings.EqualFold(key.String, "DateCorrection") || strings.EqualFold(key.String, "DateCorrectionHistory") || strings.EqualFold(key.String, "Correction") || strings.EqualFold(key.String, "CorrectionHistory") || strings.EqualFold(key.String, "ChineseAlbumHistory") || strings.EqualFold(key.String, "QQMusicSearch")) {
 			return true, rows.Close()
 		}
 	}
@@ -187,10 +177,6 @@ func hasSearchVariantEvidence(j Job) bool {
 // Inspect search and recording fields in Job and its saved link review. JSON
 // keys use Go's Unicode case folding, including duplicate and unsupported values.
 func storedSearchVariantMarker(tx holdQuery, id int64) (bool, error) {
-	return storedSearchVariantMarkerExceptPublishedGenre(tx, id, false)
-}
-
-func storedSearchVariantMarkerExceptPublishedGenre(tx holdQuery, id int64, excludePublishedGenre bool) (bool, error) {
 	rows, err := tx.Query(`WITH fields AS (SELECT id,parent,key,type FROM json_tree((SELECT body FROM jobs WHERE id=?)))
  SELECT CASE WHEN octet_length(c.key)<=256 THEN c.key END,
  CASE WHEN octet_length(p.key)<=256 THEN p.key END,
@@ -219,7 +205,7 @@ func storedSearchVariantMarkerExceptPublishedGenre(tx holdQuery, id int64, exclu
 			continue
 		}
 		rootField := is(key.String, "SearchAttempt") || is(key.String, "SearchVariantPreview") || is(key.String, "SearchVariantRequest")
-		recordingGenre := recordingGenreField(key.String) && (!excludePublishedGenre || !publishedGenreField(key.String))
+		recordingGenre := recordingGenreField(key.String)
 		recordingField := recordingGenre || is(key.String, "AcceptedITunesEdition") || is(key.String, "HistoricalITunesEditions") || is(key.String, "CollectionObservation") || is(key.String, "AcceptedReleaseDate") || is(key.String, "HistoricalReleaseDates") || chineseAlbumArtistField(key.String) || (is(key.String, "RecordingSearch") || is(key.String, "LRCLIBSearch") || is(key.String, "QQMusicSearch")) || is(key.String, "AcceptedRecordingIdentity") || is(key.String, "AcceptedRecordingRelationships") || is(key.String, "AcceptedAlbumTitle") || is(key.String, "AcceptedAlbumArtist")
 		linkedRecording := recordingGenre || is(key.String, "HistoricalITunesEditions") || is(key.String, "HistoricalReleaseDates") || chineseAlbumArtistField(key.String) || (is(key.String, "RecordingSearch") || is(key.String, "LRCLIBSearch") || is(key.String, "QQMusicSearch"))
 		childField := is(parent.String, "Lookup") && is(key.String, "Variant") || is(parent.String, "Selected") && is(key.String, "SearchVariant")

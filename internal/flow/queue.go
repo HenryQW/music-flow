@@ -34,111 +34,6 @@ func incompatiblePublishedGenreType(err error) bool {
 		len(fields) >= 3 && strings.EqualFold(root, "LinkPrior") && strings.EqualFold(fields[1], "Review") && strings.EqualFold(fields[2], "PublishedChineseGenreHistory")
 }
 
-func incompatibleProtectedType(err error) bool {
-	if incompatiblePublishedGenreType(err) || errors.Is(err, ErrEditionUnsupported) || errors.Is(err, errAmbiguousClassical) {
-		return true
-	}
-	var artworkErr *coverArtEvidenceError
-	var lyricsErr *lrclibEvidenceError
-	var genreErr *firstGenreEvidenceError
-	var dateErr *firstDateEvidenceError
-	var correctionErr *trackCorrectionEvidenceError
-	var collectionErr *collectionWireDecodeError
-	var mediumErr *mediumFormatEvidenceError
-	var releaseLinksErr *releaseLinksEvidenceError
-	var inspectionErr *releaseInspectionEvidenceError
-	if errors.As(err, &artworkErr) || errors.As(err, &lyricsErr) || errors.As(err, &genreErr) || errors.As(err, &dateErr) || errors.As(err, &correctionErr) || errors.As(err, &collectionErr) || errors.As(err, &mediumErr) || errors.As(err, &releaseLinksErr) || errors.As(err, &inspectionErr) {
-		return true
-	}
-	var typeErr *json.UnmarshalTypeError
-	if !errors.As(err, &typeErr) {
-		return false
-	}
-	root, _, _ := strings.Cut(typeErr.Field, ".")
-	if strings.EqualFold(root, "AcceptedITunesEdition") || strings.EqualFold(root, "HistoricalITunesEditions") || strings.EqualFold(root, "CollectionObservation") || strings.EqualFold(root, "DateCorrectionHistory") || strings.EqualFold(root, "AcceptedReleaseDate") || strings.EqualFold(root, "HistoricalReleaseDates") || chineseAlbumArtistField(root) || strings.EqualFold(root, "AcceptedEditionReuse") || strings.EqualFold(root, "RetiredEditionReuse") || strings.EqualFold(root, "RecordingSearch") || strings.EqualFold(root, "LRCLIBSearch") || strings.EqualFold(root, "QQMusicSearch") || strings.EqualFold(root, "AcceptedRecordingIdentity") || strings.EqualFold(root, "AcceptedRecordingRelationships") || strings.EqualFold(root, "AcceptedAlbumTitle") || strings.EqualFold(root, "AcceptedAlbumArtist") {
-		return true
-	}
-	fields := strings.Split(typeErr.Field, ".")
-	if len(fields) >= 3 && strings.EqualFold(fields[0], "LinkPrior") && strings.EqualFold(fields[1], "Review") && (strings.EqualFold(fields[2], "HistoricalITunesEditions") || strings.EqualFold(fields[2], "DateCorrectionHistory") || strings.EqualFold(fields[2], "DateCorrection") || strings.EqualFold(fields[2], "RecordingSearch") || strings.EqualFold(fields[2], "LRCLIBSearch") || strings.EqualFold(fields[2], "QQMusicSearch") || strings.EqualFold(fields[2], "HistoricalReleaseDates") || chineseAlbumArtistField(fields[2])) {
-		return true
-	}
-	for i, field := range fields {
-		if strings.EqualFold(field, "SearchVariant") || strings.EqualFold(field, "SearchVariantPreview") || strings.EqualFold(field, "SearchVariantRequest") || strings.EqualFold(field, "SearchAttempt") {
-			return true
-		}
-		if i > 0 && strings.EqualFold(fields[i-1], "Lookup") && strings.EqualFold(field, "Variant") {
-			return true
-		}
-	}
-	return false
-}
-
-func independentSavedEvidenceMarker(tx *sql.Tx, id int64) (bool, error) {
-	found, err := storedSearchVariantMarkerExceptPublishedGenre(tx, id, true)
-	if err != nil || found {
-		return found, err
-	}
-	return storedEditionMarkerExceptPublishedGenre(tx, id, true)
-}
-
-func checkHeldGenreIdentity(id int64, raw string) error {
-	if err := rejectRepeatedLayoutFields([]byte(raw), "ID"); err != nil {
-		return errors.New("held genre evidence has an ambiguous job identifier")
-	}
-	var identity struct{ ID int64 }
-	if err := json.Unmarshal([]byte(raw), &identity); err != nil {
-		return err
-	}
-	if identity.ID != id {
-		return fmt.Errorf("stored job identifier %d does not match row key %d", identity.ID, id)
-	}
-	return nil
-}
-
-// A saved legacy Lookup.At can be held independently of valid genre evidence.
-// Ignore only that exact timestamp in a bounded diagnostic, never in saved data.
-func checkIndependentLookupRemainder(raw string, cause error) error {
-	var evidence struct{ Lookup json.RawMessage }
-	if err := json.Unmarshal([]byte(raw), &evidence); err != nil {
-		return err
-	}
-	var fields struct{ At, Variant json.RawMessage }
-	if err := json.Unmarshal(evidence.Lookup, &fields); err != nil {
-		return cause
-	}
-	variant := bytes.TrimSpace(fields.Variant)
-	if len(variant) == 0 || bytes.Equal(variant, []byte("null")) {
-		return cause
-	}
-	var at time.Time
-	var timeErr *time.ParseError
-	if err := json.Unmarshal(fields.At, &at); !errors.As(err, &timeErr) {
-		return cause
-	}
-	if err := checkEligibilityMarkerValues([]byte(raw)); err != nil {
-		return err
-	}
-	strict := func(data []byte, value any) error {
-		decoder := json.NewDecoder(bytes.NewReader(data))
-		decoder.DisallowUnknownFields()
-		return decoder.Decode(value)
-	}
-	var remainingLookup Lookup
-	lookup := struct {
-		*Lookup
-		At json.RawMessage `json:"At"`
-	}{Lookup: &remainingLookup}
-	if err := strict(evidence.Lookup, &lookup); err != nil {
-		return err
-	}
-	var remaining Job
-	job := struct {
-		*Job
-		Lookup json.RawMessage `json:"Lookup"`
-	}{Job: &remaining}
-	return strict([]byte(raw), &job)
-}
-
 // queuedJob keeps what selection needs, so that waiting work is not decoded again.
 type queuedJob struct {
 	due       time.Time
@@ -155,22 +50,6 @@ func queueDeadline(j Job) time.Time {
 		return j.Retry.Due
 	}
 	return time.Time{}
-}
-
-// checkProfileHoldSafety establishes row identity and journal safety before
-// a damaged profile is isolated without blocking independently safe work.
-func checkProfileHoldSafety(tx *sql.Tx, id int64, raw string, j Job) error {
-	if !validJSONUnicode([]byte(raw)) || rejectRepeatedLayoutFields([]byte(raw), "ID", "Source") != nil {
-		return errors.New("cannot safely identify job with damaged saved output profile")
-	}
-	var source string
-	if err := tx.QueryRow("SELECT source FROM jobs WHERE id=?", id).Scan(&source); err != nil {
-		return err
-	}
-	if j.Source != source {
-		return errors.New("saved job source does not match its row key")
-	}
-	return guardDuplicateJournal(tx, &j)
 }
 
 // checkProfileDiagnosticKeys rejects unsafe names at any depth. Duplicate
@@ -319,6 +198,7 @@ func readHeldProfileDiagnostic(id int64, source, raw string, hold, cause sql.Nul
 // upgrade can fail with a stale snapshot despite the database busy timeout.
 // Decode complete records, including nonqueued jobs; SQL field extraction
 // does not have Go's duplicate-key and case-insensitive decoding rules.
+// Held records are skipped here; the publication guard checks them itself.
 func readQueue(tx *sql.Tx, query string, queued map[int64]queuedJob) error {
 	if _, e := tx.Exec("DELETE FROM job_changes WHERE 0"); e != nil {
 		return e
@@ -335,213 +215,21 @@ func readQueue(tx *sql.Tx, query string, queued map[int64]queuedJob) error {
 			return e
 		}
 		delete(queued, id)
-		if !raw.Valid { // Deleted row, including the old key of a key change.
+		if !raw.Valid || hold.Valid { // A deleted row, the old key of a key change, or a held record.
 			continue
 		}
-		if hold.Valid && hold.String != editionBodyDigest(raw.String) {
-			continue // Jobs shows the changed hold; both records stay as they are.
-		}
-		_, journalErr := checkRawPendingJournal(tx, id, raw.String)
-		if journalErr != nil {
-			if !errors.Is(journalErr, errUnsupportedPendingJournal) {
-				return journalErr
-			}
-			if !hold.Valid {
-				// The diagnostic masks Pending in memory. Save only the hold,
-				// never an event derived from that projected job.
-				if _, err := saveEditionCapacityHold(tx, id, raw.String, journalErr); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		if hold.Valid {
-			if hold.String == editionBodyDigest(raw.String) {
-				// A profile hold must not hide an unrelated decoding or identity error.
-				if len(raw.String) <= MaxInitialRecordBytes && checkSavedProfileRecord([]byte(raw.String), "saved job") != nil {
-					j, err := decodeJob(id, raw.String)
-					if err != nil {
-						// The diagnostic checks identity, journal and all other fields.
-						// It must not turn an unrelated failure into a safe hold.
-						j, err = diagnoseNonIntegerProfile(id, raw.String, err)
-						if err != nil {
-							return err
-						}
-						if err = checkProfileHoldSafety(tx, id, raw.String, j); err != nil {
-							return err
-						}
-						continue
-					}
-					if err = checkProfileHoldSafety(tx, id, raw.String, j); err != nil {
-						return err
-					}
-				}
-				// Recheck old holds whose imported genre bridge could have hidden
-				// invalid identity, journal or unrelated fields during decoding.
-				if len(raw.String) <= MaxInitialRecordBytes {
-					_, changed, err := maskInvalidImportedGenreBridges([]byte(raw.String))
-					if err != nil {
-						return err
-					}
-					if changed {
-						j, err := decodeJob(id, raw.String)
-						var inspection *releaseInspectionEvidenceError
-						if err == nil {
-							return errors.New("invalid imported genre evidence unexpectedly decoded")
-						}
-						if !errors.As(err, &inspection) {
-							return err
-						}
-						if j.ID != id {
-							return fmt.Errorf("stored job identifier %d does not match row key %d", j.ID, id)
-						}
-					}
-				}
-				// Older holds may have been created before genre evidence and
-				// unrelated decode errors were checked together.
-				genreDecode, err := checkQueuePublishedGenreDecode(tx, id, raw.String)
-				if err != nil {
-					return err
-				}
-				if genreDecode {
-					if err := checkHeldGenreIdentity(id, raw.String); err != nil {
-						return err
-					}
-				}
-				if len(raw.String) <= MaxInitialRecordBytes && !genreDecode && validJSONUnicode([]byte(raw.String)) {
-					_, heldErr := decodeJob(id, raw.String)
-					if heldErr != nil {
-						found, _ := checkPublishedGenreWire([]byte(raw.String))
-						if found {
-							if err := checkHeldGenreIdentity(id, raw.String); err != nil {
-								return err
-							}
-							var timeErr *time.ParseError
-							var importedErr *importedAlbumArtistWireError
-							if errors.As(heldErr, &importedErr) {
-								// Only the imported credit may be masked. The diagnostic
-								// independently checks genre, identity and other evidence.
-								if err := checkImportedHeldRemainder(id, raw.String); err != nil {
-									return err
-								}
-							} else if errors.As(heldErr, &timeErr) {
-								independent, err := independentSavedEvidenceMarker(tx, id)
-								if err != nil {
-									return err
-								}
-								if !independent {
-									return heldErr
-								}
-								if err := checkIndependentLookupRemainder(raw.String, heldErr); err != nil {
-									return err
-								}
-							} else {
-								// A protected error can precede another unrelated error.
-								// Do not accept the hold without isolating that error.
-								return heldErr
-							}
-						}
-					}
-				}
-				continue
-			}
-		}
-		j, e := decodeJob(id, raw.String)
+		j, unusable, e := readQueueRecord(tx, id, raw.String)
 		if e != nil {
-			// A bad profile must not conceal another decoding failure behind a hold.
-			if checkSavedProfileRecord([]byte(raw.String), "saved job") != nil {
-				j, diagnosticErr := diagnoseNonIntegerProfile(id, raw.String, e)
-				if diagnosticErr != nil {
-					return diagnosticErr
-				}
-				if err := checkProfileHoldSafety(tx, id, raw.String, j); err != nil {
-					return err
-				}
-				// History requires an integer profile. Do not invent one for this
-				// hold; the hash-bound hold itself records the reason.
-				if _, err := saveEditionCapacityHold(tx, id, raw.String, checkSavedProfileRecord([]byte(raw.String), j.Source)); err != nil {
-					return err
-				}
-				continue
-			}
-			protected := incompatibleProtectedType(e)
-			var timeErr *time.ParseError
-			var correctionErr *trackCorrectionEvidenceError
-			genreDecode := false
-			if incompatiblePublishedGenreType(e) || errors.As(e, &timeErr) || errors.As(e, &correctionErr) {
-				var diagnosticErr error
-				genreDecode, diagnosticErr = checkQueuePublishedGenreDecode(tx, id, raw.String)
-				if diagnosticErr != nil {
-					return diagnosticErr
-				}
-				if genreDecode {
-					protected = true
-				} else if errors.As(e, &timeErr) && len(raw.String) <= MaxInitialRecordBytes && validJSONUnicode([]byte(raw.String)) {
-					found, _ := checkPublishedGenreWire([]byte(raw.String))
-					if found {
-						independent, err := independentSavedEvidenceMarker(tx, id)
-						if err != nil {
-							return err
-						}
-						if !independent {
-							return e
-						}
-						if err := checkHeldGenreIdentity(id, raw.String); err != nil {
-							return err
-						}
-						if err := checkIndependentLookupRemainder(raw.String, e); err != nil {
-							return err
-						}
-					}
-				}
-			}
-			if !protected && errors.As(e, &timeErr) {
-				var markerErr error
-				protected, markerErr = storedSearchVariantMarker(tx, id)
-				if markerErr != nil {
-					return markerErr
-				}
-				if !protected && errors.As(e, &timeErr) {
-					protected, markerErr = storedEditionMarker(tx, id)
-					if markerErr != nil {
-						return markerErr
-					}
-				}
-			}
-			if !protected {
-				return e
-			}
-			// A preceding type error can hide a later invalid or duplicate ID.
-			// Decode the row identifier independently before accepting the hold.
-			var identity struct{ ID int64 }
-			if identityErr := json.Unmarshal([]byte(raw.String), &identity); identityErr != nil {
-				return identityErr
-			}
-			if identity.ID != id || !genreDecode && j.ID != id {
-				return fmt.Errorf("stored job identifier %d does not match row key %d", identity.ID, id)
-			}
-			reason := fmt.Errorf("cannot decode saved edition, search or recording evidence, or another field in the same job; actions that need all saved jobs may also be unavailable: %w", e)
-			if e = holdEditionCapacity(tx, Job{ID: id}, raw.String, reason); e != nil {
-				return e
-			}
-			continue
+			return e
 		}
-		if profileErr := checkSavedProfile([]byte(raw.String), j); profileErr != nil {
-			// Isolate only an unambiguous row with a fully decoded remainder.
-			if err := checkProfileHoldSafety(tx, id, raw.String, j); err != nil {
-				return err
+		if unusable != nil {
+			if j.ID == id {
+				e = holdEditionCapacity(tx, j, raw.String, unusable)
+			} else { // Without a readable record there is nothing true to add to History.
+				_, e = saveEditionCapacityHold(tx, id, raw.String, unusable)
 			}
-			if err := holdEditionCapacity(tx, j, raw.String, profileErr); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := guardDuplicateJournal(tx, &j); err != nil {
-			if !errors.Is(err, errAmbiguousJournal) && !errors.Is(err, errAmbiguousClassical) && !errors.Is(err, errUnsafeJSONKey) {
-				return err
-			}
-			if err = holdEditionCapacity(tx, j, raw.String, editionHoldReason(err, nil)); err != nil {
-				return err
+			if e != nil {
+				return e
 			}
 			continue
 		}
@@ -552,8 +240,28 @@ func readQueue(tx *sql.Tx, query string, queued map[int64]queuedJob) error {
 	return rows.Err()
 }
 
-// initializeQueue validates all rows, including rows from before trigger
-// installation. Recovery saves leave new marks for the first worker poll.
+// readQueueRecord reports a bad record as unusable and a failed read as e.
+func readQueueRecord(tx *sql.Tx, id int64, raw string) (j Job, unusable, e error) {
+	if _, e = checkRawPendingJournal(tx, id, raw); e != nil {
+		var read rawJournalReadError
+		if errors.As(e, &read) {
+			return Job{}, nil, e
+		}
+		return Job{}, e, nil
+	}
+	if j, e = decodeJob(id, raw); e != nil {
+		return Job{}, fmt.Errorf("cannot decode saved edition, search or recording evidence, or another field in the same job; actions that need all saved jobs may also be unavailable: %w", e), nil
+	}
+	if e = checkSavedProfile([]byte(raw), j); e != nil {
+		return j, e, nil
+	}
+	if e = guardDuplicateJournal(tx, &j); errors.Is(e, errAmbiguousJournal) || errors.Is(e, errAmbiguousClassical) || errors.Is(e, errUnsafeJSONKey) {
+		return j, editionHoldReason(e, nil), nil
+	}
+	return j, nil, e
+}
+
+// initializeQueue validates all rows. Recovery saves leave new marks for the first worker poll.
 func (s *Store) initializeQueue() error {
 	queued := make(map[int64]queuedJob)
 	e := s.update(func(tx *sql.Tx) error {

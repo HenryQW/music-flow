@@ -18,9 +18,10 @@ func TestRecordingMalformedJobFailsClosed(t *testing.T) {
 		if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", raw, j.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ProcessOne(t.Context()); err == nil {
-			t.Fatalf("malformed job was accepted: %s", raw)
+		if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+			t.Fatalf("malformed job ran or stopped the queue: %v %v", ran, err)
 		}
+		requireRecordHeld(t, s, j.ID)
 		if got := recoveryBody(t, s, j.ID); got != raw {
 			t.Fatal("malformed job changed")
 		}
@@ -36,9 +37,10 @@ func TestRecordingMalformedJobFailsClosed(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", raw, j.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ProcessOne(t.Context()); err == nil {
-		t.Fatal("unreadable publication journal was accepted")
+	if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+		t.Fatalf("unreadable publication journal ran or stopped the queue: %v %v", ran, err)
 	}
+	requireRecordHeld(t, s, j.ID)
 	if got := recoveryBody(t, s, j.ID); got != raw {
 		t.Fatal("unreadable publication journal changed")
 	}
@@ -46,9 +48,13 @@ func TestRecordingMalformedJobFailsClosed(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", raw, j.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ProcessOne(t.Context()); err == nil {
-		t.Fatal("later invalid job identifier was hidden by recording error")
+	if _, err := s.db.Exec("DELETE FROM edition_capacity_holds"); err != nil {
+		t.Fatal(err)
 	}
+	if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+		t.Fatalf("job with an invalid identifier ran or stopped the queue: %v %v", ran, err)
+	}
+	requireRecordHeld(t, s, j.ID)
 	if got := recoveryBody(t, s, j.ID); got != raw {
 		t.Fatal("job with invalid identifier changed")
 	}

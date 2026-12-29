@@ -159,7 +159,7 @@ loop:
 			started = nil
 			if result.err != nil {
 				status.Fail(result.err)
-				log.Printf("startup held: %v", result.err)
+				log.Printf("startup failed: %v. %s", result.err, web.StartupFailureAction)
 				continue
 			}
 			store = result.store

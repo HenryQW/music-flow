@@ -226,7 +226,7 @@ func TestIncompatibleSearchEvidenceDoesNotBlockRestartOrQueue(t *testing.T) {
 	if err := s.VisitJobs(func(got Job, _ string) {
 		if got.ID == j.ID {
 			found = true
-			if got.Source != "" || !got.CapacityHold {
+			if got.Source != j.Source || !got.CapacityHold {
 				t.Fatal("incompatible record did not produce a safe placeholder")
 			}
 		}

@@ -144,19 +144,17 @@ func TestNestedArtistRecoveryDoesNotHideOtherErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("unsafe job accepted")
 			}
-			if name != "wrong identifier" && incompatibleProtectedType(err) {
-				t.Fatalf("unrelated error was classified as safe: %v", err)
-			}
 			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", raw, j.ID); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.initializeQueue(); err == nil {
-				t.Fatal("queue accepted unsafe job")
+			if err := s.initializeQueue(); err != nil {
+				t.Fatal(err)
 			}
+			requireRecordHeld(t, s, j.ID)
 			if recoveryBody(t, s, j.ID) != raw {
 				t.Fatal("queue rewrote unsafe job")
 			}
-			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", before, j.ID); err != nil {
+			if _, err := s.db.Exec("DELETE FROM edition_capacity_holds; UPDATE jobs SET body=? WHERE id=?", before, j.ID); err != nil {
 				t.Fatal(err)
 			}
 		})

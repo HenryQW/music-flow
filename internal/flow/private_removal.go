@@ -13,7 +13,8 @@ import (
 
 var errPrivateCopyReplaced = errors.New("another process replaced or changed a private copy; the file was kept")
 
-// beforePrivateRemoval lets a test act between the last check and the removal.
+// beforePrivateRemoval lets a test act before the name moves away, and again
+// with the private name before that file is checked.
 var beforePrivateRemoval = func(name string) {}
 
 // removeOwned removes name from dir only while it is still the wanted file.
@@ -31,6 +32,7 @@ func removeOwned(dir *os.File, name string, want fs.FileInfo) error {
 	if err = unix.Renameat(fd, name, fd, parked); err != nil {
 		return err
 	}
+	beforePrivateRemoval(parked)
 	var got unix.Stat_t
 	err = unix.Fstatat(fd, parked, &got, unix.AT_SYMLINK_NOFOLLOW)
 	st := want.Sys().(*syscall.Stat_t)

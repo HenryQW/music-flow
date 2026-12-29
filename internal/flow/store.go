@@ -598,6 +598,26 @@ func openStore(data, input, output string, asynchronous bool, beforeValidation f
 
 var scanStartupStaging = (*Store).ScanStaging
 
+// databaseFormat changes with every change to a table or a saved record. Music
+// Flow has no conversion: another number means a new database.
+const databaseFormat = 1
+
+func checkDatabaseFormat(db *sql.DB) error {
+	var format, tables int
+	if err := db.QueryRow("SELECT user_version, (SELECT count(*) FROM sqlite_schema) FROM pragma_user_version").Scan(&format, &tables); err != nil {
+		return err
+	}
+	if format == databaseFormat {
+		return nil
+	}
+	if tables != 0 {
+		return fmt.Errorf("the saved database comes from another version of Music Flow (format %d, this version needs %d), and Music Flow does not convert databases. Stop the service, keep the data folder and the output folder together as a backup, and start the service with an empty data folder and an empty output folder", format, databaseFormat)
+	}
+	// Before the first table: an interrupted creation then continues at the next start.
+	_, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", databaseFormat))
+	return err
+}
+
 func openStoreGuarded(data, input, output string, asynchronous bool, beforeValidation, admit func() error) (_ *Store, err error) {
 	log.Print("private staging has not yet been checked; leftovers may exist. Stop the service before inspection. Do not remove publication staging; it may contain journal or retained evidence.")
 	paths := []string{data, input, output}
@@ -660,7 +680,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	}
 	// Report before opening the database so a database failure cannot hide it.
 	staging := scanStartupStaging(s)
-	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. After recovery, startup removes each superseded job-* folder: a folder of a published job that no pending or archived journal names and that holds only regular source.* copies with the approved source hash. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
+	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. After recovery, startup removes each superseded job-* folder: a folder of a published job that no pending or archived journal names and that holds only regular source.* copies with the approved source hash. Startup also removes each recorded private copy that still repeats its source; the next lines name what it removed or kept. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
 	s.db, e = sql.Open("sqlite", sqliteDSN(filepath.Join(paths[0], "music-flow.sqlite"), 5000, true))
 	if e != nil {
 		return fail(e)
@@ -673,6 +693,9 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	s.QQMusic = newQQMusic(s.db)
 	s.coverArt = newCoverArtArchive(s.db)
 	s.AcoustID, s.slots = newAcoustID(), make(chan struct{}, 2)
+	if e = checkDatabaseFormat(s.db); e != nil {
+		return fail(e)
+	}
 	_, e = s.db.Exec(`
  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, source TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS job_changes(id INTEGER PRIMARY KEY);
@@ -759,7 +782,7 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
 	if _, e = s.db.Exec(automationDryRunSchema); e != nil {
 		return fail(e)
 	}
-	if e = createPublicationGuard(s.db); e != nil {
+	if _, e = s.db.Exec(publicationGuardSchema + privateCopySchema); e != nil {
 		return fail(e)
 	}
 	if e = s.createScanIntentTables(); e != nil {
@@ -801,6 +824,9 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
 		}
 		if s.startupErr == nil {
 			s.startupErr = s.recoverStartupJobs()
+		}
+		if s.startupErr == nil {
+			s.startupErr = s.removeInterruptedCopies()
 		}
 		if s.startupErr == nil {
 			s.removeSupersededStaging()
@@ -1648,9 +1674,10 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) 
 			if !hold.Valid {
 				return 0, e
 			}
-			j = Job{ID: id}
+			j = Job{Source: source}
 		}
 		if hold.Valid {
+			j.ID = id // The saved identifier can be the damage.
 			j.State, j.Message, j.CapacityHold = "held", editionHoldMessage(cause.String), true
 		}
 		stage := ""

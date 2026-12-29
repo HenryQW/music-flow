@@ -3,6 +3,7 @@ package flow
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -67,6 +68,25 @@ func TestScanStagingNamesAndLimits(t *testing.T) {
 	}
 }
 
+// copyStore has only what private copies need.
+func copyStore(t *testing.T, input *os.Root, output string) *Store {
+	t.Helper()
+	root, err := os.OpenRoot(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "copies.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err = db.Exec(privateCopySchema); err != nil {
+		t.Fatal(err)
+	}
+	return &Store{db: db, input: input, output: root, OutputPath: output}
+}
+
 func TestCheckStagingCleanupFailureIsLogged(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("cleanup permission check requires a non-root user")
@@ -84,12 +104,7 @@ func TestCheckStagingCleanupFailureIsLogged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.OpenRoot(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	store := &Store{output: root, OutputPath: output}
+	store := copyStore(t, nil, output)
 	var copyDir string
 	previous := inspectStaged
 	inspectStaged = func(path string) (Metadata, error) {
@@ -162,7 +177,7 @@ func TestMetadataSnapshotStopsOnCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	store := &Store{input: root, OutputPath: output}
+	store := copyStore(t, root, output)
 	for _, duringCopy := range []bool{false, true} {
 		ctx, cancel := context.WithCancel(context.Background())
 		var afterWrite *cancelAfterSnapshotWrite
@@ -215,7 +230,7 @@ func TestMetadataSnapshotCleanupFailureIsLogged(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			store := &Store{input: root, OutputPath: output}
+			store := copyStore(t, root, output)
 			var copyDir string
 			t.Cleanup(func() {
 				if copyDir != "" {
@@ -412,12 +427,7 @@ func TestCheckStagingCleanupPreservesUnexpectedEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.OpenRoot(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	store := &Store{output: root, OutputPath: output}
+	store := copyStore(t, nil, output)
 	var unexpected string
 	previous := inspectStaged
 	inspectStaged = func(path string) (Metadata, error) {
@@ -434,43 +444,6 @@ func TestCheckStagingCleanupPreservesUnexpectedEntry(t *testing.T) {
 	}
 	if got, err := os.ReadFile(unexpected); err != nil || string(got) != "preserve" {
 		t.Fatalf("unexpected entry lost: %q %v", got, err)
-	}
-}
-
-func TestCheckStagingDoesNotRemoveExistingSnapshot(t *testing.T) {
-	output := t.TempDir()
-	stage := filepath.Join(output, ".staging")
-	if err := os.Mkdir(stage, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"first.flac", "second.mp3"} {
-		if err := os.WriteFile(filepath.Join(stage, name), []byte("synthetic bytes"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	hash, err := fileHash(filepath.Join(stage, "first.flac"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, err := os.OpenRoot(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	store := &Store{output: root, OutputPath: output}
-	var unexpected string
-	previous := inspectStaged
-	inspectStaged = func(path string) (Metadata, error) {
-		unexpected = filepath.Join(filepath.Dir(path), "audio.mp3")
-		return Metadata{}, os.WriteFile(unexpected, []byte("preserve"), 0600)
-	}
-	t.Cleanup(func() { inspectStaged = previous })
-	j := Journal{New: []NewFile{{Path: "library/first.flac", Stage: ".staging/first.flac", Hash: hash}, {Path: "library/second.mp3", Stage: ".staging/second.mp3", Hash: hash}}}
-	if _, err := store.stagedMetadata(j, Metadata{}, nil); err == nil {
-		t.Fatal("existing snapshot did not stop inspection")
-	}
-	if got, err := os.ReadFile(unexpected); err != nil || string(got) != "preserve" {
-		t.Fatalf("existing entry lost: %q %v", got, err)
 	}
 }
 
@@ -492,7 +465,7 @@ func TestMetadataSnapshotCleanupPreservesUnexpectedEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	store := &Store{input: root, OutputPath: output}
+	store := copyStore(t, root, output)
 	var unexpected string
 	err = store.snapshot(context.Background(), Job{Source: "synthetic.flac", SourceHash: hash}, "lookup-", func(dir, _ string) error {
 		unexpected = filepath.Join(dir, "unrelated")
@@ -540,4 +513,18 @@ func TestScanCleanupPreservesUnexpectedEntry(t *testing.T) {
 	if after, err := fileHash(sourcePath); err != nil || after != before {
 		t.Fatalf("source changed: %s %v", after, err)
 	}
+}
+
+func TestPrivateCopyRefusesExistingDestination(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	source(t, s, "flac")
+	existing := filepath.Join(t.TempDir(), "source.flac")
+	if err := os.WriteFile(existing, []byte(foreignBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := copySourceTracked(t.Context(), s.input, "Artist/Album/03 Track.flac", existing); err == nil || created != nil {
+		t.Fatalf("an existing file was taken as an own copy: %v %v", created, err)
+	}
+	requireForeign(t, existing)
 }

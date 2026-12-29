@@ -263,7 +263,7 @@ func TestProfileHoldPreservesPendingPublication(t *testing.T) {
 	}
 }
 
-func TestProfileHoldDoesNotHideOtherErrors(t *testing.T) {
+func TestProfileDamageWithOtherErrorsIsHeld(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(string, Job) string
@@ -301,28 +301,13 @@ func TestProfileHoldDoesNotHideOtherErrors(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, originalErr := decodeJob(j.ID, damaged)
-			_, err := s.ProcessOne(context.Background())
-			if err == nil {
-				t.Error("unrelated error was hidden")
-			}
-			if originalErr != nil && (err == nil || err.Error() != originalErr.Error()) {
-				t.Errorf("unrelated decode error changed: got %v, want %v", err, originalErr)
+			if _, err := s.ProcessOne(context.Background()); err != nil {
+				t.Error(err)
 			}
 			if savedRaw(t, s, "SELECT body FROM jobs WHERE id=?", j.ID) != damaged {
 				t.Error("damaged record changed")
 			}
-			var n int
-			if err := s.db.QueryRow("SELECT count(*) FROM edition_capacity_holds WHERE job=?", j.ID).Scan(&n); err != nil {
-				t.Fatal(err)
-			}
-			want := 0
-			if tc.held {
-				want = 1
-			}
-			if n != want {
-				t.Errorf("hold count=%d want=%d", n, want)
-			}
+			requireRecordHeld(t, s, j.ID)
 		})
 	}
 }

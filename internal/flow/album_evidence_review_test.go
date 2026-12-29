@@ -177,21 +177,12 @@ func TestAlbumEvidenceReviewRecoveryBoundaries(t *testing.T) {
 			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", bad, j.ID); err != nil {
 				t.Fatal(err)
 			}
-			err := s.initializeQueue()
-			if variant != "journal" {
-				if err == nil {
-					t.Fatal("queue accepted unrelated invalid or ambiguous evidence")
-				}
-			} else {
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, ok := s.queued[other.ID]; !ok {
-					t.Fatal("unrelated queued work was lost")
-				}
-				if err := s.checkOtherPublications(other.ID); err == nil {
-					t.Fatal("held journal did not block publication")
-				}
+			if err := s.initializeQueue(); err != nil {
+				t.Fatal(err)
+			}
+			requireRecordHeld(t, s, j.ID)
+			if _, ok := s.queued[other.ID]; !ok {
+				t.Fatal("unrelated queued work was lost")
 			}
 			if recoveryBody(t, s, j.ID) != bad {
 				t.Fatal("invalid evidence or journal was rewritten")

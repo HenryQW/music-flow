@@ -19,4 +19,4 @@
 - Cleanup keeps a staged file that another process replaced. A process that writes into an open private copy is not detected. See the [intake safety gap](docs/DELIVERY-PLAN.md#active-intake-safety-gap).
 - The Review list can retain large individual records. See the [Review limits](docs/BOUNDED-REVIEW-PLAN.md).
 - Stop the service before host database inspection. Preserve the database, `-wal` and `-shm` together. See [Operations](docs/OPERATIONS.md).
-- Jobs can release eligible digest-bound capacity holds after consent and current safety checks. Some mixed records still block startup or unrelated work. See [Capacity hold resolution](docs/CAPACITY-HOLD-RESOLUTION.md).
+- Jobs can release eligible digest-bound capacity holds after consent and current safety checks. Some mixed records still block unrelated publication. See [Capacity hold resolution](docs/CAPACITY-HOLD-RESOLUTION.md).

@@ -118,29 +118,6 @@ func TestPublicationGuardTriggersFollowJobRows(t *testing.T) {
 	requireGuardAgrees(t, s, 0, false)
 }
 
-func TestPublicationGuardBackfillsOnceAfterUpgrade(t *testing.T) {
-	s, reopen, j := retryFixture(t, true)
-	defer func() { s.Close() }()
-	execAll(t, s, `DROP TRIGGER publication_guard_insert`, `DROP TRIGGER publication_guard_update`, `DROP TRIGGER publication_guard_delete`, `DROP TABLE publication_guard`)
-	raw := strings.Replace(recoveryBody(t, s, j.ID), `"Directory":`, `"directory":"hidden","Directory":`, 1)
-	if _, err := s.db.Exec(`UPDATE jobs SET body=? WHERE id=?`, raw, j.ID); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s = reopen()
-	requireGuardAgrees(t, s, 0, true)
-	if guardRows(t, s, `WHERE job=?`, j.ID) != 1 {
-		t.Fatal("the first start did not backfill the journal job")
-	}
-	execAll(t, s, `DELETE FROM publication_guard`)
-	if err := createPublicationGuard(s.db); err != nil {
-		t.Fatal(err)
-	}
-	if guardRows(t, s, ``) != 0 {
-		t.Fatal("a later start backfilled again")
-	}
-}
-
 func guardRows(t *testing.T, s *Store, where string, args ...any) int {
 	t.Helper()
 	var n int
