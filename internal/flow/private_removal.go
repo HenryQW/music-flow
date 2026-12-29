@@ -18,8 +18,9 @@ var beforePrivateRemoval = func(name string) {}
 
 // removeOwned removes name from dir only while it is still the wanted file.
 // The caller keeps that file open, so no other file can take its inode number.
-// Linux cannot unlink an open file, so the name first moves to a random private
-// name. That name keeps its prefix for the startup cleanup after a crash.
+// Linux has no unlink by descriptor, so the name first moves to a random private
+// name, which is checked and then removed. A source.* copy in job staging keeps
+// that prefix, so the startup cleanup can still remove it after a crash.
 func removeOwned(dir *os.File, name string, want fs.FileInfo) error {
 	suffix, err := newScanOperation()
 	if err != nil {
@@ -61,7 +62,7 @@ func openVerified(dir *os.File, name, hash string) (*os.File, fs.FileInfo, error
 	return f, info, nil
 }
 
-// removeCreated removes the copy that this process created and kept open.
+// removeCreated removes path only while it is still created, and closes created.
 func removeCreated(path string, created *os.File) error {
 	defer created.Close()
 	want, err := created.Stat()

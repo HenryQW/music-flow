@@ -718,8 +718,8 @@ func (s *Store) reserveJob() (*Job, error) {
 					id, found = owner, !busy
 				}
 			} else {
-				// Finish an interrupted publication first. New publications
-				// wait for it in the queue; other work continues.
+				// Jobs with a journal go first. New publications stay queued while
+				// publicationConflict reports evidence; other work continues.
 				for key, waiting := range queued {
 					if _, busy := s.processing[key]; busy || now.Before(waiting.due) || waiting.publishes && conflict != nil {
 						continue

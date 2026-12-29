@@ -111,8 +111,6 @@ func checkUnheldSavedProfile(q holdQuery, id int64, sourceLimit int) error {
 	return nil
 }
 
-// A changed or damaged hold still holds its job. Nothing rewrites the job or
-// the hold, and only offline investigation can settle them.
 const changedHoldMessage = "The saved job or its capacity hold changed after the hold was created. The job stays held and neither record was changed. Preserve the database for offline investigation."
 
 func holdIntact(raw string, hash, cause sql.NullString) bool {
@@ -301,7 +299,7 @@ func (s *Store) checkOtherPublicationsIn(q publicationQuery, currentID int64) er
 }
 
 // hasPublicationStage reports whether a publication of this job may have
-// started. Every journal follows its own staging directory.
+// started. Staging exists before its journal is saved. A read error counts as yes.
 func (s *Store) hasPublicationStage(id int64) bool {
 	parent, err := openDirectory(s.output, ".staging")
 	if err != nil {

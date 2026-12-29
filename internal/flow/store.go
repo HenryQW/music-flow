@@ -543,7 +543,7 @@ type Store struct {
 	InputPath, OutputPath string
 	locks                 []*os.File
 	settings              Settings
-	queued                map[int64]queuedJob           // Derived queued row keys and exact retry deadlines; protected by mu.
+	queued                map[int64]queuedJob           // Derived selection data for queued rows; protected by mu.
 	processing            map[int64]processingStage     // Live worker attempts and stages; protected by mu, never saved.
 	retryAttempts         map[int64]*publicationAttempt // Last committed retry, to link live waiters to its next attempt.
 	// LRCLIB and Cover Art Archive hold the store lock from their final

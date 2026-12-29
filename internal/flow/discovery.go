@@ -407,9 +407,10 @@ type statWitness struct {
 // page expiry, with a wide margin, gets a row.
 var witnessSettle = 10 * time.Minute
 
-// openForWriting reports a write descriptor or a writable mapping of any process. The kernel
-// grants a read lease only without one, and then each later write needs a new ctime. The kernel
-// refuses the probe for a file of another user; such a file has only the settle time.
+// openForWriting reports a write descriptor or writable mapping held by any process. The
+// kernel grants a read lease only when there is none, so each later write changes ctime.
+// Without CAP_LEASE it refuses the probe for another user's file; only the settle time
+// protects such a file.
 func openForWriting(f *os.File) bool {
 	c, err := f.SyscallConn()
 	if err != nil {

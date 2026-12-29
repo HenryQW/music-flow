@@ -278,7 +278,7 @@ func TestProviderTransportCancellation(t *testing.T) {
 }
 
 // Requests are one second apart; a busy answer is retried once after the pause
-// it asks for, and a pause beyond the deadline fails at once.
+// it asks for, and a wait beyond the caller's deadline fails at once.
 func TestMusicBrainzRateLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var sent []time.Duration

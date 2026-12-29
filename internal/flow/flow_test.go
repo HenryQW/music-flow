@@ -2485,7 +2485,6 @@ type fakeMusicBrainz struct {
 	*httptest.Server
 	mu       sync.Mutex
 	requests []*http.Request
-	at       []time.Time
 	track    map[string]any
 	reply    func(w http.ResponseWriter, r *http.Request) bool
 }
@@ -2497,7 +2496,7 @@ func newFakeMusicBrainz(t *testing.T) *fakeMusicBrainz {
 		"artist-credit": credit("Johann Sebastian Bach"), "recording": map[string]any{"id": mbRecording, "title": "合成曲", "artist-credit": credit("甲")}}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		f.requests, f.at = append(f.requests, r), append(f.at, time.Now())
+		f.requests = append(f.requests, r)
 		reply := f.reply
 		f.mu.Unlock()
 		if reply != nil && reply(w, r) {
