@@ -144,70 +144,28 @@ func TestApprovalKeepsConflictingRowsAndOrder(t *testing.T) {
 	}
 }
 
-func TestJobReadErrorsPrecedeRecoveryAndQueue(t *testing.T) {
-	for _, operation := range []string{"recovery", "queue"} {
-		for _, corrupt := range []string{"{", `{"Attempt":"invalid"}`, `{"State":"published","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`} {
-			for _, badIndex := range []int{0, 2} {
-				t.Run(operation+"/"+corrupt+"/"+string(rune('0'+badIndex)), func(t *testing.T) {
-					s, _ := testStore(t)
-					defer func() { s.Close() }()
-					state := "queued"
-					if operation == "recovery" {
-						state = "active"
-					}
-					jobs := []Job{{Source: "oldest", State: state}, {Source: "middle", State: state}, {Source: "newest", State: state}}
-					if e := s.save(&jobs[0], &jobs[1], &jobs[2]); e != nil {
-						t.Fatal(e)
-					}
-					if _, e := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", corrupt, jobs[badIndex].ID); e != nil {
-						t.Fatal(e)
-					}
-					before := recoveryBody(t, s, jobs[1].ID)
-					_, want := s.List()
-					if want == nil {
-						t.Fatal("invalid job was accepted")
-					}
-					var got error
-					if operation == "recovery" {
-						s.Close()
-						data := filepath.Join(filepath.Dir(s.InputPath), "data")
-						opened, e := Open(data, s.InputPath, s.OutputPath)
-						if opened != nil {
-							opened.Close()
-						}
-						got = e
-						s.db, e = sql.Open("sqlite", filepath.Join(data, "music-flow.sqlite"))
-						if e != nil {
-							t.Fatal(e)
-						}
-					} else {
-						// Pause still returns before reading any jobs.
-						if e := s.SetSettings(0, true); e != nil {
-							t.Fatal(e)
-						}
-						if ran, e := s.ProcessOne(t.Context()); ran || e != nil {
-							t.Fatalf("paused worker: ran=%v error=%v", ran, e)
-						}
-						if e := s.SetSettings(0, false); e != nil {
-							t.Fatal(e)
-						}
-						var ran bool
-						ran, got = s.ProcessOne(t.Context())
-						if ran {
-							t.Fatal("work started before all jobs were decoded")
-						}
-					}
-					if got == nil || got.Error() != want.Error() {
-						t.Fatalf("decode error changed: got %v, want %v", got, want)
-					}
-					var events int
-					if e := s.db.QueryRow("SELECT count(*) FROM history").Scan(&events); e != nil {
-						t.Fatal(e)
-					}
-					if events != 3 || recoveryBody(t, s, jobs[1].ID) != before {
-						t.Fatal("decode failure changed job or history")
-					}
-				})
+func TestStartupRecoversJobsAroundUnusableRecord(t *testing.T) {
+	for badIndex := range 3 {
+		s, reopen := testStore(t)
+		defer func() { s.Close() }()
+		jobs := []Job{{Source: "oldest", State: "active"}, {Source: "middle", State: "active"}, {Source: "newest", State: "active"}}
+		if e := s.save(&jobs[0], &jobs[1], &jobs[2]); e != nil {
+			t.Fatal(e)
+		}
+		const corrupt = `{"State":"published","Attempt":"invalid"}`
+		if _, e := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", corrupt, jobs[badIndex].ID); e != nil {
+			t.Fatal(e)
+		}
+		s.Close()
+		s = reopen()
+		for i, j := range jobs {
+			if i == badIndex {
+				requireRecordHeld(t, s, j.ID)
+				if recoveryBody(t, s, j.ID) != corrupt {
+					t.Fatal("the unusable record changed")
+				}
+			} else if got, e := s.sourceJob(j.Source); e != nil || got.State != "queued" {
+				t.Fatalf("%s was not recovered: %q %v", j.Source, got.State, e)
 			}
 		}
 	}

@@ -198,9 +198,7 @@ func readHeldProfileDiagnostic(id int64, source, raw string, hold, cause sql.Nul
 // upgrade can fail with a stale snapshot despite the database busy timeout.
 // Decode complete records, including nonqueued jobs; SQL field extraction
 // does not have Go's duplicate-key and case-insensitive decoding rules.
-// An unusable record is held as it is, and all other work continues. The
-// publication guard reads held records itself and stops new publications
-// when one of them can hide an interrupted publication.
+// Held records are skipped here; the publication guard checks them itself.
 func readQueue(tx *sql.Tx, query string, queued map[int64]queuedJob) error {
 	if _, e := tx.Exec("DELETE FROM job_changes WHERE 0"); e != nil {
 		return e
@@ -242,8 +240,7 @@ func readQueue(tx *sql.Tx, query string, queued map[int64]queuedJob) error {
 	return rows.Err()
 }
 
-// readQueueRecord separates an unusable record from a failed database read. It
-// returns the job only when the complete record can be read.
+// readQueueRecord reports a bad record as unusable and a failed read as e.
 func readQueueRecord(tx *sql.Tx, id int64, raw string) (j Job, unusable, e error) {
 	if _, e = checkRawPendingJournal(tx, id, raw); e != nil {
 		var read rawJournalReadError

@@ -385,19 +385,21 @@ func checkPublicationRows(q publicationQuery, query string, currentID int64, sta
 				if hash.String != editionBodyDigest(raw.String) && staged(id) {
 					return publicationGuardConflict{id, fmt.Errorf("held job %d changed before its publication journal was checked", id)}
 				}
-				if j, err := decodeJob(id, raw.String); err != nil {
-					if checkSavedProfileRecord([]byte(raw.String), source) != nil {
-						j, checkErr := diagnoseNonIntegerProfile(id, raw.String, err)
-						if checkErr != nil {
-							return publicationGuardConflict{id, fmt.Errorf("held job %d cannot be checked for an interrupted publication: %w", id, checkErr)}
-						}
-						if j.Source != source || rejectRepeatedLayoutFields([]byte(raw.String), "ID", "Source", "Pending", "Classical", "Release") != nil {
-							return publicationGuardConflict{id, fmt.Errorf("held job %d has ambiguous identity or journal evidence", id)}
-						}
-					} else if checkErr := checkHeldObservationJournal(id, raw.String, err); checkErr != nil {
-						return publicationGuardConflict{id, fmt.Errorf("held job %d cannot be checked for an interrupted publication: %w", id, checkErr)}
+				j, err := decodeJob(id, raw.String)
+				identity := []string{"ID", "Source"}
+				if checkSavedProfileRecord([]byte(raw.String), source) != nil {
+					identity = append(identity, "Pending", "Classical", "Release")
+					if err != nil {
+						j, err = diagnoseNonIntegerProfile(id, raw.String, err)
 					}
-				} else if j.Source != source || rejectRepeatedLayoutFields([]byte(raw.String), "ID", "Source", "Pending") != nil {
+				} else if err != nil {
+					j.Source, identity = source, nil // This check reads the record without a decoded job.
+					err = checkHeldObservationJournal(id, raw.String, err)
+				}
+				if err != nil {
+					return publicationGuardConflict{id, fmt.Errorf("held job %d cannot be checked for an interrupted publication: %w", id, err)}
+				}
+				if j.Source != source || rejectRepeatedLayoutFields([]byte(raw.String), identity...) != nil {
 					return publicationGuardConflict{id, fmt.Errorf("held job %d has ambiguous identity or journal evidence", id)}
 				}
 			}

@@ -101,8 +101,7 @@ func (item ReviewListItem) cacheBytes() ([]byte, error) {
 }
 
 // waiting is NULL before validation, 0 outside review, 1 in review, or 2 for a saved batch review.
-// Entries contain only derived list data. Rebuild after each open so older
-// databases and changes to unmarshalJob always use the current validation.
+// Rebuilt at each open, so entries follow the current unmarshalJob validation.
 const reviewListSchema = `
  BEGIN IMMEDIATE;
  CREATE TABLE IF NOT EXISTS review_list(job INTEGER PRIMARY KEY, waiting INTEGER, item BLOB);

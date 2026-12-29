@@ -21,9 +21,8 @@ const privateCopySchema = `CREATE TABLE IF NOT EXISTS private_copies(directory T
 
 type privateCopy struct{ directory, name, root, source string }
 
-// createPrivateCopy records and creates a staging folder for one copy of
-// source, a path below the input or output root. The caller removes the copy,
-// then calls remove, which keeps the record of a folder that is not empty.
+// createPrivateCopy makes a folder for one copy of source, a path below root.
+// Call remove after the copy is gone; a folder that is not empty keeps its record.
 func (s *Store) createPrivateCopy(prefix, root, source, name string) (dir string, remove func(), err error) {
 	op, err := newScanOperation()
 	if err != nil {
@@ -179,6 +178,9 @@ func (s *Store) removeOwnCopy(c privateCopy) (int64, error) {
 			return 0, err
 		}
 		source, err := openRegular(root, c.source)
+		if errors.Is(err, fs.ErrNotExist) {
+			return 0, errNotOwnCopy
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -194,7 +196,6 @@ func (s *Store) removeOwnCopy(c privateCopy) (int64, error) {
 	return size, unix.Unlinkat(int(parent.Fd()), c.directory, unix.AT_REMOVEDIR)
 }
 
-// checkStartOf accepts part when source starts with all of its bytes.
 func checkStartOf(source, part io.Reader) error {
 	want, got := make([]byte, 64<<10), make([]byte, 64<<10)
 	for {

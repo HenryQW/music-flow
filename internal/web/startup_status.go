@@ -42,8 +42,7 @@ func NewStartupStatusWithAnonymousAccess(password, origin string, noSignIn bool)
 	return &StartupStatus{server: s}, nil
 }
 
-// StartupFailureAction tells what to do after any failed startup. The page and
-// the log show it after the reason.
+// StartupFailureAction follows the reason on the page and in the log.
 const StartupFailureAction = "The service does no work and does not try again. Repair the problem in the reason, then restart the service."
 
 func (s *StartupStatus) Fail(err error) {
@@ -90,9 +89,8 @@ func (s *StartupStatus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.URL.EscapedPath() == "/healthz" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
-		// Startup can check a large library for minutes, and a restart would only
-		// repeat it. An error status means that a person must act. The reason can
-		// name files, so it stays behind the sign-in and in the log.
+		// 200 while starting, so that no monitor restarts a long check. The reason
+		// can name files, so only the log and the page after sign-in show it.
 		if failure != "" {
 			http.Error(w, "startup failed; sign in or read the log for the reason", http.StatusServiceUnavailable)
 			return

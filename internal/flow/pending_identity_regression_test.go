@@ -36,15 +36,12 @@ func TestUnsupportedJournalRejectsInvalidStateAndIdentity(t *testing.T) {
 			}
 			raw := recoveryBody(t, s, id)
 			files := recoveryFiles(t, s)
-			if ran, err := s.ProcessOne(t.Context()); ran || err == nil {
-				t.Errorf("invalid row did not stop processing: ran=%v err=%v", ran, err)
+			if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+				t.Errorf("invalid row ran or stopped the queue: ran=%v err=%v", ran, err)
 			}
-			var holds int
-			if err := s.db.QueryRow(`SELECT count(*) FROM edition_capacity_holds WHERE job=?`, id).Scan(&holds); err != nil {
-				t.Fatal(err)
-			}
-			if holds != 0 || recoveryBody(t, s, id) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
-				t.Fatal("invalid row was held or saved evidence changed")
+			requireRecordHeld(t, s, id)
+			if recoveryBody(t, s, id) != raw || !reflect.DeepEqual(files, recoveryFiles(t, s)) {
+				t.Fatal("saved evidence changed")
 			}
 		})
 	}

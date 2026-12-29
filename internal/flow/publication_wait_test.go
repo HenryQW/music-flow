@@ -135,7 +135,7 @@ func TestPublicationWaitCancellationFailureAndPreflight(t *testing.T) {
 					t.Fatal("unsafe journal did not block")
 				}
 				j, e := s.Get(second.ID)
-				blocked := j.State == "held" || (j.State == "queued" && (scenario == "external" || scenario == "malformed" && result != nil))
+				blocked := j.State == "held" || (j.State == "queued" && (scenario == "external" || scenario == "duplicate" || scenario == "malformed"))
 				if e != nil || !blocked || j.Pending != nil {
 					t.Fatal("unsafe journal allowed waiter", j.State, e, result)
 				}
