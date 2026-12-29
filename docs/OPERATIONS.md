@@ -180,6 +180,8 @@ docker --context desktop-linux run --detach --name music-flow-test \
   music-flow:milestone
 ```
 
+Automatic matching is on by default and sends track titles and artist names to MusicBrainz and iTunes at the first scan. For a run without provider calls, add `--dns 127.0.0.1` to the command, which stops name resolution in the container, then select **Stop automatic matching** in Settings.
+
 Open `http://localhost:8080`. The final image runs as user and group `10001`. New named volumes inherit the image's directory ownership. For bind-mounted state and output, prepare writable directories owned by that user before starting the service. Never mount host executables into this image.
 
 | Path | Access and purpose |

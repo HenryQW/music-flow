@@ -328,7 +328,10 @@ func TestAlbumEvidenceReviewCombinedMalformed(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", badRevision, j.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.initializeQueue(); err == nil || recoveryBody(t, s, j.ID) != badRevision {
-		t.Fatal("combined diagnostic concealed unrelated invalid revision or rewrote evidence", err)
+	if err := s.initializeQueue(); err != nil || recoveryBody(t, s, j.ID) != badRevision {
+		t.Fatal("a changed hold stopped the queue or its evidence was rewritten", err)
+	}
+	if _, err := s.CapacityHoldReview(j.ID); err == nil {
+		t.Fatal("a changed hold can be released")
 	}
 }
