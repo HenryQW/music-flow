@@ -468,3 +468,81 @@ func TestWitnessReadsDirtyMappedPage(t *testing.T) {
 		t.Fatal("a second write to a dirty mapped page returned the hash of the earlier bytes")
 	}
 }
+
+// A write that started before the read can still change bytes without a new
+// ctime. A dirty mapped page has the same effect as a write call that never ends.
+func TestWitnessNotWrittenWhileFileIsOpenForWriting(t *testing.T) {
+	settleNow(t)
+	s, _ := testStore(t)
+	defer s.Close()
+	const rel = "witness.bin"
+	p := filepath.Join(s.OutputPath, rel)
+	if e := os.WriteFile(p, []byte("first bytes"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	f, e := os.OpenFile(p, os.O_RDWR, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	page, e := unix.Mmap(int(f.Fd()), 0, len("first bytes"), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	if e = errors.Join(e, f.Close()); e != nil {
+		t.Fatal(e)
+	}
+	copy(page, "early")
+	ctx := witnessCtx(t, s)
+	if _, _, e = scanHash(ctx, s.output, rel); e != nil {
+		t.Fatal(e)
+	}
+	copy(page, "later")
+	if got, _, e := scanHash(ctx, s.output, rel); e != nil || got != sha([]byte("later bytes")) {
+		t.Fatalf("a write that was still open left an old hash: %q %v", got, e)
+	}
+	if e = unix.Munmap(page); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = scanHash(ctx, s.output, rel); e != nil {
+		t.Fatal(e)
+	}
+	reads := countReads(t)
+	if _, _, e = scanHash(ctx, s.output, rel); e != nil || total(reads) != 0 {
+		t.Fatalf("a closed file did not get a witness row: %v %v", reads, e)
+	}
+}
+
+// A pass that reads the file clears the earlier stop, so a later stop at the
+// same file keeps the cursor before it again.
+func TestCompletedPassClearsEarlierStop(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	const rel = "A/Album/01 A.m4a"
+	putSource(t, s, rel, releaseTags("1/1", "1/1", "A"))
+	original := digest
+	defer func() { digest = original }()
+	stopped := func() {
+		t.Helper()
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		digest = func(r io.Reader) (string, error) {
+			if cr, ok := r.(contextReader); ok {
+				if f := hashReaderFile(cr.r); f != nil && f.Name() == rel {
+					stop()
+					<-cr.ctx.Done()
+				}
+			}
+			return original(r)
+		}
+		if _, e := s.Scan(ctx); !errors.Is(e, context.Canceled) {
+			t.Fatalf("stopped pass returned %v", e)
+		}
+		digest = original
+		if cursor := s.Discovery().Cursor; cursor == rel {
+			t.Fatal("a stopped pass moved past the file that it did not read")
+		}
+	}
+	stopped()
+	s.Scan(t.Context()) // This pass still reports the stop of the earlier pass.
+	if jobAt(t, s, rel).ID == 0 {
+		t.Fatal("the second pass did not read the file")
+	}
+	stopped()
+}
