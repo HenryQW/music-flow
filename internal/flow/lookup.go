@@ -742,15 +742,28 @@ func (s *Store) duration(ctx context.Context, j Job) (float64, error) {
 // reviewed source version in it, removed afterwards. Media tools never read
 // the source itself.
 func (s *Store) snapshot(ctx context.Context, j Job, prefix string, use func(dir, snapshot string) error) error {
-	return s.snapshotIn(ctx, j, filepath.Join(s.OutputPath, ".staging"), prefix, use)
+	return s.snapshotIn(ctx, j, "", prefix, use)
 }
 
+// snapshotIn uses staging when parent is empty.
 func (s *Store) snapshotIn(ctx context.Context, j Job, parent, prefix string, use func(dir, snapshot string) error) error {
-	dir, e := os.MkdirTemp(parent, prefix)
+	name := "source" + strings.ToLower(filepath.Ext(j.Source))
+	var dir string
+	var remove func()
+	var e error
+	if parent == "" {
+		dir, remove, e = s.createPrivateCopy(prefix, "input", j.Source, name)
+	} else if dir, e = os.MkdirTemp(parent, prefix); e == nil {
+		remove = func() {
+			if err := os.Remove(dir); err != nil {
+				logPrivateStagingRemoval("metadata", dir, err)
+			}
+		}
+	}
 	if e != nil {
 		return e
 	}
-	p := filepath.Join(dir, "source"+strings.ToLower(filepath.Ext(j.Source)))
+	p := filepath.Join(dir, name)
 	var created *os.File
 	defer func() {
 		if created != nil {
@@ -758,9 +771,7 @@ func (s *Store) snapshotIn(ctx context.Context, j Job, parent, prefix string, us
 				logPrivateStagingRemoval("metadata", dir, err)
 			}
 		}
-		if err := os.Remove(dir); err != nil {
-			logPrivateStagingRemoval("metadata", dir, err)
-		}
+		remove()
 	}()
 	hash, created, e := copySourceTracked(ctx, s.input, j.Source, p)
 	if e != nil {

@@ -2,71 +2,10 @@ package flow
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
 )
-
-// checkQueuePublishedGenreDecode keeps legacy holds when a key scan rules out
-// published-genre evidence. The typed diagnostic remains size bounded.
-func checkQueuePublishedGenreDecode(tx *sql.Tx, id int64, raw string) (bool, error) {
-	if len(raw) <= MaxInitialRecordBytes && validJSONUnicode([]byte(raw)) {
-		return checkPublishedGenreDecode([]byte(raw))
-	}
-	found, err := storedPossiblePublishedGenreMarker(tx, id)
-	if err != nil || !found {
-		return false, err
-	}
-	if len(raw) > MaxInitialRecordBytes {
-		return false, errors.New("saved job is too large to classify a published genre decode error")
-	}
-	return checkPublishedGenreDecode([]byte(raw))
-}
-
-// storedPossiblePublishedGenreMarker checks the protected paths through every
-// occurrence of their parents. It never transfers large values into Go.
-func storedPossiblePublishedGenreMarker(tx *sql.Tx, id int64) (bool, error) {
-	rows, err := tx.Query(`WITH fields AS (SELECT id,parent,key FROM json_tree((SELECT body FROM jobs WHERE id=?)))
- SELECT CASE WHEN octet_length(c.key)<=256 THEN c.key END,
- CASE WHEN octet_length(p.key)<=256 THEN p.key END,
- CASE WHEN octet_length(g.key)<=256 THEN g.key END,
- CASE WHEN octet_length(h.key)<=256 THEN h.key END,
- CASE WHEN octet_length(i.key)<=256 THEN i.key END,
- p.parent IS NULL, h.id IS NOT NULL AND h.parent IS NULL,
- i.id IS NOT NULL AND i.parent IS NULL, j.id IS NOT NULL AND j.parent IS NULL
- FROM fields c JOIN fields p ON p.id=c.parent
- LEFT JOIN fields g ON g.id=p.parent LEFT JOIN fields h ON h.id=g.parent
- LEFT JOIN fields i ON i.id=h.parent LEFT JOIN fields j ON j.id=i.parent
- WHERE typeof(c.key)='text' AND
- (p.parent IS NULL OR (h.id IS NOT NULL AND h.parent IS NULL) OR
-  (i.id IS NOT NULL AND i.parent IS NULL) OR (j.id IS NOT NULL AND j.parent IS NULL))`, id)
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key, parent, grand, great, greatGreat sql.NullString
-		var depth1, depth3, depth4, depth5 bool
-		if err := rows.Scan(&key, &parent, &grand, &great, &greatGreat, &depth1, &depth3, &depth4, &depth5); err != nil {
-			return false, err
-		}
-		is := strings.EqualFold
-		linkedReview := is(parent.String, "Review") && is(grand.String, "LinkPrior")
-		linkedCorrection := is(grand.String, "Review") && is(great.String, "LinkPrior")
-		linkedHistory := is(great.String, "Review") && is(greatGreat.String, "LinkPrior")
-		if publishedGenreField(key.String) && (depth1 || depth3 && linkedReview) ||
-			is(key.String, "GenreConversion") && (depth3 && is(grand.String, "TrackCorrections") ||
-				depth4 && is(parent.String, "DateCorrection") && linkedCorrection ||
-				depth5 && (is(grand.String, "TrackCorrections") || is(grand.String, "DateCorrectionHistory")) && linkedHistory) {
-			return true, rows.Close()
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-	return false, rows.Close()
-}
 
 // checkPublishedGenreDecode isolates only published genre evidence while
 // diagnosing a failed decode. The original bytes are never saved through this

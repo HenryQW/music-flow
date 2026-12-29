@@ -925,7 +925,7 @@ func TestIncompatibleEditionEvidenceDoesNotBlockRestartOrQueue(t *testing.T) {
 	assertHeldEvidence(t, s, j.ID, mismatched, digest, cause)
 }
 
-func TestIncompatibleEditionEvidenceRejectsMismatchedIdentity(t *testing.T) {
+func TestIncompatibleEditionEvidenceWithOtherIdentityIsHeld(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
 	_, j := editionFixture(t, s)
@@ -942,9 +942,10 @@ func TestIncompatibleEditionEvidenceRejectsMismatchedIdentity(t *testing.T) {
 	if _, err = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", raw, j.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.ProcessOne(t.Context()); err == nil || !strings.Contains(err.Error(), "does not match row key") {
-		t.Fatalf("mismatched row identity was not refused: %v", err)
+	if _, err = s.ProcessOne(t.Context()); err != nil {
+		t.Fatal(err)
 	}
+	requireRecordHeld(t, s, j.ID)
 	if recoveryBody(t, s, j.ID) != raw {
 		t.Fatal("identity mismatch changed the saved job")
 	}

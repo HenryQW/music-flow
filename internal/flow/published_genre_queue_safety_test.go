@@ -58,7 +58,7 @@ func TestPublishedGenreMalformedPreviewDoesNotBlockQueue(t *testing.T) {
 	}
 }
 
-func TestPublishedGenreUnrelatedTypeErrorStillFailsOpen(t *testing.T) {
+func TestPublishedGenreUnrelatedTypeErrorIsHeld(t *testing.T) {
 	s, _ := testStore(t)
 	j := Job{Source: "synthetic.flac", State: "queued", Message: "synthetic message"}
 	if err := s.save(&j); err != nil {
@@ -76,12 +76,17 @@ func TestPublishedGenreUnrelatedTypeErrorStillFailsOpen(t *testing.T) {
 	root := filepath.Dir(s.InputPath)
 	s.Close()
 	reopened, err := Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
-	if err == nil {
-		reopened.Close()
-		t.Fatal("unrelated type error did not fail open")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "Job.Message") {
-		t.Fatalf("unexpected open error: %v", err)
+	defer reopened.Close()
+	requireRecordHeld(t, reopened, j.ID)
+	if recoveryBody(t, reopened, j.ID) != changed {
+		t.Fatal("startup changed the record")
+	}
+	var cause string
+	if err := reopened.db.QueryRow("SELECT cause FROM edition_capacity_holds WHERE job=?", j.ID).Scan(&cause); err != nil || !strings.Contains(cause, "Job.Message") {
+		t.Fatalf("the hold does not name the reason: %q %v", cause, err)
 	}
 }
 

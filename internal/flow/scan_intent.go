@@ -27,7 +27,8 @@ import (
 
 // A scan intent is committed before its private scan directory exists and is
 // retired only after the copy and directory are removed and synchronized. Any
-// remaining intent holds every scan until an administrator acknowledges it.
+// remaining intent holds every scan until startup removes its own unchanged copy
+// or an administrator acknowledges it.
 // Intents are inserted and deleted, never updated. Acknowledgement keeps all
 // staging entries; it records the exact stored bytes instead.
 

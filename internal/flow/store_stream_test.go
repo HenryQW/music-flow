@@ -48,7 +48,7 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 	}
 	// Malformed unrelated fields must fail even when the row cannot be a
 	// target. If both ends are invalid, the newest row's error still wins.
-	for _, corrupt := range []string{"null", "{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`, `{"State":"held","Proposed":{"Artwork":"YQ=="}}`} {
+	for _, corrupt := range []string{"null", "{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`} {
 		for _, key := range []int{5, 90} {
 			body := corrupt
 			if key == 90 {
@@ -366,14 +366,16 @@ func replaceSyntheticJob(t *testing.T, db *sql.DB, oldID, newID int64, source, b
 	}
 }
 
-func TestJobIDMismatchPrecedesRecoveryAndQueue(t *testing.T) {
+// A record with the identifier of another job is held and never saved over
+// that job, by startup recovery or by the queue.
+func TestJobIDMismatchHoldsOnlyItsRow(t *testing.T) {
 	for _, operation := range []string{"recovery", "queue"} {
 		for _, corrupt := range []struct {
 			index  int
 			rowKey int64
 		}{{0, 1}, {0, 0}, {0, -1}, {1, 2}} {
 			t.Run(fmt.Sprintf("%s/row%d", operation, corrupt.rowKey), func(t *testing.T) {
-				s, _ := testStore(t)
+				s, reopen := testStore(t)
 				defer func() { s.Close() }()
 				state := "queued"
 				if operation == "recovery" {
@@ -383,60 +385,21 @@ func TestJobIDMismatchPrecedesRecoveryAndQueue(t *testing.T) {
 				if e := s.save(&jobs[0], &jobs[1]); e != nil {
 					t.Fatal(e)
 				}
-				// A newer corrupt row could overwrite the unread older row during
-				// recovery. An older corrupt row must stop even earlier saves.
 				bad, other := jobs[corrupt.index], jobs[1-corrupt.index]
-				raw := recoveryBody(t, s, bad.ID)
-				raw = strings.Replace(raw, fmt.Sprintf(`"ID":%d`, bad.ID), fmt.Sprintf(`"ID":%d`, other.ID), 1)
+				raw := strings.Replace(recoveryBody(t, s, bad.ID), fmt.Sprintf(`"ID":%d`, bad.ID), fmt.Sprintf(`"ID":%d`, other.ID), 1)
 				replaceSyntheticJob(t, s.db, bad.ID, corrupt.rowKey, bad.Source, raw)
-				keys := []int64{jobs[0].ID, jobs[1].ID}
-				keys[corrupt.index] = corrupt.rowKey
-				before := []string{recoveryBody(t, s, keys[0]), recoveryBody(t, s, keys[1])}
-				history := make([][]Event, len(jobs))
-				for i, j := range jobs {
-					var e error
-					if history[i], e = s.History(j.ID); e != nil {
-						t.Fatal(e)
-					}
-				}
-				var got error
 				if operation == "recovery" {
 					s.Close()
-					data := filepath.Join(filepath.Dir(s.InputPath), "data")
-					opened, e := Open(data, s.InputPath, s.OutputPath)
-					if opened != nil {
-						opened.Close()
-					}
-					got = e
-					s.db, e = sql.Open("sqlite", filepath.Join(data, "music-flow.sqlite"))
-					if e != nil {
-						t.Fatal(e)
-					}
-				} else {
-					if e := s.SetSettings(0, true); e != nil {
-						t.Fatal(e)
-					}
-					if ran, e := s.ProcessOne(t.Context()); ran || e != nil {
-						t.Fatalf("paused worker: ran=%v error=%v", ran, e)
-					}
-					if e := s.SetSettings(0, false); e != nil {
-						t.Fatal(e)
-					}
-					var ran bool
-					ran, got = s.ProcessOne(t.Context())
-					if ran {
-						t.Fatal("work started with a mismatched job identifier")
-					}
+					s = reopen()
+				} else if ran, e := s.ProcessOne(t.Context()); !ran || e != nil {
+					t.Fatalf("other work stopped: ran=%v error=%v", ran, e)
 				}
-				want := fmt.Sprintf("stored job identifier %d does not match row key %d", other.ID, corrupt.rowKey)
-				if got == nil || got.Error() != want {
-					t.Fatalf("got %v, want %s", got, want)
+				if recoveryBody(t, s, corrupt.rowKey) != raw {
+					t.Fatal("the mismatched record changed")
 				}
-				for i, j := range jobs {
-					events, e := s.History(j.ID)
-					if e != nil || !reflect.DeepEqual(events, history[i]) || recoveryBody(t, s, keys[i]) != before[i] {
-						t.Fatalf("identifier mismatch changed job %d or history: %v", keys[i], e)
-					}
+				requireRecordHeld(t, s, corrupt.rowKey)
+				if got, e := s.Get(other.ID); e != nil || got.Source != other.Source || got.State == "active" {
+					t.Fatalf("the other job was lost or not recovered: %+v %v", got, e)
 				}
 			})
 		}

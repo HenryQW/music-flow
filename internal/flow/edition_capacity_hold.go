@@ -344,28 +344,6 @@ const publicationGuardSchema = `
  END;
 `
 
-func createPublicationGuard(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var present int
-	if err = tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE (type='table' AND name='publication_guard')
-		OR (type='trigger' AND tbl_name='jobs' AND name IN ('publication_guard_insert','publication_guard_update','publication_guard_delete'))`).Scan(&present); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(publicationGuardSchema); err != nil {
-		return err
-	}
-	if present < 4 { // the table and its three triggers
-		if _, err = tx.Exec(`INSERT OR IGNORE INTO publication_guard(job) SELECT NEW.id FROM jobs AS NEW WHERE ` + publicationGuardJob); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
 const publicationGuardSQL = `SELECT j.id, j.source, json_valid(j.body),
 		CASE WHEN json_valid(j.body) THEN json_type(j.body) END,
 		h.body_hash,
@@ -385,7 +363,7 @@ func checkPublicationRows(q publicationQuery, query string, currentID int64, sta
 		return err
 	}
 	defer rows.Close()
-	var lastID int64 = -1
+	var lastID sql.NullInt64
 	for rows.Next() {
 		var id int64
 		var source string
@@ -394,8 +372,8 @@ func checkPublicationRows(q publicationQuery, query string, currentID int64, sta
 		if err := rows.Scan(&id, &source, &valid, &root, &hash, &raw, &key, &kind); err != nil {
 			return err
 		}
-		if id != lastID {
-			lastID = id
+		if !lastID.Valid || id != lastID.Int64 {
+			lastID = sql.NullInt64{Int64: id, Valid: true}
 			if !valid || !root.Valid || root.String != "object" {
 				return publicationGuardConflict{id, fmt.Errorf("saved job %d cannot be checked for an interrupted publication", id)}
 			}
@@ -407,7 +385,7 @@ func checkPublicationRows(q publicationQuery, query string, currentID int64, sta
 				if hash.String != editionBodyDigest(raw.String) && staged(id) {
 					return publicationGuardConflict{id, fmt.Errorf("held job %d changed before its publication journal was checked", id)}
 				}
-				if _, err := decodeJob(id, raw.String); err != nil {
+				if j, err := decodeJob(id, raw.String); err != nil {
 					if checkSavedProfileRecord([]byte(raw.String), source) != nil {
 						j, checkErr := diagnoseNonIntegerProfile(id, raw.String, err)
 						if checkErr != nil {
@@ -419,6 +397,8 @@ func checkPublicationRows(q publicationQuery, query string, currentID int64, sta
 					} else if checkErr := checkHeldObservationJournal(id, raw.String, err); checkErr != nil {
 						return publicationGuardConflict{id, fmt.Errorf("held job %d cannot be checked for an interrupted publication: %w", id, checkErr)}
 					}
+				} else if j.Source != source || rejectRepeatedLayoutFields([]byte(raw.String), "ID", "Source", "Pending") != nil {
+					return publicationGuardConflict{id, fmt.Errorf("held job %d has ambiguous identity or journal evidence", id)}
 				}
 			}
 		}

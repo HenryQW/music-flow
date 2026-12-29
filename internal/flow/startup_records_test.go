@@ -37,6 +37,18 @@ func TestOpenRefusesDatabaseOfOtherVersion(t *testing.T) {
 	fresh.Close()
 }
 
+// requireRecordHeld also checks that no new publication can start.
+func requireRecordHeld(t *testing.T, s *Store, id int64) {
+	t.Helper()
+	var digest string
+	if err := s.db.QueryRow("SELECT body_hash FROM edition_capacity_holds WHERE job=?", id).Scan(&digest); err != nil || digest != editionBodyDigest(recoveryBody(t, s, id)) {
+		t.Fatalf("the unusable record is not held: %v", err)
+	}
+	if s.checkOtherPublications(id+1) == nil {
+		t.Fatal("a new publication could start beside an unusable record")
+	}
+}
+
 // One unusable record is held with its bytes. Other work continues, but no new
 // publication starts, because the record can hide an interrupted one.
 func TestUnusableRecordHoldsOnlyItself(t *testing.T) {
@@ -62,13 +74,7 @@ func TestUnusableRecordHoldsOnlyItself(t *testing.T) {
 				if recoveryBody(t, s, bad.ID) != body {
 					t.Fatal("the record changed")
 				}
-				var held bool
-				if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM edition_capacity_holds WHERE job=? AND body_hash=?)", bad.ID, editionBodyDigest(body)).Scan(&held); err != nil || !held {
-					t.Fatalf("the record is not held: %v", err)
-				}
-				if s.checkOtherPublications(other.ID) == nil {
-					t.Fatal("a new publication could start")
-				}
+				requireRecordHeld(t, s, bad.ID)
 			}
 			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", body, bad.ID); err != nil {
 				t.Fatal(err)
@@ -85,8 +91,13 @@ func TestUnusableRecordHoldsOnlyItself(t *testing.T) {
 				s = reopen()
 				requireHeld()
 			}
-			if _, err := s.Scan(t.Context()); err != nil {
-				t.Fatalf("discovery stopped: %v", err)
+			// The scan can report the unusable record, but it still finds new sources.
+			source(t, s, "flac")
+			if n, err := s.Scan(t.Context()); n != 1 {
+				t.Fatalf("discovery stopped: %d %v", n, err)
+			}
+			if j, err := s.sourceJob("Artist/Album/03 Track.flac"); err != nil || j.State != "review" {
+				t.Fatalf("the new source is %q: %v", j.State, err)
 			}
 		})
 	}

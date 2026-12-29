@@ -1,7 +1,6 @@
 package flow
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -65,35 +64,19 @@ func TestGenreFollowupReorderedImportedReview(t *testing.T) {
 			rootPath := filepath.Dir(s.InputPath)
 			s.Close()
 			s, err = Open(filepath.Join(rootPath, "data"), filepath.Join(rootPath, "input"), filepath.Join(rootPath, "output"))
-			if kind == "valid-remainder" {
-				if err != nil {
-					t.Fatalf("valid unrelated fields blocked startup: %v", err)
-				}
-				defer s.Close()
-				if recoveryBody(t, s, j.ID) != bad {
-					t.Fatal("startup rewrote corrupt evidence")
-				}
-				assertCapacityHold(t, s, j.ID, true)
-				if ran, e := s.ProcessOne(t.Context()); !ran || e != nil {
-					t.Fatalf("unrelated queued work: %v %v", ran, e)
-				}
-				if recoveryBody(t, s, j.ID) != bad {
-					t.Fatal("worker rewrote corrupt evidence")
-				}
-			} else {
-				if err == nil {
-					s.Close()
-					t.Fatalf("startup accepted %s", variant)
-				}
-				db, e := sql.Open("sqlite", filepath.Join(rootPath, "data", "music-flow.sqlite"))
-				if e != nil {
-					t.Fatal(e)
-				}
-				defer db.Close()
-				var saved string
-				if e = db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&saved); e != nil || saved != bad {
-					t.Fatalf("failed startup rewrote evidence: %v", e)
-				}
+			if err != nil {
+				t.Fatalf("one unusable record stopped startup: %v", err)
+			}
+			defer s.Close()
+			assertCapacityHold(t, s, j.ID, true)
+			if ran, e := s.ProcessOne(t.Context()); !ran || e != nil {
+				t.Fatalf("unrelated queued work: %v %v", ran, e)
+			}
+			if recoveryBody(t, s, j.ID) != bad {
+				t.Fatal("startup or the worker rewrote corrupt evidence")
+			}
+			if kind != "valid-remainder" {
+				requireRecordHeld(t, s, j.ID)
 			}
 		})
 	}
@@ -146,22 +129,6 @@ func TestGenreFollowupLinkedImportedReview(t *testing.T) {
 			root := filepath.Dir(s.InputPath)
 			s.Close()
 			s, err = Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
-			if badRevision {
-				if err == nil {
-					s.Close()
-					t.Fatal("linked corrupt review hid invalid revision")
-				}
-				db, e := sql.Open("sqlite", filepath.Join(root, "data", "music-flow.sqlite"))
-				if e != nil {
-					t.Fatal(e)
-				}
-				defer db.Close()
-				var after string
-				if e := db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&after); e != nil || after != bad {
-					t.Fatal("failed startup changed linked evidence", e)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,6 +139,9 @@ func TestGenreFollowupLinkedImportedReview(t *testing.T) {
 			}
 			if after := recoveryBody(t, s, j.ID); after != bad {
 				t.Fatal("linked evidence changed")
+			}
+			if badRevision {
+				requireRecordHeld(t, s, j.ID)
 			}
 		})
 	}

@@ -198,7 +198,7 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		return 0, 0, err
 	}
 	// One read snapshot supplies the page. It decodes entries that changed after
-	// the refresh, so a corrupt job still fails the list as List does.
+	// the refresh, so a corrupt job without a hold still fails the list as List does.
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, 0, err
@@ -213,7 +213,7 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		item *ReviewListItem // nil for a validated entry
 	}
 	var changed []entry
-	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness FROM jobs j JOIN review_list r ON r.job=j.id
+	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job) FROM jobs j JOIN review_list r ON r.job=j.id
  LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IS NULL ORDER BY r.job DESC`)
 	if err != nil {
 		return 0, 0, err
@@ -229,11 +229,15 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		var token, status, witness sql.NullString
 		var source string
 		var stopped sql.NullBool
-		if err := rows.Scan(&id, &body, &token, &status, &stopped, &source, &witness); err != nil {
+		var held bool
+		if err := rows.Scan(&id, &body, &token, &status, &stopped, &source, &witness, &held); err != nil {
 			return 0, 0, err
 		}
 		var j Job
 		if err := unmarshalJob(body, &j); err != nil {
+			if held {
+				continue // Jobs shows it.
+			}
 			return 0, 0, err
 		}
 		if j.State != "review" || enabled && !j.HasSavedInitialReview() && autoMatchHidden(j, token.String, status.String, stopped.Bool) {
@@ -405,7 +409,7 @@ func (s *Store) readReviewBatch(cursor *int64) (batch []reviewProjection, done b
 		var j Job
 		if unmarshalJob(p.body, &j) != nil {
 			// The page snapshot reports the current error, if it remains.
-			return batch, true, nil
+			continue
 		}
 		p.eligible = j.ID == p.id && j.Source == p.source && autoMatchEligible(j)
 		p.token = autoMatchToken(j)

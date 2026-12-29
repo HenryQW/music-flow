@@ -60,8 +60,8 @@ func stagingNames(t *testing.T, s *Store) []string {
 	return names
 }
 
-// A crash during inspection leaves a private scan copy. After restart the
-// copy must still hold scans and its report, and nothing may delete it.
+// A crash during inspection leaves a private scan copy. A changed copy must
+// still hold scans and its report after restart, and nothing may delete it.
 func TestScanCrashDuringInspectionKeepsHoldAfterRestart(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
@@ -83,6 +83,7 @@ func TestScanCrashDuringInspectionKeepsHoldAfterRestart(t *testing.T) {
 		t.Fatalf("completed cleanup still holds scans: %v", err)
 	}
 
+	replaceName(t, onlyPath(t, filepath.Join(image, "output", ".staging", "scan-*", "source.flac")))
 	c, err := Open(filepath.Join(image, "data"), filepath.Join(image, "input"), filepath.Join(image, "output"))
 	if err != nil {
 		t.Fatalf("restart after crash failed: %v", err)
@@ -102,13 +103,11 @@ func TestScanCrashDuringInspectionKeepsHoldAfterRestart(t *testing.T) {
 	if after := stagingNames(t, c); len(after) != 1 || after[0] != before[0] {
 		t.Fatalf("held scan changed staging: before %v, after %v", before, after)
 	}
-	if _, err := os.Stat(filepath.Join(c.OutputPath, ".staging", before[0], "source.flac")); err != nil {
-		t.Fatalf("interrupted scan copy was not preserved: %v", err)
-	}
+	requireForeign(t, filepath.Join(c.OutputPath, ".staging", before[0], "source.flac"))
 }
 
 // A cleanup failure whose report update also fails must still hold scans and
-// the report after restart.
+// the report after restart, when another file is in the folder.
 func TestScanUnrecordedCleanupFailureHoldsAfterRestart(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("cleanup permission check requires a non-root user")
@@ -143,6 +142,7 @@ func TestScanUnrecordedCleanupFailureHoldsAfterRestart(t *testing.T) {
 	if _, err := s.db.Exec(`DROP TRIGGER reject_lidarr_cleanup`); err != nil {
 		t.Fatal(err)
 	}
+	replaceName(t, filepath.Join(onlyPath(t, filepath.Join(staging, "scan-*")), "unrelated"))
 	s.Close()
 	s = reopen()
 	report := hintStatus(t, s).Hints[0]
@@ -175,7 +175,8 @@ func TestScanIntentBlocksUninspectedFileWithoutAdvancing(t *testing.T) {
 	}
 }
 
-func TestScanIntentRetirementFailureStaysHeldAfterRestart(t *testing.T) {
+// The removal was complete, so the next start only retires the record.
+func TestScanIntentRetirementFailureEndsAtRestart(t *testing.T) {
 	s, reopen := testStore(t)
 	defer func() { s.Close() }()
 	source(t, s, "flac")
@@ -190,7 +191,7 @@ func TestScanIntentRetirementFailureStaysHeldAfterRestart(t *testing.T) {
 	}
 	s.Close()
 	s = reopen()
-	if _, err := s.Scan(t.Context()); !errors.Is(err, errScanHeld) {
-		t.Fatalf("retirement failure reopened scans: %v", err)
+	if err := s.scanHold(); err != nil {
+		t.Fatalf("a finished removal still holds scans: %v", err)
 	}
 }

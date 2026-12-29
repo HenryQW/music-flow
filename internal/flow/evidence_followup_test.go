@@ -229,13 +229,14 @@ func TestEvidenceFollowupHistoryDoesNotHideOtherErrors(t *testing.T) {
 			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", candidate, j.ID); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.initializeQueue(); err == nil {
-				t.Fatal("queue accepted an invalid unrelated field or identifier")
+			if err := s.initializeQueue(); err != nil {
+				t.Fatal(err)
 			}
+			requireRecordHeld(t, s, j.ID)
 			if recoveryBody(t, s, j.ID) != candidate {
 				t.Fatal("queue rewrote evidence")
 			}
-			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", raw, j.ID); err != nil {
+			if _, err := s.db.Exec("DELETE FROM edition_capacity_holds; UPDATE jobs SET body=? WHERE id=?", raw, j.ID); err != nil {
 				t.Fatal(err)
 			}
 		})

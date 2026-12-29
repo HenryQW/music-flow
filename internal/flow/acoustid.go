@@ -205,7 +205,7 @@ func (s *Store) CheckFingerprint(ctx context.Context, id int64, rev int, draft m
 		return e
 	}
 	defer done()
-	seconds, print, e := s.fingerprintSource(ctx, j, filepath.Join(s.OutputPath, ".staging"))
+	seconds, print, e := s.fingerprintSource(ctx, j, "")
 	if e != nil {
 		return e
 	}
@@ -246,7 +246,8 @@ func (s *Store) CheckFingerprint(ctx context.Context, id int64, rev int, draft m
 	return s.save(&j)
 }
 
-// fingerprintSource computes a fingerprint from a private copy bound to the scanned bytes.
+// fingerprintSource computes a fingerprint from a private copy bound to the
+// scanned bytes. An empty parent selects staging.
 func (s *Store) fingerprintSource(ctx context.Context, j Job, parent string) (float64, string, error) {
 	var seconds float64
 	var print string

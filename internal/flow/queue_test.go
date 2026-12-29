@@ -82,55 +82,6 @@ func TestQueueOrdinaryWritesAfterWarmup(t *testing.T) {
 	}
 }
 
-func TestQueueChangedNonqueuedValidation(t *testing.T) {
-	for _, body := range []string{`{`, `{"ID":2,"State":"published","Attempt":"invalid"}`, `{"ID":2,"State":"review","Retry":{"Due":"invalid"}}`, `{"ID":1,"State":"review"}`} {
-		t.Run(body, func(t *testing.T) {
-			s, _ := testStore(t)
-			defer s.Close()
-			ready, other := Job{Source: "ready", State: "review"}, Job{Source: "other", State: "review"}
-			if e := s.save(&ready, &other); e != nil {
-				t.Fatal(e)
-			}
-			if ran, e := s.ProcessOne(t.Context()); ran || e != nil {
-				t.Fatal("warmup", e)
-			}
-			ready.queue()
-			if e := s.save(&ready); e != nil {
-				t.Fatal(e)
-			}
-			before := recoveryBody(t, s, ready.ID)
-			events, e := s.History(ready.ID)
-			if e != nil {
-				t.Fatal(e)
-			}
-			writer, e := sql.Open("sqlite", filepath.Join(filepath.Dir(s.InputPath), "data/music-flow.sqlite"))
-			if e != nil {
-				t.Fatal(e)
-			}
-			defer writer.Close()
-			if _, e = writer.Exec("UPDATE jobs SET body=? WHERE id=?", body, other.ID); e != nil {
-				t.Fatal(e)
-			}
-			if e = s.SetSettings(0, true); e != nil {
-				t.Fatal(e)
-			}
-			if ran, e := s.ProcessOne(t.Context()); ran || e != nil {
-				t.Fatal("pause read changed jobs", e)
-			}
-			if e = s.SetSettings(0, false); e != nil {
-				t.Fatal(e)
-			}
-			if ran, e := s.ProcessOne(t.Context()); ran || e == nil {
-				t.Fatal("invalid changed nonqueued row did not block reservation", e)
-			}
-			got, e := s.History(ready.ID)
-			if e != nil || !reflect.DeepEqual(events, got) || recoveryBody(t, s, ready.ID) != before {
-				t.Fatal("validation failure changed ready work or History", e)
-			}
-		})
-	}
-}
-
 func TestQueueReservationRollback(t *testing.T) {
 	for _, failure := range []struct{ name, trigger string }{
 		{"history", `CREATE TRIGGER refuse_reservation BEFORE INSERT ON history WHEN NEW.state='review' BEGIN SELECT RAISE(ABORT,'synthetic reservation failure'); END`},
@@ -189,44 +140,6 @@ func TestQueueReservationRollback(t *testing.T) {
 				t.Fatal("rollback or deletion created duplicate work", e)
 			}
 		})
-	}
-}
-
-func TestQueueStartupBeforeTriggerInstallation(t *testing.T) {
-	s, reopen := testStore(t)
-	defer func() { s.Close() }()
-	j := Job{Source: "older queued row", State: "queued"}
-	if e := s.save(&j); e != nil {
-		t.Fatal(e)
-	}
-	if e := s.SetSettings(0, true); e != nil {
-		t.Fatal(e)
-	}
-	// Reproduce the earlier schema, whose existing rows have no marks.
-	if _, e := s.db.Exec(`DROP TRIGGER jobs_insert; DROP TRIGGER jobs_update;
-		DROP TRIGGER jobs_delete; DROP TABLE job_changes`); e != nil {
-		t.Fatal(e)
-	}
-	s.Close()
-	s = reopen()
-	if ran, e := s.ProcessOne(t.Context()); ran || e != nil {
-		t.Fatal("startup lost pause", e)
-	}
-	if e := s.SetSettings(0, false); e != nil {
-		t.Fatal(e)
-	}
-	if ran, e := s.ProcessOne(t.Context()); !ran || e != nil {
-		t.Fatal("startup omitted a row from before trigger installation", e)
-	}
-	// The next process must rebuild from all rows even after marks were cleared.
-	s.Close()
-	s = reopen()
-	j.State = "queued"
-	if e := s.save(&j); e != nil {
-		t.Fatal(e)
-	}
-	if ran, e := s.ProcessOne(t.Context()); !ran || e != nil {
-		t.Fatal("restart did not track later writes", e)
 	}
 }
 

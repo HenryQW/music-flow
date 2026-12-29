@@ -42,6 +42,10 @@ func NewStartupStatusWithAnonymousAccess(password, origin string, noSignIn bool)
 	return &StartupStatus{server: s}, nil
 }
 
+// StartupFailureAction tells what to do after any failed startup. The page and
+// the log show it after the reason.
+const StartupFailureAction = "The service does no work and does not try again. Repair the problem in the reason, then restart the service."
+
 func (s *StartupStatus) Fail(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,7 +90,14 @@ func (s *StartupStatus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.URL.EscapedPath() == "/healthz" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
-		processHealth(w, r)
+		// Startup can check a large library for minutes, and a restart would only
+		// repeat it. An error status means that a person must act. The reason can
+		// name files, so it stays behind the sign-in and in the log.
+		if failure != "" {
+			http.Error(w, "startup failed; sign in or read the log for the reason", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("starting\n"))
 	case r.URL.EscapedPath() == "/login" && r.Method == http.MethodGet:
 		s.server.loginPage(w, r)
 	case r.URL.EscapedPath() == "/login" && r.Method == http.MethodPost:
@@ -97,15 +108,15 @@ func (s *StartupStatus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.server.auth(func(w http.ResponseWriter, r *http.Request, csrf string) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusServiceUnavailable)
-			msg := "Startup is in progress. All service operations are held."
+			msg, action := "Startup is in progress. All service operations are held.", "Wait until startup is complete, then load this page again."
 			if failure != "" {
-				msg = "Startup failed. All service operations are held. " + failure
+				msg, action = "Startup failed. All service operations are held. Reason: "+failure, StartupFailureAction
 			}
 			signout := ""
 			if !s.server.noSignIn {
 				signout = fmt.Sprintf(`<form method="post" action="/logout"><input type="hidden" name="csrf" value="%s"><button>Sign out</button></form>`, template.HTMLEscapeString(csrf))
 			}
-			fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Startup hold · Music Flow</title></head><body><main><h1>Startup hold</h1><p>%s</p><p>Scan evidence cannot be acknowledged until startup succeeds. Repair the startup problem and restart the service.</p>%s</main></body></html>`, template.HTMLEscapeString(msg), signout)
+			fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Startup hold · Music Flow</title></head><body><main><h1>Startup hold</h1><p>%s</p><p>%s</p><p>Scan evidence cannot be acknowledged until startup succeeds.</p>%s</main></body></html>`, template.HTMLEscapeString(msg), action, signout)
 		})(w, r)
 	default:
 		http.Error(w, "Startup is held; service operations are unavailable.", http.StatusServiceUnavailable)

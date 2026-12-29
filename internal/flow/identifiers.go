@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -505,16 +504,6 @@ func (s *Store) stagedMetadata(j Journal, m Metadata, approval *Job) ([]string, 
 	if e := m.checkLyricContent(); e != nil {
 		return nil, e
 	}
-	dir, e := os.MkdirTemp(filepath.Join(s.OutputPath, ".staging"), "check-")
-	if e != nil {
-		return nil, e
-	}
-	defer func() {
-		// Remove only an empty directory. Unexpected entries remain for inspection.
-		if err := os.Remove(dir); err != nil {
-			logPrivateStagingRemoval("check", dir, err)
-		}
-	}()
 	var out []string
 	for _, f := range j.New {
 		if ext := filepath.Ext(f.Path); ext == ".lrc" || ext == ".txt" {
@@ -523,7 +512,12 @@ func (s *Store) stagedMetadata(j Journal, m Metadata, approval *Job) ([]string, 
 		checked := false
 		var integrity, technical error
 		for _, p := range []string{f.Stage, f.Path} {
-			snapshot := filepath.Join(dir, "audio"+filepath.Ext(p))
+			name := "audio" + filepath.Ext(p)
+			dir, remove, e := s.createPrivateCopy("check-", "output", p, name)
+			if e != nil {
+				return nil, e
+			}
+			snapshot := filepath.Join(dir, name)
 			h, created, e := copySourceTracked(context.Background(), s.output, p, snapshot)
 			var got Metadata
 			if checked = e == nil && h == f.Hash; checked {
@@ -534,6 +528,7 @@ func (s *Store) stagedMetadata(j Journal, m Metadata, approval *Job) ([]string, 
 					logPrivateStagingRemoval("check", dir, err)
 				}
 			}
+			remove()
 			if !checked {
 				var hold safetyHold
 				if e != nil && !errors.As(e, &hold) {

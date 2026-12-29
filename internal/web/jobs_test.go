@@ -3,6 +3,7 @@ package web
 import (
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -223,7 +224,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 		t.Fatal(e)
 	}
 	held = request("GET", "/jobs", nil, true)
-	if held.Code != 200 || !strings.Contains(held.Body.String(), "Saved job 101") || !strings.Contains(held.Body.String(), "cannot decode saved edition evidence") || strings.Contains(held.Body.String(), `id="job-101-retry"`) {
+	if held.Code != 200 || !strings.Contains(held.Body.String(), `id="job-101"`) || !strings.Contains(held.Body.String(), "cannot decode saved edition evidence") || strings.Contains(held.Body.String(), `id="job-101-retry"`) {
 		t.Fatal("unreadable edition hold did not identify the saved job safely")
 	}
 	if _, e := db.Exec("UPDATE jobs SET body=? WHERE id=101", heldBody); e != nil {
@@ -235,7 +236,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 	}
 	// Corrupt the oldest record: all newer rows are decoded first, but none
 	// may escape in a partial successful response. Non-display fields count.
-	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"replaced","Retry":{"Due":"invalid"}}`, `{"State":"unknown","Proposed":{"Artwork":"YQ=="}}`} {
+	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"replaced","Retry":{"Due":"invalid"}}`} {
 		if _, e := db.Exec("UPDATE jobs SET body=? WHERE id=1", corrupt); e != nil {
 			t.Fatal(e)
 		}
@@ -391,5 +392,49 @@ CREATE VIEW jobs AS SELECT id, source, CASE WHEN id=6 THEN NULL ELSE body END AS
 	}
 	if first = check("/jobs", 100, 206); !strings.Contains(first, `href="/jobs?reports=1&amp;at=6#jobs-title"`) {
 		t.Fatal("first page lost the lookahead key")
+	}
+}
+
+func TestPagesWorkBesideUnusableRecord(t *testing.T) {
+	dir := t.TempDir()
+	input, data := filepath.Join(dir, "input"), filepath.Join(dir, "data")
+	if err := os.Mkdir(input, 0700); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *flow.Store {
+		store, err := flow.Open(data, input, filepath.Join(dir, "output"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	open().Close()
+	db, err := sql.Open("sqlite", filepath.Join(data, "music-flow.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO jobs(id,source,body) VALUES(1,'bad.flac','{"ID":1,"State":"queued","Attempt":"invalid"}'),(2,'good.flac','{"ID":2,"Source":"good.flac","State":"review"}')`)
+	if err = errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	store := open()
+	defer store.Close()
+	handler, err := NewWithAnonymousAccess(store, "", "http://localhost:8080", LidarrConfig{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for page, wanted := range map[string][]string{
+		"/jobs":                    {"bad.flac", "good.flac", `href="/jobs/capacity-hold?id=1"`},
+		"/jobs/capacity-hold?id=1": {"bad.flac"},
+		"/review":                  {"good.flac"},
+		"/review?id=2":             {"good.flac"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", page, nil))
+		for _, want := range wanted {
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
+				t.Errorf("%s answers %d without %q", page, w.Code, want)
+			}
+		}
 	}
 }
