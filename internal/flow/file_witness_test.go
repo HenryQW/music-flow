@@ -485,7 +485,7 @@ func TestWitnessNotWrittenWhileFileIsOpenForWriting(t *testing.T) {
 		t.Fatal(e)
 	}
 	page, e := unix.Mmap(int(f.Fd()), 0, len("first bytes"), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
-	if e = errors.Join(e, f.Close()); e != nil {
+	if e != nil {
 		t.Fatal(e)
 	}
 	copy(page, "early")
@@ -497,7 +497,7 @@ func TestWitnessNotWrittenWhileFileIsOpenForWriting(t *testing.T) {
 	if got, _, e := scanHash(ctx, s.output, rel); e != nil || got != sha([]byte("later bytes")) {
 		t.Fatalf("a write that was still open left an old hash: %q %v", got, e)
 	}
-	if e = unix.Munmap(page); e != nil {
+	if e = errors.Join(unix.Munmap(page), f.Close()); e != nil {
 		t.Fatal(e)
 	}
 	if _, _, e = scanHash(ctx, s.output, rel); e != nil {
