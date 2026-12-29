@@ -1612,11 +1612,11 @@ func TestDamagedSourceRetainsPublishedCopy(t *testing.T) {
 	if e = os.WriteFile(src, data, 0600); e != nil {
 		t.Fatal(e)
 	}
-	diagnostic, e := tool(context.Background(), "ffmpeg", "-v", "error", "-nostdin", "-i", src, "-map", "0:a:0", "-f", "null", "-")
-	if e != nil || !strings.Contains(string(diagnostic), "Error while decoding") {
-		t.Fatalf("corruption did not produce the expected nonfatal decoder error: %v %s", e, diagnostic)
+	var diagnostic limitedBuffer
+	if e = runTool(context.Background(), io.Discard, &diagnostic, "ffmpeg", "-v", "error", "-nostdin", "-i", src, "-map", "0:a:0", "-f", "null", "-"); e != nil || !strings.Contains(diagnostic.String(), "Error while decoding") {
+		t.Fatalf("corruption did not produce the expected nonfatal decoder error: %v %s", e, diagnostic.String())
 	}
-	t.Logf("Without strict decoding, FFmpeg exited successfully and reported: %s", diagnostic)
+	t.Logf("Without strict decoding, FFmpeg exited successfully and reported: %s", diagnostic.String())
 	if _, e = s.Scan(context.Background()); e != nil {
 		t.Fatal(e)
 	}

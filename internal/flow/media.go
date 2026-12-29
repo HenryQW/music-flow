@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"os/exec"
@@ -23,7 +24,15 @@ import (
 	"go.senan.xyz/taglib"
 )
 
+// maxArtworkBytes limits covers from the Cover Art Archive.
 const maxArtworkBytes = 2 << 20
+
+// A cover in a source file goes unchanged into the listening copy. One FLAC
+// picture holds at most 16 MiB. Players must decode every pixel.
+const (
+	maxSourceArtworkBytes  = 16 << 20
+	maxSourceArtworkPixels = 50_000_000
+)
 
 type Metadata struct {
 	Tags          map[string][]string
@@ -172,11 +181,12 @@ const toolFileLimit = 1 << 30
 // tool runs a media tool without a shell. prlimit sets the limits and then
 // replaces itself with the tool, so the limits apply before the tool starts:
 // no core dumps, and no written file over toolFileLimit. Memory and CPU are
-// limited by the container.
+// limited by the container. The result is only standard output: a tool can
+// succeed and still write warnings, for example about a damaged cover.
 func tool(ctx context.Context, name string, args ...string) ([]byte, error) {
-	var out limitedBuffer
-	if err := runTool(ctx, &out, &out, name, args...); err != nil {
-		return nil, fmt.Errorf("%s failed: %w: %s", name, err, strings.TrimSpace(out.String()))
+	var out, problem limitedBuffer
+	if err := runTool(ctx, &out, &problem, name, args...); err != nil {
+		return nil, fmt.Errorf("%s failed: %w: %s", name, err, strings.TrimSpace(problem.String()))
 	}
 	return out.Bytes(), nil
 }
@@ -189,8 +199,13 @@ func runTool(ctx context.Context, stdout, stderr io.Writer, name string, args ..
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	return cmd.Run()
 }
+
+// FFmpeg decodes covers while it opens a file, also when only audio is mapped.
+// This input option stops it before it allocates a picture that is too large.
+var maxPixels = strconv.Itoa(maxSourceArtworkPixels)
+
 func inspect(ctx context.Context, p string) (audioInfo, error) {
-	b, e := tool(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,mp3,flac,wav", "-show_entries", "stream=codec_name,codec_type,profile,sample_rate,channels:stream_disposition=attached_pic:format=duration,format_name", "-of", "json", p)
+	b, e := tool(ctx, "ffprobe", "-v", "error", "-max_pixels", maxPixels, "-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,mp3,flac,wav", "-show_entries", "stream=codec_name,codec_type,profile,sample_rate,channels:stream_disposition=attached_pic:format=duration,format_name", "-of", "json", p)
 	if e != nil {
 		return audioInfo{}, e
 	}
@@ -243,7 +258,7 @@ func compatible(i audioInfo) bool {
 	return (i.Codec == "mp3" || (i.Codec == "aac" && i.Profile == "LC")) && i.Channels <= 2 && (i.Rate == 44100 || i.Rate == 48000)
 }
 func encodedHash(ctx context.Context, p string) (string, error) {
-	b, e := tool(ctx, "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", p, "-map", "0:a:0", "-c:a", "copy", "-f", "hash", "-hash", "sha256", "-")
+	b, e := tool(ctx, "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-max_pixels", maxPixels, "-i", p, "-map", "0:a:0", "-c:a", "copy", "-f", "hash", "-hash", "sha256", "-")
 	return strings.TrimSpace(string(b)), e
 }
 
@@ -261,7 +276,7 @@ func chromaprint(ctx context.Context, src string) (string, error) {
 	var out bytes.Buffer
 	var problem limitedBuffer
 	if e := runTool(ctx, &out, &problem, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp3,flac,wav",
-		"-t", "120", "-i", src, "-map", "0:a:0", "-ac", "1", "-f", "chromaprint", "-fp_format", "base64", "pipe:1"); e != nil {
+		"-max_pixels", maxPixels, "-t", "120", "-i", src, "-map", "0:a:0", "-ac", "1", "-f", "chromaprint", "-fp_format", "base64", "pipe:1"); e != nil {
 		return "", fmt.Errorf("ffmpeg failed: %w: %s", e, strings.TrimSpace(problem.String()))
 	}
 	b := out.Bytes()
@@ -287,8 +302,8 @@ func readMetadata(p string) (Metadata, error) {
 	if e != nil {
 		return Metadata{}, e
 	}
-	if len(art) > maxArtworkBytes {
-		return Metadata{}, errors.New("artwork exceeds 2 MiB")
+	if e = checkSourceArtwork(art); e != nil {
+		return Metadata{}, e
 	}
 	raw := strings.Join(tags["LYRICS"], "\n")
 	plain, timed := plainLyrics(raw)
@@ -296,6 +311,18 @@ func readMetadata(p string) (Metadata, error) {
 		tags["LYRICS"] = []string{plain}
 	}
 	return Metadata{Tags: tags, ArtworkSHA256: artworkHash(art), ArtworkBytes: len(art), Lyrics: raw, TimedLyrics: timed}, nil
+}
+
+// checkSourceArtwork reads only the header of the picture. A format without a
+// known header keeps its size limit; FFmpeg still refuses to decode it.
+func checkSourceArtwork(art []byte) error {
+	if len(art) > maxSourceArtworkBytes {
+		return fmt.Errorf("the cover has %d MiB; the limit is %d MiB. Embed a smaller cover in the source file", (len(art)+1<<20-1)>>20, maxSourceArtworkBytes>>20)
+	}
+	if size, _, e := image.DecodeConfig(bytes.NewReader(art)); e == nil && int64(size.Width)*int64(size.Height) > maxSourceArtworkPixels {
+		return fmt.Errorf("the cover has %d x %d pixels; the limit is %d million pixels. Embed a smaller cover in the source file", size.Width, size.Height, maxSourceArtworkPixels/1_000_000)
+	}
+	return nil
 }
 
 func artworkHash(art []byte) string {
@@ -387,7 +414,7 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 		}
 		art = selected[0]
 	}
-	if len(art) > maxArtworkBytes || len(art) != m.ArtworkBytes || artworkHash(art) != m.ArtworkSHA256 {
+	if len(art) != m.ArtworkBytes || artworkHash(art) != m.ArtworkSHA256 {
 		return "", "", safetyHold{errors.New("source artwork differs from the approved artwork")}
 	}
 	info, e := inspect(ctx, src)
@@ -410,7 +437,7 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 		}
 	}
 	dest := filepath.Join(dir, "audio."+ext)
-	args := []string{"-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-i", src, "-map", "0:a:0", "-map_metadata", "-1"}
+	args := []string{"-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-max_pixels", maxPixels, "-i", src, "-map", "0:a:0", "-map_metadata", "-1"}
 	if compatible(info) {
 		args = append(args, "-c:a", "copy")
 	} else {
@@ -502,7 +529,7 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 	if output.Channels != channels {
 		return "", "", fmt.Errorf("output channel validation failed: expected %d, got %d", channels, output.Channels)
 	}
-	if _, e = tool(ctx, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", dest, "-map", "0:a:0", "-f", "null", "-"); e != nil {
+	if _, e = tool(ctx, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe", "-max_pixels", maxPixels, "-i", dest, "-map", "0:a:0", "-f", "null", "-"); e != nil {
 		return "", "", e
 	}
 	if compatible(info) {

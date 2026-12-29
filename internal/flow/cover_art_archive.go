@@ -66,7 +66,7 @@ func archiveURL(location string) (*url.URL, bool) {
 var coverArtImageFormats = map[string][2]string{"jpg": {"image/jpeg", "jpeg"}, "png": {"image/png", "png"}}
 
 // Decoding allocates memory for every pixel, so the decoded size is bounded
-// as well as the encoded size (maxArtworkBytes, the embedding limit).
+// as well as the encoded size (maxArtworkBytes).
 const (
 	maxCoverArtSide   = 6000
 	maxCoverArtPixels = 16 << 20

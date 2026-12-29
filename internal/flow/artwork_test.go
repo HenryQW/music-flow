@@ -190,8 +190,8 @@ func TestLargeCoverLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	for reason, cover := range map[string][]byte{
-		"cover has 8000 x 6251 pixels": wide.Bytes(),
-		"cover has 17 MiB":             append(slices.Clone(art), make([]byte, 17<<20-len(art))...),
+		"the cover has 8000 x 6251 pixels": wide.Bytes(),
+		"the cover has 17 MiB":             append(slices.Clone(art), make([]byte, 17<<20-len(art))...),
 	} {
 		if err := taglib.WriteImage(src, cover); err != nil {
 			t.Fatal(err)
