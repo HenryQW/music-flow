@@ -330,6 +330,7 @@ type Page struct {
 	JobsGeneration                                                                            uint64
 	RefreshJobs                                                                               bool
 	ScanStaging                                                                               flow.ScanStagingStatus
+	PublicationBlock                                                                          *flow.PublicationBlock
 	ScanRecovery                                                                              flow.ScanRecovery
 	ScanPreview                                                                               *flow.ScanIntent
 	ScanPreviewToken                                                                          string
@@ -985,6 +986,10 @@ func (s *Server) jobPage(csrf string, at int64) (Page, error) {
 		return p, e
 	}
 	p.JobRows, p.JobNext = rows, next
+	if p.PublicationBlock, e = s.store.PublicationBlock(); e != nil {
+		log.Printf("publication check failed: %v", e)
+		p.PublicationBlock = &flow.PublicationBlock{Reason: "the saved jobs could not be checked for an interrupted publication"}
+	}
 	p.HintPage = 1
 	p.Lidarr, e = s.store.LidarrStatus()
 	p.LidarrHints = p.Lidarr.Hints[:min(50, len(p.Lidarr.Hints))]

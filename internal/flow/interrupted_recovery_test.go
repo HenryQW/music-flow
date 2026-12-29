@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,5 +185,38 @@ func TestSourceReplacedAfterFinalCheckKeepsBothVersions(t *testing.T) {
 	}
 	if got := jobAt(t, s, rel); got.State != "review" || got.SourceHash != replacement {
 		t.Fatalf("the replaced source did not return to review: %s", got.State)
+	}
+}
+
+// An edit can remove a journal. The staging of the held job shows that a
+// publication may have started, so approved work waits for the investigation.
+func TestChangedHoldWithStagingKeepsPublicationWaiting(t *testing.T) {
+	s, _, owner, fresh := twoJobs(t, "held")
+	defer s.Close()
+	if err := s.holdCurrentEditionCapacity(owner, recoveryBody(t, s, owner.ID), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE jobs SET body=json_remove(body,'$.Pending') WHERE id=?", owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(s.OutputPath, ".staging", fmt.Sprintf("job-%d-synthetic", owner.ID))
+	if err := os.Mkdir(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+		t.Fatalf("approved work did not wait: ran=%v err=%v", ran, err)
+	}
+	block, err := s.PublicationBlock()
+	if err != nil || block == nil || block.JobID != owner.ID {
+		t.Fatalf("the wait does not name job %d: %+v %v", owner.ID, block, err)
+	}
+	if err = os.Remove(stage); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := s.ProcessOne(t.Context()); !ran || err != nil {
+		t.Fatalf("ran=%v err=%v", ran, err)
+	}
+	if got, err := s.Get(fresh.ID); err != nil || got.State != "published" {
+		t.Fatalf("approved work did not continue: %s: %s %v", got.State, got.Message, err)
 	}
 }

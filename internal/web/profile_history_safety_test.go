@@ -35,12 +35,14 @@ func TestHeldInvalidProfileHistoryAndOfflineRepairRefusal(t *testing.T) {
 				t.Fatal(err)
 			}
 			data := filepath.Join(filepath.Dir(input), "data")
-			if reopened, err := flow.Open(data, input, output); err == nil {
-				reopened.Close()
-				t.Fatal("offline edit of held body was accepted")
-			} else if !strings.Contains(err.Error(), "held job body does not match its saved digest") {
-				t.Fatalf("unexpected offline edit error: %v", err)
+			reopened, err := flow.Open(data, input, output)
+			if err != nil {
+				t.Fatalf("offline edit of held body stopped startup: %v", err)
 			}
+			if _, err = reopened.CapacityHoldReview(f.job.ID); err == nil {
+				t.Error("offline edit of held body can be released")
+			}
+			reopened.Close()
 			// Fabricate an ordinary held row only for the history test. Deleting a
 			// real capacity hold is unsafe and is not a recovery procedure.
 			if _, err := f.db.Exec("DELETE FROM edition_capacity_holds WHERE job=?", f.job.ID); err != nil {

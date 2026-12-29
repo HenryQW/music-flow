@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -108,6 +109,14 @@ func checkUnheldSavedProfile(q holdQuery, id int64, sourceLimit int) error {
 		return err
 	}
 	return nil
+}
+
+// A changed or damaged hold still holds its job. Nothing rewrites the job or
+// the hold, and only offline investigation can settle them.
+const changedHoldMessage = "The saved job or its capacity hold changed after the hold was created. The job stays held and neither record was changed. Preserve the database for offline investigation."
+
+func holdIntact(raw string, hash, cause sql.NullString) bool {
+	return hash.String == editionBodyDigest(raw) && cause.Valid && checkHoldCause(cause.String) == nil
 }
 
 func editionBodyDigest(raw string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(raw))) }
@@ -283,12 +292,35 @@ func checkHeldObservationJournal(id int64, raw string, cause error) error {
 // The caller holds Store.mu through publication. Every other saved job can
 // reserve an output path, including an ordinary hold or an unreadable hold.
 func (s *Store) checkOtherPublications(currentID int64) error {
-	return checkOtherPublications(s.db, currentID)
+	return s.checkOtherPublicationsIn(s.db, currentID)
+}
+
+// Both a database and its writer transaction run the same blanket guard.
+func (s *Store) checkOtherPublicationsIn(q publicationQuery, currentID int64) error {
+	return checkPublicationRows(q, publicationGuardSQL, currentID, s.hasPublicationStage)
+}
+
+// hasPublicationStage reports whether a publication of this job may have
+// started. Every journal follows its own staging directory.
+func (s *Store) hasPublicationStage(id int64) bool {
+	parent, err := openDirectory(s.output, ".staging")
+	if err != nil {
+		return true
+	}
+	defer parent.Close()
+	names, err := parent.Readdirnames(-1)
+	return err != nil || slices.ContainsFunc(names, func(name string) bool {
+		owner, ok := stageJobID(name)
+		return ok && owner == id
+	})
 }
 
 // publicationGuardConflict identifies evidence that makes publication unsafe.
 // Database query, scan and iteration failures remain operational errors.
-type publicationGuardConflict struct{ error }
+type publicationGuardConflict struct {
+	id int64
+	error
+}
 
 func (e publicationGuardConflict) Unwrap() error { return e.error }
 
@@ -345,16 +377,11 @@ const publicationGuardSQL = `SELECT j.id, j.source, json_valid(j.body),
 		LEFT JOIN json_each(CASE WHEN json_valid(j.body) THEN j.body ELSE '{}' END) k ON true
 		WHERE j.id IN (SELECT job FROM publication_guard UNION SELECT job FROM edition_capacity_holds) AND j.id<>? ORDER BY j.id`
 
-// Both a database and its writer transaction run the same blanket guard.
-func checkOtherPublications(q interface {
+type publicationQuery interface {
 	Query(string, ...any) (*sql.Rows, error)
-}, currentID int64) error {
-	return checkPublicationRows(q, publicationGuardSQL, currentID)
 }
 
-func checkPublicationRows(q interface {
-	Query(string, ...any) (*sql.Rows, error)
-}, query string, currentID int64) error {
+func checkPublicationRows(q publicationQuery, query string, currentID int64, staged func(int64) bool) error {
 	rows, err := q.Query(query, MaxInitialRecordBytes, currentID)
 	if err != nil {
 		return err
@@ -372,38 +399,36 @@ func checkPublicationRows(q interface {
 		if id != lastID {
 			lastID = id
 			if !valid || !root.Valid || root.String != "object" {
-				return publicationGuardConflict{fmt.Errorf("saved job %d cannot be checked for an interrupted publication", id)}
+				return publicationGuardConflict{id, fmt.Errorf("saved job %d cannot be checked for an interrupted publication", id)}
 			}
 			if hash.Valid {
-				if err := checkHoldHash(hash.String); err != nil {
-					return publicationGuardConflict{err}
-				}
 				if !raw.Valid {
-					return publicationGuardConflict{errors.New("a held job is too large to check for an interrupted publication")}
+					return publicationGuardConflict{id, fmt.Errorf("held job %d is too large to check for an interrupted publication", id)}
 				}
-				if hash.String != editionBodyDigest(raw.String) {
-					return publicationGuardConflict{fmt.Errorf("held job %d changed before its publication journal was checked", id)}
+				// An edit can remove a journal, but not the staging that came before it.
+				if hash.String != editionBodyDigest(raw.String) && staged(id) {
+					return publicationGuardConflict{id, fmt.Errorf("held job %d changed before its publication journal was checked", id)}
 				}
 				if _, err := decodeJob(id, raw.String); err != nil {
 					if checkSavedProfileRecord([]byte(raw.String), source) != nil {
 						j, checkErr := diagnoseNonIntegerProfile(id, raw.String, err)
 						if checkErr != nil {
-							return publicationGuardConflict{fmt.Errorf("held job %d cannot be checked for an interrupted publication: %w", id, checkErr)}
+							return publicationGuardConflict{id, fmt.Errorf("held job %d cannot be checked for an interrupted publication: %w", id, checkErr)}
 						}
 						if j.Source != source || rejectRepeatedLayoutFields([]byte(raw.String), "ID", "Source", "Pending", "Classical", "Release") != nil {
-							return publicationGuardConflict{fmt.Errorf("held job %d has ambiguous identity or journal evidence", id)}
+							return publicationGuardConflict{id, fmt.Errorf("held job %d has ambiguous identity or journal evidence", id)}
 						}
 					} else if checkErr := checkHeldObservationJournal(id, raw.String, err); checkErr != nil {
-						return publicationGuardConflict{fmt.Errorf("held job %d cannot be checked for an interrupted publication: %w", id, checkErr)}
+						return publicationGuardConflict{id, fmt.Errorf("held job %d cannot be checked for an interrupted publication: %w", id, checkErr)}
 					}
 				}
 			}
 		}
 		if key.Valid && strings.ContainsRune(key.String, 0) {
-			return publicationGuardConflict{fmt.Errorf("saved job %d has a field name unsafe for publication checks", id)}
+			return publicationGuardConflict{id, fmt.Errorf("saved job %d has a field name unsafe for publication checks", id)}
 		}
 		if key.Valid && strings.EqualFold(key.String, "Pending") && kind.Valid && kind.String != "null" {
-			return publicationGuardConflict{publicationJournalBlock{id: id}}
+			return publicationGuardConflict{id, publicationJournalBlock{id: id}}
 		}
 	}
 	return rows.Err()
@@ -462,7 +487,7 @@ func (s *Store) saveWorkerJobChecked(j *Job, failure error, checkPublication boo
 			return errors.New("job changed during processing; save refused")
 		}
 		if checkPublication {
-			if err = checkOtherPublications(tx, j.ID); err != nil {
+			if err = s.checkOtherPublicationsIn(tx, j.ID); err != nil {
 				var conflict publicationGuardConflict
 				if errors.As(err, &conflict) {
 					return journalGuardHold{safetyHold{err}}

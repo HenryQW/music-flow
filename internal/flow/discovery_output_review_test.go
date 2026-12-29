@@ -19,7 +19,7 @@ import (
 type outputReviewSnapshot struct {
 	Raw     string
 	History []Event
-	Queued  map[int64]time.Time
+	Queued  map[int64]queuedJob
 	Changes []int64
 }
 

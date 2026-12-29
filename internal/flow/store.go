@@ -543,7 +543,7 @@ type Store struct {
 	InputPath, OutputPath string
 	locks                 []*os.File
 	settings              Settings
-	queued                map[int64]time.Time           // Derived queued row keys and exact retry deadlines; protected by mu.
+	queued                map[int64]queuedJob           // Derived queued row keys and exact retry deadlines; protected by mu.
 	processing            map[int64]processingStage     // Live worker attempts and stages; protected by mu, never saved.
 	retryAttempts         map[int64]*publicationAttempt // Last committed retry, to link live waiters to its next attempt.
 	// LRCLIB and Cover Art Archive hold the store lock from their final
@@ -868,12 +868,7 @@ func (s *Store) recoverStartupJobs() error {
 		}
 		query, args = "SELECT id, body, (SELECT body_hash FROM edition_capacity_holds WHERE job=jobs.id) FROM jobs WHERE id < ? ORDER BY id DESC LIMIT 1", []any{id}
 		if hold.Valid {
-			if e = checkHoldHash(hold.String); e != nil {
-				return e
-			}
-			if hold.String == editionBodyDigest(raw) {
-				continue
-			}
+			continue
 		}
 		var j Job
 		if e = unmarshalJob([]byte(raw), &j); e != nil {
@@ -1644,27 +1639,18 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) 
 		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness); e != nil {
 			return 0, e
 		}
-		matchingHold := false
-		if hold.Valid {
-			if e = checkHoldHash(hold.String); e != nil {
-				return 0, e
-			}
-			if !cause.Valid {
-				return 0, errors.New("invalid edition capacity hold cause; processing refused")
-			}
-			if e = checkHoldCause(cause.String); e != nil {
-				return 0, e
-			}
-			matchingHold = hold.String == editionBodyDigest(b)
+		if hold.Valid && !holdIntact(b, hold, cause) {
+			visit(Job{ID: id, Source: source, State: "held", Message: changedHoldMessage, CapacityHold: true}, "", "")
+			continue
 		}
 		var j Job
 		if e = unmarshalJob([]byte(b), &j); e != nil {
-			if !matchingHold {
+			if !hold.Valid {
 				return 0, e
 			}
 			j = Job{ID: id}
 		}
-		if matchingHold {
+		if hold.Valid {
 			j.State, j.Message, j.CapacityHold = "held", editionHoldMessage(cause.String), true
 		}
 		stage := ""
@@ -3895,7 +3881,7 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 		if err = guardDuplicateJournal(tx, j); err != nil {
 			return jobSaveError{err}
 		}
-		if err = checkOtherPublications(tx, j.ID); err != nil {
+		if err = s.checkOtherPublicationsIn(tx, j.ID); err != nil {
 			return publicationGuardFailure(err)
 		}
 		if err = ctx.Err(); err != nil {

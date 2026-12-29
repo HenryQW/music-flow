@@ -40,7 +40,7 @@ func TestQueueOrdinaryWritesAfterWarmup(t *testing.T) {
 			if ran, e := s.ProcessOne(t.Context()); ran || e != nil {
 				t.Fatal("future work ran during warmup", e)
 			}
-			if !s.queued[jobs[0].ID].Equal(due) {
+			if !s.queued[jobs[0].ID].due.Equal(due) {
 				t.Fatal("projection lost the exact deadline")
 			}
 			if e := s.Action(jobs[1].ID, jobs[1].Revision, "cancel"); e != nil {

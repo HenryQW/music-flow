@@ -51,8 +51,9 @@ func execAll(t *testing.T, s *Store, statements ...string) {
 
 func requireGuardAgrees(t *testing.T, s *Store, currentID int64, conflict bool) {
 	t.Helper()
-	legacy := checkPublicationRows(s.db, legacyPublicationGuardSQL, currentID)
-	guard := checkOtherPublications(s.db, currentID)
+	staged := func(int64) bool { return true }
+	legacy := checkPublicationRows(s.db, legacyPublicationGuardSQL, currentID, staged)
+	guard := checkPublicationRows(s.db, publicationGuardSQL, currentID, staged)
 	if fmt.Sprint(legacy) != fmt.Sprint(guard) {
 		t.Fatalf("legacy guard %v, indexed guard %v", legacy, guard)
 	}

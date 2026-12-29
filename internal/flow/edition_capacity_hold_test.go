@@ -86,8 +86,8 @@ func TestEditionCapacityHoldRestartAndEditedRow(t *testing.T) {
 		if _, err = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", edited, j.ID); err != nil {
 			t.Fatal(err)
 		}
-		if ran, err := s.ProcessOne(t.Context()); ran || err == nil || !strings.Contains(err.Error(), "held job body does not match its saved digest") {
-			t.Fatalf("edited hold was not refused: ran=%v err=%v", ran, err)
+		if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+			t.Fatalf("edited hold was processed or stopped the worker: ran=%v err=%v", ran, err)
 		}
 		assertHeldEvidence(t, s, j.ID, edited, digest, cause)
 	}
@@ -296,8 +296,11 @@ func TestEditionHoldBlocksActionsAndCorruption(t *testing.T) {
 	if _, err = s.db.Exec("UPDATE jobs SET body=body WHERE id=?", j.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.ProcessOne(t.Context()); err == nil || !strings.Contains(err.Error(), "invalid edition capacity hold") {
-		t.Fatalf("corrupt hold accepted: %v", err)
+	if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+		t.Fatalf("corrupt hold was processed or stopped the worker: ran=%v err=%v", ran, err)
+	}
+	if recoveryBody(t, s, j.ID) != before {
+		t.Fatal("corrupt hold changed the record")
 	}
 }
 
@@ -416,20 +419,9 @@ func TestHoldWithLiveAttemptQueue(t *testing.T) {
 			if err := s.save(&other); err != nil {
 				t.Fatal(err)
 			}
-			otherBefore := recoveryBody(t, s, other.ID)
 			ran, err := s.ProcessOne(t.Context())
-			if edited {
-				if ran || err == nil || !strings.Contains(err.Error(), "held job body does not match its saved digest") {
-					t.Fatalf("edited live hold was not refused: ran=%v err=%v", ran, err)
-				}
-				assertHeldEvidence(t, s, j.ID, raw, digest, cause)
-				if recoveryBody(t, s, other.ID) != otherBefore {
-					t.Fatal("refusal changed unrelated queued job")
-				}
-				return
-			}
 			if !ran || err != nil {
-				t.Fatalf("unchanged live hold blocked unrelated job: ran=%v err=%v", ran, err)
+				t.Fatalf("live hold blocked unrelated job: ran=%v err=%v", ran, err)
 			}
 			assertHeldEvidence(t, s, j.ID, raw, digest, cause)
 			got, err := s.Get(other.ID)
@@ -927,8 +919,8 @@ func TestIncompatibleEditionEvidenceDoesNotBlockRestartOrQueue(t *testing.T) {
 	if _, err = s.db.Exec("UPDATE jobs SET body=? WHERE id=?", mismatched, j.ID); err != nil {
 		t.Fatal(err)
 	}
-	if ran, err := s.ProcessOne(t.Context()); ran || err == nil || !strings.Contains(err.Error(), "held job body does not match its saved digest") {
-		t.Fatalf("edited hold was not refused: ran=%v err=%v", ran, err)
+	if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
+		t.Fatalf("edited hold was processed or stopped the worker: ran=%v err=%v", ran, err)
 	}
 	assertHeldEvidence(t, s, j.ID, mismatched, digest, cause)
 }

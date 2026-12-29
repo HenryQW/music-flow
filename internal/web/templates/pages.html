@@ -216,6 +216,9 @@
   {{- if .Settings.Paused}}
   <div class="callout callout-warn">{{template "icon" "warning"}}<div><p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker.</p><form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="jobs"><button id="jobs-resume" class="btn btn-secondary" name="worker" value="resume">Resume worker</button></form></div></div>
   {{- end}}
+  {{- with .PublicationBlock}}
+  <div class="callout callout-warn" id="publication-block" role="status">{{template "icon" "warning"}}<div><p><strong>New publications wait.</strong> Reason: {{.Reason}}. Approved tracks stay queued and keep their approval. Other work continues.{{if .JobID}} <a href="/jobs?around={{.JobID}}#job-{{.JobID}}">Resolve job {{.JobID}}</a> first.{{end}}</p></div></div>
+  {{- end}}
   {{- range groups .JobRows}}
   <div class="group">
     <h3 class="group-head">{{template "status-icon" .State}}{{stateLabel .State}}<span class="count">{{len .Jobs}}</span></h3>

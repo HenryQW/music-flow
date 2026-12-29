@@ -157,7 +157,7 @@ func (s *Store) UnlinkSource(id int64, rev int, target int64, targetRev int, see
 				return errors.New("a track changed; check the link again")
 			}
 		}
-		if err := checkOtherPublications(tx, id); err != nil {
+		if err := s.checkOtherPublicationsIn(tx, id); err != nil {
 			return err
 		}
 		if err := s.checkUnlinkSources(j, old); err != nil {
