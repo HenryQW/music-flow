@@ -15,8 +15,8 @@
 ## Open gaps
 
 - Live provider access, content rights, verified import completion, automatic matching, player behavior and production acceptance remain open. See [Milestones](docs/MILESTONES.md#not-delivered).
-- Changed hold records can still block startup. Pending journals can delay unrelated work. See [publication recovery](docs/OPERATIONS.md#publication-holds-and-recovery) and the [remaining implementation](docs/DELIVERY-PLAN.md#remaining-implementation-after-the-november-28-audit).
-- Same-name staging cleanup races and scan recovery checks remain open. See the [intake safety gap](docs/DELIVERY-PLAN.md#active-intake-safety-gap).
+- A changed hold record keeps only its own job held. A pending journal keeps other approved publications queued, and Jobs shows the reason. Publication during another pending journal needs a decision. See [publication recovery](docs/OPERATIONS.md#publication-holds-and-recovery) and the [remaining implementation](docs/DELIVERY-PLAN.md#remaining-implementation-after-the-november-28-audit).
+- Cleanup keeps a staged file that another process replaced. A process that writes into an open private copy is not detected. See the [intake safety gap](docs/DELIVERY-PLAN.md#active-intake-safety-gap).
 - The Review list can retain large individual records. See the [Review limits](docs/BOUNDED-REVIEW-PLAN.md).
 - Stop the service before host database inspection. Preserve the database, `-wal` and `-shm` together. See [Operations](docs/OPERATIONS.md).
 - Jobs can release eligible digest-bound capacity holds after consent and current safety checks. Some mixed records still block startup or unrelated work. See [Capacity hold resolution](docs/CAPACITY-HOLD-RESOLUTION.md).
