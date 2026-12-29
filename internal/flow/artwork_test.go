@@ -2,11 +2,13 @@ package flow
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -182,6 +184,12 @@ func TestLargeCoverLimits(t *testing.T) {
 	if after, err := fileHash(src); err != nil || after != before {
 		t.Fatalf("the source changed: %v", err)
 	}
+	if err := taglib.WriteImage(src, append(slices.Clone(art), make([]byte, maxSourceArtworkBytes-len(art))...)); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := readMetadata(src); err != nil || m.ArtworkBytes != 16<<20 {
+		t.Fatalf("a cover of 16 MiB: %d bytes: %v", m.ArtworkBytes, err)
+	}
 
 	var wide bytes.Buffer
 	if err := png.Encode(&wide, image.NewGray(image.Rect(0, 0, 8000, 6251))); err != nil {
@@ -196,6 +204,87 @@ func TestLargeCoverLimits(t *testing.T) {
 		}
 		if _, err := readMetadata(src); err == nil || !strings.Contains(err.Error(), reason) {
 			t.Errorf("want %q, got %v", reason, err)
+		}
+	}
+}
+
+// Go reads no header of these formats, so their size must come from FFmpeg.
+func TestCoverSizeOfOtherFormats(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	src := source(t, s, "flac")
+	dir := t.TempDir()
+	for _, format := range []string{"webp", "tiff", "bmp", "gif"} {
+		for size, accepted := range map[string]bool{"64x48": true, "8000x6251": false} {
+			path := filepath.Join(dir, size+"."+format)
+			if format == "bmp" && !accepted {
+				continue // It exceeds the byte limit first.
+			}
+			if _, err := tool(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s="+size, "-frames:v", "1", path); err != nil {
+				t.Fatal(err)
+			}
+			art, err := os.ReadFile(path)
+			if err == nil {
+				err = taglib.WriteImage(src, art)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = readMetadata(src); (err == nil) != accepted || !accepted && !strings.Contains(err.Error(), "50 million pixels") {
+				t.Errorf("%s cover of %s: %v", format, size, err)
+			}
+		}
+	}
+	if err := taglib.WriteImage(src, []byte("no picture")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Scan(t.Context()); n != 0 || err == nil || !strings.Contains(err.Error(), "its size cannot be read") {
+		t.Fatalf("a cover without a known size: %d %v", n, err)
+	}
+}
+
+// FFmpeg decodes covers when it opens a file. Without the limit in one call,
+// a small crafted cover can take all memory, and nothing else shows it.
+func TestEveryToolCallLimitsCoverPixels(t *testing.T) {
+	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	for _, name := range []string{"ffmpeg", "ffprobe"} {
+		real, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := fmt.Sprintf("#!/bin/sh\necho %s \"$@\" >>'%s'\nexec '%s' \"$@\"\n", name, calls, real)
+		if err = os.WriteFile(filepath.Join(bin, name), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, _ := testStore(t)
+	defer s.Close()
+	src := source(t, s, "flac")
+	writeTestArtwork(t, src, 8, 1)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if n, err := s.Scan(t.Context()); err != nil || n != 1 {
+		t.Fatalf("scan = %d, %v", n, err)
+	}
+	j := mustJob(t, s)
+	if err := s.Approve(j.ID, j.Revision, j.Proposed, "Synthetic release and listening evidence", false, false, false, true, j.Profile); err != nil {
+		t.Fatal(err)
+	}
+	if j = runJob(t, s); j.State != "published" {
+		t.Fatalf("publication: %s: %s", j.State, j.Message)
+	}
+	chromaprint(t.Context(), src) // The short fixture has no fingerprint, but the call opens the file.
+	body, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"ffprobe ", "-c:a aac", "-f hash", "-f chromaprint", "-f null"} {
+		if !strings.Contains(string(body), kind) {
+			t.Errorf("no call with %q", kind)
+		}
+	}
+	for line := range strings.Lines(string(body)) {
+		if options, _, _ := strings.Cut(line, " -i "); !strings.Contains(options+" ", " -max_pixels 50000000 ") {
+			t.Errorf("a call has no pixel limit for its input: %s", line)
 		}
 	}
 }

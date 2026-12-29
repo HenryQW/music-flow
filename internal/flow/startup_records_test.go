@@ -3,6 +3,7 @@ package flow
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +109,11 @@ func TestUnusableRecordHoldsOnlyItself(t *testing.T) {
 					t.Fatal("the record changed")
 				}
 				requireRecordHeld(t, s, bad.ID)
+				// The page must not offer a release that these bytes always refuse.
+				var refusal CapacityHoldRefusal
+				if _, err := s.CapacityHoldReview(bad.ID); !errors.As(err, &refusal) || !refusal.Final {
+					t.Fatalf("the review offers a release: %v", err)
+				}
 			}
 			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", body, bad.ID); err != nil {
 				t.Fatal(err)
@@ -131,6 +137,52 @@ func TestUnusableRecordHoldsOnlyItself(t *testing.T) {
 			}
 			if j, err := s.sourceJob("Artist/Album/03 Track.flac"); err != nil || j.State != "review" {
 				t.Fatalf("the new source is %q: %v", j.State, err)
+			}
+		})
+	}
+}
+
+// The hold and the review of the hold use the same checks. Each release of
+// these records fails, so the review must say so.
+func TestReviewOffersNoReleaseOfUnusableRecord(t *testing.T) {
+	for name, fields := range map[string]string{
+		"wrong profile":     `"Profile":99`,
+		"two journals":      `"Pending":null,"Pending":null`,
+		"two decisions":     `"Classical":null,"Classical":null`,
+		"unsafe key":        `"a\u0000b":1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, reopen := testStore(t)
+			defer func() { s.Close() }()
+			j := Job{Source: "bad", State: "held"}
+			if err := s.save(&j); err != nil {
+				t.Fatal(err)
+			}
+			body := `{"ID":1,"Source":"bad","State":"held",` + fields + `}`
+			if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", body, j.ID); err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+			s = reopen()
+			var held bool
+			if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM edition_capacity_holds)").Scan(&held); err != nil {
+				t.Fatal(err)
+			}
+			if !held { // The queue accepts this record; an earlier hold can still name it.
+				if err := s.holdCurrentEditionCapacity(j, body, errors.New("synthetic hold")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			review, err := s.CapacityHoldReview(j.ID)
+			var refusal CapacityHoldRefusal
+			if review.Token == "" || !errors.As(err, &refusal) || !refusal.Final {
+				t.Fatalf("held by the queue: %v; the review offers a release: %v", held, err)
+			}
+			if _, err = s.ReleaseCapacityHold(j.ID, review.Token, "Synthetic note.", true); err == nil {
+				t.Fatal("the release worked")
+			}
+			if recoveryBody(t, s, j.ID) != body {
+				t.Fatal("the record changed")
 			}
 		})
 	}

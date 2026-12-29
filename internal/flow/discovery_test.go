@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -749,22 +751,124 @@ func TestScanListsEachRefusedFile(t *testing.T) {
 	}
 }
 
-func TestHealthFollowsLatestDatabaseWrite(t *testing.T) {
+// A partial pass keeps the refusals that it did not reach, and drops a
+// repaired file at once.
+func TestPartialPassKeepsRefusalList(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
-	scan := func(want bool) {
-		t.Helper()
-		if _, err := s.Scan(t.Context()); (err == nil) != want || s.Healthy() != want {
-			t.Fatalf("healthy: %v, want %v: %v", s.Healthy(), want, err)
+	good := source(t, s, "flac")
+	first, last := filepath.Join(s.InputPath, "a.flac"), filepath.Join(s.InputPath, "z.flac")
+	if err := errors.Join(os.WriteFile(first, []byte("no audio"), 0600), os.WriteFile(last, []byte("no audio"), 0600), os.Mkdir(filepath.Join(s.InputPath, "m"), 0700)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2000 {
+		if err := os.WriteFile(filepath.Join(s.InputPath, "m", strconv.Itoa(i)), nil, 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	scan(true)
-	if _, err := s.db.Exec("PRAGMA query_only = 1"); err != nil {
+	list := func(want ...string) {
+		t.Helper()
+		refused, _, err := s.ScanRefusals(10)
+		var got []string
+		for _, r := range refused {
+			got = append(got, r.Path)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("refused files: %q, want %q: %v", got, want, err)
+		}
+	}
+	if _, err := s.Scan(t.Context()); !errors.Is(err, errScanPartial) {
 		t.Fatal(err)
 	}
-	scan(false)
-	if _, err := s.db.Exec("PRAGMA query_only = 0"); err != nil {
+	list("a.flac")
+	if _, err := s.Scan(t.Context()); err == nil || s.Discovery().State != "error" {
+		t.Fatalf("the traversal did not end: %v", err)
+	}
+	list("a.flac", "z.flac")
+	if err := os.Rename(good, first); err != nil {
 		t.Fatal(err)
 	}
-	scan(true)
+	if _, err := s.Scan(t.Context()); !errors.Is(err, errScanPartial) {
+		t.Fatal(err)
+	}
+	list("z.flac")
+}
+
+func TestScanPassWithoutProgressIsAProblem(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	source(t, s, "flac")
+	limit := scanPassLimit
+	defer func() { scanPassLimit = limit }()
+	scanPassLimit = time.Nanosecond
+	for range 2 {
+		if n, err := s.Scan(t.Context()); n != 0 || !errors.Is(err, errScanPartial) {
+			t.Fatalf("scan without time: %d %v", n, err)
+		}
+		if d := s.Discovery(); d.State != "partial" || d.Errors != 0 || !strings.Contains(d.Problem, "no new file or folder") {
+			t.Fatalf("a pass without progress shows no problem: %+v", d)
+		}
+	}
+	scanPassLimit = limit
+	if n, err := s.Scan(t.Context()); n != 1 || err != nil {
+		t.Fatalf("next pass: %d %v", n, err)
+	}
+	if d := s.Discovery(); d.State != "complete" || d.Problem != "" {
+		t.Fatalf("the problem stayed after progress: %+v", d)
+	}
+}
+
+func TestRefusalReasonHasNoPrivateDetail(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	if err := os.WriteFile(filepath.Join(s.InputPath, "broken.m4a"), []byte("no audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.Scan(t.Context())
+	list, _, err := s.ScanRefusals(1)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("refused files: %+v %v", list, err)
+	}
+	for _, text := range []string{list[0].Reason, s.Discovery().Problem} {
+		if !strings.Contains(text, "Invalid data found") {
+			t.Errorf("the reason lost its cause: %s", text)
+		}
+		for _, private := range []string{"0x", ".staging", "scan-", s.OutputPath} {
+			if strings.Contains(text, private) {
+				t.Errorf("the reason shows %q: %s", private, text)
+			}
+		}
+	}
+}
+
+func TestHealthFollowsDatabase(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	scan := func(healthy, held bool) {
+		t.Helper()
+		if _, err := s.Scan(t.Context()); s.Healthy() != healthy || (err == nil) != (healthy && !held) {
+			t.Fatalf("healthy: %v, want %v: %v", s.Healthy(), healthy, err)
+		}
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := s.db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan(true, false)
+	exec("PRAGMA query_only = 1")
+	scan(false, false)
+	exec("PRAGMA query_only = 0")
+	scan(true, false)
+	// The read of the scan records comes before each other database use.
+	exec("ALTER TABLE scan_intents RENAME TO unreadable")
+	scan(false, false)
+	exec("ALTER TABLE unreadable RENAME TO scan_intents")
+	scan(true, false)
+	exec("INSERT INTO scan_intents(body) VALUES('{}')")
+	exec("PRAGMA query_only = 1")
+	scan(false, true)
+	exec("PRAGMA query_only = 0")
+	scan(true, true)
 }
