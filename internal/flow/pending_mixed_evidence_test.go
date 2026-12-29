@@ -414,9 +414,13 @@ func TestPendingChangedHeldBodyKeepsDigest(t *testing.T) {
 	}
 	s.Close()
 	s, err := Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
-	if err == nil {
-		s.Close()
-		t.Fatal("startup replaced a mismatched hold digest")
+	if err != nil {
+		t.Fatalf("a changed hold stopped startup: %v", err)
+	}
+	ran, err := s.ProcessOne(t.Context())
+	s.Close()
+	if ran || err != nil {
+		t.Fatalf("a changed hold was processed or stopped the worker: ran=%v err=%v", ran, err)
 	}
 	db, err := sql.Open("sqlite", filepath.Join(root, "data", "music-flow.sqlite"))
 	if err != nil {
@@ -509,9 +513,13 @@ func TestPendingChangedHoldBeforeSupportedEarlyReturnStartup(t *testing.T) {
 			}
 			s.Close()
 			s, err := Open(filepath.Join(root, "data"), filepath.Join(root, "input"), filepath.Join(root, "output"))
-			if err == nil {
-				s.Close()
-				t.Fatal("startup accepted a changed body with an existing hold")
+			if err != nil {
+				t.Fatalf("a changed hold stopped startup: %v", err)
+			}
+			ran, err := s.ProcessOne(t.Context())
+			s.Close()
+			if ran || err != nil {
+				t.Fatalf("a changed hold was processed or stopped the worker: ran=%v err=%v", ran, err)
 			}
 			db, err := sql.Open("sqlite", filepath.Join(root, "data", "music-flow.sqlite"))
 			if err != nil {

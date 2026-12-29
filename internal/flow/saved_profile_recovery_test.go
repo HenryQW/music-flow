@@ -245,13 +245,10 @@ func TestProfileHoldPreservesPendingPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	damaged := corruptProfile(t, s, j, `"Profile":null`)
-	if ran, err := s.ProcessOne(context.Background()); err != nil || !ran {
-		t.Fatalf("worker: ran=%v err=%v", ran, err)
+	if ran, err := s.ProcessOne(context.Background()); err != nil || ran {
+		t.Fatalf("worker ran=%t error=%v", ran, err)
 	}
-	got, err := s.Get(ready.ID)
-	if err != nil || got.State != "held" || len(got.Owned) != 0 || !strings.Contains(got.Message, "journal") {
-		t.Fatalf("pending journal failed to block publication: state=%s message=%q err=%v", got.State, got.Message, err)
-	}
+	requirePublicationWait(t, s, ready.ID, j.ID)
 	if _, err := os.Lstat(readyTarget); !os.IsNotExist(err) {
 		t.Errorf("independent output appeared despite the pending journal: %v", err)
 	}

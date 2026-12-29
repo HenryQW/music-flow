@@ -38,6 +38,17 @@ func twoJobs(t *testing.T, ownerState string) (*Store, func() *Store, Job, Job) 
 	return s, reopen, owner, fresh
 }
 
+func requirePublicationWait(t *testing.T, s *Store, waiting, owner int64) {
+	t.Helper()
+	j, err := s.Get(waiting)
+	if err != nil || j.State != "queued" || j.Pending != nil || len(j.Owned) != 0 {
+		t.Fatalf("approved job did not wait in the queue: state=%s message=%q error=%v", j.State, j.Message, err)
+	}
+	if block, err := s.PublicationBlock(); err != nil || block == nil || block.JobID != owner {
+		t.Fatalf("the wait does not name job %d: %+v %v", owner, block, err)
+	}
+}
+
 func TestRestartFinishesJournalBeforeFreshWork(t *testing.T) {
 	s, reopen, owner, fresh := twoJobs(t, "active")
 	s.Close()
@@ -206,11 +217,8 @@ func TestChangedHoldWithStagingKeepsPublicationWaiting(t *testing.T) {
 	if ran, err := s.ProcessOne(t.Context()); ran || err != nil {
 		t.Fatalf("approved work did not wait: ran=%v err=%v", ran, err)
 	}
-	block, err := s.PublicationBlock()
-	if err != nil || block == nil || block.JobID != owner.ID {
-		t.Fatalf("the wait does not name job %d: %+v %v", owner.ID, block, err)
-	}
-	if err = os.Remove(stage); err != nil {
+	requirePublicationWait(t, s, fresh.ID, owner.ID)
+	if err := os.Remove(stage); err != nil {
 		t.Fatal(err)
 	}
 	if ran, err := s.ProcessOne(t.Context()); !ran || err != nil {
