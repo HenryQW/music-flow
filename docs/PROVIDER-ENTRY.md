@@ -81,7 +81,7 @@ The client method `coverArtArchive.image` in `internal/flow/cover_art_archive.go
 | First redirect | HTTP 307 to `https://archive.org/download/mbid-<release>/mbid-<release>-<image>.<suffix>`. |
 | Second redirect | HTTP 302 to `https://<ia or dn server>.<region>.archive.org/<n>/items/mbid-<release>/` and the same file name. |
 | Final response | HTTP 200 only after both redirects. The suffix is `jpg` or `png`, with the matching `Content-Type`. |
-| Bytes | At most 2 MiB, the existing embedding limit, checked against `Content-Length` and while reading. |
+| Bytes | At most 2 MiB, checked against `Content-Length` and while reading. |
 | Image | The decoder must agree with the suffix. Each side is at most 6,000 pixels and the area at most 16,777,216 pixels; the whole image must decode. |
 | Result | Release, image, format, dimensions, SHA-256 and validated bytes. Review stores the bytes outside the job snapshot. |
 

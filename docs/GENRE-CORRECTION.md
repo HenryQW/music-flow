@@ -40,7 +40,7 @@ One help command omitted the required session flag; it did not start or attach t
 See `/tmp/music-flow-browser-acceptance.p8gmxmEm/REPORT.md`.
 Independent reviews identified and rechecked saved-evidence defects; they did not run tests.
 The final narrow unknown-linked-evidence guard followed the last review.
-Mixed unsupported evidence can still block startup or unrelated publication; preserve the original records and journals.
+Mixed unsupported evidence can still block unrelated publication; preserve the original records and journals.
 Real media, live providers, players and production acceptance remain unverified.
 
 ## First-approval review
