@@ -3,10 +3,12 @@ package flow
 import (
 	"bytes"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,4 +110,94 @@ func TestArtworkChangedAfterApprovalHoldsPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertHeld("source artwork differs from the approved artwork")
+}
+
+// Real covers can carry damaged EXIF data. FFmpeg then writes a warning and
+// still succeeds, and the warning is no part of its answer.
+func TestCoverWithDamagedExifStaysReadableInOutput(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	var cover bytes.Buffer
+	if err := jpeg.Encode(&cover, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	const exif = "Exif\x00\x00XX*\x00damaged"
+	art := slices.Concat(cover.Bytes()[:2], []byte{0xff, 0xe1, 0, byte(len(exif) + 2)}, []byte(exif), cover.Bytes()[2:])
+	for _, format := range []string{"flac", "mp3"} {
+		for profile, ext := range []string{".m4a", ".mp3"} {
+			t.Run(format+ext, func(t *testing.T) {
+				s, _ := testStore(t)
+				defer s.Close()
+				if err := taglib.WriteImage(source(t, s, format), art); err != nil {
+					t.Fatal(err)
+				}
+				if n, err := s.Scan(t.Context()); err != nil || n != 1 {
+					t.Fatalf("scan = %d, %v", n, err)
+				}
+				j := mustJob(t, s)
+				if err := s.Approve(j.ID, j.Revision, j.Proposed, "Synthetic release and listening evidence", false, false, false, true, profile); err != nil {
+					t.Fatal(err)
+				}
+				if j = runJob(t, s); j.State != "published" {
+					t.Fatalf("publication: %s: %s", j.State, j.Message)
+				}
+				path := filepath.Join(s.OutputPath, j.Owned[0].Path)
+				got, err := taglib.ReadImage(path)
+				if err != nil || !bytes.Equal(got, art) {
+					t.Fatalf("published artwork differs: %d bytes: %v", len(got), err)
+				}
+				if _, _, err = image.Decode(bytes.NewReader(got)); err != nil {
+					t.Fatalf("a player cannot decode the cover: %v", err)
+				}
+				// FFmpeg must find the cover in the container and decode its pixels.
+				if _, err = tool(t.Context(), "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", path, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"); err != nil {
+					t.Fatalf("FFmpeg cannot decode the cover: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestLargeCoverLimits(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	src := source(t, s, "mp3")
+	// About 3.8 MB, as covers in real collections.
+	art := writeTestArtwork(t, src, 980, 1)
+	before, err := fileHash(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Scan(t.Context()); err != nil || n != 1 {
+		t.Fatalf("scan = %d, %v", n, err)
+	}
+	j := mustJob(t, s)
+	if err := s.Approve(j.ID, j.Revision, j.Proposed, "Synthetic release and listening evidence", false, false, false, true, j.Profile); err != nil {
+		t.Fatal(err)
+	}
+	if j = runJob(t, s); j.State != "published" {
+		t.Fatalf("publication: %s: %s", j.State, j.Message)
+	}
+	got, err := taglib.ReadImage(filepath.Join(s.OutputPath, j.Owned[0].Path))
+	if err != nil || !bytes.Equal(got, art) {
+		t.Fatalf("published artwork differs: read %d bytes, want %d: %v", len(got), len(art), err)
+	}
+	if after, err := fileHash(src); err != nil || after != before {
+		t.Fatalf("the source changed: %v", err)
+	}
+
+	var wide bytes.Buffer
+	if err := png.Encode(&wide, image.NewGray(image.Rect(0, 0, 8000, 6251))); err != nil {
+		t.Fatal(err)
+	}
+	for reason, cover := range map[string][]byte{
+		"cover has 8000 x 6251 pixels": wide.Bytes(),
+		"cover has 17 MiB":             append(slices.Clone(art), make([]byte, 17<<20-len(art))...),
+	} {
+		if err := taglib.WriteImage(src, cover); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readMetadata(src); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("want %q, got %v", reason, err)
+		}
+	}
 }

@@ -688,3 +688,30 @@ func TestDiscoveryTextCheckpointRestartsTraversal(t *testing.T) {
 		t.Fatal("wrong source after checkpoint upgrade", j)
 	}
 }
+
+// The time limit of a pass is no fault of a file: the next pass continues.
+func TestScanPassTimeLimitIsNoError(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	source(t, s, "flac")
+	limit := scanPassLimit
+	defer func() { digest, scanPassLimit = digestReader, limit }()
+	scanPassLimit = 200 * time.Millisecond
+	digest = func(r io.Reader) (string, error) {
+		time.Sleep(2 * scanPassLimit)
+		return digestReader(r)
+	}
+	if n, err := s.Scan(t.Context()); n != 0 || !errors.Is(err, errScanPartial) {
+		t.Fatalf("scan at the time limit: %d %v", n, err)
+	}
+	if d := s.Discovery(); d.State != "partial" || d.Errors != 0 || d.Problem != "" {
+		t.Fatalf("the time limit shows as an error: %+v", d)
+	}
+	digest, scanPassLimit = digestReader, limit
+	if n, err := s.Scan(t.Context()); n != 1 || err != nil {
+		t.Fatalf("next pass: %d %v", n, err)
+	}
+	if d := s.Discovery(); d.State != "complete" || d.LastComplete.IsZero() {
+		t.Fatalf("the traversal did not complete: %+v", d)
+	}
+}

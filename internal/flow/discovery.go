@@ -175,6 +175,9 @@ func (s *Store) discover(ctx context.Context, interval time.Duration) error {
 	return nil
 }
 
+// scanPassLimit is replaceable in tests.
+var scanPassLimit = 2 * time.Minute
+
 var errScanPartial = errors.New("scan pass limit reached; the next pass continues from the saved path")
 
 // Scan shares one admission gate with scheduled discovery. Before source
@@ -216,7 +219,7 @@ func (s *Store) Scan(ctx context.Context) (int, error) {
 }
 
 func (s *Store) scanDirectory(ctx context.Context) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, scanPassLimit)
 	defer cancel()
 	d := s.Discovery()
 	if d.Cursor == "" {
