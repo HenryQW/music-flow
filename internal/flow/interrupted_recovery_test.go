@@ -158,6 +158,12 @@ func TestChangedHoldRecordDoesNotStopTheService(t *testing.T) {
 			if shown.State != "held" || !shown.CapacityHold || shown.Source != a.Source || !strings.Contains(shown.Message, "changed after") {
 				t.Errorf("Jobs does not show the changed hold: %+v", shown)
 			}
+			// A new source version is a normal reason to save the job again.
+			putSource(t, s, a.Source, releaseTags("1/1", "1/1", "Replacement"))
+			if _, err := s.Scan(t.Context()); err == nil {
+				t.Error("the scan did not report the held job")
+			}
+			assertHeldEvidence(t, s, a.ID, body, digest, cause)
 		})
 	}
 }
