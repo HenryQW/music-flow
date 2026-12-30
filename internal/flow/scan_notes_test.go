@@ -186,7 +186,10 @@ func TestUnchangedRefusedFileCostsNoCopy(t *testing.T) {
 
 func TestToolFailureIsNoRememberedRefusal(t *testing.T) {
 	for name, script := range map[string]string{
-		"killed":  "kill -9 $$",
+		"killed": "kill -9 $$",
+		"denied": "echo 'audio: Permission denied' >&2; exit 1",
+		// The tool can read the private copy, but TagLib then cannot.
+		"copy":    `for last; do :; done; PATH=${PATH#*:} ffprobe "$@"; chmod 000 "$last"`,
 		"missing": "exit 127",
 		"memory":  "echo 'audio: Cannot allocate memory' >&2; exit 1",
 		"handle":  "echo 'audio: Stale file handle' >&2; exit 1",
@@ -206,8 +209,9 @@ func TestToolFailureIsNoRememberedRefusal(t *testing.T) {
 			}
 			path := os.Getenv("PATH")
 			fakeTool(t, "ffprobe", script)
-			if n, err := s.Scan(t.Context()); n != 0 || err == nil {
-				t.Fatalf("scan with a broken tool: %d %v", n, err)
+			n, err := s.Scan(t.Context())
+			if _, ok := err.(ScanRefused); ok || n != 0 || err == nil {
+				t.Errorf("scan with a broken tool: %d %v", n, err)
 			}
 			t.Setenv("PATH", path)
 			if n, err := s.Scan(t.Context()); n != 1 || err != nil {
@@ -371,13 +375,13 @@ func TestUnreadFolderIsNoFinishedScan(t *testing.T) {
 	}
 	s, _ := testStore(t)
 	defer s.Close()
-	closed := filepath.Join(s.InputPath, "closed")
+	closed := filepath.Join(s.InputPath, "Album.flac")
 	if err := os.Mkdir(closed, 0); err != nil {
 		t.Fatal(err)
 	}
 	defer os.Chmod(closed, 0700)
 	_, err := s.Scan(t.Context())
-	if _, ok := err.(ScanRefused); ok || !errors.Is(err, os.ErrPermission) {
+	if _, ok := err.(ScanRefused); ok || err == nil {
 		t.Fatalf("a scan that did not read a folder reports %v", err)
 	}
 	// The pass that ends the traversal is not the one that met the folder.
@@ -395,5 +399,60 @@ func TestUnreadFolderIsNoFinishedScan(t *testing.T) {
 	_, err = s.Scan(t.Context())
 	if _, ok := err.(ScanRefused); ok || err == nil || s.Discovery().State != "error" {
 		t.Fatalf("a later pass forgot the unread folder: %v", err)
+	}
+}
+
+func TestUncheckedFileIsNoFinishedScan(t *testing.T) {
+	for name, damage := range map[string]func(t *testing.T, s *Store, src string){
+		"unreadable file": func(t *testing.T, _ *Store, src string) {
+			if err := os.Chmod(src, 0); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"full staging disk": func(t *testing.T, _ *Store, _ string) {
+			copyFile := copyScanSource
+			t.Cleanup(func() { copyScanSource = copyFile })
+			copyScanSource = func(context.Context, *os.Root, string, string) (string, *os.File, error) {
+				return "", nil, &os.PathError{Op: "write", Path: "copy", Err: syscall.ENOSPC}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			// A real refusal beside it must not hide the failure.
+			if err := os.WriteFile(filepath.Join(s.InputPath, "z.flac"), []byte("no audio"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Scan(t.Context()); err == nil {
+				t.Fatal("the scan accepted a file without audio")
+			}
+			damage(t, s, source(t, s, "flac"))
+			_, err := s.Scan(t.Context())
+			if _, ok := err.(ScanRefused); ok || err == nil || s.Discovery().Errors != 2 {
+				t.Fatalf("the scan reports %v: %+v", err, s.Discovery())
+			}
+		})
+	}
+}
+
+// Only TagLib refuses this file, with the error that it also gives for a file
+// that it cannot open.
+func TestDamagedTagsAreRememberedRefusal(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	if err := os.WriteFile(filepath.Join(s.InputPath, "a.m4a"), []byte("no audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fakeTool(t, "ffprobe", `echo '{"streams":[{"codec_name":"aac","codec_type":"audio","sample_rate":"44100","channels":2}],"format":{"duration":"1","format_name":"mov"}}'`)
+	copies := countCopies(t, s)
+	for range 2 {
+		_, err := s.Scan(t.Context())
+		if refused, ok := err.(ScanRefused); !ok || refused.Files != 1 || !strings.Contains(err.Error(), "invalid file") {
+			t.Fatalf("scan: %v", err)
+		}
+	}
+	if n := copies(); n != 1 {
+		t.Fatalf("%d copies, want 1", n)
 	}
 }

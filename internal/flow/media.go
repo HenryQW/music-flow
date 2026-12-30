@@ -294,17 +294,22 @@ func readMetadata(p string) (Metadata, error) {
 	return readMetadataContext(context.Background(), p)
 }
 
+// tagLibError is a failure that TagLib gives no cause for.
+type tagLibError struct{ error }
+
+func (e tagLibError) Unwrap() error { return e.error }
+
 func readMetadataContext(ctx context.Context, p string) (Metadata, error) {
 	tags, e := taglib.ReadTags(p)
 	if e != nil {
-		return Metadata{}, e
+		return Metadata{}, tagLibError{e}
 	}
 	if e = validateTags(tags); e != nil {
 		return Metadata{}, e
 	}
 	art, e := taglib.ReadImage(p)
 	if e != nil {
-		return Metadata{}, e
+		return Metadata{}, tagLibError{e}
 	}
 	if e = checkSourceArtwork(ctx, art); e != nil {
 		return Metadata{}, e
@@ -379,7 +384,7 @@ func checkFailed(e error) bool {
 	}
 	// FFmpeg shows a system error only as text.
 	text := strings.ToLower(e.Error())
-	for _, system := range []syscall.Errno{syscall.ENOMEM, syscall.EIO, syscall.EMFILE, syscall.ENFILE, syscall.ENOSPC, syscall.EAGAIN, syscall.ESTALE} {
+	for _, system := range []syscall.Errno{syscall.ENOMEM, syscall.EIO, syscall.EMFILE, syscall.ENFILE, syscall.ENOSPC, syscall.EAGAIN, syscall.ESTALE, syscall.EACCES, syscall.EPERM, syscall.ENOENT} {
 		if strings.Contains(text, system.Error()) {
 			return true
 		}

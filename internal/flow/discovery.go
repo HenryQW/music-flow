@@ -30,12 +30,14 @@ const DiscoveryInterval = 5 * time.Minute
 // Discovery records a traversal, not import completion. Cursor is the last
 // attempted path in WalkDir order. Errors belong to the whole traversal.
 // Only a traversal that reaches its end without errors sets LastComplete.
+// Refused is the part of Errors that a file itself caused.
 type Discovery struct {
 	State, Problem                 string
 	Cursor                         string `json:"-"`
 	Visited, Changed, Errors       int
 	Started, Updated, LastComplete time.Time
 	Outputs                        OutputDiscovery
+	Refused                        int `json:",omitempty"`
 }
 
 // JSON text replaces invalid UTF-8 bytes. Store the filesystem cursor as
@@ -250,7 +252,8 @@ func (s *Store) Scan(ctx context.Context) (n int, e error) {
 	return n, errors.Join(outputErr, e, hintErr)
 }
 
-// ScanRefused reports a traversal that reached its end but refused files.
+// ScanRefused reports a traversal that reached its end and checked each file,
+// but refused some of them.
 // Scan returns it alone only when nothing else failed.
 type ScanRefused struct {
 	Files  int
@@ -337,7 +340,6 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		entries++
 		if walkErr != nil {
 			d.Cursor = rel
-			broken = cmp.Or(broken, walkErr) // Files below this folder stay unread.
 			return errors.Join(refuse(rel, walkErr), s.saveDiscovery(d))
 		}
 		if entry.IsDir() {
@@ -385,6 +387,9 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 				fileErr = fmt.Errorf("the check of this file did not finish in time; slow storage or a very large file can cause this: %w", fileErr)
 			}
 			refusalErr = refuse(rel, fileErr)
+			if errors.As(fileErr, new(fileRefusal)) {
+				d.Refused++
+			}
 			if r, ok := s.refused[rel]; ok {
 				r.traversal = d.Started
 				s.refused[rel] = r
@@ -408,15 +413,9 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		}
 		return saveErr
 	})
-	refused, unread := 0, 0
 	if e == nil {
 		// Drop refusals left from earlier traversals.
 		_, e = s.db.Exec("DELETE FROM scan_refusals WHERE traversal<>?", d.Started.UnixNano())
-		if e == nil {
-			// An earlier pass can have met an unread folder. Only audio files are refused as files.
-			e = s.db.QueryRow(`SELECT count(*), count(*) FILTER (WHERE name NOT LIKE '%.m4a' AND name NOT LIKE '%.mp3' AND name NOT LIKE '%.flac' AND name NOT LIKE '%.wav')
-				FROM (SELECT CAST(path AS TEXT) name FROM scan_refusals)`).Scan(&refused, &unread)
-		}
 		maps.DeleteFunc(s.refused, func(_ string, r refusedFile) bool { return !r.traversal.Equal(d.Started) })
 	} else if ctx.Err() != nil && outer.Err() == nil && !errors.Is(e, errScanHeld) && !errors.Is(e, errScanNotInspected) {
 		e = errScanPartial
@@ -448,11 +447,8 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	if e != nil {
 		return count, errors.Join(e, broken)
 	}
-	if unread > 0 && broken == nil {
-		broken = fmt.Errorf("folders that could not be read: %d", unread)
-	}
-	if refused > 0 && broken == nil {
-		return count, ScanRefused{refused, d.Problem}
+	if d.Errors > 0 && d.Refused == d.Errors && broken == nil {
+		return count, ScanRefused{d.Refused, d.Problem}
 	}
 	if d.Errors > 0 {
 		return count, errors.Join(fmt.Errorf("scan has %d errors; latest: %s", d.Errors, d.Problem), broken)
@@ -664,7 +660,7 @@ func scanHashOpened(ctx context.Context, f *os.File) (hash string, witness fs.Fi
 		return "", nil, e
 	}
 	if before.Size() > maxScanFileBytes {
-		return "", nil, safetyHold{errors.New("file exceeds 512 MiB")}
+		return "", nil, safetyHold{fileRefusal{errors.New("file exceeds 512 MiB")}}
 	}
 	contents := &io.LimitedReader{R: f, N: maxScanFileBytes + 1}
 	h, e := digest(contextReader{ctx, contents})
@@ -672,7 +668,7 @@ func scanHashOpened(ctx context.Context, f *os.File) (hash string, witness fs.Fi
 		return "", nil, e
 	}
 	if contents.N == 0 {
-		return "", nil, safetyHold{errors.New("file exceeds 512 MiB")}
+		return "", nil, safetyHold{fileRefusal{errors.New("file exceeds 512 MiB")}}
 	}
 	after, e := f.Stat()
 	if e != nil {
@@ -703,6 +699,49 @@ func (s *Store) scanFile(ctx context.Context, rel, ext string) (bool, error) {
 	return s.inspectSource(ctx, rel, ext, nil)
 }
 
+// fileRefusal marks an error that the file itself causes, and no failed check.
+type fileRefusal struct{ error }
+
+func (e fileRefusal) Unwrap() error { return e.error }
+
+// checkCopy inspects the private copy of a source with this hash.
+func checkCopy(ctx context.Context, snapshot, hash string) (info audioInfo, m Metadata, e error) {
+	if info, e = inspect(ctx, snapshot); e == nil {
+		m, e = readMetadataContext(ctx, snapshot)
+	}
+	// TagLib gives one error for a damaged file and for a file that it cannot
+	// open. Only a failure between two good reads of the copy is about the file.
+	if errors.As(e, new(tagLibError)) {
+		if e = sameCopy(ctx, snapshot, hash); e == nil {
+			if m, e = readMetadataContext(ctx, snapshot); errors.As(e, new(tagLibError)) {
+				if readErr := sameCopy(ctx, snapshot, hash); readErr != nil {
+					e = readErr
+				}
+			}
+		}
+	}
+	if e != nil && ctx.Err() == nil && !checkFailed(e) {
+		e = fileRefusal{e}
+	}
+	return info, m, e
+}
+
+func sameCopy(ctx context.Context, snapshot, hash string) error {
+	f, e := os.Open(snapshot)
+	if e != nil {
+		return fmt.Errorf("cannot read the private copy: %w", e)
+	}
+	defer f.Close()
+	actual, e := digest(contextReader{ctx, f})
+	if e == nil && actual != hash {
+		e = syscall.EIO
+	}
+	if e != nil {
+		return fmt.Errorf("cannot read the private copy: %w", e)
+	}
+	return nil
+}
+
 // refusedFile remembers why the content of one source was refused, so that an
 // unchanged file needs no new private copy. It is lost at a restart: another
 // release can accept more files.
@@ -713,6 +752,9 @@ type refusedFile struct {
 	// traversal is the start of the last one that refused the file.
 	traversal time.Time
 }
+
+// copyScanSource is replaced only by a test that simulates a full disk.
+var copyScanSource = copySourceTracked
 
 type scanCleanupError struct{ error }
 
@@ -734,7 +776,7 @@ func classifyScannedOutput(f OwnedFile, actual string, err error) (hold, inconcl
 
 func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *LidarrHint) (saved bool, resultErr error) {
 	if !utf8.ValidString(rel) {
-		return false, errors.New("source path is not valid UTF-8; skipped without saving a job")
+		return false, fileRefusal{errors.New("source path is not valid UTF-8; skipped without saving a job")}
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(ctx, statWitnessKey{}, &statWitness{db: s.db}), 30*time.Second)
 	defer cancel()
@@ -840,19 +882,16 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 				}
 			}
 		}()
-		copied, created, e := copySourceTracked(ctx, s.input, rel, snapshot)
+		copied, created, e := copyScanSource(ctx, s.input, rel, snapshot)
 		if e != nil {
 			return false, e
 		}
 		if copied != sourceHash {
 			return false, errSourceChangedBeforeInspection
 		}
-		info, e := inspect(ctx, snapshot)
-		if e == nil {
-			m, e = readMetadataContext(ctx, snapshot)
-		}
-		if e != nil {
-			if ctx.Err() == nil && !checkFailed(e) {
+		var info audioInfo
+		if info, m, e = checkCopy(ctx, snapshot, sourceHash); e != nil {
+			if errors.As(e, new(fileRefusal)) {
 				if s.refused == nil {
 					s.refused = make(map[string]refusedFile)
 				}
