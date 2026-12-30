@@ -159,7 +159,7 @@
 {{template "job-list" .}}
 {{end}}
 
-{{define "problem"}}{{if .Submitted}}<p>The Back button of your browser returns to the form with the text that you entered.</p>{{end}}
+{{define "problem"}}{{if .Submitted}}<p>Your browser can also go back to the form, but not each browser keeps the text that you entered.</p>{{end}}
 <div class="form-actions"><a class="btn btn-secondary" href="{{.Back}}">Back</a>{{if ne .Back "/jobs"}}<a class="btn btn-ghost" href="/jobs">Open Jobs</a>{{end}}</div>{{end}}
 
 {{define "provider-recovery"}}{{range .ProviderHolds}}{{if not .Unreadable}}<form class="panel" method="post" action="/providers/cooldown/recover" aria-label="Recover {{.Name}} cooldown">

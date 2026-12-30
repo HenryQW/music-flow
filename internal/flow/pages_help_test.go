@@ -74,6 +74,65 @@ func TestApprovalReusesTheHashOfAnUnchangedSource(t *testing.T) {
 	}
 }
 
+// A slow disk must not hold the lock, and the check under the lock must use the
+// early read also on a file system without a saved hash.
+func TestApprovalReadsTheSourceBeforeTheLock(t *testing.T) {
+	settleNow(t)
+	s, _ := testStore(t)
+	defer s.Close()
+	source(t, s, "flac")
+	if n, err := s.Scan(t.Context()); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	j := mustJob(t, s)
+	rows := func() (n int) {
+		if err := s.db.QueryRow("SELECT COUNT(*) FROM file_witness WHERE path=?", j.Source).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := s.db.Exec("DELETE FROM file_witness"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	s.mu.Lock()
+	go func() {
+		done <- s.Approve(j.ID, j.Revision, metadata(), "Synthetic evidence", false, false, false, true, 1)
+	}()
+	for end := time.Now().Add(20 * time.Second); rows() == 0 && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	read := rows()
+	s.mu.Unlock()
+	if err := <-done; err != nil || read != 1 {
+		t.Fatalf("%d reads before the lock, %v", read, err)
+	}
+	early, _ := s.earlySourceHash(j.ID).Value(earlyHashesKey{}).(earlyHashes)
+	if early.root != s.input || early.files[j.Source].hash != j.SourceHash {
+		t.Fatalf("the early read is not handed over: %+v", early)
+	}
+}
+
+// Exactly one page of hits must not offer an older page that is empty.
+func TestJobFilterEndsAtTheLastHit(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	for i := range 130 {
+		j := Job{Source: strings.Repeat("a", i+1) + ".flac", SourceHash: "h", State: "skipped", Proposed: metadata()}
+		if i >= 30 {
+			j.State = "review"
+		}
+		if err := s.save(&j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := 0
+	next, err := s.VisitJobsFiltered(t.Context(), 0, JobFilter{State: "review"}, func(Job, string, string) { n++ })
+	if err != nil || n != 100 || next != 0 {
+		t.Fatalf("%d jobs, next page %d, %v", n, next, err)
+	}
+}
+
 func TestJobFilterCountsAndPages(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
@@ -184,6 +243,23 @@ func TestFutureReleaseDateNeedsAPerson(t *testing.T) {
 			t.Errorf("%q gives %q", date, got)
 		}
 	}
+	// The reviewed date counts, not the tag that it replaces.
+	draft := &RecordingObservation{DateChoice: &ReleaseDateChoice{Date: "2019"}}
+	j.RecordingSearch = &RecordingSearch{Selected: draft}
+	j.Proposed.Tags["DATE"] = []string{"2099"}
+	if got := j.FutureDate(now); got != "" {
+		t.Errorf("the MusicBrainz date replaces %q", got)
+	}
+	draft.ITunesDateReview = &ITunesDateReview{Date: "2098", Resolution: &ITunesDateResolution{Winner: "iTunes"}}
+	if got := j.FutureDate(now); got != "2098" {
+		t.Errorf("iTunes date: %q", got)
+	}
+	draft.ITunesDateReview.Resolution.Winner = "MusicBrainz"
+	draft.DateChoice.Date, j.Proposed.Tags["DATE"] = "2097", []string{"2019"}
+	if got := j.FutureDate(now); got != "2097" {
+		t.Errorf("MusicBrainz date: %q", got)
+	}
+	j.RecordingSearch = nil
 	j.Proposed.Tags["DATE"] = []string{"2999"}
 	if r := coreRule(j, slices.Clone(defaultPriorityOrder)); r.Pass || !strings.Contains(r.Reason, "2999 is in the future") {
 		t.Errorf("automatic approval accepts the date: %+v", r)

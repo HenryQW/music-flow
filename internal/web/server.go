@@ -37,6 +37,7 @@ type session struct {
 }
 type Server struct {
 	store                             *flow.Store
+	routes                            *http.ServeMux
 	templates                         *template.Template
 	password                          [32]byte
 	lidarr                            LidarrConfig
@@ -512,6 +513,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 		return nil, e
 	}
 	mux := http.NewServeMux()
+	s.routes = mux
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /login", s.loginPage)
@@ -767,7 +769,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			case "/review/search-variant/preview", "/approve", "/approve/next", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/album-title", "/review/recordings/album-artist", "/review/recordings/date", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
 				"/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles",
 				"/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships",
-				"/review/classification", "/review/initial", "/review/save-primary", "/review/qqmusic":
+				"/review/classification", "/review/initial", "/review/save-primary", "/review/itunes-fields", "/review/qqmusic":
 				limit = (128 << 10) + 2*3*(64*512+2*63)
 			case "/review/qqmusic/select":
 				// Every button sends the ordinary fields and up to 64 KiB of lyric text.
@@ -935,7 +937,9 @@ func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) htt
 			return
 		}
 		if r.Method == "POST" && !equal(r.FormValue("csrf"), ss.CSRF) {
-			http.Error(w, "Form expired. Reload the page before trying again."+warning, 403)
+			s.withProblemPage(w, r, ss.CSRF, func(w http.ResponseWriter, _ *http.Request, _ string) {
+				http.Error(w, "Form expired. Reload the page before trying again."+warning, 403)
+			})
 			return
 		}
 		s.withProblemPage(w, r, ss.CSRF, next)

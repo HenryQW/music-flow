@@ -18,7 +18,7 @@ const (
 // AutomationRuleVersion names the completion and identity rules that a dry-run
 // evaluates. Change it whenever a rule or threshold changes, so recorded
 // results from older rules are never read as current.
-const AutomationRuleVersion = 5
+const AutomationRuleVersion = 6
 
 const automationPolicySchema = `
 CREATE TABLE IF NOT EXISTS automation_policy(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision > 0),

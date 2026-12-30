@@ -13,8 +13,18 @@ func (j Job) FutureDate(now time.Time) string {
 		m = j.Approved
 	}
 	values := m.Tags["DATE"]
-	if j.DraftDate != nil {
-		values = j.DraftDate.Correction.Values
+	if j.Fresh() {
+		// The same order as applyITunesDate.
+		itunes := j.ITunesDateReview()
+		choice := j.RecordingDateChoice()
+		switch {
+		case itunes != nil && itunes.Resolution != nil && itunes.Resolution.Winner == "iTunes":
+			values = []string{itunes.Date}
+		case j.DraftDate != nil:
+			values = j.DraftDate.Correction.Values
+		case choice != nil:
+			values = []string{choice.Date}
+		}
 	}
 	for _, v := range values {
 		if len(v) >= 4 {

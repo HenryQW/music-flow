@@ -43,6 +43,21 @@ func TestRefusalIsAPageWithAWayBack(t *testing.T) {
 			t.Fatalf("%s: %d %.400s", referer, w.Code, body)
 		}
 	}
+	// A form that answered at its own address has no page there.
+	csrf := f.form(t).Get("csrf")
+	refused := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {"999"}}
+	if w := f.browse("POST", "/review/lookup", refused, "http://localhost:8080/review/lookup"); w.Code < 400 || !strings.Contains(w.Body.String(), `href="/review?id=1">Back</a>`) {
+		t.Fatalf("back to a form address: %d %.600s", w.Code, w.Body.String())
+	}
+	refused.Set("csrf", "old")
+	if w := f.browse("POST", "/review/lookup", refused, "http://localhost:8080/review?id=1"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Form expired") || !strings.Contains(w.Body.String(), `href="/review?id=1">Back</a>`) {
+		t.Fatalf("expired form: %d %.600s", w.Code, w.Body.String())
+	}
+	// The whole review form is sent, so the same size must pass as for the other buttons.
+	large := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {"999"}, "note": {strings.Repeat("字", 18000)}}
+	if w := f.browse("POST", "/review/itunes-fields", large, ""); strings.Contains(w.Body.String(), "too large") {
+		t.Fatalf("a large form: %d", w.Code)
+	}
 	if w := f.request("GET", two, "", ""); w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "<html") {
 		t.Fatalf("a script got a page: %d", w.Code)
 	}

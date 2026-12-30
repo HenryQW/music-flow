@@ -63,6 +63,9 @@ type mbSongCredit struct {
 	}
 }
 
+// mbLinkedLimit is the most releases that MusicBrainz lists with one recording.
+const mbLinkedLimit = 25
+
 func (c *MusicBrainz) song(ctx context.Context, id string) (mbSong, error) {
 	unreadable := &ProviderError{"MusicBrainz returned data that could not be read."}
 	body, err := c.get(ctx, "/ws/2/recording/"+id+"?"+url.Values{"inc": {"artist-credits releases aliases"}, "fmt": {"json"}}.Encode())
@@ -89,17 +92,68 @@ func (c *MusicBrainz) song(ctx context.Context, id string) (mbSong, error) {
 
 // artistSeparator splits the text of several artists. Both sides are split in
 // the same way, so a name that holds one of these signs still compares equal.
-var artistSeparator = regexp.MustCompile(`(?i)\s*[/;,&+、，；／＆]\s*|\s+(?:feat|ft|featuring|with|vs|x)\.?\s+`)
+var artistSeparator = regexp.MustCompile(`(?i)\s*[/;,&+×、，；／＆]\s*|[\s(（\[［【]+(?:(?:feat|ft)\.\s*|(?:feat|ft|featuring|with|vs\.?|x|and)\s+)`)
 
-func artistNames(values ...string) (names []string) {
+const openBrackets, closeBrackets = "(（[［【", ")）]］】"
+
+// artistNames returns the spellings of each name in the values: the whole name,
+// also when a separator cut a pair of brackets, and the name without brackets.
+func artistNames(values ...string) (names [][]string) {
 	for _, value := range values {
 		for _, name := range artistSeparator.Split(words(value), -1) {
-			if name = words(stripMatchBrackets(name)); name != "" {
-				names = append(names, name)
+			opened, closed := 0, 0
+			for _, r := range name {
+				if strings.ContainsRune(openBrackets, r) {
+					opened++
+				} else if strings.ContainsRune(closeBrackets, r) {
+					closed++
+				}
+			}
+			if closed > opened {
+				name = strings.TrimRight(name, closeBrackets+" ")
+			}
+			var spellings []string
+			add := func(v string) {
+				if v = words(v); v != "" && !slices.Contains(spellings, v) {
+					spellings = append(spellings, v)
+				}
+			}
+			add(name)
+			add(stripMatchBrackets(name))
+			if opened > closed {
+				add(name[:strings.LastIndexAny(name, openBrackets)])
+			}
+			if len(spellings) > 0 {
+				names = append(names, spellings)
 			}
 		}
 	}
 	return names
+}
+
+var (
+	bracketText = regexp.MustCompile(`[(（\[［【]([^()（）\[\]［］【】]*)[)）\]］】]`)
+	guestText   = regexp.MustCompile(`(?i)^\s*(?:feat|ft|featuring|with)\b`)
+	bracketWord = regexp.MustCompile(`\p{Han}|\p{N}+|[^\p{Han}\P{L}]+`)
+)
+
+// bracketsDiffer reports two titles whose brackets name different things, such
+// as "(No. 1)" and "(No. 2)". One text inside the other, such as "(Live)" and
+// "(Live 2001)", is no difference, and the names of guests do not count.
+func bracketsDiffer(a, b string) bool {
+	parts := func(title string) (found []string) {
+		for _, m := range bracketText.FindAllStringSubmatch(title, -1) {
+			if !guestText.MatchString(m[1]) {
+				found = append(found, bracketWord.FindAllString(strings.ToLower(m[1]), -1)...)
+			}
+		}
+		return found
+	}
+	within := func(all, some []string) bool {
+		return !slices.ContainsFunc(some, func(v string) bool { return !slices.Contains(all, v) })
+	}
+	left, right := parts(a), parts(b)
+	return !within(left, right) && !within(right, left)
 }
 
 // matchedSong looks up the recording and compares the file with it. e is the
@@ -145,8 +199,9 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	artists := j.Proposed.Tags["ARTIST"]
 	folded := scriptFold{}
 	texts := append([]string{title, r.Title, album}, albums...)
-	texts = append(texts, artistNames(artists...)...)
-	for _, spellings := range credited {
+	names := artistNames(artists...)
+	texts = append(append(texts, artists...), credit.String())
+	for _, spellings := range append(slices.Clone(names), credited...) {
 		texts = append(texts, spellings...)
 	}
 	// Without the converter, Simplified and Traditional text can look different.
@@ -160,7 +215,7 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 			return matchFieldUnknown
 		case same(folded.of(file), folded.of(match)):
 			return matchFieldSame
-		case autoTitlePlausible(folded.of(file), folded.of(match)):
+		case autoTitlePlausible(folded.of(file), folded.of(match)) && !bracketsDiffer(folded.of(file), folded.of(match)):
 			return matchFieldSimilar
 		}
 		return matchFieldDiffers
@@ -169,24 +224,26 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	song.Fields = append(song.Fields, AutoMatchField{"Title", title, r.Title, compare(title, r.Title)})
 
 	state := matchFieldUnknown
-	if names := artistNames(artists...); len(names) > 0 {
-		known := func(spellings []string, name string) bool {
-			return slices.ContainsFunc(spellings, func(v string) bool { return same(folded.of(v), folded.of(name)) })
+	if len(names) > 0 {
+		known := func(spellings []string, name ...string) bool {
+			return slices.ContainsFunc(spellings, func(v string) bool {
+				return slices.ContainsFunc(name, func(n string) bool { return same(folded.of(v), folded.of(n)) })
+			})
 		}
 		// A credit such as "A & B" can be one artist or two, so the parts count too.
 		parts := append([][]string{}, credited...)
 		for _, spellings := range credited {
 			if split := artistNames(spellings[0]); len(split) > 1 {
+				parts = append(parts, split...)
 				for _, name := range split {
-					parts = append(parts, []string{name})
+					texts = append(texts, name...)
 				}
-				texts = append(texts, split...)
 			}
 		}
 		_ = folded.add(ctx, texts...)
 		found, missing := 0, 0
 		for _, name := range names {
-			if slices.ContainsFunc(parts, func(spellings []string) bool { return known(spellings, name) }) {
+			if slices.ContainsFunc(parts, func(spellings []string) bool { return known(spellings, name...) }) {
 				found++
 			} else {
 				missing++
@@ -194,13 +251,13 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 		}
 		absent := 0
 		for _, spellings := range credited {
-			if !slices.ContainsFunc(names, func(name string) bool { return known(spellings, name) }) {
+			if !slices.ContainsFunc(names, func(name []string) bool { return known(spellings, name...) }) {
 				absent++
 			}
 		}
 		whole := slices.ContainsFunc(credited, func(spellings []string) bool { return known(spellings, strings.Join(artists, " / ")) })
 		switch {
-		case whole && len(credited) == 1, missing == 0 && absent == 0:
+		case whole && len(credited) == 1, missing == 0 && absent == 0, known([]string{credit.String()}, strings.Join(artists, " / ")):
 			state = matchFieldSame
 		case found > 0 && (missing == 0 || absent == 0):
 			state = matchFieldSimilar
@@ -220,6 +277,9 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 			}
 		}
 		field.Match, field.State = albums[best], compare(album, albums[best])
+		if field.State == matchFieldDiffers && len(r.Releases) >= mbLinkedLimit {
+			field.State = matchFieldUnknown // The album can be one that the answer left out.
+		}
 		if more := len(albums) - 1; more > 0 {
 			field.Match += fmt.Sprintf(" (and %d more)", more)
 		}

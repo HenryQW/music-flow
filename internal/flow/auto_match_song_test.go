@@ -2,6 +2,7 @@ package flow
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -21,6 +22,8 @@ func songAnswer(t *testing.T, raw string) mbSong {
 func TestAutoMatchSongComparesTheTags(t *testing.T) {
 	const answer = `{"id":"` + mbRecording + `","title":"測試樂章","length":200000,"artist-credit":[{"name":"合成樂隊","joinphrase":"","artist":{"name":"合成樂隊","aliases":[{"name":"Synthetic Band"}]}}],"releases":[{"title":"第一張專輯"},{"title":"第二張專輯"}]}`
 	const duet = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"One & Two","joinphrase":" feat. ","artist":{"name":"One & Two"}},{"name":"Three","joinphrase":"","artist":{"name":"Three"}}]}`
+	const guests = `{"id":"` + mbRecording + `","title":"Song (No. 1)","artist-credit":[{"name":"Alpha","joinphrase":" feat. ","artist":{"name":"Alpha"}},{"name":"Beta","joinphrase":" & ","artist":{"name":"Beta"}},{"name":"Gamma","joinphrase":"","artist":{"name":"Gamma"}}]}`
+	const bracket = `{"id":"` + mbRecording + `","title":"Song (Live)","artist-credit":[{"name":"(G)Group","joinphrase":" feat. ","artist":{"name":"(G)Group"}},{"name":"Beta","joinphrase":"","artist":{"name":"Beta"}}]}`
 	for _, tc := range []struct {
 		name, answer  string
 		title, artist []string
@@ -39,6 +42,14 @@ func TestAutoMatchSongComparesTheTags(t *testing.T) {
 		{"one text for all singers", duet, []string{"Song"}, []string{"One, Two feat. Three"}, "", "same similar unknown unknown", ""},
 		{"exact names", duet, []string{"Song"}, []string{"One & Two", "Three"}, "", "same similar unknown unknown", ""},
 		{"first singer only", duet, []string{"Song"}, []string{"One"}, "", "same similar unknown unknown", ""},
+		{"guests in brackets", guests, []string{"Song (No. 1)"}, []string{"Alpha (feat. Beta & Gamma)"}, "", "same same unknown unknown", ""},
+		{"guests in wide brackets", guests, []string{"Song (No.1)"}, []string{"Alpha（feat. Beta、Gamma）"}, "", "similar same unknown unknown", ""},
+		{"no space after feat.", guests, []string{"Song (No. 1) [feat. Beta]"}, []string{"Alpha feat.Beta × Gamma"}, "", "similar same unknown unknown", ""},
+		{"and for a sign", guests, []string{"Song"}, []string{"Alpha and Beta and Gamma"}, "", "similar same unknown unknown", ""},
+		{"another singer in the brackets", guests, []string{"Song (No. 2)"}, []string{"Delta (feat. Beta & Gamma)"}, "", "differs differs unknown unknown", "title and artist"},
+		{"another number", guests, []string{"Song (No. 12)"}, []string{"Alpha"}, "", "differs similar unknown unknown", "title"},
+		{"brackets in a name", bracket, []string{"Song (Live 2001)"}, []string{"(G)Group feat. Beta"}, "", "similar same unknown unknown", ""},
+		{"brackets in a name, two values", bracket, []string{"Song (Night)"}, []string{"(G)Group", "Beta"}, "", "differs same unknown unknown", "title"},
 		{"one right and one wrong singer", duet, []string{"Song"}, []string{"Three", "Four"}, "", "same differs unknown unknown", "artist"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,6 +66,22 @@ func TestAutoMatchSongComparesTheTags(t *testing.T) {
 				t.Fatalf("states %q, warnings %v; want %q, %q\n%+v", got, song.Warnings(), tc.states, tc.warn, song.Fields)
 			}
 		})
+	}
+}
+
+// MusicBrainz cuts the list of releases, so a missing album proves nothing then.
+func TestAutoMatchSongWithACutReleaseList(t *testing.T) {
+	r := songAnswer(t, `{"id":"`+mbRecording+`","title":"Song","artist-credit":[{"name":"Alpha","joinphrase":""}]}`)
+	r.Releases = append(r.Releases, struct{ Title string }{"First"})
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"ALBUM": {"Other"}}}}
+	for _, want := range []string{matchFieldDiffers, matchFieldUnknown} {
+		song, err := compareSong(t.Context(), j, mbRecording, r, nil)
+		if err != nil || song.Fields[2].State != want {
+			t.Fatalf("%d releases: %+v %v", len(r.Releases), song, err)
+		}
+		for len(r.Releases) < 25 {
+			r.Releases = append(r.Releases, struct{ Title string }{fmt.Sprintf("Release %d", len(r.Releases))})
+		}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -56,15 +57,22 @@ func (s *Server) withProblemPage(w http.ResponseWriter, r *http.Request, csrf st
 		message = "This page or track does not exist."
 	}
 	w.Header().Del("Content-Length")
-	s.render(w, Page{Title: "Request not completed", CSRF: csrf, Error: message, Back: backLink(r), Submitted: r.Method == http.MethodPost}, held.status, "")
+	s.render(w, Page{Title: "Request not completed", CSRF: csrf, Error: message, Back: s.backLink(r), Submitted: r.Method == http.MethodPost}, held.status, "")
 }
 
-// backLink is the page of this app that sent the request.
-func backLink(r *http.Request) string {
+// backLink is the page of this app that sent the request. Some forms answer at
+// their own address, which has no page to go back to; the track is the next best.
+func (s *Server) backLink(r *http.Request) string {
 	from, err := url.Parse(r.Referer())
 	if err != nil || from.Host != r.Host || !strings.HasPrefix(from.Path, "/") || strings.HasPrefix(from.Path, "//") || from.Path == "/login" ||
 		(r.Method == http.MethodGet && from.RequestURI() == r.URL.RequestURI()) {
 		return "/jobs"
 	}
-	return from.RequestURI()
+	if _, page := s.routes.Handler(&http.Request{Method: http.MethodGet, Host: r.Host, URL: from}); page != "" {
+		return from.RequestURI()
+	}
+	if id, err := strconv.ParseInt(r.FormValue("id"), 10, 64); err == nil && id > 0 && strings.HasPrefix(from.Path, "/review/") {
+		return "/review?id=" + strconv.FormatInt(id, 10)
+	}
+	return "/jobs"
 }

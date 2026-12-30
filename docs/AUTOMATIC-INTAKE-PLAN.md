@@ -104,6 +104,8 @@ The evaluator shares one Lidarr queue snapshot per discovery pass. A job that ex
 
 The evaluator rechecks the policy before sending each request. Turning dry-run off can wait for an admitted request to reach response headers or time out. The current rules require renewed dry-run consent. Results remain available in pages of up to 1,000 jobs. The report labels counts that cover only the current page.
 
+Rules version 6 also refuses a release date whose year is in the future. It requires renewed consent for dry-run and active mode.
+
 Rules version 4 requires renewed dry-run consent. The consent describes MusicBrainz and Lidarr requests and the possible transfer of an AcoustID fingerprint and duration.
 
 The folder check compares ordered album-artist values and includes skipped peers with a saved approval. A same-identity review can keep unchanged approved album values. The edition check rejects incomplete layouts and duplicate disc positions, track positions or release-track identifiers.
