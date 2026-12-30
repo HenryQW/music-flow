@@ -60,6 +60,9 @@ func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchRes
 		} else if selected := j.Selection(); selected != nil {
 			c.Chosen = selected.UniqueTrack && key == itunesCandidateKey(selected.Store, selected.Candidate)
 		}
+		if result.Song != nil && key == "MusicBrainz:"+result.Song.ID && !c.Usable && c.Title == "" {
+			continue // An identifier gave this match. Its names are in the comparison.
+		}
 		choices = append(choices, c)
 	}
 	compareChoices(ctx, j, choices)

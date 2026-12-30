@@ -137,6 +137,9 @@ func TestAutoMatchWarnsOfAnotherSinger(t *testing.T) {
 		if got.Status != "matched" || got.Song == nil || got.Song.Fields[0].Match != "合成曲" || got.Song.Fields[1].File != "Cover singer" || got.Song.Fields[1].Match != "甲" || strings.Join(got.Song.Warnings(), "") != "artist" {
 			t.Fatalf("release %t: %+v, song %+v", withRelease, got, got.Song)
 		}
+		if list, err := s.AutoMatchChoices(t.Context(), mustJob(t, s), got); err != nil || len(list) != 0 {
+			t.Fatalf("the match is a candidate without names too: %+v %v", list, err)
+		}
 		var listed string
 		if _, _, err := s.VisitReviewPage(0, func(item ReviewListItem) { listed = item.MatchDiffers }); err != nil || listed != "artist" {
 			t.Fatalf("Review list says %q: %v", listed, err)
