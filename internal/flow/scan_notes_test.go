@@ -40,6 +40,7 @@ func TestReasonKeepsRealFileNames(t *testing.T) {
 	}
 	for text, want := range map[string]string{
 		"open Tour.staging/Song one.flac: denied":                            "open Tour.staging/Song one.flac: denied",
+		"open Demo.staging/job-1-2.flac: denied":                             "open Demo.staging/job-1-2.flac: denied",
 		"mkdirat .staging/scan-" + op + ": denied":                           "mkdirat the private copy: denied",
 		"open " + s.OutputPath + "/.staging/job-7-123/source.flac: denied":   "open the private copy: denied",
 		"[flac @ 0xaaab23d3fcd0] " + s.OutputPath + "/.staging/x/a.mp3: bad": "[flac] the private copy: bad",
@@ -115,7 +116,6 @@ echo "[mp4 @ 0xaaab23d3fcd0] $last: synthetic failure" >&2; exit 1`)
 	}
 }
 
-// fakeTool puts a shell script before the media tool with this name.
 func fakeTool(t *testing.T, name, script string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -179,18 +179,30 @@ func TestUnchangedRefusedFileCostsNoCopy(t *testing.T) {
 	if n, err := s.Scan(t.Context()); n != 1 || err != nil {
 		t.Fatalf("scan after the repair: %d %v", n, err)
 	}
+	if len(s.refused) != 0 {
+		t.Fatalf("the service still remembers %d repaired files", len(s.refused))
+	}
 }
 
-// A stopped or missing tool says nothing about the file.
 func TestToolFailureIsNoRememberedRefusal(t *testing.T) {
 	for name, script := range map[string]string{
 		"killed":  "kill -9 $$",
 		"missing": "exit 127",
+		"memory":  "echo 'audio: Cannot allocate memory' >&2; exit 1",
+		"cover":   `case "$*" in *webp_pipe*) echo "$0: Input/output error" >&2; exit 1;; esac; PATH=${PATH#*:} exec ffprobe "$@"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := testStore(t)
 			defer s.Close()
-			source(t, s, "flac")
+			src := source(t, s, "flac")
+			if name == "cover" {
+				art := filepath.Join(t.TempDir(), "a.webp")
+				_, err := tool(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x48", "-frames:v", "1", art)
+				b, readErr := os.ReadFile(art)
+				if err = errors.Join(err, readErr, taglib.WriteImage(src, b)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			path := os.Getenv("PATH")
 			fakeTool(t, "ffprobe", script)
 			if n, err := s.Scan(t.Context()); n != 0 || err == nil {
@@ -349,5 +361,22 @@ func TestFinishedScanReportsRefusedFiles(t *testing.T) {
 		t.Fatal("a database failure is no error")
 	} else if _, ok := err.(ScanRefused); ok {
 		t.Fatalf("a database failure shows as a finished scan: %v", err)
+	}
+}
+
+func TestUnreadFolderIsNoFinishedScan(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Fatal("this test needs a user without root rights")
+	}
+	s, _ := testStore(t)
+	defer s.Close()
+	closed := filepath.Join(s.InputPath, "closed")
+	if err := os.Mkdir(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(closed, 0700)
+	_, err := s.Scan(t.Context())
+	if _, ok := err.(ScanRefused); ok || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("a scan that did not read a folder reports %v", err)
 	}
 }

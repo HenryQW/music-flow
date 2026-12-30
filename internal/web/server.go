@@ -1112,7 +1112,7 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 		if refused.Files != 1 {
 			files = fmt.Sprintf("%d files", refused.Files)
 		}
-		http.Redirect(w, r, "/jobs?notice="+url.QueryEscape(fmt.Sprintf("The scan finished. It found %d new or changed files and refused %s. The list below shows each refused file and its reason. Nothing has been approved by this scan.", n, files)), 303)
+		http.Redirect(w, r, "/jobs?notice="+url.QueryEscape(fmt.Sprintf("The scan finished. It found %d new or changed files and refused %s. The list below shows refused files with their reasons. Nothing has been approved by this scan.", n, files)), 303)
 		return
 	}
 	if e != nil {

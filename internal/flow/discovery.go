@@ -261,8 +261,8 @@ func (e ScanRefused) Error() string {
 	return fmt.Sprintf("the scan finished; refused files: %d; latest: %s", e.Files, e.latest)
 }
 
-// latestError returns the file error in the problem of a traversal, if any.
-// Only such an error has a quoted name, and it stands last.
+// latestError returns the error in the problem of a traversal, if any. Only
+// such an error has a quoted name, and it stands last.
 func latestError(problem string) string {
 	if i := strings.IndexByte(problem, '"'); i >= 0 {
 		return problem[i:]
@@ -275,8 +275,8 @@ func latestError(problem string) string {
 // source path can contain ".staging" too.
 func (s *Store) withoutPrivate(text string) string {
 	private := regexp.MustCompile(regexp.QuoteMeta(s.OutputPath) + `/\.staging\b(?:/[^\s:"]*)?|` +
-		`\.staging/(?:(?:scan|check|lookup|fingerprint)-[0-9a-f]{32}|job-[0-9]+-[0-9]+)(?:/[^\s:"]*)?`)
-	return private.ReplaceAllString(toolAddress.ReplaceAllString(text, "]"), "the private copy")
+		`(^|[\s"'])\.staging/(?:(?:scan|check|lookup|fingerprint)-[0-9a-f]{32}|job-[0-9]+-[0-9]+)(?:/[^\s:"]*)?`)
+	return private.ReplaceAllString(toolAddress.ReplaceAllString(text, "]"), "${1}the private copy")
 }
 
 func (s *Store) scanDirectory(outer context.Context) (int, error) {
@@ -284,8 +284,12 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	defer cancel()
 	d := s.Discovery()
 	if d.Cursor == "" {
-		// The latest error stays until its file is read or the traversal ends.
-		d = Discovery{LastComplete: d.LastComplete, Started: time.Now().UTC(), Outputs: d.Outputs, Problem: latestError(d.Problem)}
+		// The latest file error stays until its file is read or a traversal ends without an error.
+		latest := latestError(d.Problem)
+		if strings.HasPrefix(latest, `"Scan stopped": `) {
+			latest = ""
+		}
+		d = Discovery{LastComplete: d.LastComplete, Started: time.Now().UTC(), Outputs: d.Outputs, Problem: latest}
 	}
 	d.State = "running"
 	if e := s.saveDiscovery(d); e != nil {
@@ -333,6 +337,7 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		entries++
 		if walkErr != nil {
 			d.Cursor = rel
+			broken = cmp.Or(broken, walkErr) // Files below this folder stay unread.
 			return errors.Join(refuse(rel, walkErr), s.saveDiscovery(d))
 		}
 		if entry.IsDir() {
@@ -380,6 +385,10 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 				fileErr = fmt.Errorf("the check of this file did not finish in time; slow storage or a very large file can cause this: %w", fileErr)
 			}
 			refusalErr = refuse(rel, fileErr)
+			if r, ok := s.refused[rel]; ok {
+				r.traversal = d.Started
+				s.refused[rel] = r
+			}
 		} else {
 			_, refusalErr = s.db.Exec("DELETE FROM scan_refusals WHERE path=?", []byte(rel))
 			if strings.HasPrefix(latestError(d.Problem), fmt.Sprintf("%q: ", rel)) {
@@ -406,10 +415,7 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		if e == nil {
 			e = s.db.QueryRow("SELECT count(*) FROM scan_refusals").Scan(&refused)
 		}
-		maps.DeleteFunc(s.refused, func(rel string, _ refusedFile) bool {
-			_, err := s.input.Lstat(rel)
-			return err != nil
-		})
+		maps.DeleteFunc(s.refused, func(_ string, r refusedFile) bool { return !r.traversal.Equal(d.Started) })
 	} else if ctx.Err() != nil && outer.Err() == nil && !errors.Is(e, errScanHeld) && !errors.Is(e, errScanNotInspected) {
 		e = errScanPartial
 	}
@@ -694,11 +700,13 @@ func (s *Store) scanFile(ctx context.Context, rel, ext string) (bool, error) {
 
 // refusedFile remembers why the content of one source was refused, so that an
 // unchanged file needs no new private copy. It is lost at a restart: another
-// release can accept more files. Only Scan uses it, under scanMu.
+// release can accept more files.
 type refusedFile struct {
 	hash   string
 	info   fs.FileInfo
 	reason error
+	// traversal is the start of the last one that refused the file.
+	traversal time.Time
 }
 
 type scanCleanupError struct{ error }
@@ -843,7 +851,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 				if s.refused == nil {
 					s.refused = make(map[string]refusedFile)
 				}
-				s.refused[rel] = refusedFile{sourceHash, witness, e}
+				s.refused[rel] = refusedFile{hash: sourceHash, info: witness, reason: e}
 			}
 			return false, e
 		}

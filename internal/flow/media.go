@@ -354,6 +354,9 @@ func checkOtherArtwork(ctx context.Context, art []byte) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if e != nil {
+		e = fmt.Errorf("%w: %s", e, strings.ReplaceAll(strings.TrimSpace(problem.String()), f.Name(), "the cover"))
+	}
 	if e != nil && checkFailed(e) {
 		return fmt.Errorf("the check of the cover did not finish: %w", e)
 	}
@@ -373,6 +376,13 @@ func checkFailed(e error) bool {
 	var errno syscall.Errno
 	if errors.As(e, &errno) || errors.Is(e, exec.ErrNotFound) || errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
 		return true
+	}
+	// FFmpeg shows a system error only as text.
+	text := strings.ToLower(e.Error())
+	for _, system := range []syscall.Errno{syscall.ENOMEM, syscall.EIO, syscall.EMFILE, syscall.ENFILE, syscall.ENOSPC, syscall.EAGAIN} {
+		if strings.Contains(text, system.Error()) {
+			return true
+		}
 	}
 	// prlimit and a shell return 125 to 127 when they cannot start a tool.
 	var exit *exec.ExitError
