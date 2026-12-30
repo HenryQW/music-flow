@@ -119,7 +119,7 @@ func TestAutoQueueDurableRouting(t *testing.T) {
 	}
 	s.autoMatchSearch = func(_ context.Context, j Job) (AutoMatchResult, error) {
 		if j.ID == first.ID {
-			return AutoMatchResult{Status: "matched", Summary: "candidate", Song: &AutoMatchSong{ID: mbRecording}}, nil
+			return AutoMatchResult{Status: "matched", Summary: "candidate", Song: &AutoMatchSong{ID: mbRecording, Rules: songRules}}, nil
 		}
 		return AutoMatchResult{Status: "exhausted"}, nil
 	}

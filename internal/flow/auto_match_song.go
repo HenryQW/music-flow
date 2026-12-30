@@ -271,22 +271,20 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	if len(file) > 0 {
 		artist.State, artist.Note = compare.singers(file, title, credited, r.Title)
 	}
-	fileAlbum, matchAlbums := albumKinds(album), albumKinds(albums...)
-	remark := kindsIn(r.Disambiguation)
+	// A kind in the title of one side can stand in the singer or the album of the other.
+	inTitles, inArtists := titleKinds(title), titleKinds(artists...)
+	matchTitles, matchArtists := append(titleKinds(r.Title), kindsIn(r.Disambiguation)...), titleKinds(artist.Match)
+	fileSaid := append(saidKinds(title, album), inArtists...)
+	matchSaid := slices.Concat(saidKinds(append([]string{r.Title}, albums...)...), matchTitles, matchArtists)
 	note := func(f *AutoMatchField, file, match []string) {
 		if f.State == matchFieldUnknown {
 			return
 		}
-		if f.Kind = kindNote(file, fileAlbum, match, matchAlbums); f.Kind != "" && f.State == matchFieldSame {
+		if f.Kind = kindNote(file, fileSaid, match, matchSaid); f.Kind != "" && f.State == matchFieldSame {
 			f.State = matchFieldSimilar
 		}
 	}
-	// A kind in the title of one side can stand in the singer of the other.
-	inTitles, inArtists := titleKinds(title), titleKinds(artists...)
-	matchTitles, matchArtists := append(titleKinds(r.Title), remark...), titleKinds(artist.Match)
-	fileAlbum, matchAlbums = append(fileAlbum, inArtists...), append(matchAlbums, matchArtists...)
 	note(&songTitle, inTitles, matchTitles)
-	fileAlbum, matchAlbums = append(fileAlbum, inTitles...), append(matchAlbums, matchTitles...)
 	note(&artist, inArtists, matchArtists)
 	song.Fields = append(song.Fields, songTitle, artist)
 

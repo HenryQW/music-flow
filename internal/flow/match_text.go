@@ -96,6 +96,10 @@ var (
 	withName  = regexp.MustCompile(`(?i)[(（\[［【]\s*with\s+([^()（）\[\]［］【】]+)`)
 )
 
+// kindSigns stand around a kind in one title and not in the other: "Song Live"
+// is "Song (Live)" and "Song - Live".
+var kindSigns = strings.NewReplacer(" ", "", "-", "", "(", "", ")", "", "[", "", "]", "")
+
 // title compares two titles outside the names of guests.
 func (m matchText) title(file, match string) string {
 	a, b := m.of(file), m.of(match)
@@ -109,7 +113,7 @@ func (m matchText) title(file, match string) string {
 	for _, kind := range recordingKinds { // "伴奏" and "Instrumental" are one kind.
 		a, b = kind.text.ReplaceAllString(a, kind.name), kind.text.ReplaceAllString(b, kind.name)
 	}
-	if autoTitlePlausible(a, b) && !bracketsDiffer(a, b) {
+	if autoTitlePlausible(a, b) && !bracketsDiffer(a, b) || kindSigns.Replace(a) == kindSigns.Replace(b) {
 		return matchFieldSimilar
 	}
 	return matchFieldDiffers
@@ -139,17 +143,30 @@ func kindsIn(text string) (names []string) {
 	return names
 }
 
-// liveAlbum is an album that names a concert, and not only the word "live".
-var liveAlbum = regexp.MustCompile(`\blive (?:at|in|from|on|\d)|\blive$|\bin concert\b|现场|現場|演唱会|演唱會|音乐会|音樂會`)
+// liveName is a name that tells of a concert, and not only a name with the word
+// "live", such as "Live Forever". liveVerb is the end of "The Way We Live".
+var (
+	liveName = regexp.MustCompile(`\blive(?: ?\d| (?:at|in|from|on|tour|sessions?|version|album|recording)\b|\W*$)|\bconcert\b|\bunplugged\b|现场|現場|演唱会|演唱會|音乐会|音樂會`)
+	liveVerb = regexp.MustCompile(`\b(?:i|we|you|they|to|people|let|and|long) live\W*$`)
+)
 
-// albumKinds reads the kinds in the name of an album.
-func albumKinds(albums ...string) (names []string) {
-	for _, album := range albums {
-		inside := titleKinds(album)
-		if liveAlbum.MatchString(plainText(album)) {
-			inside = append(inside, "live")
+// saidKinds reads the kinds that the name of a song or an album can confirm,
+// also without brackets: "Song Live" or "合成曲 伴奏". It never gives a warning
+// by itself, because such a word can belong to the name.
+func saidKinds(values ...string) []string {
+	names := titleKinds(values...)
+	for _, value := range values {
+		for _, kind := range kindsIn(value) {
+			if kind != "live" && kind != "cover" {
+				names = append(names, kind)
+			}
 		}
-		names = append(names, inside...)
+		if text := plainText(value); liveName.MatchString(liveVerb.ReplaceAllString(text, "")) {
+			names = append(names, "live")
+		}
+		if strings.Contains(value, "翻唱") {
+			names = append(names, "cover")
+		}
 	}
 	return names
 }
@@ -173,9 +190,9 @@ func titleKinds(values ...string) (names []string) {
 	return names
 }
 
-// kindNote says which kind of recording only one side names. An album alone
-// makes no kind, but it can confirm the kind that the other side names.
-func kindNote(file, fileAlbum, match, matchAlbum []string) string {
+// kindNote says which kind of recording only one side names. The said kinds make
+// no note, but they confirm the kind that the other side names.
+func kindNote(file, fileSaid, match, matchSaid []string) string {
 	only := func(named, confirmed []string) (names []string) {
 		for _, name := range named {
 			if !slices.Contains(confirmed, name) && !slices.Contains(names, name) {
@@ -185,10 +202,10 @@ func kindNote(file, fileAlbum, match, matchAlbum []string) string {
 		return names
 	}
 	var notes []string
-	if names := only(match, append(slices.Clone(file), fileAlbum...)); len(names) > 0 {
+	if names := only(match, append(slices.Clone(file), fileSaid...)); len(names) > 0 {
 		notes = append(notes, "The file does not say: "+strings.Join(names, ", "))
 	}
-	if names := only(file, append(slices.Clone(match), matchAlbum...)); len(names) > 0 {
+	if names := only(file, append(slices.Clone(match), matchSaid...)); len(names) > 0 {
 		notes = append(notes, "Only the file says: "+strings.Join(names, ", "))
 	}
 	return strings.Join(notes, ". ")

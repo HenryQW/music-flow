@@ -234,6 +234,22 @@ func TestAutoMatchResultStaysWhenMatchingIsOff(t *testing.T) {
 	if got := choices(t, s, j); len(got) != 1 || !got[0].Usable {
 		t.Fatalf("saved candidates after a check: %+v", got)
 	}
+	// The lists follow, with a changed row and then with its saved summary.
+	list := func(want string) {
+		t.Helper()
+		for range 2 {
+			if _, _, err := s.VisitReviewPage(0, func(item ReviewListItem) { state = item.MatchState }); err != nil || state != want {
+				t.Fatalf("Review list %q, want %q: %v", state, want, err)
+			}
+			if _, err := s.VisitJobsPage(0, func(_ Job, _, match string) { state = match }); err != nil || state != want {
+				t.Fatalf("Jobs list %q, want %q: %v", state, want, err)
+			}
+			if _, _, _, err := s.VisitReviewList(0, func(ReviewListItem) {}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	list("exhausted")
 	title := j.Proposed.Tags["TITLE"]
 	j.Proposed.Tags["TITLE"] = []string{"Another"}
 	if err := s.save(&j); err != nil {
@@ -242,6 +258,7 @@ func TestAutoMatchResultStaysWhenMatchingIsOff(t *testing.T) {
 	if got, err := s.AutoMatchStatus(j.ID); err != nil || got.Status != "" {
 		t.Fatalf("%+v %v", got, err)
 	}
+	list("")
 	j.Proposed.Tags["TITLE"] = title
 	if err := s.save(&j); err != nil {
 		t.Fatal(err)

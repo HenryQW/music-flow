@@ -231,7 +231,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		item *ReviewListItem // nil for a validated entry
 	}
 	var changed []entry
-	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job), CASE WHEN a.status='matched' THEN a.body END FROM jobs j JOIN review_list r ON r.job=j.id
+	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job), CASE WHEN a.status='matched' THEN a.body END, ` + savedMatchInputs + ` FROM jobs j JOIN review_list r ON r.job=j.id
  LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IS NULL ORDER BY r.job DESC`)
 	if err != nil {
 		return 0, 0, 0, err
@@ -244,11 +244,11 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 	for rows.Next() {
 		var id int64
 		var body, match []byte
-		var token, status, witness sql.NullString
+		var token, status, witness, inputs sql.NullString
 		var source string
 		var stopped sql.NullBool
 		var held bool
-		if err := rows.Scan(&id, &body, &token, &status, &stopped, &source, &witness, &held, &match); err != nil {
+		if err := rows.Scan(&id, &body, &token, &status, &stopped, &source, &witness, &held, &match, &inputs); err != nil {
 			return 0, 0, 0, err
 		}
 		var j Job
@@ -271,7 +271,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		total++
 		if (at == 0 || id <= at) && len(changed) <= 100 {
 			item := reviewListItem(&j)
-			if (enabled || autoMatchFinished(status.String)) && autoMatchEligible(j) && token.String == autoMatchToken(j) && j.ID == id && j.Source == source && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
+			if (enabled || autoMatchFinished(status.String)) && autoMatchEligible(j) && savedMatchFits(j, enabled, token.String, status.String, inputs.String) && j.ID == id && j.Source == source && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 				item.MatchState = autoMatchActionState(status.String, stopped.Bool)
 				item.MatchDiffers = matchDiffers(match)
 			}
@@ -339,7 +339,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		// Validated entries between the oldest displayed key and the cursor are
 		// exactly the validated entries on this page.
 		args = append(args, page[len(page)-1].id)
-		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL THEN j.body END, CASE WHEN p.eligible=1 AND p.token=a.token THEN a.status END, a.stopped, j.source, a.witness, CASE WHEN a.status='matched' THEN a.body END`+query+
+		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL OR (p.eligible=1 AND p.token<>a.token AND a.status='exhausted') THEN j.body END, CASE WHEN p.eligible=1 AND (p.token=a.token OR a.status='exhausted') THEN a.status END, a.token, a.stopped, j.source, a.witness, CASE WHEN a.status='matched' THEN a.body END, CASE WHEN p.token<>a.token THEN `+savedMatchInputs+` END`+query+
 			` AND r.job>=? ORDER BY r.job DESC`, args...); err != nil {
 			return 0, 0, 0, err
 		}
@@ -356,22 +356,26 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 			}
 			return 0, 0, 0, sql.ErrNoRows
 		}
-		var status, witness sql.NullString
+		var status, token, witness, inputs sql.NullString
 		var source string
 		var stopped sql.NullBool
 		var match []byte
-		if err := rows.Scan(&summary, &body, &status, &stopped, &source, &witness, &match); err != nil {
+		if err := rows.Scan(&summary, &body, &status, &token, &stopped, &source, &witness, &match, &inputs); err != nil {
 			return 0, 0, 0, err
 		}
 		var item ReviewListItem
-		if summary == nil {
+		if body != nil { // no summary, or a result of other inputs
 			var j Job
 			if err := unmarshalJob(body, &j); err != nil {
 				return 0, 0, 0, err
 			}
 			item = reviewListItem(&j)
-		} else if err := json.Unmarshal(summary, &item); err != nil {
-			return 0, 0, 0, err
+			status.Valid = status.Valid && savedMatchFits(j, enabled, token.String, status.String, inputs.String)
+		}
+		if summary != nil {
+			if err := json.Unmarshal(summary, &item); err != nil {
+				return 0, 0, 0, err
+			}
 		}
 		if (enabled || autoMatchFinished(status.String)) && status.Valid && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 			item.MatchState = autoMatchActionState(status.String, stopped.Bool)

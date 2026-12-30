@@ -1120,6 +1120,13 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	}
 	if !changed {
 		if ownedErr == nil && j.readLyricsAgain() {
+			var held bool // A held record takes no save. Its lyrics wait for the release.
+			if e = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM edition_capacity_holds WHERE job=?)", j.ID).Scan(&held); e != nil {
+				return false, e
+			}
+			if held {
+				return false, save()
+			}
 			return false, save(&j)
 		}
 		if ownedErr == nil || (j.State == "held" && j.Message == ownedErr.Error()) {

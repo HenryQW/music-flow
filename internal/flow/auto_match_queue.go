@@ -125,6 +125,15 @@ func (r AutoMatchResult) sameInputs(j Job) bool {
 	return r.Status == "exhausted" && r.Inputs != "" && r.Inputs == autoMatchInputs(j)
 }
 
+// savedMatchInputs reads the inputs of a search without a match for the lists. A
+// list needs them only while matching is off.
+const savedMatchInputs = `CASE WHEN a.status='exhausted' AND json_valid(CAST(a.body AS TEXT)) THEN json_extract(CAST(a.body AS TEXT),'$.Inputs') END`
+
+// savedMatchFits is the rule of AutoMatchStatus for a list.
+func savedMatchFits(j Job, enabled bool, token, status, inputs string) bool {
+	return token == autoMatchToken(j) || !enabled && AutoMatchResult{Status: status, Inputs: inputs}.sameInputs(j)
+}
+
 func (s *Store) autoMatchWitnessCurrent(source, witness, status string) bool {
 	if status != "matched" && status != "exhausted" {
 		return true

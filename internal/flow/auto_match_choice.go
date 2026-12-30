@@ -61,10 +61,10 @@ func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchRes
 		choices = append(choices, c)
 	}
 	compareChoices(ctx, j, choices)
-	live := slices.Contains(append(titleKinds(j.Proposed.Tags["TITLE"]...), albumKinds(j.Proposed.Tags["ALBUM"]...)...), "live")
+	live := slices.Contains(saidKinds(slices.Concat(j.Proposed.Tags["TITLE"], j.Proposed.Tags["ALBUM"])...), "live")
 	order := func(c AutoMatchChoice) (int, int64) {
 		group := 0
-		if live && !slices.Contains(slices.Concat(titleKinds(c.Title), albumKinds(c.Album), kindsIn(c.Remark)), "live") {
+		if live && !slices.Contains(append(saidKinds(c.Title, c.Album), kindsIn(c.Remark)...), "live") {
 			group = 1
 		}
 		if j.MatchExcluded("DURATION") || j.Duration <= 0 {
@@ -102,13 +102,13 @@ func compareChoices(ctx context.Context, j Job, choices []AutoMatchChoice) {
 	if err != nil && ctx.Err() == nil {
 		log.Printf("candidate list without Chinese conversion: %v", err)
 	}
-	named, album := titleKinds(append([]string{title}, artists...)...), albumKinds(j.Proposed.Tags["ALBUM"]...)
+	named, said := titleKinds(append([]string{title}, artists...)...), saidKinds(append([]string{title}, j.Proposed.Tags["ALBUM"]...)...)
 	for i := range choices {
 		c := &choices[i]
 		if c.Title == "" {
 			continue
 		}
-		c.Kind = kindNote(named, album, append(titleKinds(c.Title, c.Artist), kindsIn(c.Remark)...), albumKinds(c.Album))
+		c.Kind = kindNote(named, said, append(titleKinds(c.Title, c.Artist), kindsIn(c.Remark)...), saidKinds(c.Title, c.Album))
 		_, c.Singers = compare.singers(file, title, fileSingers([]string{c.Artist}), c.Title)
 	}
 }

@@ -93,6 +93,7 @@ func TestScanReadsOldLyricsAgain(t *testing.T) {
 		{"draft of a person", func(_ *testing.T, _ *Store, j *Job) {
 			j.Draft, j.DraftNote = map[string]string{"TITLE": "Typed"}, "Note"
 		}, true},
+		{"held record", func(*testing.T, *Store, *Job) {}, false},
 		{"approved track", func(_ *testing.T, _ *Store, j *Job) {
 			approved := j.Proposed
 			j.Approved, j.ApprovedSourceHash = &approved, j.SourceHash
@@ -139,6 +140,15 @@ func TestScanReadsOldLyricsAgain(t *testing.T) {
 			tc.change(t, s, &j)
 			if j.State != "published" {
 				if err := s.save(&j); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name == "held record" {
+				var body string
+				if err := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(&body); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.db.Exec("INSERT INTO edition_capacity_holds(job,body_hash,cause) VALUES(?,?,?)", j.ID, editionBodyDigest(body), "synthetic hold"); err != nil {
 					t.Fatal(err)
 				}
 			}

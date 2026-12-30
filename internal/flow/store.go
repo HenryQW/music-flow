@@ -1669,7 +1669,8 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) 
 func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, string, string)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness
+	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness,
+ CASE WHEN COALESCE(policy.enabled,0)=0 THEN ` + savedMatchInputs + ` END
  FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
  LEFT JOIN auto_match_policy policy ON policy.id=1
  LEFT JOIN auto_match_results a ON a.job=j.id`
@@ -1699,10 +1700,10 @@ func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, st
 		var b string
 		var hold, cause sql.NullString
 		var enabled bool
-		var token, status, witness sql.NullString
+		var token, status, witness, inputs sql.NullString
 		var source string
 		var stopped sql.NullBool
-		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness); e != nil {
+		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness, &inputs); e != nil {
 			return 0, e
 		}
 		if hold.Valid && !holdIntact(b, hold, cause) {
@@ -1729,7 +1730,7 @@ func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, st
 			if enabled {
 				matchState = "pending"
 			}
-			if token.Valid && j.ID == id && j.Source == source && token.String == autoMatchToken(j) {
+			if token.Valid && j.ID == id && j.Source == source && savedMatchFits(j, enabled, token.String, status.String, inputs.String) {
 				if s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 					matchState = autoMatchActionState(status.String, stopped.Bool)
 				} else {
