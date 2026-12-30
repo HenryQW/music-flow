@@ -471,7 +471,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	if !noSignIn && len(password) < 16 {
 		return nil, fmt.Errorf("administrator password must have at least 16 characters")
 	}
-	t, e := template.New("pages").Funcs(template.FuncMap{"join": strings.Join, "searchTerm": flow.NormalizedSearchTerm, "lookupMessage": lookupMessage, "lookupRecord": lookupRecord, "optionalWarning": optionalWarning, "fieldError": func(message, key string) string {
+	t, e := template.New("pages").Funcs(choiceFuncs).Funcs(template.FuncMap{"join": strings.Join, "searchTerm": flow.NormalizedSearchTerm, "lookupMessage": lookupMessage, "lookupRecord": lookupRecord, "optionalWarning": optionalWarning, "fieldError": func(message, key string) string {
 		if strings.HasPrefix(message, key+" ") ||
 			(key == "DISCNUMBER" && strings.HasPrefix(message, "Proposed disc ")) ||
 			(key == "TRACKNUMBER" && strings.HasPrefix(message, "Proposed track ")) {
@@ -484,16 +484,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 		}
 		return s
 	},
-		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "clock": clock, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
-		"lengthNote":   lengthNote,
-		"firstChoices": func(c []flow.AutoMatchChoice) []flow.AutoMatchChoice { return c[:min(shownChoices, len(c))] },
-		"moreChoices":  func(c []flow.AutoMatchChoice) []flow.AutoMatchChoice { return c[min(shownChoices, len(c)):] },
-		"autoChoice": func(p Page, c flow.AutoMatchChoice) any {
-			return struct {
-				Page   Page
-				Choice flow.AutoMatchChoice
-			}{p, c}
-		},
+		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"seconds": func(f float64) int64 { return int64(f * 1000) },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
@@ -2431,6 +2422,20 @@ func gap(ms int64, seconds float64) string {
 
 // shownChoices is the number of candidates that are open at first.
 const shownChoices = 8
+
+// choiceFuncs are the functions of the candidate list.
+var choiceFuncs = template.FuncMap{
+	"clock":        clock,
+	"lengthNote":   lengthNote,
+	"firstChoices": func(c []flow.AutoMatchChoice) []flow.AutoMatchChoice { return c[:min(shownChoices, len(c))] },
+	"moreChoices":  func(c []flow.AutoMatchChoice) []flow.AutoMatchChoice { return c[min(shownChoices, len(c)):] },
+	"autoChoice": func(p Page, c flow.AutoMatchChoice) any {
+		return struct {
+			Page   Page
+			Choice flow.AutoMatchChoice
+		}{p, c}
+	},
+}
 
 // lengthDifference compares the length of a candidate with the file.
 type lengthDifference struct {
