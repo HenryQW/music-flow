@@ -66,12 +66,18 @@ func autoMatchAudio(f *Fingerprint, imported string) (id, reason string, blocked
 	if f.Failure != "" {
 		return "", "the current fingerprint lookup failed: " + f.Failure, true
 	}
-	var ids []string
+	var ids, weak []string
 	for _, match := range f.Results {
 		if math.IsNaN(match.Score) || math.IsInf(match.Score, 0) || match.Score < 0 || match.Score > 1 {
 			return "", "the fingerprint returned an invalid score", true
 		}
 		if match.Score < automationMinScore {
+			for _, id := range match.Recordings {
+				if id = strings.ToLower(id); mbid.MatchString(id) {
+					// Round down, so that no weak score looks like a confident one.
+					weak = append(weak, fmt.Sprintf("%s (score %.3f)", id, math.Floor(match.Score*1000)/1000))
+				}
+			}
 			continue
 		}
 		for _, raw := range match.Recordings {
@@ -86,6 +92,12 @@ func autoMatchAudio(f *Fingerprint, imported string) (id, reason string, blocked
 	}
 	found := strings.Join(ids, ", ")
 	switch {
+	case len(ids) == 0 && len(weak) > 0:
+		names := strings.Join(weak[:min(len(weak), 5)], ", ")
+		if len(weak) > 5 {
+			names += fmt.Sprintf(" and %d more", len(weak)-5)
+		}
+		return "", "the fingerprint has no confident recording match, only weaker ones: " + names + "; this does not contradict other evidence", false
 	case len(ids) == 0:
 		return "", "the fingerprint has no confident recording match; this does not contradict other evidence", false
 	case len(ids) == 1 && (imported == "" || imported == ids[0]):

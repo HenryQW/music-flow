@@ -191,21 +191,28 @@ func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, e
 // cursor starts at the newest track. The next cursor is the first omitted row key.
 // The caller must discard visited rows on failure and must not call Store methods.
 func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int64, total int, err error) {
+	next, total, _, err = s.VisitReviewList(at, visit)
+	return next, total, err
+}
+
+// VisitReviewList is VisitReviewPage that also counts the tracks that are not in
+// Review yet, because automatic matching did not finish them.
+func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int64, total, matching int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.refreshReviewList(); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	// One read snapshot supplies the page. It decodes entries that changed after
 	// the refresh, so a corrupt job without a hold still fails the list as List does.
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	defer tx.Rollback()
 	enabled, err := autoMatchEnabledQuery(tx)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	type entry struct {
 		id   int64
@@ -215,7 +222,7 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job) FROM jobs j JOIN review_list r ON r.job=j.id
  LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IS NULL ORDER BY r.job DESC`)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	defer func() {
 		if rows != nil {
@@ -230,7 +237,7 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		var stopped sql.NullBool
 		var held bool
 		if err := rows.Scan(&id, &body, &token, &status, &stopped, &source, &witness, &held); err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 		var j Job
 		err := unmarshalJob(body, &j)
@@ -238,9 +245,15 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 			continue // Jobs shows it. A wrong saved ID would open another job here.
 		}
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
-		if j.State != "review" || enabled && !j.HasSavedInitialReview() && autoMatchHidden(j, token.String, status.String, stopped.Bool) {
+		if j.State != "review" {
+			continue
+		}
+		if enabled && !j.HasSavedInitialReview() && autoMatchHidden(j, token.String, status.String, stopped.Bool) {
+			if !held { // Matching leaves a held record alone.
+				matching++
+			}
 			continue
 		}
 		total++
@@ -253,10 +266,10 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	if err := rows.Close(); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	// REPLACE can implicitly delete a different source-conflicting job without
 	// firing its delete trigger. Only current job keys count or appear on a page.
@@ -266,9 +279,18 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 	}
 	var validated int
 	if err := tx.QueryRow(`SELECT count(*)` + waiting).Scan(&validated); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	total += validated
+	if enabled {
+		var unfinished int
+		if err := tx.QueryRow(`SELECT count(*) FROM review_list r JOIN jobs j ON j.id=r.job JOIN auto_match_projection p ON p.job=r.job LEFT JOIN auto_match_results a ON a.job=r.job
+ WHERE r.waiting=1 AND p.eligible=1 AND NOT COALESCE(a.token=p.token AND (a.status IN ('matched','exhausted') OR a.stopped=1),0)
+ AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job)`).Scan(&unfinished); err != nil {
+			return 0, 0, 0, err
+		}
+		matching += unfinished
+	}
 	query, args := waiting, []any{}
 	if at != 0 {
 		query += ` AND r.job<=?`
@@ -276,12 +298,12 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 	}
 	var page []entry
 	if rows, err = tx.Query(`SELECT r.job`+query+` ORDER BY r.job DESC LIMIT 101`, args...); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	for len(page) <= 100 && rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 		for len(changed) > 0 && changed[0].id > id && len(page) <= 100 {
 			page, changed = append(page, changed[0]), changed[1:]
@@ -289,10 +311,10 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		page = append(page, entry{id: id})
 	}
 	if err := rows.Err(); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	if err := rows.Close(); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	for len(changed) > 0 && len(page) <= 100 {
 		page, changed = append(page, changed[0]), changed[1:]
@@ -306,7 +328,7 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		args = append(args, page[len(page)-1].id)
 		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL THEN j.body END, CASE WHEN p.eligible=1 AND p.token=a.token THEN a.status END, a.stopped, j.source, a.witness`+query+
 			` AND r.job>=? ORDER BY r.job DESC`, args...); err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 	}
 	for _, e := range page {
@@ -317,25 +339,25 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		var summary, body []byte
 		if !rows.Next() {
 			if err := rows.Err(); err != nil {
-				return 0, 0, err
+				return 0, 0, 0, err
 			}
-			return 0, 0, sql.ErrNoRows
+			return 0, 0, 0, sql.ErrNoRows
 		}
 		var status, witness sql.NullString
 		var source string
 		var stopped sql.NullBool
 		if err := rows.Scan(&summary, &body, &status, &stopped, &source, &witness); err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 		var item ReviewListItem
 		if summary == nil {
 			var j Job
 			if err := unmarshalJob(body, &j); err != nil {
-				return 0, 0, err
+				return 0, 0, 0, err
 			}
 			item = reviewListItem(&j)
 		} else if err := json.Unmarshal(summary, &item); err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 		if enabled && status.Valid && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 			item.MatchState = autoMatchActionState(status.String, stopped.Bool)
@@ -343,9 +365,9 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 		visit(item)
 	}
 	if err := rows.Close(); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	return next, total, tx.Commit()
+	return next, total, matching, tx.Commit()
 }
 
 // A refresh batch holds at most this many bodies before installing them.

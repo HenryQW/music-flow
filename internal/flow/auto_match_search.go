@@ -431,15 +431,26 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 	for _, search := range result.Searches {
 		maps.DeleteFunc(search.Reasons, func(key, _ string) bool { return slices.Contains(result.Candidates, key) })
 	}
+	refused = slices.DeleteFunc(refused, func(song refusedSong) bool { return slices.Contains(result.Candidates, song.key) })
+	near := map[bool]int{} // by MusicBrainz or not
+	brainzSong := func(song refusedSong) bool { return song.provider == "MusicBrainz" }
+	for _, song := range refused {
+		if song.near {
+			near[brainzSong(song)]++
+		}
+	}
+	// Each source has half of the places, and those that the other does not use.
+	places := map[bool]int{}
+	for _, source := range []bool{false, true} {
+		places[source] = max(autoMatchNotOffered/2, autoMatchNotOffered-near[!source])
+	}
 	others := 0
 	for _, song := range refused {
-		if slices.Contains(result.Candidates, song.key) {
-			continue
-		}
-		if !song.near || len(result.NotOffered) >= autoMatchNotOffered {
+		if !song.near || places[brainzSong(song)] == 0 {
 			others++
 			continue
 		}
+		places[brainzSong(song)]--
 		length := "unknown length"
 		if song.millis > 0 {
 			length = fmt.Sprintf("%d:%02d", song.millis/60000, song.millis/1000%60)

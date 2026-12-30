@@ -452,3 +452,31 @@ func TestAutoMatchNamesSongsThatAreNotOffered(t *testing.T) {
 		}
 	}
 }
+
+// Many near misses of one provider must not hide those of the other one.
+func TestAutoMatchSharesTheListOfSongsThatAreNotOffered(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	var songs []syntheticSong
+	for i := range 20 {
+		songs = append(songs, syntheticSong{"Song", fmt.Sprintf("Other artist %d", i), 100000})
+	}
+	serveSongs(s, songs...)
+	j := Job{Duration: 100, Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Song"}, "ARTIST": {"Artist"}}}}
+	got, err := s.searchAutoMatch(t.Context(), j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := strings.Join(got.NotOffered, "\n")
+	if strings.Count(said, "iTunes ") != 10 || strings.Count(said, "MusicBrainz: ") != 10 || !strings.HasSuffix(strings.SplitN(got.NotOffered[len(got.NotOffered)-1], ". Match", 2)[0], ": 20") {
+		t.Fatalf("places are not shared: %q", got.NotOffered)
+	}
+	// One provider alone uses all places.
+	s.MusicBrainz.client.Transport = dispatchTransport(func(*http.Request) (*http.Response, error) {
+		return recordingSearchResponse(`{"count":0,"offset":0,"recordings":[]}`), nil
+	})
+	j.Proposed.Tags["ARTIST"] = []string{"Artist B"}
+	if got, err = s.searchAutoMatch(t.Context(), j); err != nil || strings.Count(strings.Join(got.NotOffered, "\n"), "iTunes ") != 20 {
+		t.Fatalf("free places are not used: %q, %v", got.NotOffered, err)
+	}
+}

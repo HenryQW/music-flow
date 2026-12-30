@@ -361,6 +361,7 @@
 {{define "review"}}{{if .Job.ID}}{{template "review-track" .}}{{else}}
 <p><a href="/initial">Reviewed initial library</a></p>
 <p class="lede">Open a track to check its evidence and approve processing. When automatic catalogue matching is enabled, eligible tracks appear here after the search finishes or needs attention.</p>
+{{with .ReviewMatching}}<div class="callout" id="review-matching" role="status">{{template "icon" "info"}}<div><p><strong>Tracks that automatic matching still checks: {{.}}.</strong> They are not in Review until their check ends. After an update of the app, waiting tracks can be checked again. The provider limits make this slow: 150 tracks need about 8 to 30 minutes. Reload the page to see the number that is left.</p></div></div>{{end}}
 {{if .SavedInitialRows}}<section><h2>Saved for batch selection</h2>{{template "review-items" .SavedInitialRows}}</section>{{end}}
 {{if .MatchedRows}}<section aria-labelledby="matched-title"><h2 id="matched-title">Matched recordings awaiting processing approval</h2>
 {{template "review-items" .MatchedRows}}</section>{{end}}
@@ -373,7 +374,7 @@
 {{- else if not (or .SavedInitialRows .MatchedRows .InterruptedRows)}}
 <div class="empty">
   {{template "icon" "review"}}
-  <h3>{{if .JobCursor}}No reviews on this page{{else}}Nothing to review{{end}}</h3>
+  <h3>{{if .JobCursor}}No reviews on this page{{else if .ReviewMatching}}Nothing to review yet{{else}}Nothing to review{{end}}</h3>
   <p>Scanned tracks appear here. Skipped tracks stay in Jobs until you return them to review.</p>
   <a class="btn btn-sm btn-secondary" href="/jobs">Open Jobs</a>
 </div>

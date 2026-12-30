@@ -30,7 +30,9 @@ func TestAutoMatchIdentityEvidence(t *testing.T) {
 		{"contradictory audio", "exhausted", "contradicts", func(j *Job) { j.AcoustID.Results[0].Recordings = []string{mbTrack} }},
 		{"empty audio answer", "matched", "no confident", func(j *Job) { j.AcoustID.Results = nil }},
 		{"audio answer without recordings", "matched", "no confident", func(j *Job) { j.AcoustID.Results[0].Recordings = nil }},
-		{"weak audio", "matched", "no confident", func(j *Job) { j.AcoustID.Results[0].Score = 0.89 }},
+		{"weak audio for another recording", "matched", "no confident recording match, only weaker ones: " + mbTrack + " (score 0.890)", func(j *Job) {
+			j.AcoustID.Results[0].Score, j.AcoustID.Results[0].Recordings = 0.89, []string{mbTrack}
+		}},
 		{"empty audio answer without identifiers", "exhausted", "no confident", func(j *Job) {
 			j.AcoustID.Results = nil
 			delete(j.Proposed.Tags, "MUSICBRAINZ_ALBUMID")

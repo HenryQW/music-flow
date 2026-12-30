@@ -281,7 +281,7 @@ type Page struct {
 	Store, By                                                                                 string
 	Missing                                                                                   []string
 	Jobs                                                                                      []flow.Job
-	ReviewTotal                                                                               int
+	ReviewTotal, ReviewMatching                                                               int
 	JobRows                                                                                   []jobRow
 	Job                                                                                       flow.Job
 	Collision                                                                                 *flow.OutputCheck
@@ -1632,7 +1632,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			http.Error(w, "Invalid Review page cursor.", http.StatusBadRequest)
 			return
 		}
-		p.JobNext, p.ReviewTotal, err = s.store.VisitReviewPage(p.JobCursor, func(item flow.ReviewListItem) {
+		p.JobNext, p.ReviewTotal, p.ReviewMatching, err = s.store.VisitReviewList(p.JobCursor, func(item flow.ReviewListItem) {
 			row := jobRow{
 				ID: item.ID, State: "review", Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
 				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album},
