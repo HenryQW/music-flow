@@ -674,8 +674,11 @@ func TestPathAndOwnershipBoundaries(t *testing.T) {
 	if e := os.Symlink(outside, filepath.Join(s.InputPath, "escape.mp3")); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := s.Scan(context.Background()); e == nil {
-		t.Fatal("source symbolic link accepted")
+	if n, e := s.Scan(context.Background()); n != 0 || e != nil {
+		t.Fatal("source symbolic link not skipped", n, e)
+	}
+	if jobs, e := s.List(); e != nil || len(jobs) != 0 {
+		t.Fatal("source symbolic link accepted", jobs, e)
 	}
 	if _, e := Open(filepath.Join(t.TempDir(), "data"), s.InputPath, s.OutputPath); e == nil {
 		t.Fatal("second owner accepted")

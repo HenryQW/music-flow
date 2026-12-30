@@ -155,7 +155,7 @@ func TestDiscoveryBoundedContinuationFailuresAndRestart(t *testing.T) {
 	}
 	// Five hundred early paths include one invalid source and 499 unchanged
 	// synthetic records. Later valid files must not starve after restart.
-	if e = os.Symlink("absent", filepath.Join(s.InputPath, "0000.flac")); e != nil {
+	if e = os.WriteFile(filepath.Join(s.InputPath, "0000.flac"), nil, 0); e != nil {
 		t.Fatal(e)
 	}
 	var records []*Job
@@ -725,7 +725,7 @@ func TestScanListsEachRefusedFile(t *testing.T) {
 	if err := os.WriteFile(broken, []byte("no audio"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(broken, pretend); err != nil {
+	if err := os.WriteFile(pretend, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := s.Scan(t.Context()); n != 1 || err == nil {

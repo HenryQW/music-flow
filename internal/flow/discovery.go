@@ -31,7 +31,8 @@ const DiscoveryInterval = 5 * time.Minute
 // attempted path in WalkDir order. Errors belong to the whole traversal.
 // A traversal that reaches its end sets LastComplete, unless a check failed.
 // Refused is the part of Errors that a file itself caused. Unchecked is the
-// latest error of the other part.
+// latest error of the other part. Links counts the symbolic links that the
+// traversal skipped; they are no errors.
 type Discovery struct {
 	State, Problem                 string
 	Cursor                         string `json:"-"`
@@ -40,6 +41,7 @@ type Discovery struct {
 	Outputs                        OutputDiscovery
 	Refused                        int    `json:",omitempty"`
 	Unchecked                      string `json:",omitempty"`
+	Links                          int    `json:",omitempty"`
 }
 
 // Failures counts the errors that are no refused files.
@@ -122,7 +124,7 @@ func (s *Store) loadDiscovery() error {
 	s.discovery.Cursor = string(record.CursorBytes)
 	if s.discovery.State == "running" {
 		s.discovery.State = "partial"
-		s.discovery.Problem = "Scan interrupted; the next pass continues after the last saved path."
+		s.discovery.Problem = withLatestError(scanInterrupted, s.discovery.Problem)
 	}
 	if s.discovery.Outputs.State == "running" {
 		s.discovery.Outputs.State = "partial"
@@ -206,6 +208,9 @@ var scanPassLimit = 2 * time.Minute
 // library is never read to its end.
 const scanIdle = "The last pass reached no new file or folder before its time limit. The next pass tries again. If this message stays, the storage is too slow or one folder has too many entries."
 
+// scanInterrupted is the problem after a restart, until a pass goes on.
+const scanInterrupted = "Scan interrupted; the next pass continues after the last saved path."
+
 var errScanPartial = errors.New("scan pass limit reached; the next pass continues from the saved path")
 
 // Scan shares one admission gate with scheduled discovery. Before source
@@ -278,6 +283,14 @@ func latestError(problem string) string {
 	return ""
 }
 
+// withLatestError adds the error in the problem of a traversal, if any, to text.
+func withLatestError(text, problem string) string {
+	if latest := latestError(problem); latest != "" {
+		return text + " Latest error: " + latest
+	}
+	return text
+}
+
 // withoutPrivate removes tool addresses and staging paths from a text that a
 // person sees. Below another folder, only generated names count as staging: a
 // source path can contain ".staging" too.
@@ -329,6 +342,14 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		_, err := s.db.Exec("INSERT OR REPLACE INTO scan_refusals(path, reason, traversal) VALUES(?, ?, ?)", []byte(rel), shorten(e.Error()), d.Started.UnixNano())
 		return err
 	}
+	// settled drops an error of an earlier scan at a path that has none now.
+	settled := func(rel string) error {
+		if strings.HasPrefix(latestError(d.Problem), fmt.Sprintf("%q: ", rel)) {
+			d.Problem = ""
+		}
+		_, err := s.db.Exec("DELETE FROM scan_refusals WHERE path=?", []byte(rel))
+		return err
+	}
 	e := fs.WalkDir(s.input.FS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
 		if e := ctx.Err(); e != nil {
 			return e
@@ -370,7 +391,18 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(rel))
-		if ext != ".m4a" && ext != ".mp3" && ext != ".flac" && ext != ".wav" {
+		audio := ext == ".m4a" || ext == ".mp3" || ext == ".flac" || ext == ".wav"
+		if entry.Type()&fs.ModeSymlink != 0 {
+			d.Cursor = rel
+			reason := s.skippedLink(rel, audio)
+			if reason == "" {
+				return nil
+			}
+			d.Links++
+			_, err := s.db.Exec("INSERT OR REPLACE INTO scan_links(path, reason, traversal) VALUES(?, ?, ?)", []byte(rel), reason, d.Started.UnixNano())
+			return errors.Join(err, settled(rel), s.saveDiscovery(d))
+		}
+		if !audio {
 			d.Cursor = rel
 			return nil
 		}
@@ -402,18 +434,16 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 				s.refused[rel] = r
 			}
 		} else {
-			_, refusalErr = s.db.Exec("DELETE FROM scan_refusals WHERE path=?", []byte(rel))
-			if strings.HasPrefix(latestError(d.Problem), fmt.Sprintf("%q: ", rel)) {
-				d.Problem = ""
-			}
+			refusalErr = settled(rel)
 		}
+		_, linkErr := s.db.Exec("DELETE FROM scan_links WHERE path=?", []byte(rel))
 		if changed {
 			count++
 			d.Changed++
 		}
 		d.Visited++
 		d.Cursor = rel
-		saveErr := errors.Join(refusalErr, s.saveDiscovery(d))
+		saveErr := errors.Join(refusalErr, linkErr, s.saveDiscovery(d))
 		if errors.Is(fileErr, errScanHeld) {
 			// A new unresolved scan copy stops this traversal as well.
 			return errors.Join(fileErr, saveErr)
@@ -421,19 +451,17 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		return saveErr
 	})
 	if e == nil {
-		// Drop refusals left from earlier traversals.
+		// Drop refusals and links left from earlier traversals.
 		_, e = s.db.Exec("DELETE FROM scan_refusals WHERE traversal<>?", d.Started.UnixNano())
+		_, linkErr := s.db.Exec("DELETE FROM scan_links WHERE traversal<>?", d.Started.UnixNano())
+		e = errors.Join(e, linkErr)
 		maps.DeleteFunc(s.refused, func(_ string, r refusedFile) bool { return !r.traversal.Equal(d.Started) })
 	} else if ctx.Err() != nil && outer.Err() == nil && !errors.Is(e, errScanHeld) && !errors.Is(e, errScanNotInspected) {
 		e = errScanPartial
 	}
 	if errors.Is(e, errScanPartial) && d.Cursor == cursor {
-		latest := latestError(d.Problem)
-		if latest != "" {
-			latest = " Latest error: " + latest
-		}
-		d.Problem, e = scanIdle+latest, fmt.Errorf("%s: %w", scanIdle, errScanPartial)
-	} else if strings.HasPrefix(d.Problem, scanIdle) && (e == nil || d.Cursor != cursor) {
+		d.Problem, e = withLatestError(scanIdle, d.Problem), fmt.Errorf("%s: %w", scanIdle, errScanPartial)
+	} else if (strings.HasPrefix(d.Problem, scanIdle) || strings.HasPrefix(d.Problem, scanInterrupted)) && (e == nil || d.Cursor != cursor) {
 		d.Problem = latestError(d.Problem)
 	}
 	switch {
@@ -475,14 +503,44 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 // toolAddress is the memory address that FFmpeg adds to the name of a part.
 var toolAddress = regexp.MustCompile(` @ 0x[0-9a-f]+\]`)
 
-const scanRefusalSchema = `CREATE TABLE IF NOT EXISTS scan_refusals(path BLOB PRIMARY KEY, reason TEXT NOT NULL, traversal INTEGER NOT NULL);`
+const scanRefusalSchema = `CREATE TABLE IF NOT EXISTS scan_refusals(path BLOB PRIMARY KEY, reason TEXT NOT NULL, traversal INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS scan_links(path BLOB PRIMARY KEY, reason TEXT NOT NULL, traversal INTEGER NOT NULL);`
 
-// ScanRefusal names one path that the latest scan could not read, and why.
+// skippedLink says why the scan skips the symbolic link at rel, or nothing for
+// a link that hides no music: a hidden folder, or a file that is no audio by
+// its name. It reads only the type of the target, for this text. The scan never
+// opens or walks a target, so a link to a parent folder makes no loop.
+func (s *Store) skippedLink(rel string, audio bool) string {
+	hidden := strings.HasPrefix(filepath.Base(rel), ".")
+	info, err := os.Stat(filepath.Join(s.InputPath, rel))
+	switch {
+	case hidden && (!audio || err == nil && info.IsDir()):
+		return ""
+	case err != nil:
+		return "This is a link, and the service cannot reach its target. The scan does not follow links."
+	case info.IsDir():
+		return "This is a linked folder. The scan does not follow links."
+	case audio:
+		return "This is a linked file. The scan does not follow links."
+	}
+	return ""
+}
+
+// ScanRefusal names one path that the latest scan refused or skipped, and why.
 type ScanRefusal struct{ Path, Reason string }
 
 // ScanRefusals returns at most limit paths in order, and the number of all.
-func (s *Store) ScanRefusals(limit int) (list []ScanRefusal, total int, err error) {
-	rows, err := s.db.Query("SELECT path, reason, count(*) OVER () FROM scan_refusals ORDER BY path LIMIT ?", limit)
+func (s *Store) ScanRefusals(limit int) ([]ScanRefusal, int, error) {
+	return s.scanPaths("scan_refusals", limit)
+}
+
+// ScanLinks returns at most limit skipped links in order, and the number of all.
+func (s *Store) ScanLinks(limit int) ([]ScanRefusal, int, error) {
+	return s.scanPaths("scan_links", limit)
+}
+
+func (s *Store) scanPaths(table string, limit int) (list []ScanRefusal, total int, err error) {
+	rows, err := s.db.Query("SELECT path, reason, count(*) OVER () FROM "+table+" ORDER BY path LIMIT ?", limit)
 	if err != nil {
 		return nil, 0, err
 	}
