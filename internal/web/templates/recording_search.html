@@ -26,7 +26,7 @@
     <ol class="candidates" role="list">
       {{range .Results}}<li>
         <p><strong>{{.Title}}</strong>{{if .Artist}}. Recorded artist credit: {{.Artist}}{{else}}. Recorded artist credit not supplied{{end}}.</p>
-        {{with .Duration}}<p>Duration: {{.}}.</p>{{end}}{{if .Video}}<p>Video recording.</p>{{end}}{{with .Disambiguation}}<p>Disambiguation: {{.}}</p>{{end}}{{if .Albums}}<p>Releases: {{join .Albums ", "}}{{if .MoreAlbums}} and {{.MoreAlbums}} more{{end}}</p>{{end}}
+        {{with .Duration}}<p>Duration: {{.}}.</p>{{end}}{{if .Video}}<p>Video recording.</p>{{end}}{{with .Disambiguation}}<p>Disambiguation: {{.}}</p>{{end}}
         <p class="path">Recording identifier: {{.ID}}</p><p>{{$.Job.RecordingFingerprintComparison .ID}}</p><p><a href="{{.Link}}" rel="noreferrer">Recording in MusicBrainz<span class="visually-hidden">: {{.Title}}</span></a></p>
         <button class="btn btn-secondary" id="recording-pick-{{.ID}}" name="recording_pick" value="{{$search.ResultToken}}:{{.ID}}" formaction="/review/recordings/select" formnovalidate aria-describedby="recording-selection-help">Select recording for observation<span class="visually-hidden">: {{.Title}}, {{.ID}}</span></button>
       </li>{{end}}

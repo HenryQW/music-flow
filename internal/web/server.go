@@ -2432,18 +2432,24 @@ func gap(ms int64, seconds float64) string {
 // shownChoices is the number of candidates that are open at first.
 const shownChoices = 8
 
-// lengthNote compares the length of a candidate with the file.
-func lengthNote(ms int64, seconds float64) string {
+// lengthDifference compares the length of a candidate with the file.
+type lengthDifference struct {
+	Text  string
+	Close bool // at most three seconds
+}
+
+func lengthNote(ms int64, seconds float64) *lengthDifference {
 	if seconds <= 0 || ms <= 0 {
-		return ""
+		return nil
 	}
-	switch d := ms - int64(seconds*1000); {
-	case d > 3000:
-		return clock(d) + " longer"
-	case d < -3000:
-		return clock(-d) + " shorter"
+	d := ms - int64(seconds*1000)
+	note := &lengthDifference{"Same length", max(d, -d) <= 3000}
+	if d >= 1000 {
+		note.Text = clock(d) + " longer"
+	} else if d <= -1000 {
+		note.Text = clock(-d) + " shorter"
 	}
-	return "Same length"
+	return note
 }
 
 // placement is the store's disc and track position for a candidate.

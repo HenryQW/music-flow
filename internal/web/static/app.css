@@ -885,7 +885,7 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .source-exception .value { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* The match of a recording beside the file tags, and the cover of the file. */
-.tag-remark { height: auto; min-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+.evidence .tag-remark { height: auto; padding-block: 1px; border-radius: 10px; min-height: 20px; white-space: normal; overflow-wrap: anywhere; }
 #match .candidates { margin-top: 8px; }
 .match-warning { display: flex; gap: 8px; color: var(--ink); overflow-wrap: anywhere; }
 .match-warning .icon { flex: none; margin-top: 3px; color: var(--held); }
