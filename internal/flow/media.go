@@ -379,7 +379,7 @@ func checkFailed(e error) bool {
 	}
 	// FFmpeg shows a system error only as text.
 	text := strings.ToLower(e.Error())
-	for _, system := range []syscall.Errno{syscall.ENOMEM, syscall.EIO, syscall.EMFILE, syscall.ENFILE, syscall.ENOSPC, syscall.EAGAIN} {
+	for _, system := range []syscall.Errno{syscall.ENOMEM, syscall.EIO, syscall.EMFILE, syscall.ENFILE, syscall.ENOSPC, syscall.EAGAIN, syscall.ESTALE} {
 		if strings.Contains(text, system.Error()) {
 			return true
 		}

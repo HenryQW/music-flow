@@ -408,12 +408,14 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		}
 		return saveErr
 	})
-	refused := 0
+	refused, unread := 0, 0
 	if e == nil {
 		// Drop refusals left from earlier traversals.
 		_, e = s.db.Exec("DELETE FROM scan_refusals WHERE traversal<>?", d.Started.UnixNano())
 		if e == nil {
-			e = s.db.QueryRow("SELECT count(*) FROM scan_refusals").Scan(&refused)
+			// An earlier pass can have met an unread folder. Only audio files are refused as files.
+			e = s.db.QueryRow(`SELECT count(*), count(*) FILTER (WHERE name NOT LIKE '%.m4a' AND name NOT LIKE '%.mp3' AND name NOT LIKE '%.flac' AND name NOT LIKE '%.wav')
+				FROM (SELECT CAST(path AS TEXT) name FROM scan_refusals)`).Scan(&refused, &unread)
 		}
 		maps.DeleteFunc(s.refused, func(_ string, r refusedFile) bool { return !r.traversal.Equal(d.Started) })
 	} else if ctx.Err() != nil && outer.Err() == nil && !errors.Is(e, errScanHeld) && !errors.Is(e, errScanNotInspected) {
@@ -445,6 +447,9 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	}
 	if e != nil {
 		return count, errors.Join(e, broken)
+	}
+	if unread > 0 && broken == nil {
+		broken = fmt.Errorf("folders that could not be read: %d", unread)
 	}
 	if refused > 0 && broken == nil {
 		return count, ScanRefused{refused, d.Problem}

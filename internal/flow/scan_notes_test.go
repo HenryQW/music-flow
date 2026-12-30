@@ -189,6 +189,7 @@ func TestToolFailureIsNoRememberedRefusal(t *testing.T) {
 		"killed":  "kill -9 $$",
 		"missing": "exit 127",
 		"memory":  "echo 'audio: Cannot allocate memory' >&2; exit 1",
+		"handle":  "echo 'audio: Stale file handle' >&2; exit 1",
 		"cover":   `case "$*" in *webp_pipe*) echo "$0: Input/output error" >&2; exit 1;; esac; PATH=${PATH#*:} exec ffprobe "$@"`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -378,5 +379,21 @@ func TestUnreadFolderIsNoFinishedScan(t *testing.T) {
 	_, err := s.Scan(t.Context())
 	if _, ok := err.(ScanRefused); ok || !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("a scan that did not read a folder reports %v", err)
+	}
+	// The pass that ends the traversal is not the one that met the folder.
+	if err := os.Mkdir(filepath.Join(s.InputPath, "m"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2000 {
+		if err := os.WriteFile(filepath.Join(s.InputPath, "m", strconv.Itoa(i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Scan(t.Context()); !errors.Is(err, errScanPartial) {
+		t.Fatal(err)
+	}
+	_, err = s.Scan(t.Context())
+	if _, ok := err.(ScanRefused); ok || err == nil || s.Discovery().State != "error" {
+		t.Fatalf("a later pass forgot the unread folder: %v", err)
 	}
 }
