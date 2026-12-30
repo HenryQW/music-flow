@@ -40,7 +40,7 @@ func TestTrackCorrectionProtectedOrdinaryForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	j, _ := s.Get(1)
-	if err = s.Approve(j.ID, j.Revision, j.Proposed, "Separate identity note", false, false, false, true, 1); err != nil {
+	if err = s.Approve(j.ID, j.Revision, j.Proposed, "", false, false, false, true, 1); err != nil {
 		t.Fatal(err)
 	}
 	if ran, err := s.ProcessOne(t.Context()); !ran || err != nil {
