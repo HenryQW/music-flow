@@ -274,10 +274,22 @@ var chromaprintText = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // logs.
 func chromaprint(ctx context.Context, src string) (string, error) {
 	var out bytes.Buffer
-	var problem limitedBuffer
-	if e := runTool(ctx, &out, &problem, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp3,flac,wav",
-		"-max_pixels", maxPixels, "-t", "120", "-i", src, "-map", "0:a:0", "-ac", "1", "-f", "chromaprint", "-fp_format", "base64", "pipe:1"); e != nil {
-		return "", fmt.Errorf("ffmpeg failed: %w: %s", e, strings.TrimSpace(problem.String()))
+	compute := func(onError ...string) error {
+		out.Reset()
+		var problem limitedBuffer
+		args := append([]string{"-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp3,flac,wav", "-max_pixels", maxPixels}, onError...)
+		if e := runTool(ctx, &out, &problem, "ffmpeg", append(args, "-t", "120", "-i", src, "-map", "0:a:0", "-ac", "1", "-f", "chromaprint", "-fp_format", "base64", "pipe:1")...); e != nil {
+			return fmt.Errorf("ffmpeg failed: %w: %s", e, strings.TrimSpace(problem.String()))
+		}
+		return nil
+	}
+	if e := compute("-xerror"); e != nil {
+		if intact, _ := intactFLAC(ctx, src); !intact {
+			return "", e
+		}
+		if e = compute(tolerateErrors...); e != nil {
+			return "", e
+		}
 	}
 	b := out.Bytes()
 	if len(b) > 65536 || !chromaprintText.Match(b) {
@@ -506,7 +518,23 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 		}
 	}
 	dest := filepath.Join(dir, "audio."+ext)
-	args := []string{"-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-max_pixels", maxPixels, "-i", src, "-map", "0:a:0", "-map_metadata", "-1"}
+	args := []string{"-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-max_pixels", maxPixels}
+	var promised *flacAudio
+	if info.Codec == "flac" {
+		if promised, e = readFLACAudio(src); e != nil {
+			return "", "", e
+		}
+	}
+	switch {
+	case promised != nil:
+		args = append(args, tolerateErrors...)
+	case info.Codec == "flac":
+		// Without an MD5, each frame must have the right checksum.
+		args = append(args, "-xerror", "-err_detect", "crccheck+explode")
+	default:
+		args = append(args, "-xerror")
+	}
+	args = append(args, "-i", src, "-map", "0:a:0", "-map_metadata", "-1")
 	if compatible(info) {
 		args = append(args, "-c:a", "copy")
 	} else {
@@ -517,8 +545,16 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 		args = append(args, "-c:a", codec, "-b:a", strconv.Itoa(p.Bitrate)+"k", "-ar", strconv.Itoa(p.Rate), "-ac", strconv.Itoa(p.Channels), "-threads", "1")
 	}
 	args = append(args, "-n", dest)
-	if _, e = tool(ctx, "ffmpeg", args...); e != nil {
+	if promised != nil {
+		// The same decoded audio goes into the copy and into the MD5.
+		args = append(args, promised.output()...)
+	}
+	printed, e := tool(ctx, "ffmpeg", args...)
+	if e != nil {
 		return "", "", e
+	}
+	if promised != nil && !promised.matches(printed) {
+		return "", "", errors.New("the audio of the source file is damaged or incomplete: it does not match the MD5 in the FLAC header. Replace the source file")
 	}
 	before, e := encodedHash(ctx, dest)
 	if e != nil {
