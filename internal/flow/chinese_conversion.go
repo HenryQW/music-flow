@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -24,12 +26,23 @@ func convertChineseWith(ctx context.Context, original, executable, config string
 	if !utf8.ValidString(original) || !text(original) || original != strings.TrimSpace(original) {
 		return "", errors.New("the original title is not valid nonempty text")
 	}
+	converted, err := runChineseConversion(ctx, original, executable, config, 1024)
+	if err != nil {
+		return "", err
+	}
+	if !utf8.ValidString(converted) || !text(converted) || converted != strings.TrimSpace(converted) {
+		return "", errors.New("Chinese text conversion returned invalid text; keep the original title")
+	}
+	return converted, nil
+}
+
+func runChineseConversion(ctx context.Context, input, executable, config string, limit int) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "-c", config)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8"}
-	cmd.Stdin = strings.NewReader(original)
-	out, diagnostic := &conversionBuffer{limit: 1024}, &conversionBuffer{limit: 1024}
+	cmd.Stdin = strings.NewReader(input)
+	out, diagnostic := &conversionBuffer{limit: limit}, &conversionBuffer{limit: 1024}
 	cmd.Stdout, cmd.Stderr = out, diagnostic
 	err := cmd.Run()
 	if ctx.Err() != nil {
@@ -38,11 +51,49 @@ func convertChineseWith(ctx context.Context, original, executable, config string
 	if err != nil || out.exceeded || diagnostic.exceeded || diagnostic.Len() != 0 {
 		return "", errors.New("Chinese text conversion failed; keep the original title")
 	}
-	converted := out.String()
-	if !utf8.ValidString(converted) || !text(converted) || converted != strings.TrimSpace(converted) {
-		return "", errors.New("Chinese text conversion returned invalid text; keep the original title")
+	return out.String(), nil
+}
+
+// scriptFold holds the Simplified form of text for comparisons, so that a name
+// in Traditional characters equals the same name in Simplified characters. It
+// changes no search term and no saved value, so it needs no language evidence.
+type scriptFold map[string]string
+
+// add converts all new Chinese values in one step, one value for each line.
+func (f scriptFold) add(ctx context.Context, values ...string) error {
+	var lines []string
+	for _, v := range values {
+		if _, ok := f[v]; !ok && text(v) && !slices.Contains(lines, v) && strings.IndexFunc(v, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
+			lines = append(lines, v)
+		}
 	}
-	return converted, nil
+	if len(lines) == 0 {
+		return nil
+	}
+	config, ok := searchConversion("t2s")
+	if !ok {
+		return errors.New("Chinese conversion configuration is unavailable")
+	}
+	input := strings.Join(lines, "\n")
+	out, err := runChineseConversion(ctx, input, "/usr/bin/opencc", config.config, 2*len(input)+1024)
+	if err != nil {
+		return err
+	}
+	converted := strings.Split(out, "\n")
+	if len(converted) != len(lines) || !utf8.ValidString(out) {
+		return errors.New("Chinese text conversion returned invalid text")
+	}
+	for i, v := range lines {
+		f[v] = converted[i]
+	}
+	return nil
+}
+
+func (f scriptFold) of(value string) string {
+	if v, ok := f[value]; ok {
+		return v
+	}
+	return value
 }
 
 type conversionBuffer struct {

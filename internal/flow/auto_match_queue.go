@@ -29,6 +29,10 @@ CREATE TRIGGER IF NOT EXISTS auto_match_projection_delete AFTER DELETE ON jobs B
 CREATE TRIGGER IF NOT EXISTS auto_match_projection_source AFTER UPDATE OF source ON jobs BEGIN DELETE FROM auto_match_projection WHERE job=OLD.id; UPDATE review_list SET waiting=NULL,item=NULL WHERE job=NEW.id; END;
 DELETE FROM auto_match_projection;`
 
+// autoMatchRules is part of the token of a saved result. A higher number makes
+// the matcher check waiting tracks again with changed rules.
+const autoMatchRules = 2
+
 func autoMatchEligible(j Job) bool {
 	return j.State == "review" && j.Approved == nil && j.Pending == nil && j.Source != "" && j.SourceHash != "" && j.SkippedSourceHash != j.SourceHash
 }
@@ -92,6 +96,7 @@ func autoMatchToken(j Job) string {
 	}
 	slices.Sort(excluded)
 	b, err := json.Marshal(struct {
+		Rules              int
 		Source, SourceHash string
 		Duration           float64
 		Tags               map[string][]string
@@ -99,7 +104,7 @@ func autoMatchToken(j Job) string {
 		Hints              map[string]hint
 		Evidence           *catalogueEvidence
 		Audio              *audioEvidence
-	}{j.Source, j.SourceHash, j.Duration, tags, excluded, hints, evidence, audio})
+	}{autoMatchRules, j.Source, j.SourceHash, j.Duration, tags, excluded, hints, evidence, audio})
 	if err != nil {
 		return ""
 	}
@@ -427,19 +432,7 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	}
 	// Full responses belong to history, not the disposable queue projection.
 	result.Searches = nil
-	result.Summary = clip(result.Summary)
-	if len(result.Attempts) > maxAutoMatchAttempts {
-		result.Attempts = result.Attempts[:maxAutoMatchAttempts]
-	}
-	if len(result.Candidates) > 128 {
-		result.Candidates = result.Candidates[:128]
-	}
-	for i := range result.Attempts {
-		result.Attempts[i] = clip(result.Attempts[i])
-	}
-	for i := range result.Candidates {
-		result.Candidates[i] = clip(result.Candidates[i])
-	}
+	result = result.shortened()
 	tries++
 	stopped := result.Status == "retry" && tries >= 3
 	if stopped {

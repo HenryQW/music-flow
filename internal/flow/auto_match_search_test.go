@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -84,13 +85,13 @@ func TestAutoMatchFailuresAndCancellation(t *testing.T) {
 }
 
 func TestAutoMatchBracketVariants(t *testing.T) {
-	if !autoPlausible("Song (Live)", []string{"Artist [Group]"}, "Song", "Artist") {
+	if autoDropReason(autoSearchTerms{"Song (Live)", "Artist [Group]"}, "Song", "Artist") != "" {
 		t.Fatal("bracket search did not retain plausible candidate")
 	}
-	if autoPlausible("Song (Live)", []string{"Artist"}, "Other", "Artist") {
+	if autoDropReason(autoSearchTerms{"Song (Live)", "Artist"}, "Other", "Artist") == "" {
 		t.Fatal("unrelated candidate retained")
 	}
-	if !autoPlausible("Song", []string{"Artist"}, "Song - Live", "Artist") {
+	if autoDropReason(autoSearchTerms{"Song", "Artist"}, "Song - Live", "Artist") != "" {
 		t.Fatal("dash version alternative lost")
 	}
 	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Song", "Other"}, "ARTIST": {"Artist"}}}}
@@ -400,6 +401,53 @@ func TestAutoMatchLooseTextIsOnlyACandidate(t *testing.T) {
 			if !slices.Equal(got.Candidates, want) {
 				t.Fatalf("candidates %v, want %v", got.Candidates, want)
 			}
+			said := strings.Join(got.NotOffered, "\n")
+			if tc.reason == "" && said != "" || tc.reason != "" && (strings.Count(said, tc.reason) != 2 || strings.Count(said, tc.answer.title) != 2) {
+				t.Fatalf("reasons for songs that are not offered: %q", said)
+			}
 		})
+	}
+}
+
+// The saved lists of a search must say for each song why it is no candidate.
+func TestAutoMatchNamesSongsThatAreNotOffered(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	songs := []syntheticSong{{"測試樂章", "合成樂隊", 100000}, {"測試樂章", "翻唱歌手", 100000}}
+	for i := range 20 {
+		songs = append(songs, syntheticSong{fmt.Sprintf("Other song %d", i), "Other artist", 200000})
+	}
+	queries := serveSongs(s, songs...)
+	j := Job{Duration: 100, Proposed: Metadata{Tags: map[string][]string{"TITLE": {"测试乐章"}, "ARTIST": {"合成乐队"}}}}
+	got, err := s.searchAutoMatch(t.Context(), j)
+	if err != nil || len(got.Candidates) != 2 || got.Names["iTunes:HK:2:1"] != "測試樂章 · 合成樂隊" {
+		t.Fatalf("result %+v, error %v", got, err)
+	}
+	if !slices.Equal(*queries, []string{"测试乐章 合成乐队"}) {
+		t.Fatalf("a comparison changed the search terms: %v", *queries)
+	}
+	// Only songs with the title or the length of the file are named one by one.
+	if len(got.NotOffered) != 3 || strings.Contains(strings.Join(got.NotOffered, "\n"), "Other song") || !strings.Contains(got.NotOffered[2], "not offered: 40.") {
+		t.Fatalf("not offered: %q", got.NotOffered)
+	}
+	body, err := boundedAutoMatchHistory(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved AutoMatchResult
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatal(err)
+	}
+	for _, search := range saved.Searches {
+		for i, c := range search.ITunes {
+			if (search.WhyNotOffered(c) == "") != (i == 0) {
+				t.Fatalf("iTunes song %d: %q", i, search.WhyNotOffered(c))
+			}
+		}
+		for i, r := range search.Recordings {
+			if (search.WhyNotOffered(r) == "") != (i == 0) {
+				t.Fatalf("recording %d: %q", i, search.WhyNotOffered(r))
+			}
+		}
 	}
 }
