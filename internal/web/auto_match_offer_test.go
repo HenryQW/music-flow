@@ -18,7 +18,7 @@ func TestSongsAreOfferedByNameAndRefusedWithAReason(t *testing.T) {
 		Searches: []flow.AutoMatchSearch{{Provider: "iTunes", Store: "HK", ITunes: []flow.Candidate{offered, refused},
 			Reasons: map[string]string{"iTunes:HK:2:2": "the artist differs from the source"}}}}
 	job := flow.Job{ID: 1, Revision: 2, State: "review", Source: "synthetic.flac"}
-	templates, err := template.New("").Funcs(template.FuncMap{"track": track, "jobURL": jobURL}).ParseFiles("templates/auto_match.html", "templates/match_history.html", "templates/navigation.html")
+	templates, err := template.New("").Funcs(choiceFuncs).Funcs(template.FuncMap{"track": track, "jobURL": jobURL}).ParseFiles("templates/auto_match.html", "templates/match_history.html", "templates/navigation.html")
 	if err == nil {
 		_, err = templates.Parse(`{{define "icon"}}{{end}}`)
 	}
@@ -26,10 +26,10 @@ func TestSongsAreOfferedByNameAndRefusedWithAReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	var review, history bytes.Buffer
-	if err = templates.ExecuteTemplate(&review, "auto-match-result", Page{Job: job, AutoMatch: result}); err != nil {
+	if err = templates.ExecuteTemplate(&review, "auto-match-result", Page{Job: job, AutoMatch: result, AutoChoices: []flow.AutoMatchChoice{{Key: "iTunes:HK:2:1", Provider: "iTunes HK", Title: offered.Title, Artist: offered.Artist, Usable: true}}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"測試樂章 (LIVE) · 合成樂隊 (iTunes:HK:2:1)", "Found but not offered", "by &lt;翻唱歌手&gt; is not offered, because the artist differs"} {
+	for _, want := range []string{`測試樂章 (LIVE)</span><span class="artist">合成樂隊</span>`, `value="iTunes:HK:2:1"`, "Found but not offered", "by &lt;翻唱歌手&gt; is not offered, because the artist differs"} {
 		if !strings.Contains(review.String(), want) {
 			t.Errorf("Review does not show %q", want)
 		}

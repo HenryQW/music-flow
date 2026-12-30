@@ -14,10 +14,9 @@ import (
 	"time"
 )
 
-// failedJobs selects the jobs that RetryFailed can use. The first condition
-// avoids parsing each saved job. A record on capacity hold is not usable.
-const failedJobs = ` FROM jobs WHERE instr(body, '"State":"failed"') > 0
-	AND json_extract(CASE WHEN json_valid(body) THEN body END, '$.State') = 'failed'
+// failedJobs selects the jobs that RetryFailed can use. A record on capacity
+// hold is not usable.
+const failedJobs = ` FROM jobs WHERE ` + savedState + ` = 'failed'
 	AND id NOT IN (SELECT job FROM edition_capacity_holds)`
 
 // retryFailedLimit ends one press before the web server ends the request.

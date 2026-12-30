@@ -51,10 +51,7 @@ func (s *Store) ReuseAutoMatchSearch(id int64, revision int, historyID int64, in
 		if len(search.ITunes) == 0 {
 			return errors.New("saved search has no candidates")
 		}
-		for i := range search.ITunes {
-			rank(search.ITunes[i:i+1], j, "artist", j.Duration)
-		}
-		j.Lookup = &Lookup{Number: 1, SourceHash: j.SourceHash, Store: search.Store, By: "artist", At: observed, Candidates: search.ITunes, Skipped: search.Skipped, HistoryOmitted: search.Omitted}
+		j.openSavedITunes(search, observed)
 	case "MusicBrainz":
 		if j.RecordingSearch != nil {
 			return errors.New("existing MusicBrainz review evidence must remain; use the current Review list")
@@ -62,7 +59,7 @@ func (s *Store) ReuseAutoMatchSearch(id int64, revision int, historyID int64, in
 		if len(search.Recordings) == 0 {
 			return errors.New("saved search has no candidates")
 		}
-		j.RecordingSearch = &RecordingSearch{Source: j.Source, SourceHash: j.SourceHash, Number: 1, Status: "results", Method: "title and artist", ResultMethod: "title and artist", Title: search.Title, Artist: search.Artist, AttemptedAt: observed, Results: search.Recordings, ResultTitle: search.Title, ResultArtist: search.Artist, ResultAt: observed, ResultRevision: j.Revision + 1, HistoryOmitted: search.Omitted}
+		j.openSavedRecordings(search, observed)
 	default:
 		return errors.New("saved search provider cannot be reused")
 	}

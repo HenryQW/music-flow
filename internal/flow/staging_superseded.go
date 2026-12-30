@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
@@ -24,7 +25,9 @@ func stageJobID(name string) (int64, bool) {
 	return id, ok && found && err == nil && strconv.FormatInt(id, 10) == digits
 }
 
-func (s *Store) removeSupersededStaging() {
+// removeSupersededStaging removes the leftovers of published jobs, or of one of
+// them when only is not zero.
+func (s *Store) removeSupersededStaging(only int64) {
 	parent, err := openDirectory(s.output, ".staging")
 	if err != nil {
 		log.Printf("superseded publication staging check failed: %v", err)
@@ -36,7 +39,7 @@ func (s *Store) removeSupersededStaging() {
 		log.Printf("superseded publication staging check incomplete: %v", err)
 	}
 	for _, name := range names {
-		if id, ok := stageJobID(name); ok {
+		if id, ok := stageJobID(name); ok && (only == 0 || id == only) {
 			s.mu.Lock()
 			if j, err := s.get(id); err == nil && j.State == "published" {
 				s.removeSupersededStage(parent, name, j, "")
@@ -73,26 +76,27 @@ func (s *Store) removeEarlierStages(id int64, copied, hash string) {
 	}
 }
 
-// openCut opens a source copy that a kill or a full disk cut. Its bytes prove it:
-// each of them is also in the verified copy, at the same place. No other file can
-// lose data then. Anything else, such as a hole after a power loss, stays.
-func openCut(parent, stage *os.File, name, verified string) (*os.File, fs.FileInfo, error) {
-	whole, err := openConfinedAt(parent, verified, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, false)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer whole.Close()
+// openCut opens a file that a failure, a kill or a full disk cut. Its bytes prove
+// it: each of them is also in the verified copy, at the same place. No file with
+// other bytes can be lost then. Anything else, such as a hole after a power loss, stays.
+func openCut(stage *os.File, name string, whole io.ReadSeeker, start func(io.ReadSeeker, bool) error) (*os.File, fs.FileInfo, error) {
 	cut, err := openConfinedAt(stage, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, false)
 	if err != nil {
 		return nil, nil, err
 	}
 	info, err := cut.Stat()
+	var from int64
+	if err == nil && start != nil {
+		if err = errors.Join(start(whole, false), start(cut, true)); err == nil {
+			from, err = cut.Seek(0, io.SeekCurrent)
+		}
+	}
 	got, want := sha256.New(), sha256.New()
 	if err == nil {
-		_, err = io.CopyN(want, whole, info.Size())
+		_, err = io.CopyN(want, whole, info.Size()-from)
 	}
 	if err == nil {
-		_, err = io.CopyN(got, cut, info.Size())
+		_, err = io.CopyN(got, cut, info.Size()-from)
 	}
 	if err == nil && !bytes.Equal(got.Sum(nil), want.Sum(nil)) {
 		err = errPrivateCopyReplaced
@@ -102,6 +106,68 @@ func openCut(parent, stage *os.File, name, verified string) (*os.File, fs.FileIn
 		return nil, nil, err
 	}
 	return cut, info, nil
+}
+
+// oldUnfinishedAudio is the name that builds before partial.m4a gave to an
+// unfinished conversion. Finished and external files can have it too.
+const oldUnfinishedAudio = "audio.m4a"
+
+// startOfAudio moves to the first audio byte of an M4A file. An unfinished file
+// of FFmpeg has only its type, an empty box and audio of an open length. It has
+// no index, so no player opens it: a finished or external copy never passes.
+func startOfAudio(f io.ReadSeeker, unfinished bool) error {
+	for range 8 {
+		var b [8]byte
+		if _, err := io.ReadFull(f, b[:]); err != nil {
+			return err
+		}
+		size, kind := int64(binary.BigEndian.Uint32(b[:4])), string(b[4:])
+		switch {
+		case kind == "mdat" && (!unfinished || size == 0):
+			return nil
+		case kind == "ftyp" && size >= 16 && size <= 64, kind == "free" && size == 8, !unfinished && kind != "mdat" && size >= 8:
+			if _, err := f.Seek(size-8, io.SeekCurrent); err != nil {
+				return err
+			}
+		default:
+			return errPrivateCopyReplaced
+		}
+	}
+	return errPrivateCopyReplaced
+}
+
+// openUnfinishedAudio opens an unfinished conversion of an old build when the
+// published copy of the job is verified and holds each byte of its audio.
+func (s *Store) openUnfinishedAudio(stage *os.File, name string, j Job) (*os.File, fs.FileInfo, error) {
+	for _, owned := range j.Owned {
+		if !strings.EqualFold(filepath.Ext(owned.Path), ".m4a") {
+			continue
+		}
+		dir, err := openDirectory(s.output, filepath.Dir(owned.Path))
+		if err != nil {
+			return nil, nil, err
+		}
+		defer dir.Close()
+		whole, _, err := openVerified(dir, filepath.Base(owned.Path), owned.Hash)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer whole.Close()
+		if _, err = whole.Seek(0, io.SeekStart); err != nil {
+			return nil, nil, err
+		}
+		return openCut(stage, name, whole, startOfAudio)
+	}
+	return nil, nil, errPrivateCopyReplaced
+}
+
+func openCutSource(parent, stage *os.File, name, verified string) (*os.File, fs.FileInfo, error) {
+	whole, err := openConfinedAt(parent, verified, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer whole.Close()
+	return openCut(stage, name, whole, nil)
 }
 
 // StagedCopy is a private folder of one track that stays in the staging folder.
@@ -168,8 +234,10 @@ func (s *Store) StagedCopies() (list []StagedCopy, total int64, err error) {
 
 // Only source.* copies with the approved hash, cut copies and unfinished conversions qualify: retained external
 // output keeps audio.*, lyrics.* or obsolete-* names, and a differing copy may be the only one left.
+// One rule covers a cut source copy and an unfinished audio.m4a: a verified copy of this job holds each byte.
 // Hold s.mu so no publication changes the job state between the check and the removal.
-// A cut copy needs the path of a newer verified copy; startup has none and passes nothing.
+// A cut source copy needs the path of a newer verified copy; a published job has none and passes nothing.
+// An unfinished audio.m4a needs the published copy, so only a published job qualifies.
 func (s *Store) removeSupersededStage(parent *os.File, name string, j Job, verified string) {
 	if j.Pending != nil || j.ApprovedSourceHash == "" {
 		return
@@ -207,8 +275,10 @@ func (s *Store) removeSupersededStage(parent *os.File, name string, j Job, verif
 		case strings.HasPrefix(f, "source."):
 			held, info, err = openVerified(stage, f, j.ApprovedSourceHash)
 			if errors.Is(err, errPrivateCopyReplaced) && verified != "" {
-				held, info, err = openCut(parent, stage, f, verified)
+				held, info, err = openCutSource(parent, stage, f, verified)
 			}
+		case f == oldUnfinishedAudio && j.State == "published":
+			held, info, err = s.openUnfinishedAudio(stage, f, j)
 		case unfinishedStage(f):
 			if held, err = openConfinedAt(stage, f, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, false); err == nil {
 				info, err = held.Stat()

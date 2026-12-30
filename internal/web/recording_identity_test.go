@@ -28,6 +28,7 @@ type recordingIdentityWeb struct {
 	handler  http.Handler
 	cookies  []*http.Cookie
 	provider *recordingRefusalTransport
+	input    string
 }
 
 func recordingIdentityWebFixture(t *testing.T) *recordingIdentityWeb {
@@ -46,7 +47,7 @@ func recordingIdentityWebFixtureWithTransport(t *testing.T, replaceDefault bool)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	f := &recordingIdentityWeb{store: s, provider: &recordingRefusalTransport{}}
+	f := &recordingIdentityWeb{store: s, input: input, provider: &recordingRefusalTransport{}}
 	if replaceDefault {
 		previous := http.DefaultTransport
 		http.DefaultTransport = f.provider

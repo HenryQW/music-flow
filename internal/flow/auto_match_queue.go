@@ -112,6 +112,28 @@ func autoMatchToken(j Job) string {
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
+
+// autoMatchInputs is the token without the evidence that a person can ask for in
+// Review. That evidence starts a new search, but the saved answers stay true.
+func autoMatchInputs(j Job) string {
+	j.MusicBrainz, j.AcoustID, j.SearchVariantPreview = nil, nil, nil
+	return autoMatchToken(j)
+}
+
+// sameInputs reports a search without a match that still fits the track.
+func (r AutoMatchResult) sameInputs(j Job) bool {
+	return r.Status == "exhausted" && r.Inputs != "" && r.Inputs == autoMatchInputs(j)
+}
+
+// savedMatchInputs reads the inputs of a search without a match for the lists. A
+// list needs them only while matching is off.
+const savedMatchInputs = `CASE WHEN a.status='exhausted' AND json_valid(CAST(a.body AS TEXT)) THEN json_extract(CAST(a.body AS TEXT),'$.Inputs') END`
+
+// savedMatchFits is the rule of AutoMatchStatus for a list.
+func savedMatchFits(j Job, enabled bool, token, status, inputs string) bool {
+	return token == autoMatchToken(j) || !enabled && AutoMatchResult{Status: status, Inputs: inputs}.sameInputs(j)
+}
+
 func (s *Store) autoMatchWitnessCurrent(source, witness, status string) bool {
 	if status != "matched" && status != "exhausted" {
 		return true
@@ -164,6 +186,9 @@ func (s *Store) SetAutoMatchEnabled(enabled bool, revision int64) error {
 		if _, err = tx.Exec("UPDATE auto_match_results SET attempts=0, due=0, stopped=0 WHERE status='retry' AND stopped=1"); err != nil {
 			return err
 		}
+		if _, err = tx.Exec(staleSongs); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -189,11 +214,12 @@ func (s *Store) AutoMatchPolicy() (enabled bool, revision int64, err error) {
 	return
 }
 
-// AutoMatchStatus returns only current, source-bound search evidence.
+// AutoMatchStatus returns only current, source-bound search evidence. With
+// matching off, a finished result stays readable and nothing waits.
 func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	s.mu.Lock()
 	enabled, err := autoMatchEnabledQuery(s.db)
-	if err != nil || !enabled {
+	if err != nil {
 		s.mu.Unlock()
 		return AutoMatchResult{}, err
 	}
@@ -216,7 +242,10 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	var raw []byte
 	err = s.db.QueryRow("SELECT token,body,witness FROM auto_match_results WHERE job=?", id).Scan(&token, &raw, &witness)
 	s.mu.Unlock()
-	if errors.Is(err, sql.ErrNoRows) || err == nil && token != autoMatchToken(j) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && enabled && token != autoMatchToken(j) {
+		if !enabled {
+			return AutoMatchResult{}, nil
+		}
 		return AutoMatchResult{Status: "pending"}, nil
 	}
 	if err != nil {
@@ -226,8 +255,14 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	if err = json.Unmarshal(raw, &result); err != nil {
 		return AutoMatchResult{}, err
 	}
+	if token != autoMatchToken(j) && !result.sameInputs(j) {
+		return AutoMatchResult{}, nil // Matching is off, and the answers do not fit.
+	}
 	if result.Status == "matched" || result.Status == "exhausted" {
 		current, witnessErr := s.automationFileWitness(j.Source)
+		if !enabled && (witnessErr != nil || current != witness) {
+			return AutoMatchResult{}, nil // The source changed. A later start checks it again.
+		}
 		if witnessErr != nil || current != witness {
 			s.mu.Lock()
 			_, err = s.db.Exec("DELETE FROM auto_match_results WHERE job=? AND token=? AND witness=?", id, token, witness)
@@ -422,7 +457,7 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 		return nil
 	}
 	if len(result.Searches) > 0 {
-		result.MatchingToken = token
+		result.MatchingToken, result.Inputs = token, autoMatchInputs(j)
 	}
 	// Save completed attempts and partial results from interrupted searches.
 	var historyBody []byte

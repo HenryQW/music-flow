@@ -151,6 +151,21 @@ func TestJobFilterCountsAndPages(t *testing.T) {
 	if counts, err := s.JobCounts(); err != nil || counts["review"] != 115 || counts["skipped"] != 115 {
 		t.Fatal(counts, err)
 	}
+	// A held job counts once, and SQLite answers from the index of the states.
+	if _, err := s.db.Exec("INSERT INTO edition_capacity_holds(job,body_hash) VALUES(2,'x')"); err != nil {
+		t.Fatal(err)
+	}
+	if counts, err := s.JobCounts(); err != nil || counts["review"]+counts["skipped"] != 229 || counts["held"] != 1 || len(counts) != 3 {
+		t.Fatal(counts, err)
+	}
+	if _, err := s.db.Exec("DELETE FROM edition_capacity_holds"); err != nil {
+		t.Fatal(err)
+	}
+	var id, parent, unused int
+	var plan string
+	if err := s.db.QueryRow("EXPLAIN QUERY PLAN SELECT "+savedState+", count(*) FROM jobs GROUP BY 1").Scan(&id, &parent, &unused, &plan); err != nil || !strings.Contains(plan, "jobs_state") {
+		t.Fatalf("the count reads each job: %q %v", plan, err)
+	}
 	seen := map[int64]bool{}
 	pages := 0
 	for at := int64(0); ; pages++ {

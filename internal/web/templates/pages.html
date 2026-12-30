@@ -316,16 +316,16 @@
           {{template "review-row-action" .}}
           {{- end}}
           {{- if .Skip}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="skip"><button id="job-{{.ID}}-skip" class="btn btn-sm btn-secondary">Skip<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="skip"><button id="job-{{.ID}}-skip" class="btn btn-sm btn-secondary">Skip<span class="visually-hidden"> {{$t.Title}}</span></button></form>
           {{- end}}
           {{- if .ReturnToReview}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="review"><button id="job-{{.ID}}-review-again" class="btn btn-sm btn-secondary">Return to review<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="review"><button id="job-{{.ID}}-review-again" class="btn btn-sm btn-secondary">Return to review<span class="visually-hidden"> {{$t.Title}}</span></button></form>
           {{- end}}
           {{- if .Cancel}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="cancel"><button id="job-{{.ID}}-cancel" class="btn btn-sm btn-secondary">Cancel<span class="visually-hidden"> queued work for {{$t.Title}}</span></button></form>
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="cancel"><button id="job-{{.ID}}-cancel" class="btn btn-sm btn-secondary">Cancel<span class="visually-hidden"> queued work for {{$t.Title}}</span></button></form>
           {{- end}}
           {{- if .CanRetry}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
           {{- end}}
           {{- if .LyricPolicy}}
           <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-lyric-policy" href="/lyrics/policy?id={{.ID}}">Review lyric content policy<span class="visually-hidden"> of {{$t.Title}}</span></a>
@@ -341,7 +341,7 @@
           {{- end}}
           {{- if .Rebuild}}
           <p class="hint job-rebuild-hint">Rebuild uses the saved approval and current output profile.</p>
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="rebuild"><button id="job-{{.ID}}-rebuild" class="btn btn-sm btn-secondary">Rebuild<span class="visually-hidden"> {{$t.Title}} with saved approval</span></button></form>
+          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="rebuild"><button id="job-{{.ID}}-rebuild" class="btn btn-sm btn-secondary">Rebuild<span class="visually-hidden"> {{$t.Title}} with saved approval</span></button></form>
           {{- end}}
           {{- if .InstrumentalAction}}
           <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-instrumental" href="/instrumental?id={{.ID}}">Instrumental status<span class="visually-hidden"> of {{$t.Title}}</span></a>
@@ -416,7 +416,7 @@
 
 {{define "review-row-action"}}
 {{if .SavedInitial}}<a class="btn btn-sm btn-secondary" href="/initial#initial-member-{{.ID}}">Select for batch<span class="visually-hidden"> {{.Track.Title}}</span></a>{{end}}
-<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if eq .MatchState "matched"}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#manual-match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{.Track.Title}}</span></a>
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if eq .MatchState "matched"}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{.Track.Title}}</span></a>
 {{end}}
 
 {{define "review-items"}}<ul class="items items-cards">
@@ -439,6 +439,8 @@
   {{- end}}
 </ul>{{end}}
 
+{{define "job-filter-fields"}}{{with .State}}<input type="hidden" name="state" value="{{.}}">{{end}}{{with .Text}}<input type="hidden" name="q" value="{{.}}">{{end}}{{end}}
+
 {{define "source-cover"}}<figure class="source-cover">{{if .Proposed.ArtworkBytes}}<a href="/review/cover?id={{.ID}}"><img src="/review/cover?id={{.ID}}" alt="Cover in the source file" width="128" height="128" data-cover></a><p class="cover-missing" data-cover-missing hidden>The source file changed, or a browser cannot show this format.</p><figcaption>Cover in the file, {{fileSize .CoverBytes}}</figcaption>{{else}}<p class="cover-missing">No cover in the file</p>{{end}}</figure>{{end}}
 
 {{define "review-track"}}{{$t := track .Job}}{{$sel := .Job.Selection}}{{$different := and .Job.Approved .Job.Fresh}}
@@ -451,7 +453,7 @@
   <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}{{if .Job.Duration}}<span>Source {{clock (seconds .Job.Duration)}}</span>{{end}}</p>
   {{- end}}
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links">{{if $editor}}{{if .Job.CanLookup}}<a href="#manual-match">Match manually</a>{{end}}<a href="#metadata">Edit metadata</a><a href="#approval">Approval</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a>{{template "match-history-link" .Job}}{{if .Job.Replaces}}<a href="/link/cancel?id={{.Job.ID}}">Cancel source link…</a>{{end}}</p>
+  <p class="track-links">{{if $editor}}{{if .Job.CanLookup}}<a href="#match">Match manually</a>{{end}}<a href="#metadata">Edit metadata</a><a href="#approval">Approval</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a>{{template "match-history-link" .Job}}{{if .Job.Replaces}}<a href="/link/cancel?id={{.Job.ID}}">Cancel source link…</a>{{end}}</p>
   </div>
   {{template "source-cover" .Job}}
 </section>
@@ -519,7 +521,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 {{end}}
 {{end}}
 {{if or (not .Job.WrongMatch) .Job.Fresh}}
-<form method="post" action="/approve" class="approve" {{if .CanEditFieldPolicies}}data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}"{{end}}>
+<form method="post" action="/approve" class="approve" id="review-form" {{if .CanEditFieldPolicies}}data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}"{{end}}>
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   {{$earlyMatch := and .Job.CanLookup (not $sel) (ne .AutoMatch.Status "matched")}}
   {{if $earlyMatch}}

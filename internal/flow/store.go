@@ -729,6 +729,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, source TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS job_changes(id INTEGER PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS edition_capacity_holds(job INTEGER PRIMARY KEY, body_hash TEXT NOT NULL, cause TEXT NOT NULL DEFAULT '');
+` + jobStateIndex + `;
 ` + jobChangeTriggers + `
  CREATE TABLE IF NOT EXISTS discovery(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS lidarr_hints(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
@@ -796,7 +797,7 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
 	if _, e = s.db.Exec(reviewListSchema); e != nil {
 		return fail(e)
 	}
-	if _, e = s.db.Exec(autoMatchSchema); e != nil {
+	if _, e = s.db.Exec(autoMatchSchema + staleSongs); e != nil {
 		return fail(e)
 	}
 	if _, e = s.db.Exec(correctionLedgerSchema); e != nil {
@@ -858,7 +859,7 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
 			s.startupErr = s.removeInterruptedCopies()
 		}
 		if s.startupErr == nil {
-			s.removeSupersededStaging()
+			s.removeSupersededStaging(0)
 		}
 		close(s.startupDone)
 	}
@@ -1668,10 +1669,11 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) 
 func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, string, string)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness
+	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness,
+ CASE WHEN COALESCE(policy.enabled,0)=0 THEN ` + savedMatchInputs + ` END
  FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
  LEFT JOIN auto_match_policy policy ON policy.id=1
- LEFT JOIN auto_match_results a ON policy.enabled=1 AND a.job=j.id`
+ LEFT JOIN auto_match_results a ON a.job=j.id`
 	query += " WHERE 1"
 	var args []any
 	if at != 0 {
@@ -1698,10 +1700,10 @@ func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, st
 		var b string
 		var hold, cause sql.NullString
 		var enabled bool
-		var token, status, witness sql.NullString
+		var token, status, witness, inputs sql.NullString
 		var source string
 		var stopped sql.NullBool
-		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness); e != nil {
+		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness, &inputs); e != nil {
 			return 0, e
 		}
 		if hold.Valid && !holdIntact(b, hold, cause) {
@@ -1724,9 +1726,11 @@ func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, st
 			stage = p.name
 		}
 		matchState := ""
-		if enabled && autoMatchEligible(j) {
-			matchState = "pending"
-			if token.Valid && j.ID == id && j.Source == source && token.String == autoMatchToken(j) {
+		if (enabled || autoMatchFinished(status.String)) && autoMatchEligible(j) {
+			if enabled {
+				matchState = "pending"
+			}
+			if token.Valid && j.ID == id && j.Source == source && savedMatchFits(j, enabled, token.String, status.String, inputs.String) {
 				if s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 					matchState = autoMatchActionState(status.String, stopped.Bool)
 				} else {
@@ -3677,6 +3681,8 @@ func (s *Store) ProcessOne(ctx context.Context) (bool, error) {
 			succeeded = true
 		}
 		s.mu.Unlock()
+		// The verified copy now proves the unfinished files of earlier attempts.
+		s.removeSupersededStaging(job.ID)
 		return true, nil
 	}
 	s.mu.Lock()

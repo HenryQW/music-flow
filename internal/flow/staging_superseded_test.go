@@ -155,7 +155,7 @@ func TestSupersededStagingAtStartup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := superseded(t, s.removeSupersededStaging); slices.Contains(got, name) {
+		if got := superseded(t, func() { s.removeSupersededStaging(0) }); slices.Contains(got, name) {
 			t.Fatalf("%s job: superseded %v", state, got)
 		}
 		if _, err := os.Stat(filepath.Join(staging, name, "source.flac")); err != nil {
@@ -209,7 +209,7 @@ func TestSupersededStagingKeepsUnverifiedCopies(t *testing.T) {
 		var b bytes.Buffer
 		old := log.Writer()
 		log.SetOutput(&b)
-		s.removeSupersededStaging()
+		s.removeSupersededStaging(0)
 		log.SetOutput(old)
 		_, err := os.Stat(filepath.Join(staging, name))
 		return errors.Is(err, fs.ErrNotExist), b.String()
@@ -273,7 +273,7 @@ func TestSupersededStagingKeepsUnverifiedCopies(t *testing.T) {
 		}
 		mixed = append(mixed, name)
 	}
-	s.removeSupersededStaging()
+	s.removeSupersededStaging(0)
 	for _, name := range mixed {
 		if entries, err := os.ReadDir(filepath.Join(staging, name)); err != nil || len(entries) != 5 {
 			t.Fatalf("mixed folder %s: %d entries left, %v", name, len(entries), err)
@@ -393,7 +393,7 @@ func TestSupersededStagingRemovesUnfinishedConversions(t *testing.T) {
 		t.Fatalf("the retry kept %v", got)
 	}
 	fill()
-	s.removeSupersededStaging()
+	s.removeSupersededStaging(0)
 	// Startup has no verified copy beside a cut one, so it proves nothing.
 	if got := left(); !slices.Equal(got, []string{"cut", "empty", "keep-audio", "keep-cut", "keep-link", "keep-other", "keep-unknown"}) {
 		t.Fatalf("startup kept %v", got)

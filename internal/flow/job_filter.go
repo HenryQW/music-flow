@@ -13,13 +13,23 @@ import (
 // JobFilter limits the Jobs list to one state, to a text, or to both.
 type JobFilter struct{ State, Text string }
 
-// jobState is the state that the Jobs list shows for a row of jobs j.
-const jobState = `CASE WHEN EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=j.id) THEN 'held'
- ELSE COALESCE(json_extract(CASE WHEN json_valid(j.body) THEN j.body END, '$.State'), '') END`
+// savedState reads the state of a saved job. The index jobs_state holds it, so
+// that a count does not read each job. SQLite uses the index only for this
+// exact text.
+const savedState = `COALESCE(json_extract(CASE WHEN json_valid(body) THEN body END, '$.State'), '')`
+
+const jobStateIndex = `CREATE INDEX IF NOT EXISTS jobs_state ON jobs(` + savedState + `)`
+
+// jobState is the state that the Jobs list shows for a row of jobs.
+const jobState = `CASE WHEN jobs.id IN (SELECT job FROM edition_capacity_holds) THEN 'held' ELSE ` + savedState + ` END`
 
 // JobCounts returns the number of saved jobs in each state.
 func (s *Store) JobCounts() (map[string]int, error) {
-	rows, err := s.db.Query("SELECT " + jobState + ", count(*) FROM jobs j GROUP BY 1")
+	// The few held jobs leave the count of their saved state.
+	const held = ` FROM jobs WHERE id IN (SELECT job FROM edition_capacity_holds)`
+	rows, err := s.db.Query(`SELECT ` + savedState + `, count(*) FROM jobs GROUP BY 1
+ UNION ALL SELECT ` + savedState + `, -count(*)` + held + ` GROUP BY 1
+ UNION ALL SELECT 'held', count(*)` + held)
 	if err != nil {
 		return nil, err
 	}
@@ -31,7 +41,9 @@ func (s *Store) JobCounts() (map[string]int, error) {
 		if err = rows.Scan(&state, &n); err != nil {
 			return nil, err
 		}
-		counts[state] = n
+		if counts[state] += n; counts[state] == 0 {
+			delete(counts, state)
+		}
 	}
 	return counts, rows.Err()
 }
@@ -61,9 +73,9 @@ func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, er
 	}
 	tags := "NULL"
 	if term != "" {
-		tags = "json_extract(CASE WHEN json_valid(j.body) THEN j.body END, '$.Proposed.Tags', '$.Draft', '$.Approved.Tags')"
+		tags = "json_extract(CASE WHEN json_valid(body) THEN body END, '$.Proposed.Tags', '$.Draft', '$.Approved.Tags')"
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT j.id, j.source, "+tags+" FROM jobs j WHERE ?1='' OR "+jobState+"=?1", filter.State)
+	rows, err := s.db.QueryContext(ctx, "SELECT id, source, "+tags+" FROM jobs WHERE ?1='' OR "+jobState+"=?1", filter.State)
 	if err != nil {
 		return nil, err
 	}

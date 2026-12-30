@@ -527,10 +527,12 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .item:last-child { border-bottom: 0; }
 .item > .icon { margin-top: 2px; }
 .item > .item-main:only-child { grid-column: 1 / -1; min-width: 0; }
-.item-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.item-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; overflow-wrap: anywhere; }
+.item-title > * { min-width: 0; }
 .item-title .title { color: var(--ink); font-weight: 500; }
 .item-title .artist { color: var(--ink-subtle); }
-.item-meta { display: grid; margin-top: 2px; color: var(--ink-subtle); font-size: 12px; }
+.item-meta { display: grid; margin-top: 2px; color: var(--ink-subtle); font-size: 12px; overflow-wrap: anywhere; }
+.item-meta > * { min-width: 0; }
 .item-message { max-width: 90ch; margin-top: 6px; color: var(--ink-muted); font-size: 13px; overflow-wrap: anywhere; }
 .item-output { margin-top: 4px; color: var(--ink-subtle); font-size: 12px; }
 .item-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -885,11 +887,14 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .source-exception .value { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* The match of a recording beside the file tags, and the cover of the file. */
+.evidence .tag-remark { height: auto; padding-block: 1px; border-radius: 10px; min-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+#match .candidates { margin-top: 8px; }
 .match-warning { display: flex; gap: 8px; color: var(--ink); overflow-wrap: anywhere; }
 .match-warning .icon { flex: none; margin-top: 3px; color: var(--held); }
 .items-cards .match-warning { margin: 4px 0 0; font-size: 13px; }
 .match-song { width: 100%; margin-block: 12px; border-collapse: collapse; table-layout: fixed; }
 .match-song th, .match-song td { padding: 8px 12px 8px 0; border-block-end: 1px solid var(--hairline); text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.match-note { display: block; margin-top: 2px; color: var(--held); font-size: 12px; }
 .match-song thead th { color: var(--ink-subtle); font-size: 12px; font-weight: 500; }
 .match-song tbody th { color: var(--ink-subtle); font-weight: 500; }
 .match-song th:first-child { width: 84px; }

@@ -376,6 +376,8 @@ type Page struct {
 	MatchedRows           []jobRow
 	InterruptedRows       []jobRow
 	AutoMatch             flow.AutoMatchResult
+	AutoChoices           []flow.AutoMatchChoice // the candidates of AutoMatch, nearest length first
+	AutoMatchOff          bool
 	AutoMatchEnabled      bool
 	AutoMatchRevision     int64
 	AutoMatchUnavailable  bool
@@ -469,20 +471,15 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	if !noSignIn && len(password) < 16 {
 		return nil, fmt.Errorf("administrator password must have at least 16 characters")
 	}
-	t, e := template.New("pages").Funcs(template.FuncMap{"join": strings.Join, "searchTerm": flow.NormalizedSearchTerm, "lookupMessage": lookupMessage, "lookupRecord": lookupRecord, "optionalWarning": optionalWarning, "fieldError": func(message, key string) string {
+	t, e := template.New("pages").Funcs(choiceFuncs).Funcs(template.FuncMap{"join": strings.Join, "searchTerm": flow.NormalizedSearchTerm, "lookupMessage": lookupMessage, "lookupRecord": lookupRecord, "optionalWarning": optionalWarning, "fieldError": func(message, key string) string {
 		if strings.HasPrefix(message, key+" ") ||
 			(key == "DISCNUMBER" && strings.HasPrefix(message, "Proposed disc ")) ||
 			(key == "TRACKNUMBER" && strings.HasPrefix(message, "Proposed track ")) {
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "fileSize": fileSize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": func(s string) string {
-		if l, ok := stateLabels[s]; ok {
-			return l
-		}
-		return s
-	},
-		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "clock": clock, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
+	}, "humanize": humanize, "fileSize": fileSize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel,
+		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"seconds": func(f float64) int64 { return int64(f * 1000) },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
@@ -665,6 +662,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /review/match-term", s.auth(s.matchTerm))
 	mux.HandleFunc("POST /review/search-variant/search", s.auth(s.searchVariant))
 	mux.HandleFunc("POST /review/select", s.auth(s.choose))
+	mux.HandleFunc("POST /review/candidate", s.auth(s.useAutoCandidate))
 	mux.HandleFunc("POST /review/musicbrainz", s.auth(s.musicBrainz))
 	mux.HandleFunc("POST /review/recordings", s.auth(s.recordingSearch))
 	mux.HandleFunc("GET /review/recordings/identifiers", s.auth(s.partialIdentifierReview))
@@ -769,7 +767,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			case "/review/search-variant/preview", "/approve", "/approve/next", "/review/lookup", "/review/select", "/review/musicbrainz", "/review/recordings", "/review/recordings/select", "/review/recordings/release", "/review/recordings/identity", "/review/recordings/title", "/review/recordings/album-title", "/review/recordings/album-artist", "/review/recordings/date", "/review/recordings/relationships", "/review/recordings/relationship-fields", "/review/recordings/track-credit", "/review/recordings/artists", "/review/artists/resolve",
 				"/review/title", "/review/itunes-title", "/review/itunes-artist", "/review/itunes-artist/discard", "/review/resolve-titles",
 				"/review/acoustid", "/review/lyrics", "/review/release-values", "/review/relationships",
-				"/review/classification", "/review/initial", "/review/save-primary", "/review/itunes-fields", "/review/qqmusic":
+				"/review/classification", "/review/initial", "/review/save-primary", "/review/itunes-fields", "/review/candidate", "/review/qqmusic":
 				limit = (128 << 10) + 2*3*(64*512+2*63)
 			case "/review/qqmusic/select":
 				// Every button sends the ordinary fields and up to 64 KiB of lyric text.
@@ -1490,6 +1488,14 @@ func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 	if j.State == "review" && j.Approved == nil && j.Pending == nil {
 		var err error
 		p.AutoMatch, err = s.store.AutoMatchStatus(j.ID)
+		if err == nil {
+			p.AutoChoices, err = s.store.AutoMatchChoices(context.Background(), j, p.AutoMatch)
+		}
+		if err == nil && p.AutoMatch.Status != "" {
+			var enabled bool
+			enabled, _, err = s.store.AutoMatchPolicy()
+			p.AutoMatchOff = !enabled
+		}
 		p.AutoMatchUnavailable = err != nil
 	}
 	if selected := j.RecordingObservation(); selected != nil {
@@ -1503,7 +1509,7 @@ func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 		}
 	}
 	if p.AutoMatch.Status == "matched" {
-		p.MatchWarning = strings.Join(p.AutoMatch.Song.Warnings(), " and ")
+		p.MatchWarning = p.AutoMatch.Song.Warning()
 	}
 	if j.State == "review" {
 		p.FutureDate = j.FutureDate(time.Now())
@@ -2122,6 +2128,23 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request, csrf string) {
 }
 
 // useITunesFields copies the chosen candidate into the fields as manual edits.
+// recordingCandidate reports a choice that answers as the MusicBrainz list does:
+// with the page itself, so that the other unsaved fields stay.
+func recordingCandidate(r *http.Request) bool {
+	return r.URL.Path == "/review/candidate" && strings.HasPrefix(r.PostForm.Get("auto_candidate"), "MusicBrainz:")
+}
+
+// useAutoCandidate takes one candidate of the automatic search.
+func (s *Server) useAutoCandidate(w http.ResponseWriter, r *http.Request, csrf string) {
+	key := r.PostForm.Get("auto_candidate")
+	s.reviewRevisionStep(w, r, csrf, "/review?id=%d#metadata", func(id int64, rev int, draft map[string]string) (int, error) {
+		if err := recordingObservationFields(r, "auto_candidate"); err != nil {
+			return rev, err
+		}
+		return s.store.UseAutoMatchCandidate(r.Context(), id, rev, key, draft)
+	})
+}
+
 func (s *Server) useITunesFields(w http.ResponseWriter, r *http.Request, csrf string) {
 	s.reviewStep(w, r, csrf, "/review?id=%d#metadata", s.store.UseITunesFields)
 }
@@ -2261,7 +2284,7 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			}
 		}
 	}
-	recordingSearch := r.URL.Path == "/review/recordings" || r.URL.Path == "/review/lrclib" || r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" || recordingObservationRequest(r.URL.Path)
+	recordingSearch := r.URL.Path == "/review/recordings" || r.URL.Path == "/review/lrclib" || r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" || recordingObservationRequest(r.URL.Path) || recordingCandidate(r)
 	retainIdentity := recordingIdentityPending(r, before)
 	if e == nil && !relationship && !release && !classification && !artistDiscard && !recordingSearch && !queryLookup && !retainIdentity {
 		http.Redirect(w, r, fmt.Sprintf(next, n), 303)
@@ -2347,7 +2370,7 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			if r.URL.Path == "/review/qqmusic/select" {
 				p.Notice = "QQ Music selection saved unapproved. Other form choices remain unsaved."
 			}
-			if recordingObservationRequest(r.URL.Path) {
+			if recordingObservationRequest(r.URL.Path) || recordingCandidate(r) {
 				p.Notice = "Recording observation action saved UNAPPROVED. No identity, metadata, files or queue changed. Other form choices remain unsaved below."
 			}
 			if r.URL.Path == "/review/recordings/artists" || r.URL.Path == "/review/artists/resolve" {
@@ -2394,6 +2417,51 @@ func gap(ms int64, seconds float64) string {
 	return clock(d)
 }
 
+// shownChoices is the number of candidates that are open at first.
+const shownChoices = 8
+
+// stateLabel is the name of a job state on the pages.
+func stateLabel(s string) string {
+	if l, ok := stateLabels[s]; ok {
+		return l
+	}
+	return s
+}
+
+// choiceFuncs are the functions of the candidate list.
+var choiceFuncs = template.FuncMap{
+	"clock":        clock,
+	"lengthNote":   lengthNote,
+	"firstChoices": func(c []flow.AutoMatchChoice) []flow.AutoMatchChoice { return c[:min(shownChoices, len(c))] },
+	"moreChoices":  func(c []flow.AutoMatchChoice) []flow.AutoMatchChoice { return c[min(shownChoices, len(c)):] },
+	"autoChoice": func(p Page, c flow.AutoMatchChoice) any {
+		return struct {
+			Page   Page
+			Choice flow.AutoMatchChoice
+		}{p, c}
+	},
+}
+
+// lengthDifference compares the length of a candidate with the file.
+type lengthDifference struct {
+	Text  string
+	Close bool // at most three seconds
+}
+
+func lengthNote(ms int64, seconds float64) *lengthDifference {
+	if seconds <= 0 || ms <= 0 {
+		return nil
+	}
+	d := ms - int64(seconds*1000)
+	note := &lengthDifference{"Same length", max(d, -d) <= 3000}
+	if d >= 1000 {
+		note.Text = clock(d) + " longer"
+	} else if d <= -1000 {
+		note.Text = clock(-d) + " shorter"
+	}
+	return note
+}
+
 // placement is the store's disc and track position for a candidate.
 func placement(c flow.Candidate) string {
 	var parts []string
@@ -2423,8 +2491,9 @@ func releases(c []flow.Candidate) int {
 func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := id(r)
 	at, cursorErr := jobsCursor(r.PostForm)
+	filter, filterErr := jobFilter(r.PostForm)
 	if e == nil {
-		e = cursorErr
+		e = cmp.Or(cursorErr, filterErr)
 	}
 	if e == nil {
 		rev, err := strconv.Atoi(r.PostForm.Get("revision"))
@@ -2435,7 +2504,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 	}
 	if e != nil {
-		p, _ := s.jobPage(csrf, at)
+		p, _ := s.jobPageFiltered(r.Context(), csrf, at, filter)
 		p.Error = e.Error()
 		s.render(w, p, 400, "")
 		return
@@ -2443,6 +2512,21 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	notice := ""
 	if r.FormValue("action") == "cancel" {
 		notice = "Queued work cancelled. Track moved to Skipped."
+	}
+	if filter != (flow.JobFilter{}) {
+		// The filtered list stays. A track that left it needs a word.
+		if j, err := s.store.Get(n); err == nil && notice == "" && filter.State != "" && j.State != filter.State {
+			notice = fmt.Sprintf("Track %d is now in the state %s, so it is no longer in this list.", n, stateLabel(j.State))
+		}
+		target := "/jobs?" + strings.TrimPrefix(string(Page{JobFilter: filter}.FilterQuery()), "&")
+		if at != 0 {
+			target += "&at=" + strconv.FormatInt(at, 10)
+		}
+		if notice != "" {
+			target += "&notice=" + url.QueryEscape(notice)
+		}
+		http.Redirect(w, r, target+fmt.Sprintf("#job-%d", n), http.StatusSeeOther)
+		return
 	}
 	http.Redirect(w, r, jobContextURL(n, notice), http.StatusSeeOther)
 }

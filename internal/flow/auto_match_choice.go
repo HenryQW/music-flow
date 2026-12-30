@@ -1,0 +1,296 @@
+package flow
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"slices"
+	"strings"
+	"time"
+)
+
+// AutoMatchChoice is one candidate of the automatic search as a person compares
+// it with the file. The order of a list is a help to read it, never a decision:
+// the matcher does not use it.
+type AutoMatchChoice struct {
+	Key, Provider, Title, Artist, Album, Remark, Link string
+	MoreAlbums                                        int
+	Millis                                            int64
+	Usable, Chosen                                    bool
+	// Kind and Singers say what the title and artist tags of the file do not
+	// agree with, such as a live version or one more singer.
+	Kind, Singers string
+}
+
+// AutoMatchChoices describes the candidates of a saved result from the provider
+// lists that belong to it. The nearest length comes first, and for a live file
+// the live versions come before the others.
+func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchResult) ([]AutoMatchChoice, error) {
+	if len(result.Candidates) == 0 {
+		return nil, nil
+	}
+	s.mu.Lock()
+	searches, _, err := s.savedAutoMatchSearches(j)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	choices := make([]AutoMatchChoice, 0, len(result.Candidates))
+	for _, key := range result.Candidates {
+		c := AutoMatchChoice{Key: key, Title: result.Names[key]}
+		c.Provider, _, _ = strings.Cut(key, ":")
+		if i := savedCandidate(searches, key); i >= 0 {
+			c.describe(searches[i], j.Proposed.Value("ALBUM"))
+			c.Usable = j.canUseAutoMatch(searches[i], key)
+		}
+		if id, ok := strings.CutPrefix(key, "MusicBrainz:"); ok && mbid.MatchString(id) {
+			c.Link = RecordingSearchResult{ID: id}.Link()
+			o := j.RecordingObservation()
+			c.Chosen = o != nil && o.Result.ID == id
+		} else if selected := j.Selection(); selected != nil {
+			c.Chosen = selected.UniqueTrack && key == itunesCandidateKey(selected.Store, selected.Candidate)
+		}
+		if result.Song != nil && key == "MusicBrainz:"+result.Song.ID && !c.Usable && c.Title == "" {
+			continue // An identifier gave this match. Its names are in the comparison.
+		}
+		choices = append(choices, c)
+	}
+	compareChoices(ctx, j, choices)
+	live := slices.Contains(saidKinds(slices.Concat(j.Proposed.Tags["TITLE"], j.Proposed.Tags["ALBUM"])...), "live")
+	order := func(c AutoMatchChoice) (int, int64) {
+		group := 0
+		if live && !slices.Contains(append(saidKinds(c.Title, c.Album), kindsIn(c.Remark)...), "live") {
+			group = 1
+		}
+		if j.MatchExcluded("DURATION") || j.Duration <= 0 {
+			return group, 0
+		}
+		if c.Millis <= 0 {
+			return group, math.MaxInt64
+		}
+		return group, max(c.Millis-int64(j.Duration*1000), int64(j.Duration*1000)-c.Millis)
+	}
+	slices.SortStableFunc(choices, func(a, b AutoMatchChoice) int {
+		groupA, gapA := order(a)
+		groupB, gapB := order(b)
+		return cmp.Or(cmp.Compare(groupA, groupB), cmp.Compare(gapA, gapB))
+	})
+	return choices, nil
+}
+
+// compareChoices notes how each candidate differs from the file. It removes no
+// candidate and changes no order.
+func compareChoices(ctx context.Context, j Job, choices []AutoMatchChoice) {
+	title, artists := strings.Join(j.Proposed.Tags["TITLE"], " / "), j.Proposed.Tags["ARTIST"]
+	file := fileSingers(artists)
+	var texts []string
+	add := func(names []singer, title string) {
+		for _, spellings := range slices.Concat(withParts(names), guests(title), namesIn(withName, title)) {
+			texts = append(texts, spellings...)
+		}
+	}
+	add(file, title)
+	for _, c := range choices {
+		add(fileSingers([]string{c.Artist}), c.Title)
+	}
+	compare, err := newMatchText(ctx, texts...)
+	if err != nil && ctx.Err() == nil {
+		log.Printf("candidate list without Chinese conversion: %v", err)
+	}
+	named, said := titleKinds(append([]string{title}, artists...)...), saidKinds(append([]string{title}, j.Proposed.Tags["ALBUM"]...)...)
+	for i := range choices {
+		c := &choices[i]
+		if c.Title == "" {
+			continue
+		}
+		c.Kind = kindNote(named, said, append(titleKinds(c.Title, c.Artist), kindsIn(c.Remark)...), saidKinds(c.Title, c.Album))
+		_, c.Singers = compare.singers(file, title, fileSingers([]string{c.Artist}), c.Title)
+	}
+}
+
+func (c *AutoMatchChoice) describe(search AutoMatchSearch, album string) {
+	for _, i := range search.ITunes {
+		if itunesCandidateKey(search.Store, i) == c.Key {
+			c.Provider, c.Title, c.Artist, c.Album, c.Millis, c.Link = "iTunes "+search.Store, i.Title, i.Artist, i.Album, i.Millis, i.TrackURL
+			return
+		}
+	}
+	for _, r := range search.Recordings {
+		if "MusicBrainz:"+r.ID != c.Key {
+			continue
+		}
+		c.Title, c.Artist, c.Remark = r.Title, r.Artist, r.Disambiguation
+		if r.Video && !strings.Contains(strings.ToLower(r.Disambiguation), "video") {
+			c.Remark = strings.TrimPrefix(c.Remark+", video", ", ")
+		}
+		if r.Millis != nil {
+			c.Millis = *r.Millis
+		}
+		if len(r.Albums) > 0 {
+			i := max(0, slices.IndexFunc(r.Albums, func(v string) bool { return same(v, album) }))
+			c.Album, c.MoreAlbums = r.Albums[i], len(r.Albums)-1+r.MoreAlbums
+		}
+		return
+	}
+}
+
+// savedCandidate returns the first saved list that holds the candidate one time.
+func savedCandidate(searches []AutoMatchSearch, key string) int {
+	return slices.IndexFunc(searches, func(search AutoMatchSearch) bool {
+		if search.Failure != "" {
+			return false
+		}
+		return slices.ContainsFunc(search.ITunes, func(c Candidate) bool { return itunesCandidateKey(search.Store, c) == key }) ||
+			slices.ContainsFunc(search.Recordings, func(r RecordingSearchResult) bool { return "MusicBrainz:"+r.ID == key })
+	})
+}
+
+// canUseAutoMatch reports whether an explicit choice can open the list and take
+// the candidate from it.
+func (j Job) canUseAutoMatch(search AutoMatchSearch, key string) bool {
+	if !j.CanLookup() {
+		return false
+	}
+	if search.Provider == "MusicBrainz" {
+		return j.requireManualDateDiscard() == nil
+	}
+	if j.hasCollectionEvidence() {
+		return false // A saved numeric collection keeps its own list.
+	}
+	for _, c := range search.ITunes {
+		if itunesCandidateKey(search.Store, c) == key {
+			same := 0
+			for _, other := range search.ITunes {
+				if other.TrackID == c.TrackID {
+					same++
+				}
+			}
+			return same == 1 && c.TrackID > 0 && c.CollectionID > 0
+		}
+	}
+	return false
+}
+
+// savedAutoMatchSearches returns the provider lists of the latest search of this
+// source version with the present matching inputs. Hold s.mu.
+func (s *Store) savedAutoMatchSearches(j Job) ([]AutoMatchSearch, time.Time, error) {
+	var raw []byte
+	var at int64
+	err := s.db.QueryRow(`SELECT at,CASE WHEN octet_length(body)<=? THEN body END FROM auto_match_history
+ WHERE lifetime=(SELECT id FROM job_lifetimes WHERE job=?) AND source_hash=? ORDER BY id DESC LIMIT 1`, autoMatchHistoryBytes, j.ID, j.SourceHash).Scan(&at, &raw)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && raw == nil {
+		return nil, time.Time{}, nil
+	}
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	var result AutoMatchResult
+	if err = json.Unmarshal(raw, &result); err != nil {
+		return nil, time.Time{}, err
+	}
+	if j.SourceHash == "" || result.MatchingToken == "" || result.MatchingToken != autoMatchToken(j) && !result.sameInputs(j) {
+		return nil, time.Time{}, nil
+	}
+	return result.Searches, time.Unix(0, at).UTC(), nil
+}
+
+// UseAutoMatchCandidate chooses one candidate of the automatic search, as the
+// button of a list in Review does. A candidate outside the list that is open now
+// first opens its own saved list; that has the effects of a new search.
+func (s *Store) UseAutoMatchCandidate(ctx context.Context, id int64, rev int, key string, draft map[string]string) (int, error) {
+	unavailable := errors.New("this candidate is no longer available; reload the review or search again")
+	var track int64
+	var pick string
+	j, err := s.beginReview(id, rev, draft, func(j *Job) error {
+		searches, at, err := s.savedAutoMatchSearches(*j)
+		if err != nil {
+			return err
+		}
+		i := savedCandidate(searches, key)
+		if i < 0 || !j.canUseAutoMatch(searches[i], key) {
+			return unavailable
+		}
+		if err = s.checkTitleSource(*j); err != nil {
+			return err
+		}
+		search := searches[i]
+		if search.Provider == "MusicBrainz" {
+			recording := strings.TrimPrefix(key, "MusicBrainz:")
+			if j.RecordingSearch == nil || !j.RecordingPickCurrent(j.RecordingSearch.ResultToken()+":"+recording) {
+				j.openSavedRecordings(search, at)
+			}
+			pick = j.RecordingSearch.ResultToken() + ":" + recording
+			return checkRecordingObservationSize(*j)
+		}
+		for _, c := range search.ITunes {
+			if itunesCandidateKey(search.Store, c) == key {
+				track = c.TrackID
+			}
+		}
+		if l := j.Lookup; l == nil || l.SourceHash != j.SourceHash || !uniqueCandidate(l.Candidates, search.Store, key) {
+			j.openSavedITunes(search, at)
+		}
+		j.Message = fmt.Sprintf("Candidate of the automatic search in the iTunes %s storefront. Check its values, or enter the fields manually.", search.Store)
+		return checkRecordingObservationSize(*j)
+	})
+	if err != nil {
+		return rev, err
+	}
+	if pick != "" {
+		return s.SelectRecordingResult(id, j.Revision, pick, nil)
+	}
+	return j.Revision, s.Select(ctx, id, j.Revision, nil, track)
+}
+
+// uniqueCandidate reports whether an open list can choose exactly this candidate.
+func uniqueCandidate(list []Candidate, store, key string) bool {
+	found := slices.IndexFunc(list, func(c Candidate) bool { return c.Store == store && itunesCandidateKey(store, c) == key })
+	if found < 0 {
+		return false
+	}
+	count := 0
+	for _, c := range list {
+		if c.TrackID == list[found].TrackID {
+			count++
+		}
+	}
+	return count == 1
+}
+
+// openSavedITunes makes a saved list the open one, as the search itself would.
+func (j *Job) openSavedITunes(search AutoMatchSearch, at time.Time) {
+	for i := range search.ITunes {
+		rank(search.ITunes[i:i+1], *j, "artist", j.Duration)
+	}
+	number := 1
+	if j.Lookup != nil {
+		number = j.Lookup.Number + 1
+	}
+	if j.SearchAttempt != nil && j.SearchAttempt.Number >= number {
+		number = j.SearchAttempt.Number + 1
+	}
+	j.Lookup = &Lookup{Number: number, SourceHash: j.SourceHash, Store: search.Store, By: "artist", At: at, Candidates: search.ITunes, Skipped: search.Skipped, HistoryOmitted: search.Omitted}
+}
+
+func (j *Job) openSavedRecordings(search AutoMatchSearch, at time.Time) {
+	number := 1
+	if j.RecordingSearch != nil {
+		number = j.RecordingSearch.Number + 1
+		j.retireRecordingChoices()
+	}
+	j.RecordingSearch = &RecordingSearch{Source: j.Source, SourceHash: j.SourceHash, Number: number, Status: "results", Method: "title and artist", ResultMethod: "title and artist", Title: search.Title, Artist: search.Artist, AttemptedAt: at, Results: search.Recordings, ResultTitle: search.Title, ResultArtist: search.Artist, ResultAt: at, ResultRevision: j.Revision + 1, HistoryOmitted: search.Omitted}
+}
+
+// retireRecordingChoices clears the choices that belong to an earlier list.
+func (j *Job) retireRecordingChoices() {
+	j.discardConditionalTitleConversion()
+	j.DraftEditionReuse = nil
+	j.FirstChineseAlbumArtist, j.FirstChineseAlbumArtistPreview, j.FirstChineseAlbumArtistRequest = nil, nil, nil
+	j.DraftDate = nil
+	j.retireRecordingAlbumTitleConversion()
+}

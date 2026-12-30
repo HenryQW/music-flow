@@ -16,6 +16,8 @@ import (
 type AutoMatchSong struct {
 	ID     string
 	Fields []AutoMatchField
+	// Rules is the version of the comparison, songRules.
+	Rules int `json:",omitempty"`
 	// Partial is the failure of the lookup when the names come from the checked
 	// release instead: no aliases and no other albums.
 	Partial string `json:",omitempty"`
@@ -25,7 +27,19 @@ type AutoMatchSong struct {
 type AutoMatchField struct {
 	Name, File, Match string
 	State             string // one of the matchField constants
+	// Kind names a kind of recording that only one side has, such as a live version.
+	// Note names the singers that only one side has.
+	Kind, Note string `json:",omitempty"`
 }
+
+// songRules is the version of the comparison. A saved match with an earlier one
+// is compared again, see staleSongs.
+const songRules = 2
+
+// staleSongs removes the matches that an earlier comparison made, so that the
+// matcher makes them again. While matching is off they stay as they are.
+var staleSongs = fmt.Sprintf(`DELETE FROM auto_match_results WHERE status='matched' AND json_valid(CAST(body AS TEXT))
+ AND json_extract(CAST(body AS TEXT),'$.Song.Rules') IS NOT %d AND (SELECT enabled FROM auto_match_policy WHERE id=1)=1;`, songRules)
 
 const (
 	matchFieldSame    = "same"
@@ -34,28 +48,46 @@ const (
 	matchFieldUnknown = "unknown" // one side has no value
 )
 
-// Warnings names the fields that make the match another song than the tags say:
-// the title and the artist. An album differs often, because a recording is on
-// many releases.
+// Warnings names what makes the match another song than the tags say: the title,
+// the artist, the kind of recording or a part of the singers. An album differs
+// often, because a recording is on many releases.
 func (m *AutoMatchSong) Warnings() []string {
 	var names []string
 	if m != nil {
+		kind, singers := false, false
 		for _, f := range m.Fields {
 			if f.State == matchFieldDiffers && (f.Name == "Title" || f.Name == "Artist") {
 				names = append(names, strings.ToLower(f.Name))
 			}
+			kind, singers = kind || f.Kind != "", singers || f.Note != ""
+		}
+		if singers {
+			names = append(names, "list of singers")
+		}
+		if kind {
+			names = append(names, "kind of recording")
 		}
 	}
 	return names
 }
 
+// Warning joins the warnings into one text for "another ... than the file".
+func (m *AutoMatchSong) Warning() string {
+	names := m.Warnings()
+	if n := len(names); n > 2 {
+		names = []string{strings.Join(names[:n-1], ", "), names[n-1]}
+	}
+	return strings.Join(names, " and ")
+}
+
 // mbSong is the answer of a recording lookup. The artists carry their aliases,
 // so that a Latin spelling of a Chinese name is no difference.
 type mbSong struct {
-	ID, Title string
-	Length    *int64
-	Credit    []mbSongCredit `json:"artist-credit"`
-	Releases  []struct{ Title string }
+	ID, Title      string
+	Disambiguation string
+	Length         *int64
+	Credit         []mbSongCredit `json:"artist-credit"`
+	Releases       []struct{ Title string }
 }
 
 type mbSongCredit struct {
@@ -85,6 +117,9 @@ func (c *MusicBrainz) song(ctx context.Context, id string) (mbSong, error) {
 			return mbSong{}, unreadable
 		}
 	}
+	if r.Disambiguation != "" && !text(r.Disambiguation) {
+		return mbSong{}, unreadable
+	}
 	for _, release := range r.Releases {
 		if !text(release.Title) {
 			return mbSong{}, unreadable
@@ -95,13 +130,13 @@ func (c *MusicBrainz) song(ctx context.Context, id string) (mbSong, error) {
 
 // artistSeparator splits the text of several artists. Both sides are split in
 // the same way, so a name that holds one of these signs still compares equal.
-var artistSeparator = regexp.MustCompile(`(?i)\s*[/;,&+×、，；／＆]\s*|[\s(（\[［【]+(?:(?:feat|ft)\.\s*|(?:feat|ft|featuring|with|vs\.?|x|and)\s+)`)
+var artistSeparator = regexp.MustCompile(`(?i)\s*[/;,&+×、，；／＆_＿|｜\\＼]\s*|[\s(（\[［【]+(?:(?:feat|ft)\.\s*|(?:feat|ft|featuring|with|vs\.?|x|and)\s+)`)
 
 const openBrackets, closeBrackets = "(（[［【", ")）]］】"
 
 // artistNames returns the spellings of each name in the values: the whole name,
 // also when a separator cut a pair of brackets, and the name without brackets.
-func artistNames(values ...string) (names [][]string) {
+func artistNames(values ...string) (names []singer) {
 	for _, value := range values {
 		for _, name := range artistSeparator.Split(words(value), -1) {
 			opened, closed := 0, 0
@@ -115,7 +150,7 @@ func artistNames(values ...string) (names [][]string) {
 			if closed > opened {
 				name = strings.TrimRight(name, closeBrackets+" ")
 			}
-			var spellings []string
+			var spellings singer
 			add := func(v string) {
 				if v = words(v); v != "" && !slices.Contains(spellings, v) {
 					spellings = append(spellings, v)
@@ -134,9 +169,20 @@ func artistNames(values ...string) (names [][]string) {
 	return names
 }
 
+// fileSingers takes each artist tag as one singer. The comparison splits it when
+// the match does not know it as one name.
+func fileSingers(artists []string) (names []singer) {
+	for _, value := range artists {
+		if value = words(value); value != "" {
+			names = append(names, singer{value})
+		}
+	}
+	return names
+}
+
 var (
 	bracketText = regexp.MustCompile(`[(（\[［【]([^()（）\[\]［］【】]*)[)）\]］】]`)
-	guestText   = regexp.MustCompile(`(?i)^\s*(?:feat|ft|featuring|with)\b`)
+	guestText   = regexp.MustCompile(`(?i)^\s*(?:feat|ft|featuring)\b`)
 	bracketWord = regexp.MustCompile(`\p{Han}|\p{N}+|[^\p{Han}\P{L}]+`)
 )
 
@@ -186,10 +232,10 @@ func (s *Store) matchedSong(ctx context.Context, j Job, id string, e *Evidence) 
 
 func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (*AutoMatchSong, error) {
 	var credit strings.Builder
-	var credited [][]string // each artist of the match, with all known spellings
+	var credited []singer // each artist of the match, with all known spellings
 	for _, c := range r.Credit {
 		credit.WriteString(c.Name + c.Joinphrase)
-		spellings := []string{words(c.Name), words(c.Artist.Name)}
+		spellings := singer{words(c.Name), words(c.Artist.Name)}
 		for _, alias := range c.Artist.Aliases {
 			spellings = append(spellings, words(alias.Name))
 		}
@@ -206,86 +252,52 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	}
 	title, album := strings.Join(j.Proposed.Tags["TITLE"], " / "), strings.Join(j.Proposed.Tags["ALBUM"], " / ")
 	artists := j.Proposed.Tags["ARTIST"]
-	folded := scriptFold{}
+	file := fileSingers(artists)
 	texts := append([]string{title, r.Title, album}, albums...)
-	names := artistNames(artists...)
-	texts = append(append(texts, artists...), credit.String())
-	for _, spellings := range append(slices.Clone(names), credited...) {
-		texts = append(texts, spellings...)
+	for _, list := range [][]singer{withParts(file), withParts(credited), guests(title), guests(r.Title), namesIn(withName, title), namesIn(withName, r.Title)} {
+		for _, spellings := range list {
+			texts = append(texts, spellings...)
+		}
 	}
 	// Without the converter, Simplified and Traditional text can look different.
 	// That gives a warning too many, never one too few.
-	if err := folded.add(ctx, texts...); err != nil && ctx.Err() != nil {
+	compare, err := newMatchText(ctx, texts...)
+	if err != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	compare := func(file, match string) string {
-		switch {
-		case words(file) == "" || words(match) == "":
-			return matchFieldUnknown
-		case same(folded.of(file), folded.of(match)):
-			return matchFieldSame
-		case autoTitlePlausible(folded.of(file), folded.of(match)) && !bracketsDiffer(folded.of(file), folded.of(match)):
-			return matchFieldSimilar
-		}
-		return matchFieldDiffers
+	song := &AutoMatchSong{ID: id, Rules: songRules}
+	songTitle := AutoMatchField{Name: "Title", File: title, Match: r.Title, State: compare.title(title, r.Title)}
+	artist := AutoMatchField{Name: "Artist", File: strings.Join(artists, " / "), Match: credit.String(), State: matchFieldUnknown}
+	if len(file) > 0 {
+		artist.State, artist.Note = compare.singers(file, title, credited, r.Title)
 	}
-	song := &AutoMatchSong{ID: id}
-	song.Fields = append(song.Fields, AutoMatchField{"Title", title, r.Title, compare(title, r.Title)})
-
-	state := matchFieldUnknown
-	if len(names) > 0 {
-		known := func(spellings []string, name ...string) bool {
-			return slices.ContainsFunc(spellings, func(v string) bool {
-				return slices.ContainsFunc(name, func(n string) bool { return same(folded.of(v), folded.of(n)) })
-			})
+	// A kind in the title of one side can stand in the singer or the album of the other.
+	inTitles, inArtists := titleKinds(title), titleKinds(artists...)
+	matchTitles, matchArtists := append(titleKinds(r.Title), kindsIn(r.Disambiguation)...), titleKinds(artist.Match)
+	fileSaid := append(saidKinds(title, album), inArtists...)
+	matchSaid := slices.Concat(saidKinds(append([]string{r.Title}, albums...)...), matchTitles, matchArtists)
+	note := func(f *AutoMatchField, file, match []string) {
+		if f.State == matchFieldUnknown {
+			return
 		}
-		// A credit such as "A & B" can be one artist or two, so the parts count too.
-		parts := append([][]string{}, credited...)
-		for _, spellings := range credited {
-			if split := artistNames(spellings[0]); len(split) > 1 {
-				parts = append(parts, split...)
-				for _, name := range split {
-					texts = append(texts, name...)
-				}
-			}
-		}
-		_ = folded.add(ctx, texts...)
-		found, missing := 0, 0
-		for _, name := range names {
-			if slices.ContainsFunc(parts, func(spellings []string) bool { return known(spellings, name...) }) {
-				found++
-			} else {
-				missing++
-			}
-		}
-		absent := 0
-		for _, spellings := range credited {
-			if !slices.ContainsFunc(names, func(name []string) bool { return known(spellings, name...) }) {
-				absent++
-			}
-		}
-		whole := slices.ContainsFunc(credited, func(spellings []string) bool { return known(spellings, strings.Join(artists, " / ")) })
-		switch {
-		case whole && len(credited) == 1, missing == 0 && absent == 0, known([]string{credit.String()}, strings.Join(artists, " / ")):
-			state = matchFieldSame
-		case found > 0 && (missing == 0 || absent == 0):
-			state = matchFieldSimilar
-		default:
-			state = matchFieldDiffers
+		if f.Kind = kindNote(file, fileSaid, match, matchSaid); f.Kind != "" && f.State == matchFieldSame {
+			f.State = matchFieldSimilar
 		}
 	}
-	song.Fields = append(song.Fields, AutoMatchField{"Artist", strings.Join(artists, " / "), credit.String(), state})
+	note(&songTitle, inTitles, matchTitles)
+	note(&artist, inArtists, matchArtists)
+	song.Fields = append(song.Fields, songTitle, artist)
 
 	field := AutoMatchField{Name: "Album", File: album, State: matchFieldUnknown}
 	if len(albums) > 0 {
 		best := 0
 		for _, want := range []string{matchFieldSame, matchFieldSimilar} {
-			if i := slices.IndexFunc(albums, func(v string) bool { return compare(album, v) == want }); i >= 0 {
+			if i := slices.IndexFunc(albums, func(v string) bool { return compare.title(album, v) == want }); i >= 0 {
 				best = i
 				break
 			}
 		}
-		field.Match, field.State = albums[best], compare(album, albums[best])
+		field.Match, field.State = albums[best], compare.title(album, albums[best])
 		if field.State == matchFieldDiffers && len(r.Releases) >= mbLinkedLimit {
 			field.State = matchFieldUnknown // The album can be one that the answer left out.
 		}
