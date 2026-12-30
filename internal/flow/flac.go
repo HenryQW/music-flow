@@ -25,6 +25,17 @@ var errFLACDamaged = errors.New("the decoded audio does not match the MD5 or the
 // errGoodSource marks a failed conversion of a source that is proved complete.
 var errGoodSource = errors.New("the source audio is complete, but its conversion through a temporary lossless file failed")
 
+// The unfinished files of one conversion. A finished file gets its audio.* name
+// before a publication can start, so these names never hold other bytes.
+const (
+	cleanStage   = "clean.flac"
+	partialStage = "partial."
+)
+
+func unfinishedStage(name string) bool {
+	return name == cleanStage || name == partialStage+"m4a" || name == partialStage+"mp3"
+}
+
 // readFLACAudio returns nil when the file is no plain FLAC file, or when its
 // header promises neither an MD5 nor a length.
 func readFLACAudio(path string) (*flacAudio, error) {
@@ -109,8 +120,10 @@ func (c *flacCheck) complete() bool {
 	return c.size == c.want.samples*uint64(c.want.channels)*4
 }
 
-// checkFrames makes FFmpeg drop a FLAC frame with a wrong checksum.
-var checkFrames = []string{"-err_detect", "crccheck+explode"}
+// checkFrames makes FFmpeg drop a FLAC frame with a wrong checksum. It names the
+// audio stream: without that, the option also applies to the file reader, and
+// each odd picture block stops the whole file.
+var checkFrames = []string{"-err_detect:a", "crccheck+explode"}
 
 // tolerateErrors makes FFmpeg decode the whole file. Some programs leave extra
 // bytes after the last frame, and FFmpeg reports errors for them. Use this only

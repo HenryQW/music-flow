@@ -157,6 +157,89 @@ func TestFLACConversionUsesTheHeaderMD5(t *testing.T) {
 	}
 }
 
+// withPictures inserts PICTURE blocks after the first metadata block.
+func withPictures(b []byte, bodies ...[]byte) []byte {
+	var blocks []byte
+	for _, body := range bodies {
+		n := len(body)
+		blocks = append(append(blocks, 6, byte(n>>16), byte(n>>8), byte(n)), body...)
+	}
+	return slices.Concat(b[:42], blocks, b[42:])
+}
+
+func pictureBlock(kind uint32, mime string, data []byte) []byte {
+	b := binary.BigEndian.AppendUint32(nil, kind)
+	b = append(binary.BigEndian.AppendUint32(b, uint32(len(mime))), mime...)
+	b = append(b, make([]byte, 4+16)...) // no description, unknown size and colours
+	return append(binary.BigEndian.AppendUint32(b, uint32(len(data))), data...)
+}
+
+// An odd picture says nothing about the audio. It must neither stop a good file
+// nor hide a damaged one.
+func TestFLACConversionIgnoresOddPictures(t *testing.T) {
+	dir := t.TempDir()
+	cover := func(name string) []byte {
+		path := filepath.Join(dir, name)
+		if _, err := tool(t.Context(), "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1", path); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	jpeg, webp := cover("cover.jpg"), cover("cover.webp")
+	good := pictureBlock(3, "image/jpeg", jpeg)
+	cut := good[:len(good)-len(jpeg)/2]
+	tail := []byte{0x00, 0xff, 0xf8, 0xc9, 0x18, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0xff, 0xf0}
+	audio := syntheticFLAC(t, filepath.Join(dir, "audio.flac"), "s16")
+	damaged := bytes.Clone(audio)
+	for i := range 8 {
+		damaged[len(damaged)/2+i] ^= 0x55
+	}
+	for name, pictures := range map[string][][]byte{
+		"WebP":                     {pictureBlock(3, "image/webp", webp)},
+		"image/pjpeg":              {pictureBlock(3, "image/pjpeg", jpeg)},
+		"image/":                   {pictureBlock(3, "image/", jpeg)},
+		"no type name":             {pictureBlock(3, "", jpeg)},
+		"unknown kind":             {pictureBlock(99, "image/jpeg", jpeg)},
+		"no picture data":          {pictureBlock(3, "image/jpeg", nil)},
+		"cut picture":              {cut},
+		"good, then an empty one":  {good, pictureBlock(3, "image/jpeg", nil)},
+		"good, then a cut one":     {good, cut},
+		"good, then a cut heading": {good, good[:6]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "source.flac")
+			render := func(b []byte) error {
+				t.Helper()
+				if err := os.WriteFile(src, withPictures(b, pictures...), 0600); err != nil {
+					t.Fatal(err)
+				}
+				m, err := readMetadata(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _, err = renderAudio(t.Context(), src, t.TempDir(), m, Profiles[0])
+				return err
+			}
+			if err := render(audio); err != nil {
+				t.Error("a picture stopped good audio:", err)
+			}
+			if err := render(append(bytes.Clone(audio), tail...)); err != nil {
+				t.Error("a picture stopped good audio with extra bytes:", err)
+			}
+			if _, err := chromaprint(t.Context(), src); err != nil {
+				t.Error("a picture stopped the fingerprint:", err)
+			}
+			if err := render(damaged); !errors.Is(err, errFLACDamaged) {
+				t.Error("damaged audio with an odd picture was not refused as damaged:", err)
+			}
+		})
+	}
+}
+
 // A shutdown or a full disk in the steps for extra bytes says nothing about the source.
 func TestFLACExtraBytesStepsDoNotBlameTheSource(t *testing.T) {
 	encoder, err := exec.LookPath("ffmpeg")

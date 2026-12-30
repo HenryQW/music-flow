@@ -292,6 +292,7 @@ func TestFailureAdviceNamesTheCause(t *testing.T) {
 		"stopped the audio tool": fmt.Errorf("x: %w", killed),
 		"source file is good":    fmt.Errorf("%w: %w", errGoodSource, exited),
 		"Play the source file":   fmt.Errorf("x: %w", exited),
+		"not at the audio":       fmt.Errorf("x: %w: [flac @ ] Unknown attached picture mimetype: image/x.", exited),
 		"technical fault":        errors.New("x"),
 	} {
 		if got := failureAdvice(err); !strings.Contains(got, want) {

@@ -8,6 +8,7 @@ import (
 	"log"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -218,11 +219,16 @@ func failureAdvice(err error) string {
 		return "The system or the time limit stopped the audio tool. Check the free memory and the load, then select Check and retry."
 	case errors.Is(err, errGoodSource):
 		return "The source file is good, but the app could not write its copy. Check the free space and the storage, then select Check and retry."
+	case errors.As(err, &exit) && pictureFault.MatchString(text) && !strings.Contains(text, "Error while decoding stream"):
+		return "The audio tool stopped at the cover picture in this file, not at the audio. Save the cover again as JPEG or PNG in the source file, or remove it; the next scan then returns the track to review."
 	case errors.As(err, &exit):
 		return "The audio tool could not process this file. Play the source file to its end. If it has a fault, replace it; the next scan then returns the track to review. If it is good, check the free space and the storage, then select Check and retry."
 	}
 	return "The work stopped with a technical fault. Select Check and retry. If the same fault returns, read the details."
 }
+
+// pictureFault finds the messages of FFmpeg about embedded pictures.
+var pictureFault = regexp.MustCompile(`(?i)attached picture|picture type|picture metadata|\[(mjpeg|png|webp|gif|bmp|tiff) @`)
 
 func stoppedBySignal(exit *exec.ExitError) bool {
 	status, ok := exit.Sys().(syscall.WaitStatus)
