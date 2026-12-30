@@ -696,7 +696,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	}
 	// Report before opening the database so a database failure cannot hide it.
 	staging := scanStartupStaging(s)
-	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. After recovery, startup removes each superseded job-* folder: a folder of a published job that no pending or archived journal names and that holds only regular source.* copies with the approved source hash. Startup also removes each recorded private copy that still repeats its source; the next lines name what it removed or kept. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
+	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. After recovery, startup removes each superseded job-* folder: a folder of a published job that no pending or archived journal names and that holds only regular source.* copies with the approved source hash and unfinished conversions. Startup also removes each recorded private copy that still repeats its source; the next lines name what it removed or kept. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
 	if e = refuseOtherDatabase(filepath.Join(paths[0], "music-flow.sqlite")); e != nil {
 		return fail(e)
 	}
@@ -3784,6 +3784,7 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 		if hash != j.ApprovedSourceHash {
 			return safetyHold{errors.New("approved source changed; scan and review again")}
 		}
+		s.removeEarlierStages(j.ID, filepath.Base(dir), hash)
 		enter("Audio preparation")
 		var selectedArtwork [][]byte
 		if j.Approved.CoverArt != nil {

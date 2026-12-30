@@ -523,6 +523,7 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 		}
 	}
 	dest := filepath.Join(dir, "audio."+ext)
+	partial := filepath.Join(dir, partialStage+ext)
 	var promised *flacAudio
 	var strict []string
 	if info.Codec == "flac" {
@@ -543,7 +544,7 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 			}
 			args = append(args, "-c:a", codec, "-b:a", strconv.Itoa(p.Bitrate)+"k", "-ar", strconv.Itoa(p.Rate), "-ac", strconv.Itoa(p.Channels), "-threads", "1")
 		}
-		args = append(args, "-n", dest)
+		args = append(args, "-n", partial)
 		if promised == nil {
 			return toolTo(ctx, io.Discard, "ffmpeg", args...)
 		}
@@ -562,10 +563,10 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 		// The error can come from extra bytes after complete audio. A lossless
 		// file without them must then pass the same strict step and check.
 		if intact, checkErr := intactFLAC(ctx, src); checkErr == nil && !intact {
-			return "", "", errFLACDamaged
+			e = errFLACDamaged
 		} else if checkErr == nil {
-			clean := filepath.Join(dir, "clean.flac")
-			if e = os.Remove(dest); e != nil && !errors.Is(e, os.ErrNotExist) {
+			clean := filepath.Join(dir, cleanStage)
+			if e = os.Remove(partial); e != nil && !errors.Is(e, os.ErrNotExist) {
 				return "", "", e
 			}
 			if e = decodeFLAC(ctx, src, io.Discard, "-map_metadata", "-1", "-c:a", "flac", "-n", clean); e == nil {
@@ -584,10 +585,15 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 		}
 		// The first error is not the reason when a shutdown stopped these steps.
 		if ctx.Err() != nil {
-			return "", "", ctx.Err()
+			e = ctx.Err()
 		}
 	}
+	if e == nil {
+		e = os.Rename(partial, dest)
+	}
 	if e != nil {
+		// Later attempts and the startup cleanup remove what stays here.
+		_ = os.Remove(partial)
 		return "", "", e
 	}
 	before, e := encodedHash(ctx, dest)
