@@ -905,12 +905,14 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .source-cover .cover-missing { display: grid; min-height: 72px; margin: 0; padding: 8px; border: 1px dashed var(--hairline-strong); border-radius: 6px; place-content: center; text-align: center; }
 .source-cover .cover-missing[hidden], .source-cover [hidden] { display: none; }
 .cover-choice { display: flex; flex-wrap: wrap; gap: 16px; }
-.fill-fields { padding: 12px 16px; border-block-end: 1px solid var(--hairline); }
+.fill-fields { padding: 12px var(--panel-inset); border-block-end: 1px solid var(--hairline); }
 .fill-fields > * + * { margin-block-start: 8px; }
 #review-matching { margin-block-end: var(--section-gap); }
+.content > .items-cards + h2, .content > section + h2, .content > section + section:not(.panel) > h2:first-child, .content > .track-links + .history { margin-block-start: var(--section-gap); }
 
 /* Find a track in Jobs. */
-.job-search { margin-block-end: var(--section-gap); }
+.job-search { margin-block: var(--section-gap); }
+#staged-copies, .state-filter + .group-note { margin-block-end: var(--section-gap); }
 .job-search-row { display: flex; gap: 8px; }
 .job-search-row .form-control { min-width: 0; flex: 1; }
 .state-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-block-end: 16px; }
@@ -928,5 +930,6 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
   .match-song tr { padding: 10px 0; border-block-end: 1px solid var(--hairline); }
   .match-song th, .match-song td { padding: 2px 0; border: 0; }
   .match-song td { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 8px; }
-  .match-song td::before { content: attr(data-label); color: var(--ink-subtle); font-size: 12px; }
+  .match-song td::before { content: attr(data-label); color: var(--ink-subtle); font-size: 12px; font-weight: 400; }
+  .app { grid-template-rows: auto 1fr; }
 }
