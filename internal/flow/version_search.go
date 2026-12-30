@@ -2,8 +2,10 @@ package flow
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -13,46 +15,69 @@ type TrackVersionHit struct {
 	TrackVersion
 }
 
-// SearchTrackVersions searches the recorded fields literally, including old names.
+// SearchTrackVersions searches the recorded fields literally, including old
+// names. Simplified and Traditional spellings of the same text are equal.
 func (s *Store) SearchTrackVersions(ctx context.Context, term string, before int64) ([]TrackVersionHit, int64, error) {
 	term = strings.TrimSpace(term)
 	if term == "" || len(term) > 256 {
 		return nil, 0, errors.New("invalid song history search")
 	}
-	term = strings.ToLower(term)
-	const pageSize = 25
+	const pageSize, batchSize = 25, 500
+	var hits []TrackVersionHit
+	var next int64
+	// A batch of versions shares one text conversion.
+	collect := func(rows *sql.Rows, scan func() (TrackVersionHit, error)) error {
+		defer rows.Close()
+		var batch []TrackVersionHit
+		check := func() {
+			var texts []string
+			for _, hit := range batch {
+				texts = append(texts, hit.searchTexts()...)
+			}
+			match := foldedSearch(ctx, term, texts)
+			for _, hit := range batch {
+				if !slices.ContainsFunc(hit.searchTexts(), match) {
+					continue
+				}
+				if len(hits) == pageSize {
+					next = hits[len(hits)-1].ID
+					break
+				}
+				hits = append(hits, hit)
+			}
+			batch = batch[:0]
+		}
+		for next == 0 && rows.Next() {
+			hit, err := scan()
+			if err != nil {
+				return err
+			}
+			if batch = append(batch, hit); len(batch) == batchSize {
+				check()
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if next == 0 {
+			check()
+		}
+		return ctx.Err()
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT l.job,v.id,v.body FROM track_versions v JOIN job_lifetimes l ON l.id=v.lifetime
  WHERE (?=0 OR v.id<?) ORDER BY v.id DESC`, before, before)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-	var hits []TrackVersionHit
-	var next int64
-	for rows.Next() {
-		var hit TrackVersionHit
+	if err = collect(rows, func() (hit TrackVersionHit, err error) {
 		var raw []byte
 		var id int64
-		if err := rows.Scan(&hit.Job, &id, &raw); err != nil {
-			return nil, 0, err
-		}
-		if err := json.Unmarshal(raw, &hit.TrackVersion); err != nil {
-			return nil, 0, err
-		}
-		if !hit.matchesVersionTerm(term) {
-			continue
-		}
-		if len(hits) == pageSize {
-			next = hits[len(hits)-1].ID
-			break
+		if err = rows.Scan(&hit.Job, &id, &raw); err == nil {
+			err = json.Unmarshal(raw, &hit.TrackVersion)
 		}
 		hit.ID = id
-		hits = append(hits, hit)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	if err := rows.Close(); err != nil {
+		return hit, err
+	}); err != nil {
 		return nil, 0, err
 	}
 	if next != 0 {
@@ -65,29 +90,19 @@ func (s *Store) SearchTrackVersions(ctx context.Context, term string, before int
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
+	if err = collect(rows, func() (hit TrackVersionHit, err error) {
 		var body []byte
-		if err := rows.Scan(&id, &body); err != nil {
-			return nil, 0, err
-		}
 		var j Job
-		if err := unmarshalJob(body, &j); err != nil {
-			return nil, 0, err
+		if err = rows.Scan(&hit.Job, &body); err == nil {
+			err = unmarshalJob(body, &j)
 		}
-		v := versionSnapshot(j)
-		if !v.matchesVersionTerm(term) {
-			continue
-		}
-		if len(hits) == pageSize {
-			next = hits[len(hits)-1].ID
-			break
-		}
-		v.ID = -id
-		hits = append(hits, TrackVersionHit{Job: id, TrackVersion: v})
+		hit.TrackVersion = versionSnapshot(j)
+		hit.ID = -hit.Job
+		return hit, err
+	}); err != nil {
+		return nil, 0, err
 	}
-	return hits, next, rows.Err()
+	return hits, next, nil
 }
 
 func (s *Store) TrackVersionByID(ctx context.Context, job, version int64) (TrackVersion, error) {
@@ -104,24 +119,15 @@ func (s *Store) TrackVersionByID(ctx context.Context, job, version int64) (Track
 	return v, nil
 }
 
-func (v TrackVersion) matchesVersionTerm(term string) bool {
-	matches := func(value string) bool { return strings.Contains(strings.ToLower(value), term) }
-	if matches(v.Source) {
-		return true
-	}
+func (v TrackVersion) searchTexts() []string {
+	texts := []string{v.Source}
 	for _, values := range v.Tags {
-		for _, value := range values {
-			if matches(value) {
-				return true
-			}
-		}
+		texts = append(texts, values...)
 	}
 	for _, id := range v.Identity {
-		if matches(id) {
-			return true
-		}
+		texts = append(texts, id)
 	}
-	return false
+	return texts
 }
 
 // CurrentTrackVersion gives untouched legacy jobs a read-only current view.

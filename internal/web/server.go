@@ -351,6 +351,15 @@ type Page struct {
 	LidarrError                                                                               string
 	HintPage, HintPrevious, HintNext                                                          int
 	JobCursor, JobNext                                                                        int64
+	JobFilter                                                                                 flow.JobFilter
+	JobCounts                                                                                 map[string]int
+	StagedCopies                                                                              []flow.StagedCopy
+	StagedBytes                                                                               int64
+	StagedUnread                                                                              bool
+	Back                                                                                      string
+	Submitted                                                                                 bool
+	MatchWarning, FutureDate                                                                  string
+	ITunesFieldLabels                                                                         []string
 	FailedCount                                                                               int
 	Settings                                                                                  flow.Settings
 	SettingsUnavailable                                                                       bool
@@ -466,7 +475,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": func(s string) string {
+	}, "humanize": humanize, "fileSize": fileSize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": func(s string) string {
 		if l, ok := stateLabels[s]; ok {
 			return l
 		}
@@ -514,6 +523,8 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /jobs/capacity-hold", s.auth(s.capacityHold))
 	mux.HandleFunc("GET /review", s.auth(s.review))
 	mux.HandleFunc("GET /review/next", s.auth(s.nextReview))
+	mux.HandleFunc("GET /review/cover", s.auth(s.sourceCover))
+	mux.HandleFunc("POST /review/itunes-fields", s.auth(s.useITunesFields))
 	mux.HandleFunc("GET /review/edition", s.auth(s.editionReuse))
 	mux.HandleFunc("POST /review/edition", s.auth(s.editionReuse))
 	mux.HandleFunc("GET /settings", s.auth(s.settings))
@@ -927,7 +938,7 @@ func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) htt
 			http.Error(w, "Form expired. Reload the page before trying again."+warning, 403)
 			return
 		}
-		next(w, r, ss.CSRF)
+		s.withProblemPage(w, r, ss.CSRF, next)
 	}
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, csrf string) {
@@ -976,11 +987,15 @@ func jobsCursor(values url.Values) (int64, error) {
 }
 
 func (s *Server) jobPage(csrf string, at int64) (Page, error) {
+	return s.jobPageFiltered(context.Background(), csrf, at, flow.JobFilter{})
+}
+
+func (s *Server) jobPageFiltered(ctx context.Context, csrf string, at int64, filter flow.JobFilter) (Page, error) {
 	// A completion during the list read must remain visible to the next poll.
 	progress := s.store.JobsProgress()
 	settings := s.store.Settings()
 	var rows []jobRow
-	next, e := s.store.VisitJobsPage(at, func(j flow.Job, stage, matchState string) {
+	next, e := s.store.VisitJobsFiltered(ctx, at, filter, func(j flow.Job, stage, matchState string) {
 		row := compactJob(j, settings.Profile)
 		row.MatchState = matchState
 		if row.State == "active" && stage != "" {
@@ -988,13 +1003,20 @@ func (s *Server) jobPage(csrf string, at int64) (Page, error) {
 		}
 		rows = append(rows, row)
 	})
-	p := Page{Title: "Jobs", CSRF: csrf, JobCursor: at, Settings: settings, JobsProgress: progress, JobsGeneration: progress.Generation, ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
+	p := Page{Title: "Jobs", CSRF: csrf, JobCursor: at, JobFilter: filter, Settings: settings, JobsProgress: progress, JobsGeneration: progress.Generation, ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
 	if e != nil {
 		return p, e
 	}
 	p.JobRows, p.JobNext = rows, next
 	if p.FailedCount, e = s.store.FailedCount(); e != nil {
 		return p, e
+	}
+	if p.JobCounts, e = s.store.JobCounts(); e != nil {
+		return p, e
+	}
+	if p.StagedCopies, p.StagedBytes, e = s.store.StagedCopies(); e != nil {
+		log.Printf("private copies check failed: %v", e)
+		p.StagedUnread = true
 	}
 	if p.PublicationBlock, e = s.store.PublicationBlock(); e != nil {
 		log.Printf("publication check failed: %v", e)
@@ -1031,9 +1053,14 @@ func (s *Server) jobsStatus(w http.ResponseWriter, r *http.Request, csrf string)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	filter, err := jobFilter(query)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	page, _ := strconv.Atoi(query.Get("reports"))
 	progress := s.store.JobsProgress()
-	s.render(w, Page{CSRF: csrf, HintPage: max(1, page), JobCursor: at, JobsProgress: progress, JobsGeneration: generation,
+	s.render(w, Page{CSRF: csrf, HintPage: max(1, page), JobCursor: at, JobFilter: filter, JobsProgress: progress, JobsGeneration: generation,
 		RefreshJobs: progress.Generation != generation}, http.StatusOK, "jobs-status")
 }
 
@@ -1044,6 +1071,11 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 		return
 	}
 	at, err := jobsCursor(query)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	filter, err := jobFilter(query)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -1066,8 +1098,12 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 			return
 		}
 	}
-	p, e := s.jobPage(csrf, at)
+	if aroundID != 0 {
+		filter = flow.JobFilter{} // The page must show the track of the action.
+	}
+	p, e := s.jobPageFiltered(r.Context(), csrf, at, filter)
 	if e != nil {
+		p.JobFilter = filter
 		s.jobPageError(w, r, p, "Cannot read jobs.")
 		return
 	}
@@ -1462,6 +1498,18 @@ func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 			p.ReleaseValues.Problem = "Accepted release comparison incomplete. Cannot read all saved jobs safely; reload before selecting."
 		}
 	}
+	if p.AutoMatch.Status == "matched" {
+		p.MatchWarning = strings.Join(p.AutoMatch.Song.Warnings(), " and ")
+	}
+	if j.State == "review" {
+		p.FutureDate = j.FutureDate(time.Now())
+		values := j.ITunesFields()
+		for _, k := range flow.Core {
+			if _, ok := values[k]; ok {
+				p.ITunesFieldLabels = append(p.ITunesFieldLabels, fieldText[k][0])
+			}
+		}
+	}
 	return s.reviewFields(p, submitted)
 }
 
@@ -1635,7 +1683,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		p.JobNext, p.ReviewTotal, p.ReviewMatching, err = s.store.VisitReviewList(p.JobCursor, func(item flow.ReviewListItem) {
 			row := jobRow{
 				ID: item.ID, State: "review", Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
-				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album},
+				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album}, MatchDiffers: item.MatchDiffers,
 			}
 			if item.Message != nil {
 				row.Message = *item.Message
@@ -2067,6 +2115,11 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 		return s.store.Select(r.Context(), n, rev, draft, track)
 	})
+}
+
+// useITunesFields copies the chosen candidate into the fields as manual edits.
+func (s *Server) useITunesFields(w http.ResponseWriter, r *http.Request, csrf string) {
+	s.reviewStep(w, r, csrf, "/review?id=%d#metadata", s.store.UseITunesFields)
 }
 
 // musicBrainz checks the imported identifiers; Check again bypasses the cache.
@@ -3129,7 +3182,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, "Cannot read job history.", 500)
 		return
 	}
-	p := Page{Title: "History", CSRF: csrf, Job: j, History: entries(events), CorrectionNotes: notes,
+	p := Page{Title: "History", CSRF: csrf, Job: j, OutputCorrectTrack: j.CanCorrectTrack() == nil, History: entries(events), CorrectionNotes: notes,
 		HistoryJobUnavailable: errors.Is(notesErr, flow.ErrHistoryJobUnavailable)}
 	p.AppliedIntake, e = s.store.LatestAppliedIntake(r.Context(), n)
 	if e != nil {

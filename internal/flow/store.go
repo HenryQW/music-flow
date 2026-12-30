@@ -1661,16 +1661,26 @@ func (s *Store) JobsContextCursor(id int64) (int64, error) {
 }
 
 func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) (int64, error) {
+	return s.visitJobsIn(at, limit, "", visit)
+}
+
+// visitJobsIn visits only the jobs in the JSON list, or all jobs without a list.
+func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, string, string)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness
  FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
  LEFT JOIN auto_match_policy policy ON policy.id=1
  LEFT JOIN auto_match_results a ON policy.enabled=1 AND a.job=j.id`
+	query += " WHERE 1"
 	var args []any
 	if at != 0 {
-		query += " WHERE j.id<=?"
+		query += " AND j.id<=?"
 		args = append(args, at)
+	}
+	if only != "" {
+		query += " AND j.id IN (SELECT value FROM json_each(?))"
+		args = append(args, only)
 	}
 	query += " ORDER BY j.id DESC"
 	if limit != 0 {
@@ -1730,7 +1740,12 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) 
 		return 0, e
 	}
 	var next int64
-	e = s.db.QueryRow("SELECT COALESCE(MAX(id), 0) FROM jobs WHERE id<?", id).Scan(&next)
+	older, args := "SELECT COALESCE(MAX(id), 0) FROM jobs WHERE id<?", []any{id}
+	if only != "" {
+		older += " AND id IN (SELECT value FROM json_each(?))"
+		args = append(args, only)
+	}
+	e = s.db.QueryRow(older, args...).Scan(&next)
 	return next, e
 }
 
@@ -2042,6 +2057,7 @@ func (s *Store) DecideIdentity(id int64, rev int, different bool, carry []string
 // listening copy omits every other identifier. profile is the explicit choice
 // displayed for this approval, never a substitute from current Settings.
 func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity, keepEvidence, keepFingerprint, importComplete bool, profile int) error {
+	ctx := s.earlySourceHash(id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var recipient approvalRecipientSnapshot
@@ -2080,7 +2096,7 @@ func (s *Store) Approve(id int64, rev int, m Metadata, note string, sameIdentity
 	group := &approvalGroupSnapshot{jobs: groupJobs, bodies: bodies}
 	// Each composer read must match the first read of its release.
 	observations := composerObservations{}
-	if e = s.constructApprovalObserved(context.Background(), &j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, nil, false, group, observations, nil); e != nil {
+	if e = s.constructApprovalObserved(ctx, &j, rev, m, note, sameIdentity, keepEvidence, keepFingerprint, importComplete, profile, jobs, nil, false, group, observations, nil); e != nil {
 		return e
 	}
 	return s.update(func(tx *sql.Tx) error {

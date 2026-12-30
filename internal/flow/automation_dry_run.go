@@ -1074,6 +1074,9 @@ func coreRule(j Job, order []string) AutomationRuleResult {
 			problems = append(problems, fmt.Sprintf("%s holds %d values", k, len(j.Proposed.Tags[k])))
 		}
 	}
+	if date := j.FutureDate(time.Now()); date != "" {
+		problems = append(problems, "the release date "+date+" is in the future")
+	}
 	// The same title and artist resolution checks that approval runs.
 	if err := j.checkTitleResolution(order, j.Shown); err != nil {
 		problems = append(problems, err.Error())
