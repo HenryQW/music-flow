@@ -529,6 +529,7 @@ type Store struct {
 	autoMatchSearch       func(context.Context, Job) (AutoMatchResult, error)
 	autoMatchCursor       int64
 	scanMu                sync.Mutex
+	retryFailedMu         sync.Mutex             // Admits one RetryFailed at a time.
 	scanStoppedAt         string                 // Last file where a stopped pass kept the cursor, protected by scanMu.
 	refused               map[string]refusedFile // Refused sources by path, protected by scanMu.
 	scanWake              chan struct{}          // Wakes scheduled discovery after a scan intent acknowledgement.
@@ -2935,6 +2936,11 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	return checkNumericReviewSize(*j)
 }
 func (s *Store) Action(id int64, rev int, action string) error {
+	return s.act(context.Background(), id, rev, action)
+}
+
+// act accepts a context that holds an early hash of the source.
+func (s *Store) act(ctx context.Context, id int64, rev int, action string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, e := s.get(id)
@@ -3014,7 +3020,7 @@ func (s *Store) Action(id int64, rev int, action string) error {
 				}
 				return e
 			}
-			h, e := rootHash(s.input, j.Source)
+			h, e := rootHashContext(ctx, s.input, j.Source)
 			if e != nil {
 				return e
 			}
@@ -3666,6 +3672,8 @@ func (s *Store) ProcessOne(ctx context.Context) (bool, error) {
 		} else if shutdownInterrupted(ctx, e) {
 			job.State = "queued"
 			job.Message = "Interrupted during shutdown. Saved approval will resume after restart."
+		} else {
+			job.Message = failureAdvice(e) + " Details: " + e.Error()
 		}
 	}
 	if saveErr := s.saveWorkerJob(job, e); saveErr != nil {

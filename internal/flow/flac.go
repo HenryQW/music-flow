@@ -20,7 +20,7 @@ type flacAudio struct {
 	channels int
 }
 
-var errFLACDamaged = errors.New("the audio of the source file is damaged or incomplete: it does not match the MD5 or the length in the FLAC header. Replace the source file")
+var errFLACDamaged = errors.New("the decoded audio does not match the MD5 or the length in the FLAC header")
 
 // readFLACAudio returns nil when the file is no plain FLAC file, or when its
 // header promises neither an MD5 nor a length.

@@ -1794,6 +1794,24 @@ Synthetic checks found that the earlier retry path could rewrite unrecognized, n
 
 If the third automatic retry has another qualifying failure, the job stays Failed with its stage and latest cause. Check the local filesystem before **Check and retry**. That action keeps the approved profile, metadata, corrections and identifier decisions and resets the automatic budget only after its normal checks pass. Explicit approval, Rebuild, approved metadata/title/relationship refresh and lyric refresh also reset the budget. Rebuild alone can select the current default profile. Release-wide corrections reset the old budget of affected approved members; failed and skipped members still do not queue. Cancel, Skip and Return to review clear retry state. Discovery leaves queued work alone and clears the old budget when it accepts a changed source for review.
 
+### Retry all failed tracks
+
+Jobs shows how many tracks failed, on all pages, with one button: **Retry all failed tracks**. Use it after an update of the app or after you corrected a cause. It needs no new approval. It runs **Check and retry** for each failed track:
+
+| Track | Result |
+| --- | --- |
+| The source file, the published copy and the saved approval agree | Queued with the saved approval and corrections. |
+| The source file changed | Back in Review, with the reason. The published copy stays. |
+| The saved approval does not belong to this source version | Back in Review, with the reason. |
+| Somebody changed or removed a published copy | Held, with the reason. The changed file stays. |
+| The source file is missing or unreadable, or a scan is running while the source file changed | Failed, with the text "Not retried:" and the reason. |
+
+A correction that you confirmed on a failed track or its release is an approval. The retry uses the corrected values. Held tracks are not part of this action, because each of them needs a decision.
+
+Each track is saved alone. A restart keeps the tracks that are already queued, and the others stay failed for the next press. A track that another action took in the meantime is left alone. A second press during a retry is refused, and a later press takes only tracks that are failed then. One press stops after two minutes and says how many tracks it did not check. While the worker is paused, the queued tracks wait.
+
+When a track fails, its message first says in plain words what is wrong and what to do, then gives the technical details.
+
 These limits have synthetic offline checks, not a live stale-handle, storage-fault or power-loss test. No new retry is inferred for provider failures, full disks, permissions, missing sources or integrity failures. Native filesystem and player acceptance remain open.
 
 ## Investigate a wrong song
