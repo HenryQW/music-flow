@@ -126,7 +126,11 @@ func TestAutoMatchShowsAFailedRecordingLookup(t *testing.T) {
 		w.WriteHeader(500)
 		return true
 	})
-	got, err := f.s.identifyAutoMatch(t.Context(), mustJob(t, f.s))
+	// Read what Review reads: the saved result.
+	if err := f.s.autoMatchOne(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.s.AutoMatchStatus(mustJob(t, f.s).ID)
 	if err != nil || got.Status != "matched" || got.Song == nil || got.Song.Partial == "" || !strings.Contains(strings.Join(got.Attempts, "\n"), "MusicBrainz recording: "+got.Song.Partial) {
 		t.Fatalf("%+v %+v %v", got, got.Song, err)
 	}

@@ -39,7 +39,7 @@ func (r AutoMatchResult) shortened() AutoMatchResult {
 	r.Summary = clip(r.Summary)
 	r.Attempts = first(r.Attempts, maxAutoMatchAttempts)
 	if r.Song != nil {
-		song := AutoMatchSong{ID: r.Song.ID}
+		song := AutoMatchSong{ID: r.Song.ID, Partial: clip(r.Song.Partial)}
 		for _, f := range r.Song.Fields {
 			f.File, f.Match = clip(f.File), clip(f.Match)
 			song.Fields = append(song.Fields, f)
