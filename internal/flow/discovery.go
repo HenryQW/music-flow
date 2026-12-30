@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,12 +30,14 @@ const DiscoveryInterval = 5 * time.Minute
 // Discovery records a traversal, not import completion. Cursor is the last
 // attempted path in WalkDir order. Errors belong to the whole traversal.
 // Only a traversal that reaches its end without errors sets LastComplete.
+// Refused is the part of Errors that a file itself caused.
 type Discovery struct {
 	State, Problem                 string
 	Cursor                         string `json:"-"`
 	Visited, Changed, Errors       int
 	Started, Updated, LastComplete time.Time
 	Outputs                        OutputDiscovery
+	Refused                        int `json:",omitempty"`
 }
 
 // JSON text replaces invalid UTF-8 bytes. Store the filesystem cursor as
@@ -242,7 +245,41 @@ func (s *Store) Scan(ctx context.Context) (n int, e error) {
 	if errors.Is(e, errScanHeld) || errors.Is(e, errScanNotInspected) {
 		return n, errors.Join(outputErr, e)
 	}
-	return n, errors.Join(outputErr, e, s.drainLidarrHints(ctx))
+	hintErr := s.drainLidarrHints(ctx)
+	if outputErr == nil && hintErr == nil {
+		return n, e
+	}
+	return n, errors.Join(outputErr, e, hintErr)
+}
+
+// ScanRefused reports a traversal that reached its end and checked each file,
+// but refused some of them.
+// Scan returns it alone only when nothing else failed.
+type ScanRefused struct {
+	Files  int
+	latest string
+}
+
+func (e ScanRefused) Error() string {
+	return fmt.Sprintf("the scan finished; refused files: %d; latest: %s", e.Files, e.latest)
+}
+
+// latestError returns the error in the problem of a traversal, if any. Only
+// such an error has a quoted name, and it stands last.
+func latestError(problem string) string {
+	if i := strings.IndexByte(problem, '"'); i >= 0 {
+		return problem[i:]
+	}
+	return ""
+}
+
+// withoutPrivate removes tool addresses and staging paths from a text that a
+// person sees. Below another folder, only generated names count as staging: a
+// source path can contain ".staging" too.
+func (s *Store) withoutPrivate(text string) string {
+	private := regexp.MustCompile(regexp.QuoteMeta(s.OutputPath) + `/\.staging\b(?:/[^\s:"]*)?|` +
+		`(^|[\s"'])\.staging/(?:(?:scan|check|lookup|fingerprint)-[0-9a-f]{32}|job-[0-9]+-[0-9]+)(?:/[^\s:"]*)?`)
+	return private.ReplaceAllString(toolAddress.ReplaceAllString(text, "]"), "${1}the private copy")
 }
 
 func (s *Store) scanDirectory(outer context.Context) (int, error) {
@@ -250,7 +287,12 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	defer cancel()
 	d := s.Discovery()
 	if d.Cursor == "" {
-		d = Discovery{LastComplete: d.LastComplete, Started: time.Now().UTC(), Outputs: d.Outputs}
+		// The latest file error stays until its file is read or a traversal ends without an error.
+		latest := latestError(d.Problem)
+		if strings.HasPrefix(latest, `"Scan stopped": `) {
+			latest = ""
+		}
+		d = Discovery{LastComplete: d.LastComplete, Started: time.Now().UTC(), Outputs: d.Outputs, Problem: latest}
 	}
 	d.State = "running"
 	if e := s.saveDiscovery(d); e != nil {
@@ -259,10 +301,8 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	cursor, count, attempted, entries := d.Cursor, 0, 0, 0
 	renames := renameScan{files: make(map[string]renameFile), directories: make(map[string]fs.FileInfo), complete: cursor == ""}
 	ctx = context.WithValue(ctx, renameScanKey{}, &renames)
-	private := regexp.MustCompile(`(?:` + regexp.QuoteMeta(s.OutputPath) + `/)?\.staging(?:/[^\s:"]*)?`)
 	shorten := func(text string) string {
-		text = private.ReplaceAllString(toolAddress.ReplaceAllString(text, "]"), "the private copy")
-		text = strings.ReplaceAll(text, "\n", "; ")
+		text = strings.ReplaceAll(s.withoutPrivate(text), "\n", "; ")
 		if len(text) > 1024 {
 			text = strings.ToValidUTF8(text[:1024], "") + " [truncated]"
 		}
@@ -347,8 +387,18 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 				fileErr = fmt.Errorf("the check of this file did not finish in time; slow storage or a very large file can cause this: %w", fileErr)
 			}
 			refusalErr = refuse(rel, fileErr)
+			if errors.As(fileErr, new(fileRefusal)) {
+				d.Refused++
+			}
+			if r, ok := s.refused[rel]; ok {
+				r.traversal = d.Started
+				s.refused[rel] = r
+			}
 		} else {
 			_, refusalErr = s.db.Exec("DELETE FROM scan_refusals WHERE path=?", []byte(rel))
+			if strings.HasPrefix(latestError(d.Problem), fmt.Sprintf("%q: ", rel)) {
+				d.Problem = ""
+			}
 		}
 		if changed {
 			count++
@@ -366,13 +416,18 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	if e == nil {
 		// Drop refusals left from earlier traversals.
 		_, e = s.db.Exec("DELETE FROM scan_refusals WHERE traversal<>?", d.Started.UnixNano())
+		maps.DeleteFunc(s.refused, func(_ string, r refusedFile) bool { return !r.traversal.Equal(d.Started) })
 	} else if ctx.Err() != nil && outer.Err() == nil && !errors.Is(e, errScanHeld) && !errors.Is(e, errScanNotInspected) {
 		e = errScanPartial
 	}
 	if errors.Is(e, errScanPartial) && d.Cursor == cursor {
-		d.Problem, e = scanIdle, fmt.Errorf("%s: %w", scanIdle, errScanPartial)
-	} else if d.Problem == scanIdle && (e == nil || d.Cursor != cursor) {
-		d.Problem = ""
+		latest := latestError(d.Problem)
+		if latest != "" {
+			latest = " Latest error: " + latest
+		}
+		d.Problem, e = scanIdle+latest, fmt.Errorf("%s: %w", scanIdle, errScanPartial)
+	} else if strings.HasPrefix(d.Problem, scanIdle) && (e == nil || d.Cursor != cursor) {
+		d.Problem = latestError(d.Problem)
 	}
 	switch {
 	case e != nil:
@@ -391,6 +446,9 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	}
 	if e != nil {
 		return count, errors.Join(e, broken)
+	}
+	if d.Errors > 0 && d.Refused == d.Errors && broken == nil {
+		return count, ScanRefused{d.Refused, d.Problem}
 	}
 	if d.Errors > 0 {
 		return count, errors.Join(fmt.Errorf("scan has %d errors; latest: %s", d.Errors, d.Problem), broken)
@@ -602,7 +660,7 @@ func scanHashOpened(ctx context.Context, f *os.File) (hash string, witness fs.Fi
 		return "", nil, e
 	}
 	if before.Size() > maxScanFileBytes {
-		return "", nil, safetyHold{errors.New("file exceeds 512 MiB")}
+		return "", nil, safetyHold{fileRefusal{errors.New("file exceeds 512 MiB")}}
 	}
 	contents := &io.LimitedReader{R: f, N: maxScanFileBytes + 1}
 	h, e := digest(contextReader{ctx, contents})
@@ -610,7 +668,7 @@ func scanHashOpened(ctx context.Context, f *os.File) (hash string, witness fs.Fi
 		return "", nil, e
 	}
 	if contents.N == 0 {
-		return "", nil, safetyHold{errors.New("file exceeds 512 MiB")}
+		return "", nil, safetyHold{fileRefusal{errors.New("file exceeds 512 MiB")}}
 	}
 	after, e := f.Stat()
 	if e != nil {
@@ -641,6 +699,63 @@ func (s *Store) scanFile(ctx context.Context, rel, ext string) (bool, error) {
 	return s.inspectSource(ctx, rel, ext, nil)
 }
 
+// fileRefusal marks an error that the file itself causes, and no failed check.
+type fileRefusal struct{ error }
+
+func (e fileRefusal) Unwrap() error { return e.error }
+
+// checkCopy inspects the private copy of a source with this hash.
+func checkCopy(ctx context.Context, snapshot, hash string) (info audioInfo, m Metadata, e error) {
+	if info, e = inspect(ctx, snapshot); e == nil {
+		m, e = readMetadataContext(ctx, snapshot)
+	}
+	// TagLib gives one error for a damaged file and for a file that it cannot
+	// open. Only a failure between two good reads of the copy is about the file.
+	if errors.As(e, new(tagLibError)) {
+		if e = sameCopy(ctx, snapshot, hash); e == nil {
+			if m, e = readMetadataContext(ctx, snapshot); errors.As(e, new(tagLibError)) {
+				if readErr := sameCopy(ctx, snapshot, hash); readErr != nil {
+					e = readErr
+				}
+			}
+		}
+	}
+	if e != nil && ctx.Err() == nil && !checkFailed(e) {
+		e = fileRefusal{e}
+	}
+	return info, m, e
+}
+
+func sameCopy(ctx context.Context, snapshot, hash string) error {
+	f, e := os.Open(snapshot)
+	if e != nil {
+		return fmt.Errorf("cannot read the private copy: %w", e)
+	}
+	defer f.Close()
+	actual, e := digest(contextReader{ctx, f})
+	if e == nil && actual != hash {
+		e = syscall.EIO
+	}
+	if e != nil {
+		return fmt.Errorf("cannot read the private copy: %w", e)
+	}
+	return nil
+}
+
+// refusedFile remembers why the content of one source was refused, so that an
+// unchanged file needs no new private copy. It is lost at a restart: another
+// release can accept more files.
+type refusedFile struct {
+	hash   string
+	info   fs.FileInfo
+	reason error
+	// traversal is the start of the last one that refused the file.
+	traversal time.Time
+}
+
+// copyScanSource is replaced only by a test that simulates a full disk.
+var copyScanSource = copySourceTracked
+
 type scanCleanupError struct{ error }
 
 func (e scanCleanupError) Unwrap() error { return e.error }
@@ -661,7 +776,7 @@ func classifyScannedOutput(f OwnedFile, actual string, err error) (hold, inconcl
 
 func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *LidarrHint) (saved bool, resultErr error) {
 	if !utf8.ValidString(rel) {
-		return false, errors.New("source path is not valid UTF-8; skipped without saving a job")
+		return false, fileRefusal{errors.New("source path is not valid UTF-8; skipped without saving a job")}
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(ctx, statWitnessKey{}, &statWitness{db: s.db}), 30*time.Second)
 	defer cancel()
@@ -705,6 +820,9 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	var duration float64
 	copiedForInspection := changed && j.State != "replaced"
 	if copiedForInspection {
+		if r, ok := s.refused[rel]; ok && r.hash == sourceHash && sameSource(r.info, witness) {
+			return false, r.reason
+		}
 		var report int64
 		if hint != nil {
 			report = hint.ID
@@ -764,18 +882,21 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 				}
 			}
 		}()
-		copied, created, e := copySourceTracked(ctx, s.input, rel, snapshot)
+		copied, created, e := copyScanSource(ctx, s.input, rel, snapshot)
 		if e != nil {
 			return false, e
 		}
 		if copied != sourceHash {
 			return false, errSourceChangedBeforeInspection
 		}
-		info, e := inspect(ctx, snapshot)
-		if e != nil {
-			return false, e
-		}
-		if m, e = readMetadataContext(ctx, snapshot); e != nil {
+		var info audioInfo
+		if info, m, e = checkCopy(ctx, snapshot, sourceHash); e != nil {
+			if errors.As(e, new(fileRefusal)) {
+				if s.refused == nil {
+					s.refused = make(map[string]refusedFile)
+				}
+				s.refused[rel] = refusedFile{hash: sourceHash, info: witness, reason: e}
+			}
 			return false, e
 		}
 		duration = info.Duration

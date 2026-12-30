@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -293,17 +294,22 @@ func readMetadata(p string) (Metadata, error) {
 	return readMetadataContext(context.Background(), p)
 }
 
+// tagLibError is a failure that TagLib gives no cause for.
+type tagLibError struct{ error }
+
+func (e tagLibError) Unwrap() error { return e.error }
+
 func readMetadataContext(ctx context.Context, p string) (Metadata, error) {
 	tags, e := taglib.ReadTags(p)
 	if e != nil {
-		return Metadata{}, e
+		return Metadata{}, tagLibError{e}
 	}
 	if e = validateTags(tags); e != nil {
 		return Metadata{}, e
 	}
 	art, e := taglib.ReadImage(p)
 	if e != nil {
-		return Metadata{}, e
+		return Metadata{}, tagLibError{e}
 	}
 	if e = checkSourceArtwork(ctx, art); e != nil {
 		return Metadata{}, e
@@ -346,17 +352,46 @@ func checkOtherArtwork(ctx context.Context, art []byte) error {
 	}
 	probe, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	b, e := tool(probe, "ffprobe", "-v", "error", "-max_pixels", maxPixels, "-protocol_whitelist", "file",
+	var out, problem limitedBuffer
+	e = runTool(probe, &out, &problem, "ffprobe", "-v", "error", "-max_pixels", maxPixels, "-protocol_whitelist", "file",
 		"-format_whitelist", "bmp_pipe,gif,gif_pipe,j2k_pipe,jpeg_pipe,png_pipe,tiff_pipe,webp_pipe",
 		"-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", f.Name())
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if e != nil {
+		e = fmt.Errorf("%w: %s", e, strings.ReplaceAll(strings.TrimSpace(problem.String()), f.Name(), "the cover"))
+	}
+	if e != nil && checkFailed(e) {
+		return fmt.Errorf("the check of the cover did not finish: %w", e)
+	}
+	if strings.Contains(problem.String(), "exceeds specified max pixel count") {
+		return fmt.Errorf("the cover has more than %d million pixels. Embed a smaller cover in the source file", maxSourceArtworkPixels/1_000_000)
+	}
 	var width, height int
-	if _, scanErr := fmt.Sscanf(string(b), "%d,%d", &width, &height); e != nil || scanErr != nil || width < 1 || height < 1 {
-		return fmt.Errorf("the cover has more than %d million pixels, or its size cannot be read. Embed a smaller JPEG or PNG cover in the source file", maxSourceArtworkPixels/1_000_000)
+	if _, scanErr := fmt.Sscanf(out.String(), "%d,%d", &width, &height); e != nil || scanErr != nil || width < 1 || height < 1 {
+		return errors.New("Music Flow cannot read the embedded cover. The picture is damaged, or it has a format that is not supported, such as animated WebP, ICO, TGA, PPM, arithmetic JPEG, SVG or HEIC. Embed a normal JPEG or PNG cover in the source file")
 	}
 	return nil
+}
+
+// checkFailed reports a check that a stop, a missing tool or a system error
+// ended. Such an error says nothing about the checked file.
+func checkFailed(e error) bool {
+	var errno syscall.Errno
+	if errors.As(e, &errno) || errors.Is(e, exec.ErrNotFound) || errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
+		return true
+	}
+	// FFmpeg shows a system error only as text.
+	text := strings.ToLower(e.Error())
+	for _, system := range []syscall.Errno{syscall.ENOMEM, syscall.EIO, syscall.EMFILE, syscall.ENFILE, syscall.ENOSPC, syscall.EAGAIN, syscall.ESTALE, syscall.EACCES, syscall.EPERM, syscall.ENOENT} {
+		if strings.Contains(text, system.Error()) {
+			return true
+		}
+	}
+	// prlimit and a shell return 125 to 127 when they cannot start a tool.
+	var exit *exec.ExitError
+	return errors.As(e, &exit) && (!exit.Exited() || exit.ExitCode() >= 125)
 }
 
 func artworkHash(art []byte) string {

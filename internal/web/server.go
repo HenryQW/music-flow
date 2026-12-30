@@ -1107,6 +1107,14 @@ func (s *Server) jobPageError(w http.ResponseWriter, r *http.Request, p Page, me
 }
 func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := s.store.Scan(r.Context())
+	if refused, ok := e.(flow.ScanRefused); ok {
+		files := "1 file"
+		if refused.Files != 1 {
+			files = fmt.Sprintf("%d files", refused.Files)
+		}
+		http.Redirect(w, r, "/jobs?notice="+url.QueryEscape(fmt.Sprintf("The scan finished. It found %d new or changed files and refused %s. The list below shows refused files with their reasons. Nothing has been approved by this scan.", n, files)), 303)
+		return
+	}
 	if e != nil {
 		p, pageErr := s.jobPage(csrf, 0)
 		message := fmt.Sprintf("Scan stopped after %d new or changed files: %v", n, e)

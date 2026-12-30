@@ -244,7 +244,7 @@ func TestCoverSizeOfOtherFormats(t *testing.T) {
 	if err := taglib.WriteImage(src, []byte("no picture")); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := s.Scan(t.Context()); n != 0 || err == nil || !strings.Contains(err.Error(), "its size cannot be read") {
+	if n, err := s.Scan(t.Context()); n != 0 || err == nil || !strings.Contains(err.Error(), "cannot read the embedded cover") {
 		t.Fatalf("a cover without a known size: %d %v", n, err)
 	}
 }
