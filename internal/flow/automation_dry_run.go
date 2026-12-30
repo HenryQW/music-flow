@@ -203,9 +203,20 @@ func (s *Store) EvaluateAutomation(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, automationPassTimeout)
 	defer cancel()
 	table := "automation_dry_runs"
+	// The dry run remembers each source that it read, until the file changes or
+	// the app stops. Automatic intake approves, so it remembers for one pass only.
+	reads := s.dryRunReads
 	if p.Active() {
 		table = "automation_active_runs"
+		reads = nil
 	}
+	if reads == nil {
+		reads = map[string]earlyHash{}
+	}
+	if !p.Active() {
+		s.dryRunReads = reads
+	}
+	ctx = context.WithValue(ctx, statWitnessKey{}, &statWitness{db: s.db, seen: reads})
 	// Drop results and witnesses for jobs that left Review.
 	review := "SELECT id FROM jobs WHERE " + fmt.Sprintf(automationReview, "")
 	for _, table := range []string{table, "automation_source_witness", "automation_run_basis"} {
@@ -699,8 +710,12 @@ func (s *Store) lidarrRule(ctx context.Context, j Job, queue *automationQueue) A
 	if queue.err != nil {
 		return fail(RuleLidarrQueue, queue.err.Error())
 	}
-	if c := queue.snapshot.check(group); c.Busy {
-		return fail(RuleLidarrQueue, fmt.Sprintf("Lidarr is still busy with release group %s: %d queue item(s): %s", group, c.Blocking, strings.Join(c.Titles, "; ")))
+	c := queue.snapshot.check(group)
+	if c.Busy && c.Blocking == c.Unknown {
+		return fail(RuleLidarrQueue, fmt.Sprintf("Lidarr has %d queue item(s) without album data, so nobody can know if they belong to release group %s: %s. Finish or remove them in Lidarr; until then they hold back each track", c.Unknown, group, strings.Join(c.Titles, "; ")))
+	}
+	if c.Busy {
+		return fail(RuleLidarrQueue, fmt.Sprintf("Lidarr is still busy with release group %s: %d queue item(s): %s", group, c.Blocking-c.Unknown, strings.Join(c.Titles, "; ")))
 	}
 	return pass(RuleLidarrQueue, "no Lidarr queue item for release group "+group)
 }
@@ -1058,6 +1073,9 @@ func coreRule(j Job, order []string) AutomationRuleResult {
 		if len(j.Proposed.Tags[k]) > 1 {
 			problems = append(problems, fmt.Sprintf("%s holds %d values", k, len(j.Proposed.Tags[k])))
 		}
+	}
+	if date := j.FutureDate(time.Now()); date != "" {
+		problems = append(problems, "the release date "+date+" is in the future")
 	}
 	// The same title and artist resolution checks that approval runs.
 	if err := j.checkTitleResolution(order, j.Shown); err != nil {

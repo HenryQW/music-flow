@@ -2505,6 +2505,10 @@ func newFakeMusicBrainz(t *testing.T) *fakeMusicBrainz {
 		if reply != nil && reply(w, r) {
 			return
 		}
+		if r.URL.Path == "/ws/2/recording/"+mbRecording && strings.Contains(r.URL.Query().Get("inc"), "aliases") {
+			json.NewEncoder(w).Encode(map[string]any{"id": mbRecording, "title": "合成曲", "length": 1000, "artist-credit": credit("甲"), "releases": []any{map[string]string{"title": "测试专辑"}}})
+			return
+		}
 		if r.URL.Path != "/ws/2/release/"+mbReleaseID {
 			w.WriteHeader(404)
 			return

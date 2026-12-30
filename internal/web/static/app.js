@@ -520,3 +520,13 @@ document.addEventListener('formdata', function (event) {
     for (const value of values.getAll(name)) event.formData.append(name, value);
   }
 });
+
+// A cover can be missing after the source changed. Say so in words.
+for (const cover of document.querySelectorAll('[data-cover]')) {
+  const missing = function () {
+    cover.hidden = true;
+    cover.closest('figure').querySelector('[data-cover-missing]').hidden = false;
+  };
+  if (cover.complete && !cover.naturalWidth) missing();
+  else cover.addEventListener('error', missing);
+}

@@ -17,7 +17,9 @@
 {{define "auto-match-result"}}
 {{if .AutoMatchUnavailable}}<p role="alert">Cannot read automatic matching results for this track.</p>{{else}}{{with .AutoMatch}}{{if .Status}}
 <section class="panel" aria-labelledby="auto-match-outcome">
-  <h2 id="auto-match-outcome">{{if eq .Status "matched"}}Catalogue match found{{else if eq .Status "exhausted"}}Manual matching needed{{else if eq .Status "retry"}}Catalogue search interrupted{{else}}Waiting for automatic matching{{end}}</h2>
+  <h2 id="auto-match-outcome">{{if eq .Status "matched"}}{{if $.MatchWarning}}Catalogue match differs from the file{{else}}Catalogue match found{{end}}{{else if eq .Status "exhausted"}}Manual matching needed{{else if eq .Status "retry"}}Catalogue search interrupted{{else}}Waiting for automatic matching{{end}}</h2>
+  {{with $.MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The match has another {{.}} than the file.</strong> It can be another song or another singer. It can also be another spelling or a wrong tag. Compare the values before you approve.</span></p>{{end}}
+  {{with .Song}}{{template "match-song" .}}{{end}}
   {{if .Summary}}<p>{{.Summary}}</p>{{end}}
   {{if .Candidates}}<ul>{{range .Candidates}}{{$candidate := $.AutoCandidate .}}<li>{{if $candidate.Target}}<a href="#{{$candidate.Target}}">{{$candidate.Label}}</a>{{else}}{{$candidate.Label}}{{end}}</li>{{end}}</ul>{{end}}
   {{if .NotOffered}}<h3>Found but not offered</h3><ul>{{range .NotOffered}}<li>{{.}}</li>{{end}}</ul><p><a href="/match-history?id={{$.Job.ID}}">Match history</a> shows the complete answers.</p>{{end}}
@@ -25,3 +27,9 @@
     <button type="button" hidden class="btn btn-sm btn-secondary" data-attempt-store="{{.Store}}" data-attempt-title="{{.Title}}" data-attempt-artist="{{.Artist}}" aria-describedby="attempt-search-help">Search {{.Provider}} again</button>{{end}}</li>{{end}}</ol><p hidden id="attempt-search-help" class="hint">Searching saves primary edits. A new MusicBrainz result clears earlier recording choices. <a href="#recording-search-limits">Review effects</a>.</p></details>{{end}}
   {{if eq .Status "matched"}}{{if not (and (eq $.Job.State "review") (or (not $.Job.WrongMatch) $.Job.Fresh))}}<a href="#metadata">Check the listening copy and approve processing</a>{{end}}{{else if eq .Status "exhausted"}}<a href="#manual-match">Change search terms or choose another source</a>{{end}}
 </section>{{end}}{{end}}{{end}}{{end}}
+
+{{define "match-song"}}<table class="match-song"><caption class="visually-hidden">The tags of the file beside the matched MusicBrainz recording</caption>
+  <thead><tr><th scope="col">Field</th><th scope="col">File</th><th scope="col">Match</th><th scope="col">Result</th></tr></thead>
+  <tbody>{{range .Fields}}<tr{{if eq .State "differs"}} class="is-different"{{end}}><th scope="row">{{.Name}}</th><td class="value" data-label="File">{{or .File "Missing"}}</td><td class="value" data-label="Match">{{or .Match "Not listed"}}</td><td class="match-state" data-label="Result">{{if eq .State "same"}}Same{{else if eq .State "similar"}}Similar{{else if eq .State "differs"}}Different{{else}}Not compared{{end}}</td></tr>{{end}}</tbody></table>
+{{with .Partial}}<p>MusicBrainz did not answer for the recording itself: {{.}} The names above come from the release in the tags of the file. Other spellings of the artist and other albums were not compared.</p>{{end}}
+<p class="track-links"><a href="https://musicbrainz.org/recording/{{.ID}}" rel="noreferrer">Recording in MusicBrainz</a></p>{{end}}

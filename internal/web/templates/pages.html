@@ -101,7 +101,7 @@
       {{- if .Notice}}
       <div class="alert alert-notice" role="status">{{template "icon" "check"}}<p>{{.Notice}}</p></div>
       {{- end}}
-      {{if eq .Title "Refresh iTunes album artist"}}{{template "itunes-release-artist" .}}{{else if eq .Title "Refresh iTunes album"}}{{template "itunes-album-refresh" .}}{{else if eq .Title "iTunes album fallback"}}{{template "album-title-fallback" .}}{{else if eq .Title "Refresh MusicBrainz album artist"}}{{template "provider-album-artist" .}}{{else if eq .Title "Refresh MusicBrainz album"}}{{template "provider-album" .}}{{else if eq .Title "Observe release date"}}{{template "provider-date-observation" .}}{{else if eq .Title "Apply MusicBrainz date"}}{{template "provider-date-application" .}}{{else if eq .Title "Convert Chinese genre"}}{{template "published-chinese-genre" .}}{{else if eq .Title "Review iTunes date"}}{{template "itunes-date-review" .}}{{else if eq .Title "Review iTunes album artist"}}{{template "itunes-album-artist-review" .}}{{else if eq .Title "Review iTunes album"}}{{template "itunes-album-review" .}}{{else if eq .Title "Tracklist evidence"}}{{template "tracklist-evidence" .}}{{else if eq .Title "iTunes edition eligibility"}}{{template "itunes-edition-eligibility" .}}{{else if eq .Title "iTunes collection observation"}}{{template "itunes-collection-observation" .}}{{else if eq .Title "Review first date"}}{{template "first-date" .}}{{else if eq .Title "Review first genre"}}{{template "first-genre" .}}{{else if eq .Title "Convert first genre"}}{{template "first-chinese-genre" .}}{{else if eq .Title "Convert first album title"}}{{template "first-chinese-album-title" .}}{{else if eq .Title "Convert first album artist"}}{{template "first-chinese-album-artist" .}}{{else if eq .Title "Convert first artist"}}{{template "first-chinese-artist" .}}{{else if eq .Title "Convert Chinese artist"}}{{template "chinese-artist" .}}{{else if eq .Title "Convert first title"}}{{template "first-chinese-title" .}}{{else if eq .Title "Convert Chinese title"}}{{template "chinese-title" .}}{{else if eq .Title "Collection discovery"}}{{template "collection-discovery" .}}{{else if eq .Title "Initial member"}}{{template "initial-detail" .}}{{else if eq .Title "Reviewed initial library"}}{{template "initial" .}}{{else if eq .Title "Scan recovery"}}{{template "scan-recovery" .}}{{else if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "Song versions"}}{{template "track-versions" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else if eq .Title "Outputs"}}{{template "outputs" .}}{{else if eq .Title "Review capacity hold"}}{{template "capacity-hold" .}}{{else if eq .Title "Archive held journal"}}{{template "journal-recovery" .}}{{else if eq .Title "Lyric content policy"}}{{template "lyric-policy" .}}{{else if eq .Title "Link"}}{{template "link" .}}{{else if eq .Title "Cancel source link"}}{{template "cancel-link" .}}{{else if eq .Title "Refresh"}}{{template "refresh" .}}{{else if eq .Title "Identifiers"}}{{template "identifiers-page" .}}{{else if eq .Title "Instrumental status"}}{{template "instrumental" .}}{{else if eq .Title "Lyrics"}}{{template "lyrics" .}}{{else if eq .Title "Classical mapping"}}{{template "classical-mapping" .}}{{else if eq .Title "Release composers"}}{{template "release-composers" .}}{{else if eq .Title "Release layout"}}{{template "release-layout" .}}{{else if eq .Title "Releases"}}{{template "releases" .}}{{else if eq .Title "Release"}}{{template "release" .}}{{else if eq .Title "Leave"}}{{template "leave" .}}{{else if eq .Title "Correct genre"}}{{template "genre-correction" .}}{{else if eq .Title "Correct title and artists"}}{{template "track-correction" .}}{{else if eq .Title "Correct release"}}{{template "correction" .}}{{else if or (eq .Title "Automatic-intake dry-run") (eq .Title "Active intake results")}}{{template "automation-dry-run" .}}{{else}}{{template "settings" .}}{{end}}
+      {{if eq .Title "Request not completed"}}{{template "problem" .}}{{else if eq .Title "Refresh iTunes album artist"}}{{template "itunes-release-artist" .}}{{else if eq .Title "Refresh iTunes album"}}{{template "itunes-album-refresh" .}}{{else if eq .Title "iTunes album fallback"}}{{template "album-title-fallback" .}}{{else if eq .Title "Refresh MusicBrainz album artist"}}{{template "provider-album-artist" .}}{{else if eq .Title "Refresh MusicBrainz album"}}{{template "provider-album" .}}{{else if eq .Title "Observe release date"}}{{template "provider-date-observation" .}}{{else if eq .Title "Apply MusicBrainz date"}}{{template "provider-date-application" .}}{{else if eq .Title "Convert Chinese genre"}}{{template "published-chinese-genre" .}}{{else if eq .Title "Review iTunes date"}}{{template "itunes-date-review" .}}{{else if eq .Title "Review iTunes album artist"}}{{template "itunes-album-artist-review" .}}{{else if eq .Title "Review iTunes album"}}{{template "itunes-album-review" .}}{{else if eq .Title "Tracklist evidence"}}{{template "tracklist-evidence" .}}{{else if eq .Title "iTunes edition eligibility"}}{{template "itunes-edition-eligibility" .}}{{else if eq .Title "iTunes collection observation"}}{{template "itunes-collection-observation" .}}{{else if eq .Title "Review first date"}}{{template "first-date" .}}{{else if eq .Title "Review first genre"}}{{template "first-genre" .}}{{else if eq .Title "Convert first genre"}}{{template "first-chinese-genre" .}}{{else if eq .Title "Convert first album title"}}{{template "first-chinese-album-title" .}}{{else if eq .Title "Convert first album artist"}}{{template "first-chinese-album-artist" .}}{{else if eq .Title "Convert first artist"}}{{template "first-chinese-artist" .}}{{else if eq .Title "Convert Chinese artist"}}{{template "chinese-artist" .}}{{else if eq .Title "Convert first title"}}{{template "first-chinese-title" .}}{{else if eq .Title "Convert Chinese title"}}{{template "chinese-title" .}}{{else if eq .Title "Collection discovery"}}{{template "collection-discovery" .}}{{else if eq .Title "Initial member"}}{{template "initial-detail" .}}{{else if eq .Title "Reviewed initial library"}}{{template "initial" .}}{{else if eq .Title "Scan recovery"}}{{template "scan-recovery" .}}{{else if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "Song versions"}}{{template "track-versions" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else if eq .Title "Outputs"}}{{template "outputs" .}}{{else if eq .Title "Review capacity hold"}}{{template "capacity-hold" .}}{{else if eq .Title "Archive held journal"}}{{template "journal-recovery" .}}{{else if eq .Title "Lyric content policy"}}{{template "lyric-policy" .}}{{else if eq .Title "Link"}}{{template "link" .}}{{else if eq .Title "Cancel source link"}}{{template "cancel-link" .}}{{else if eq .Title "Refresh"}}{{template "refresh" .}}{{else if eq .Title "Identifiers"}}{{template "identifiers-page" .}}{{else if eq .Title "Instrumental status"}}{{template "instrumental" .}}{{else if eq .Title "Lyrics"}}{{template "lyrics" .}}{{else if eq .Title "Classical mapping"}}{{template "classical-mapping" .}}{{else if eq .Title "Release composers"}}{{template "release-composers" .}}{{else if eq .Title "Release layout"}}{{template "release-layout" .}}{{else if eq .Title "Releases"}}{{template "releases" .}}{{else if eq .Title "Release"}}{{template "release" .}}{{else if eq .Title "Leave"}}{{template "leave" .}}{{else if eq .Title "Correct genre"}}{{template "genre-correction" .}}{{else if eq .Title "Correct title and artists"}}{{template "track-correction" .}}{{else if eq .Title "Correct release"}}{{template "correction" .}}{{else if or (eq .Title "Automatic-intake dry-run") (eq .Title "Active intake results")}}{{template "automation-dry-run" .}}{{else}}{{template "settings" .}}{{end}}
     </div>
     <footer class="foot">Manual-import milestone, not the full first release. Sources stay read-only; only approved, validated copies enter the library.</footer>
   </main>
@@ -151,8 +151,16 @@
   </details>
 </section>
 {{template "provider-recovery" .}}
+{{if .TotalJobs}}<form method="get" action="/jobs" class="job-search" role="search" aria-label="Tracks">
+  {{with .JobFilter.State}}<input type="hidden" name="state" value="{{.}}">{{end}}
+  <label class="form-label" for="job-search">Find a track by title, artist, album or path</label>
+  <div class="job-search-row"><input class="form-control" type="search" name="q" id="job-search" maxlength="256" value="{{.JobFilter.Text}}"><button class="btn btn-secondary">Find</button></div>
+</form>{{end}}
 {{template "job-list" .}}
 {{end}}
+
+{{define "problem"}}{{if .Submitted}}<p>Your browser can also go back to the form, but not each browser keeps the text that you entered.</p>{{end}}
+<div class="form-actions"><a class="btn btn-secondary" href="{{.Back}}">Back</a>{{if ne .Back "/jobs"}}<a class="btn btn-ghost" href="/jobs">Open Jobs</a>{{end}}</div>{{end}}
 
 {{define "provider-recovery"}}{{range .ProviderHolds}}{{if not .Unreadable}}<form class="panel" method="post" action="/providers/cooldown/recover" aria-label="Recover {{.Name}} cooldown">
   <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="provider" value="{{.Provider}}"><input type="hidden" name="observed" value="{{.Observed}}">
@@ -162,9 +170,9 @@
 {{end}}{{end}}{{end}}
 {{define "provider-holds"}}{{with .ProviderHolds}}<div class="callout callout-warn" role="status"><div><strong>Provider requests need investigation</strong><p>Providers: {{range $i, $hold := .}}{{if $i}}, {{end}}<span class="value">{{$hold.Name}}</span>{{end}}. A provider may be paused, or its status could not be checked. Stop the service before inspecting the database. Preserve the database and its companion files together. No automatic recovery is available.</p></div></div>{{end}}{{end}}
 
-{{define "job-list-error"}}<section id="job-list" class="jobs" aria-label="Jobs" hx-get="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML"><div class="callout callout-warn" role="alert"><div><strong>{{.Error}}</strong><p>Private staging check: {{.ScanStaging.Matches}} immediate <code>scan-</code>, <code>check-</code>, <code>lookup-</code> or <code>fingerprint-</code> names; <code>job-</code>: {{.ScanStaging.Publication}}; incomplete: {{.ScanStaging.Incomplete}}. Entries may be active or left over; ownership is unknown. Publication entries may also be held or archived. Do not remove publication staging; it may contain journal or retained evidence. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspecting private staging. Nothing was removed.</p></div></div>{{template "provider-holds" .}}</section>{{end}}
+{{define "job-list-error"}}<section id="job-list" class="jobs" aria-label="Jobs" hx-get="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML"><div class="callout callout-warn" role="alert"><div><strong>{{.Error}}</strong><p>Private staging check: {{.ScanStaging.Matches}} immediate <code>scan-</code>, <code>check-</code>, <code>lookup-</code> or <code>fingerprint-</code> names; <code>job-</code>: {{.ScanStaging.Publication}}; incomplete: {{.ScanStaging.Incomplete}}. Entries may be active or left over; ownership is unknown. Publication entries may also be held or archived. Do not remove publication staging; it may contain journal or retained evidence. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspecting private staging. Nothing was removed.</p></div></div>{{template "provider-holds" .}}</section>{{end}}
 
-{{define "jobs-status"}}<div id="jobs-status" hx-get="/jobs/status?generation={{.JobsGeneration}}&amp;reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}" hx-trigger="every {{if .JobsProgress.PollQuickly}}2s{{else}}30s{{end}}" hx-target="this" hx-swap="outerHTML">
+{{define "jobs-status"}}<div id="jobs-status" hx-get="/jobs/status?generation={{.JobsGeneration}}&amp;reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}" hx-trigger="every {{if .JobsProgress.PollQuickly}}2s{{else}}30s{{end}}" hx-target="this" hx-swap="outerHTML">
   <div class="scan-status" role="status">
     {{with .JobsProgress.Discovery}}
     <p class="scan-summary">
@@ -179,7 +187,7 @@
     {{end}}
     {{if .JobsProgress.Processing}}<p>Worker processing {{len .JobsProgress.Processing}}{{range $id, $stage := .JobsProgress.Processing}}{{if $stage}} · Job {{$id}} · {{$stage}}{{end}}{{end}}</p>{{end}}
   </div>
-  {{if .RefreshJobs}}<div hidden hx-get="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}" hx-trigger="load" hx-target="#job-list" hx-swap="outerHTML"></div>{{end}}
+  {{if .RefreshJobs}}<div hidden hx-get="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}" hx-trigger="load" hx-target="#job-list" hx-swap="outerHTML"></div>{{end}}
 </div>{{end}}
 
 {{define "job-metadata"}}
@@ -207,12 +215,31 @@
     <p>Stop the service before inspection. Keep publication staging files.</p>
   </div></div>
   {{end}}{{end}}
+  {{- if .StagedCopies}}
+  <details class="panel-details" id="staged-copies"><summary>Private copies that no work uses: {{len .StagedCopies}}, {{fileSize .StagedBytes}}</summary>
+    <p>The app keeps these folders in <code>.staging</code> of the output folder, because it cannot prove that each file in them has another copy. A new attempt of the same track removes an older copy when it has that proof. Check a folder before you remove it, and stop the service first.</p>
+    <ul class="items">
+      {{- range .StagedCopies}}
+      <li class="item"><div class="item-main"><p class="item-meta"><span class="path">{{.Folder}}</span><span>{{fileSize .Bytes}}</span></p><p class="item-message">{{if .Source}}<a href="/jobs?around={{.Job}}#job-{{.Job}}">Job {{.Job}}</a> <span class="path">{{.Source}}</span>{{else}}No saved job {{.Job}}{{end}}</p></div></li>
+      {{- end}}
+    </ul>
+  </details>
+  {{- else if .StagedUnread}}<p role="status">Cannot read the private copies in the output folder.</p>{{- end}}
   <div class="list-head">
     <h2 id="jobs-title">Tracks</h2>
     <a class="btn btn-sm btn-ghost" id="song-history-link" href="/versions">Search song history</a>
-    <a id="jobs-refresh" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}#jobs-title">Refresh tracks</a>
+    <a id="jobs-refresh" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}#jobs-title">Refresh tracks</a>
     <p class="list-summary" aria-live="polite">{{if .JobRows}}{{len .JobRows}} on this page{{end}}</p>
   </div>
+  {{- if .TotalJobs}}
+  <nav class="state-filter" aria-label="Tracks by state">
+    <a class="state-link" href="/jobs?reports={{.HintPage}}{{with .JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if not .JobFilter.State}} aria-current="true"{{end}}>All <span class="count">{{.TotalJobs}}</span></a>
+    {{- range .StateCounts}}
+    <a class="state-link" href="/jobs?reports={{$.HintPage}}&amp;state={{.State}}{{with $.JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if eq .State $.JobFilter.State}} aria-current="true"{{end}}>{{template "status-icon" .State}}{{stateLabel .State}} <span class="count">{{.Count}}</span></a>
+    {{- end}}
+  </nav>
+  {{- with .JobFilter.Text}}<p class="group-note">Tracks with <strong class="value">{{.}}</strong> in the title, artist, album or path. The numbers above count all tracks. <a href="/jobs{{with $.JobFilter.State}}?state={{.}}{{end}}#jobs-title">Clear the search</a></p>{{end}}
+  {{- end}}
   {{- if .Settings.Paused}}
   <div class="callout callout-warn">{{template "icon" "warning"}}<div><p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker.</p><form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="jobs"><button id="jobs-resume" class="btn btn-secondary" name="worker" value="resume">Resume worker</button></form></div></div>
   {{- end}}
@@ -339,7 +366,9 @@
     </ul>
   </div>
   {{- else}}
-  {{- if .JobCursor}}
+  {{- if .FilterQuery}}
+  <p>No track matches{{if .JobCursor}} on this page{{end}}. <a href="/jobs">Show all tracks</a></p>
+  {{- else if .JobCursor}}
   <p>No tracks on this page.</p>
   {{- else}}
   <div class="empty">
@@ -350,8 +379,8 @@
   {{- end}}
   {{- end}}
   {{if or .JobCursor .JobNext}}<nav aria-label="Track pages" class="form-actions">
-    {{if .JobCursor}}<a id="jobs-newest" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}#jobs-title">Newest tracks</a>{{end}}
-    {{if .JobNext}}<a id="jobs-older" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}&amp;at={{.JobNext}}#jobs-title">Older tracks</a>{{end}}
+    {{if .JobCursor}}<a id="jobs-newest" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}{{.FilterQuery}}#jobs-title">Newest tracks</a>{{end}}
+    {{if .JobNext}}<a id="jobs-older" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}&amp;at={{.JobNext}}{{.FilterQuery}}#jobs-title">Older tracks</a>{{end}}
   </nav>{{end}}
   {{if or .Lidarr.Hints .Lidarr.Receipt.Event .Lidarr.ReceiptProblem}}{{template "lidarr-reports" .}}{{end}}
 </section>{{end}}
@@ -397,6 +426,9 @@
     <div class="item-main">
       <p class="item-title"><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
       <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}<span class="path">{{.Source}}</span></p>
+      {{- with .MatchDiffers}}
+      <p class="match-warning">{{template "icon" "warning"}}<span>The match has another {{.}} than the file.</span></p>
+      {{- end}}
       {{- if .ShowMessage}}
       <p class="item-message">{{lookupMessage .Message}}</p>
       {{template "lookup-record-note" .Message}}
@@ -407,9 +439,12 @@
   {{- end}}
 </ul>{{end}}
 
+{{define "source-cover"}}<figure class="source-cover">{{if .Proposed.ArtworkBytes}}<a href="/review/cover?id={{.ID}}"><img src="/review/cover?id={{.ID}}" alt="Cover in the source file" width="128" height="128" data-cover></a><p class="cover-missing" data-cover-missing hidden>The source file changed, or a browser cannot show this format.</p><figcaption>Cover in the file, {{fileSize .CoverBytes}}</figcaption>{{else}}<p class="cover-missing">No cover in the file</p>{{end}}</figure>{{end}}
+
 {{define "review-track"}}{{$t := track .Job}}{{$sel := .Job.Selection}}{{$different := and .Job.Approved .Job.Fresh}}
 {{$editor := and (eq .Job.State "review") (or (not .Job.WrongMatch) .Job.Fresh)}}
-<section class="track-head" aria-labelledby="track-title">
+<section class="track-head track-head-cover" aria-labelledby="track-title">
+  <div class="track-head-text">
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">{{$t.Title}}</h1>
   {{- if or $t.Artists $t.Album $t.Position .Job.Duration}}
@@ -417,6 +452,8 @@
   {{- end}}
   <p class="path">{{.Job.Source}}</p>
   <p class="track-links">{{if $editor}}{{if .Job.CanLookup}}<a href="#manual-match">Match manually</a>{{end}}<a href="#metadata">Edit metadata</a><a href="#approval">Approval</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a>{{template "match-history-link" .Job}}{{if .Job.Replaces}}<a href="/link/cancel?id={{.Job.ID}}">Cancel source link…</a>{{end}}</p>
+  </div>
+  {{template "source-cover" .Job}}
 </section>
 {{template "auto-match-result" .}}
 {{template "track-correction-evidence" .Job}}
@@ -510,6 +547,9 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
       {{range .Fields}}<tr><th scope="row">{{.Label}}</th><td class="value">{{if .Current}}{{.Current}}{{else}}Missing{{end}}</td><td><span class="value" data-source-value="{{.Key}}">{{if .Proposed}}{{.Proposed}}{{else}}Missing{{end}}</span><br><span data-source-origin="{{.Key}}">{{.Origin}}</span></td><td class="value">{{if .Catalogue}}{{.Catalogue}}{{else}}Missing{{end}}</td></tr>{{end}}
       </tbody></table></div>
     </details>
+    {{if .Job.CanLookup}}{{with .ITunesFieldLabels}}<div class="fill-fields"><p>The chosen iTunes candidate has other values: {{join . ", "}}.</p>
+      <button class="btn btn-sm btn-secondary" type="submit" formaction="/review/itunes-fields" formnovalidate>Copy the iTunes values into the fields</button>
+      <p class="hint">The values count as your edits. They replace what these fields hold now; you can still change them.</p></div>{{end}}{{end}}
     <div class="primary-fields">
       {{range .Fields}}{{if and (ne .Key "DISCNUMBER") (ne .Key "TRACKNUMBER")}}{{template "primary-field" (reviewField . $)}}{{end}}{{end}}
       <fieldset class="album-position"><legend>Album position</legend><div class="position-fields">
@@ -551,6 +591,9 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   {{if not $identifierBlocking}}{{if or .Job.IdentifierTags .Job.OptionalTags .EvidenceNote}}{{template "identifiers" .}}{{else}}<input type="hidden" name="identifier_note" value="">{{end}}{{end}}
   </details>
   <section class="panel approve-panel" id="approval" aria-label="Approval" tabindex="-1">
+    {{with .MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span>The match has another {{.}} than the file. <a href="#auto-match-outcome">Compare them</a> before you approve.</span></p>{{end}}
+    {{with .FutureDate}}<p class="match-warning">{{template "icon" "warning"}}<span>The release date <span class="value">{{.}}</span> is in the future. Approval publishes this date. Correct it first when it is wrong.</span></p>{{end}}
+    {{with .Job.DraftCoverArt}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) $.Job.Fresh (eq .Status "staged")}}<div class="cover-choice">{{if $.Job.Proposed.ArtworkBytes}}<figure class="source-cover"><img src="/review/cover?id={{$.Job.ID}}" alt="Cover in the source file" width="128" height="128" data-cover><p class="cover-missing" data-cover-missing hidden>The source file changed, or a browser cannot show this format.</p><figcaption>In the file</figcaption></figure>{{end}}<figure class="source-cover"><img src="/review/recordings/cover-art/image?id={{$.Job.ID}}" alt="Selected Cover Art Archive image" width="128" height="128"><figcaption>Selected image</figcaption></figure></div>{{end}}{{end}}
     {{with .Job.DraftCoverArt}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) $.Job.Fresh}}<p>Selected Cover Art Archive image {{.ImageID}} for release {{.Release}}: {{.Status}}. <a href="/review/recordings/cover-art?id={{$.Job.ID}}">Review image and evidence</a>.</p>{{if eq .Status "staged"}}<p>{{if eq .EmbedSHA256 .SHA256}}Approval uses this image. Embedding rights basis: {{.EmbedBasis}}.{{else}}Authorize embedding this exact image before approval.{{end}} Edition evidence: {{.EditionEvidence}}. Retention rights basis: {{.RightsBasis}}.</p>{{else}}<p>Discard or finish the image request before approval.</p>{{end}}{{end}}{{end}}
     {{with .Job.RecordingObservation}}{{if .GenreObservation}}<p>Approval retires the observation. Only a separately reviewed genre choice can use its evidence.</p>{{end}}{{end}}
     {{with .Job.DraftRecordingGenre}}<p>Saved unapproved MusicBrainz genre: {{.Genre.Name}}. Evidence: {{.Note}}. {{with $.Job.DraftGenreResolution}}Reviewed genre source: {{.Winner}}.{{else}}Review source priority before approval.{{end}}</p>{{end}}
@@ -1258,7 +1301,7 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
 </section>
 {{with .AppliedIntakeError}}<p role="alert">{{.}}</p>{{end}}
 {{with .AppliedIntake}}<section class="panel"><h2>Automatic approval</h2><p>Source revision {{.JobRevision}} · Policy revision {{.PolicyRevision}} · Rules version {{.RulesVersion}} · {{.At.UTC.Format "2006-01-02 15:04:05 UTC"}}</p><details><summary>Why this song qualified</summary><p class="path">Source hash {{.SourceHash}}</p><dl>{{range .Results}}<dt>{{.Rule}}</dt><dd>{{.Reason}}</dd>{{end}}</dl></details></section>{{end}}
-<p class="track-links"><a href="/versions?id={{.Job.ID}}">Song versions</a>{{template "match-history-link" .Job}}{{template "wrong-match-link" .Job}}</p>
+<p class="track-links">{{if .OutputCorrectTrack}}<a href="/correct-track?id={{.Job.ID}}">Correct title and artists</a><a href="/correct-genre?id={{.Job.ID}}">Correct genre</a>{{end}}<a href="/versions?id={{.Job.ID}}">Song versions</a>{{template "match-history-link" .Job}}{{template "wrong-match-link" .Job}}</p>
 {{with .Job.Replaces}}<a href="/history?id={{.}}">Earlier source job {{.}}</a>{{end}}{{with .Job.ReplacedBy}}<a href="/history?id={{.}}">Replacement source job {{.}}</a>{{end}}
 {{template "retry-wait" .Job}}
 {{if .Job.CollectionObservation}}<p><a href="/review/collection-observation?id={{.Job.ID}}">View retained iTunes collection observation and attempt</a>.</p>{{end}}

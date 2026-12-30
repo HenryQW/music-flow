@@ -1,10 +1,16 @@
 package flow
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,7 +39,7 @@ func (s *Store) removeSupersededStaging() {
 		if id, ok := stageJobID(name); ok {
 			s.mu.Lock()
 			if j, err := s.get(id); err == nil && j.State == "published" {
-				s.removeSupersededStage(parent, name, j)
+				s.removeSupersededStage(parent, name, j, "")
 			}
 			s.mu.Unlock()
 		}
@@ -41,9 +47,10 @@ func (s *Store) removeSupersededStaging() {
 }
 
 // removeEarlierStages removes the leftovers of earlier attempts of an active
-// job, after its new attempt made a verified private copy of the same source in
-// current. A job that keeps failing then keeps one copy, not one for each attempt.
-func (s *Store) removeEarlierStages(id int64, current, hash string) {
+// job, after its new attempt made a verified private copy of the same source at
+// copied. A job that keeps failing then keeps one copy, not one for each attempt.
+func (s *Store) removeEarlierStages(id int64, copied, hash string) {
+	current := filepath.Base(filepath.Dir(copied))
 	parent, err := openDirectory(s.output, ".staging")
 	if err != nil {
 		log.Printf("earlier publication staging check failed: %v", err)
@@ -60,16 +67,110 @@ func (s *Store) removeEarlierStages(id int64, current, hash string) {
 		}
 		s.mu.Lock()
 		if j, err := s.get(id); err == nil && j.State == "active" && j.ApprovedSourceHash == hash {
-			s.removeSupersededStage(parent, name, j)
+			s.removeSupersededStage(parent, name, j, filepath.Join(current, filepath.Base(copied)))
 		}
 		s.mu.Unlock()
 	}
 }
 
-// Only source.* copies with the approved hash and unfinished conversions qualify: retained external
+// openCut opens a source copy that a kill or a full disk cut. Its bytes prove it:
+// each of them is also in the verified copy, at the same place. No other file can
+// lose data then. Anything else, such as a hole after a power loss, stays.
+func openCut(parent, stage *os.File, name, verified string) (*os.File, fs.FileInfo, error) {
+	whole, err := openConfinedAt(parent, verified, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer whole.Close()
+	cut, err := openConfinedAt(stage, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := cut.Stat()
+	got, want := sha256.New(), sha256.New()
+	if err == nil {
+		_, err = io.CopyN(want, whole, info.Size())
+	}
+	if err == nil {
+		_, err = io.CopyN(got, cut, info.Size())
+	}
+	if err == nil && !bytes.Equal(got.Sum(nil), want.Sum(nil)) {
+		err = errPrivateCopyReplaced
+	}
+	if err != nil {
+		cut.Close()
+		return nil, nil, err
+	}
+	return cut, info, nil
+}
+
+// StagedCopy is a private folder of one track that stays in the staging folder.
+type StagedCopy struct {
+	Folder, Source string
+	Job, Bytes     int64
+}
+
+// StagedCopies lists the private folders of tracks that no work and no saved
+// journal uses now. The app keeps them, because it cannot prove that each byte in
+// them exists elsewhere, or because the track has no finished copy yet.
+func (s *Store) StagedCopies() (list []StagedCopy, total int64, err error) {
+	parent, err := openDirectory(s.output, ".staging")
+	if err != nil {
+		return nil, 0, err
+	}
+	defer parent.Close()
+	names, err := parent.Readdirnames(scanStagingEntryLimit)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, 0, err
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		id, ok := stageJobID(name)
+		if !ok {
+			continue
+		}
+		directory := filepath.Join(".staging", name)
+		copied := StagedCopy{Folder: name, Job: id}
+		s.mu.Lock()
+		j, jobErr := s.get(id)
+		var archived int
+		archiveErr := s.db.QueryRow("SELECT count(*) FROM journal_archives WHERE directory=?", directory).Scan(&archived)
+		s.mu.Unlock()
+		switch {
+		case jobErr != nil && !errors.Is(jobErr, sql.ErrNoRows):
+			continue // The Jobs page names a track that cannot be read.
+		case archiveErr != nil:
+			return nil, 0, archiveErr
+		case jobErr == nil && (j.State == "active" || j.Pending != nil && j.Pending.Directory == directory), archived != 0:
+			continue
+		}
+		copied.Source = j.Source
+		stage, openErr := openConfinedAt(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, true)
+		if openErr != nil {
+			continue
+		}
+		files, readErr := stage.Readdirnames(scanStagingEntryLimit)
+		for _, f := range files {
+			var st unix.Stat_t
+			if unix.Fstatat(int(stage.Fd()), f, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFREG {
+				copied.Bytes += st.Size
+			}
+		}
+		stage.Close()
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return nil, 0, readErr
+		}
+		total += copied.Bytes
+		list = append(list, copied)
+	}
+	return list, total, nil
+}
+
+// Only source.* copies with the approved hash, cut copies and unfinished conversions qualify: retained external
 // output keeps audio.*, lyrics.* or obsolete-* names, and a differing copy may be the only one left.
 // Hold s.mu so no publication changes the job state between the check and the removal.
-func (s *Store) removeSupersededStage(parent *os.File, name string, j Job) {
+// A cut copy needs the path of a newer verified copy; startup has none and passes nothing.
+func (s *Store) removeSupersededStage(parent *os.File, name string, j Job, verified string) {
 	if j.Pending != nil || j.ApprovedSourceHash == "" {
 		return
 	}
@@ -105,6 +206,9 @@ func (s *Store) removeSupersededStage(parent *os.File, name string, j Job) {
 		switch {
 		case strings.HasPrefix(f, "source."):
 			held, info, err = openVerified(stage, f, j.ApprovedSourceHash)
+			if errors.Is(err, errPrivateCopyReplaced) && verified != "" {
+				held, info, err = openCut(parent, stage, f, verified)
+			}
 		case unfinishedStage(f):
 			if held, err = openConfinedAt(stage, f, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, false); err == nil {
 				info, err = held.Stat()

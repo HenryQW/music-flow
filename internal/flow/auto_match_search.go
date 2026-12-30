@@ -19,6 +19,7 @@ type AutoMatchResult struct {
 	Attempts         []string
 	Candidates       []string
 	Names            map[string]string `json:",omitempty"` // title and artist of each candidate
+	Song             *AutoMatchSong    `json:",omitempty"` // the matched recording beside the file tags
 	NotOffered       []string          `json:",omitempty"` // songs of the answers that are no candidate, with the reason
 	Searches         []AutoMatchSearch `json:",omitempty"`
 	MatchingToken    string            `json:",omitempty"`
@@ -37,6 +38,14 @@ func (r AutoMatchResult) shortened() AutoMatchResult {
 	}
 	r.Summary = clip(r.Summary)
 	r.Attempts = first(r.Attempts, maxAutoMatchAttempts)
+	if r.Song != nil {
+		song := AutoMatchSong{ID: r.Song.ID, Partial: clip(r.Song.Partial)}
+		for _, f := range r.Song.Fields {
+			f.File, f.Match = clip(f.File), clip(f.Match)
+			song.Fields = append(song.Fields, f)
+		}
+		r.Song = &song
+	}
 	r.NotOffered = first(r.NotOffered, autoMatchNotOffered+1)
 	keys := r.Candidates[:min(len(r.Candidates), 128)]
 	r.Candidates = first(keys, len(keys))

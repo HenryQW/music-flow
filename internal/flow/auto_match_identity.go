@@ -214,6 +214,7 @@ func (s *Store) identifyAutoMatch(ctx context.Context, j Job) (AutoMatchResult, 
 		attempts = append(attempts, "Embedded identifiers: "+idsErr.Error())
 	}
 	catalogueOK := false
+	var catalogue *Evidence // the release of the embedded identifiers, once it agrees
 	providerFailed := false
 	if idsErr == nil && ids.Release != "" && ids.ReleaseTrack != "" && ids.Recording != "" {
 		var e Evidence
@@ -236,7 +237,9 @@ func (s *Store) identifyAutoMatch(ctx context.Context, j Job) (AutoMatchResult, 
 			reason := autoMatchCatalogue(j, ids, e)
 			catalogueOK = reason == "release track and recording agree at the imported position and duration"
 			attempts = append(attempts, "Embedded tuple: "+reason)
-			if !catalogueOK {
+			if catalogueOK {
+				catalogue = &e
+			} else {
 				blocked = true
 			}
 		}
@@ -281,7 +284,22 @@ func (s *Store) identifyAutoMatch(ctx context.Context, j Job) (AutoMatchResult, 
 		if id == "" {
 			id = ids.Recording
 		}
-		return AutoMatchResult{Status: "matched", Summary: "Recording " + id + " matched; the edition remains unverified.", Attempts: attempts, Candidates: []string{"MusicBrainz:" + id}}, nil
+		song, err := s.matchedSong(ctx, j, id, catalogue)
+		if err != nil {
+			var provider *ProviderError
+			if !errors.As(err, &provider) {
+				return AutoMatchResult{}, err
+			}
+			// Without its names nobody can see a match with a wrong singer.
+			return AutoMatchResult{Status: "retry", Summary: "Recording " + id + " matched, but its title and artist could not be read: " + clip(err.Error()), Attempts: attempts}, nil
+		}
+		if err := checkSource(); err != nil {
+			return AutoMatchResult{}, err
+		}
+		if song.Partial != "" {
+			attempts = append(attempts, "MusicBrainz recording: "+song.Partial)
+		}
+		return AutoMatchResult{Status: "matched", Summary: "Recording " + id + " matched; the edition remains unverified.", Attempts: attempts, Candidates: []string{"MusicBrainz:" + id}, Song: song}, nil
 	}
 	result, err := s.searchAutoMatch(ctx, j)
 	result.Attempts = append(attempts, result.Attempts...)

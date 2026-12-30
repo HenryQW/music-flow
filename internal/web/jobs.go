@@ -1,7 +1,13 @@
 package web
 
 import (
+	"errors"
 	"fmt"
+	"html/template"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/HenryQW/music-flow/internal/flow"
 )
@@ -13,6 +19,7 @@ type jobRow struct {
 	Revision                       int
 	Source, State, Message, Notice string
 	OutputOverride, MatchState     string
+	MatchDiffers                   string
 	SavedInitial                   bool
 	Track                          Track
 	HasRelease                     bool
@@ -75,4 +82,58 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 		r.Retry = &retry
 	}
 	return r
+}
+
+func jobFilter(query url.Values) (flow.JobFilter, error) {
+	f := flow.JobFilter{State: query.Get("state"), Text: strings.TrimSpace(query.Get("q"))}
+	if len(query["state"]) > 1 || len(query["q"]) > 1 || f.State != "" && !slices.Contains(stateOrder, f.State) {
+		return flow.JobFilter{}, errors.New("Invalid Jobs filter.")
+	}
+	if len(f.Text) > 256 || !utf8.ValidString(f.Text) {
+		return flow.JobFilter{}, errors.New("The search text is too long or is not valid text.")
+	}
+	return f, nil
+}
+
+// FilterQuery keeps the filter of this page in the address of another page.
+func (p Page) FilterQuery() template.URL {
+	query := ""
+	if p.JobFilter.State != "" {
+		query += "&state=" + url.QueryEscape(p.JobFilter.State)
+	}
+	if p.JobFilter.Text != "" {
+		query += "&q=" + url.QueryEscape(p.JobFilter.Text)
+	}
+	return template.URL(query)
+}
+
+// StateCount is one link of the state filter.
+type StateCount struct {
+	State string
+	Count int
+}
+
+// StateCounts lists the states that have tracks, and the chosen state.
+func (p Page) StateCounts() (list []StateCount) {
+	for _, state := range stateOrder {
+		if n := p.JobCounts[state]; n > 0 || state == p.JobFilter.State {
+			list = append(list, StateCount{state, n})
+		}
+	}
+	return list
+}
+
+func (p Page) TotalJobs() (n int) {
+	for _, count := range p.JobCounts {
+		n += count
+	}
+	return n
+}
+
+// fileSize is a size for a person, such as "38.2 MiB".
+func fileSize(n int64) string {
+	if n < 1<<20 {
+		return fmt.Sprintf("%d KiB", (n+1023)>>10)
+	}
+	return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
 }

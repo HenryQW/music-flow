@@ -205,6 +205,23 @@ type earlyHashes struct {
 	files map[string]earlyHash
 }
 
+// earlySourceHash reads the source of a job before Store.mu is taken, so a slow
+// disk does not stop the worker and the other pages. A file that did not change
+// since the scan hashed it is not read again. Publication copies the source and
+// compares each byte with the approved hash, so an approval publishes no other bytes.
+func (s *Store) earlySourceHash(id int64) context.Context {
+	ctx := context.WithValue(context.Background(), statWitnessKey{}, &statWitness{db: s.db})
+	var source string
+	if s.db.QueryRow("SELECT source FROM jobs WHERE id=?", id).Scan(&source) != nil {
+		return ctx
+	}
+	hash, info, err := scanHash(ctx, s.input, source)
+	if err != nil {
+		return ctx // The check under the lock names the problem.
+	}
+	return context.WithValue(ctx, earlyHashesKey{}, earlyHashes{s.input, map[string]earlyHash{source: {hash, info}}})
+}
+
 // hashWithEarlyRead reopens a selected source under the normal read rules. If its
 // witness changed, hash the newly opened file instead of trusting the early read.
 func hashWithEarlyRead(ctx context.Context, root *os.Root, p string) (string, fs.FileInfo, error) {

@@ -420,15 +420,20 @@ func artworkHash(art []byte) string {
 }
 
 var lyricTime = regexp.MustCompile(`^(?:\[[0-9]+:[0-5][0-9](?:[.:][0-9]{1,3})?\])+`)
-var lyricInfo = regexp.MustCompile(`^\[(?:ar|al|ti|by|offset|length|re|ve):[^\r\n]*\]$`)
+var lyricInfo = regexp.MustCompile(`^\[(?:ar|al|ti|au|by|offset|length|re|ve|ver):[^\r\n]*\]$`)
+
+// lyricHeader finds any header line, such as [tool:...]. Each program adds its
+// own keys, so this holds only above the first time code. Below it, a line in
+// brackets can be a part of the song.
+var lyricHeader = regexp.MustCompile(`^\[[A-Za-z#][A-Za-z0-9_-]{0,31}:[^\r\n]*\]$`)
 
 // Only a complete timed lyric selection is treated as an LRC sidecar.
 // LRC is the time-stamped lyric file format. Unknown text remains plain text.
 func plainLyrics(raw string) (string, bool) {
 	var lines []string
 	timed := false
-	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
-		if line == "" || lyricInfo.MatchString(line) {
+	for _, line := range strings.Split(strings.ReplaceAll(strings.TrimPrefix(raw, "\ufeff"), "\r\n", "\n"), "\n") {
+		if info := strings.TrimSpace(line); info == "" || lyricInfo.MatchString(info) || !timed && lyricHeader.MatchString(info) {
 			continue
 		}
 		stamp := lyricTime.FindString(line)
@@ -534,7 +539,9 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 	}
 	encode := func(from string) error {
 		args := append([]string{"-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-max_pixels", maxPixels}, strict...)
-		args = append(args, "-i", from, "-map", "0:a:0", "-map_metadata", "-1")
+		// Without its metadata a chapter has no name, and FFmpeg then writes a
+		// link to a chapter track that is not in the M4A file.
+		args = append(args, "-i", from, "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1")
 		if compatible(info) {
 			args = append(args, "-c:a", "copy")
 		} else {

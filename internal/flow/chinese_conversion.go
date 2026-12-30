@@ -67,7 +67,7 @@ var foldVariants = strings.NewReplacer("著", "着", "妳", "你", "甚么", "�
 func (f scriptFold) add(ctx context.Context, values ...string) error {
 	var lines []string
 	for _, v := range values {
-		if _, ok := f[v]; !ok && text(v) && !slices.Contains(lines, v) && strings.IndexFunc(v, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
+		if _, ok := f[v]; !ok && text(v) && !slices.Contains(lines, v) && han(v) {
 			lines = append(lines, v)
 		}
 	}
@@ -98,6 +98,10 @@ func (f scriptFold) of(value string) string {
 		return v
 	}
 	return value
+}
+
+func han(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0
 }
 
 type conversionBuffer struct {

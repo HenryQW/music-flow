@@ -3,6 +3,7 @@ package flow
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -186,8 +187,9 @@ func TestProcessingSourceCopyShutdown(t *testing.T) {
 	if b, err := s.input.ReadFile(before.Source); err != nil || !bytes.Equal(b, input) {
 		t.Fatal("fresh attempt altered source", err)
 	}
-	if b, err := os.ReadFile(ctx.partial); err != nil || !bytes.Equal(b, part) {
-		t.Fatal("fresh attempt discarded interrupted evidence", err)
+	// Each byte of the cut copy is in the verified copy of the fresh attempt.
+	if _, err := os.Stat(filepath.Dir(ctx.partial)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("fresh attempt kept the cut copy", err)
 	}
 }
 
