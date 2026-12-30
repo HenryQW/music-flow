@@ -42,6 +42,11 @@ func TestAutoMatchIdentityEvidence(t *testing.T) {
 			j.Proposed.Tags["TRACKNUMBER"] = []string{"2"}
 		}},
 		{"several recordings, imported one included", "matched", "is one of them", func(j *Job) { j.AcoustID.Results[0].Recordings = []string{mbTrack, mbRecording} }},
+		{"several recordings, imported one included, no release", "exhausted", "is one of them", func(j *Job) {
+			j.AcoustID.Results[0].Recordings = []string{mbTrack, mbRecording}
+			delete(j.Proposed.Tags, "MUSICBRAINZ_ALBUMID")
+			delete(j.Proposed.Tags, "MUSICBRAINZ_RELEASETRACKID")
+		}},
 		{"several recordings, imported one missing", "exhausted", "contradicts the imported recording identifier " + mbRecording + ": it has multiple confident recording matches: " + mbTrack + ", " + mbOther, func(j *Job) {
 			j.AcoustID.Results[0].Recordings = []string{mbTrack, mbOther}
 		}},

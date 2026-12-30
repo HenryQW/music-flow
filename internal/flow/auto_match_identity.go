@@ -60,8 +60,8 @@ func autoMatchIdentifiers(m Metadata) (Identifiers, error) {
 // autoMatchAudio compares the confident recordings of the fingerprint with the
 // imported recording identifier, which can be empty. An answer with no
 // confident recording is no contradiction, because the AcoustID coverage is
-// partial. More than one confident recording can support the imported one, but
-// cannot select a recording.
+// partial. More than one confident recording can agree with the imported one, but
+// identifies no recording: only the release layout can then confirm it.
 func autoMatchAudio(f *Fingerprint, imported string) (id, reason string, blocked bool) {
 	if f.Failure != "" {
 		return "", "the current fingerprint lookup failed: " + f.Failure, true
@@ -93,7 +93,7 @@ func autoMatchAudio(f *Fingerprint, imported string) (id, reason string, blocked
 	case len(ids) == 1:
 		return ids[0], "the fingerprint contradicts the imported recording identifier " + imported + ": it supports recording " + found, true
 	case slices.Contains(ids, imported):
-		return imported, fmt.Sprintf("the fingerprint supports %d recordings, and the imported recording %s is one of them", len(ids), imported), false
+		return "", fmt.Sprintf("the fingerprint supports %d recordings, and the imported recording %s is one of them; this agrees with other evidence, but identifies no recording", len(ids), imported), false
 	case imported == "":
 		return "", "the fingerprint has multiple confident recording matches: " + found, true
 	default:
