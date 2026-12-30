@@ -53,7 +53,7 @@ No real media, provider request, fake copy, sleep, new production hook or added 
 | Stage | The test checks Source copy at both boundaries, preventing cancellation before work or during a later stage. |
 | Durable result | Only reservation and shutdown History events appear; the saved job remains Queued with the exact shutdown message. |
 | State preservation | Whole-job comparison protects approval, identity, source, ownership, profile and the complete existing retry budget. |
-| File preservation | Exact input and prior published bytes, modes and modification times remain unchanged; only the partial private source appears. |
+| File preservation | Exact input and prior published bytes, modes and modification times remain unchanged; only the partial private source appears. It stays over a restart. A later attempt of the same track removes it after its own verified copy holds the same bytes. |
 | No publication attempt | There is no new journal, output, preparation file or additional History event. |
 | Restart | Reopening preserves the complete queued job, History and partial copy. |
 | Fresh attempt | A real later `ProcessOne` publishes validated output without fresh approval and retains the interrupted evidence. |
