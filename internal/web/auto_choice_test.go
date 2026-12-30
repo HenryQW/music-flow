@@ -55,7 +55,8 @@ func TestReviewShowsAndUsesEachCandidate(t *testing.T) {
 	at("music video")
 
 	form := f.form(t)
-	values := url.Values{"csrf": {form.Get("csrf")}, "id": {"1"}, "revision": {form.Get("revision")}, "auto_candidate": {"MusicBrainz:" + other}, "identifier_note": {"Pending <identifier>"}}
+	values := url.Values{"csrf": {form.Get("csrf")}, "id": {"1"}, "revision": {form.Get("revision")}, "auto_candidate": {"MusicBrainz:" + other}, "identifier_note": {"Pending <identifier>"},
+		"recording_title_note": {""}} // The page has this field after a saved identity draft.
 	for _, k := range flow.Core {
 		values.Set(k, form.Get(k))
 	}
