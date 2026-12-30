@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -162,8 +161,8 @@ func providerDateValue(body []byte, jobs []Job) (string, string, error) {
 
 // providerDateIdentity checks the already accepted authority before a request.
 func providerDateIdentity(j Job) (*AcceptedRecordingIdentity, error) {
-	if j.Approved == nil || j.Source == "" || j.SourceHash == "" || j.ApprovedSourceHash != j.SourceHash || strings.TrimSpace(j.ApprovalNote) == "" {
-		return nil, fmt.Errorf("%s: current source needs its own written approval", j.Source)
+	if j.Approved == nil || j.Source == "" || j.SourceHash == "" || j.ApprovedSourceHash != j.SourceHash {
+		return nil, fmt.Errorf("%s: current source needs its own approval", j.Source)
 	}
 	if err := dateCorrectionBoundary(j); err != nil {
 		return nil, fmt.Errorf("%s: %w", j.Source, err)

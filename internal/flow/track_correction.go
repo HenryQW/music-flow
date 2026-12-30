@@ -109,8 +109,8 @@ func (j Job) CanCorrectTrack() error {
 	switch {
 	case j.State != "published" || j.Pending != nil:
 		return errors.New("title and artist correction needs a published track with no queued or active work or pending publication journal")
-	case j.Approved == nil || j.SourceHash == "" || j.ApprovedSourceHash != j.SourceHash || strings.TrimSpace(j.ApprovalNote) == "":
-		return errors.New("the current source needs saved written identity approval before correction")
+	case j.Approved == nil || j.SourceHash == "" || j.ApprovedSourceHash != j.SourceHash:
+		return errors.New("the current source needs a saved approval before correction")
 	case len(j.Owned) == 0:
 		return errors.New("title and artist correction needs owned published output to check")
 	}

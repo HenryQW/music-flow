@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -152,9 +151,6 @@ func (j Job) CanPriorityArtistRefresh() error {
 	}
 	if len(j.Owned) == 0 {
 		return errors.New("artist refresh needs owned published output to check")
-	}
-	if strings.TrimSpace(j.ApprovalNote) == "" {
-		return errors.New("the current source needs explicit written identity approval")
 	}
 	if err := j.Approved.Validate(); err != nil {
 		return err
