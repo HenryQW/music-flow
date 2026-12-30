@@ -3,9 +3,14 @@ package flow
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/binary"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"go.senan.xyz/taglib"
@@ -42,7 +47,24 @@ func TestFLACConversionUsesTheHeaderMD5(t *testing.T) {
 			return b
 		}
 	}
-	size := len(syntheticFLAC(t, filepath.Join(t.TempDir(), "size.flac"), "s16"))
+	sample := filepath.Join(t.TempDir(), "sample.flac")
+	size := len(syntheticFLAC(t, sample, "s16"))
+	packets, err := tool(t.Context(), "ffprobe", "-v", "error", "-show_entries", "packet=pos", "-of", "csv=p=0", sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frames []int
+	for _, line := range strings.Fields(string(packets)) {
+		at, err := strconv.Atoi(strings.Trim(line, ","))
+		if err != nil {
+			t.Fatal(err)
+		}
+		frames = append(frames, at)
+	}
+	withoutFrames := func(from, to int) func([]byte) []byte {
+		return func(b []byte) []byte { return slices.Delete(b, frames[from], frames[to]) }
+	}
+	withoutLast := func(b []byte) []byte { return b[:frames[len(frames)-1]] }
 	for _, tc := range []struct {
 		name, format string
 		change       []func([]byte) []byte
@@ -57,12 +79,18 @@ func TestFLACConversionUsesTheHeaderMD5(t *testing.T) {
 		{"damaged with extra bytes at the end", "s16", []func([]byte) []byte{damage(size / 2), withTail}, false},
 		{"cut", "s16", []func([]byte) []byte{func(b []byte) []byte { return b[:len(b)*2/3] }}, false},
 		{"cut in the last frame", "s16", []func([]byte) []byte{func(b []byte) []byte { return b[:len(b)-200] }}, false},
+		{"whole frames missing", "s16", []func([]byte) []byte{withoutFrames(20, 40)}, false},
+		{"last frame missing", "s16", []func([]byte) []byte{withoutLast}, false},
+		{"no MD5, whole frames missing", "s16", []func([]byte) []byte{zeroMD5, withoutFrames(20, 40)}, false},
+		{"no MD5, one frame missing", "s16", []func([]byte) []byte{zeroMD5, withoutFrames(20, 21)}, false},
+		{"no MD5, last frame missing", "s16", []func([]byte) []byte{zeroMD5, withoutLast}, false},
+		{"no MD5, damaged, extra bytes at the end", "s16", []func([]byte) []byte{zeroMD5, damage(size / 2), withTail}, false},
 		{"no MD5", "s16", []func([]byte) []byte{zeroMD5}, true},
 		{"no MD5, damaged in the middle", "s16", []func([]byte) []byte{zeroMD5, damage(size / 2)}, false},
 		{"no MD5, damaged at the end", "s16", []func([]byte) []byte{zeroMD5, damage(size - 400)}, false},
 		{"no MD5, cut", "s16", []func([]byte) []byte{zeroMD5, func(b []byte) []byte { return b[:len(b)*2/3] }}, false},
 		{"no MD5, cut in the last frame", "s16", []func([]byte) []byte{zeroMD5, func(b []byte) []byte { return b[:len(b)-200] }}, false},
-		{"no MD5, extra bytes at the end", "s16", []func([]byte) []byte{zeroMD5, withTail}, false},
+		{"no MD5, extra bytes at the end", "s16", []func([]byte) []byte{zeroMD5, withTail}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "source.flac")
@@ -77,10 +105,11 @@ func TestFLACConversionUsesTheHeaderMD5(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			copied, _, err := renderAudio(context.Background(), src, t.TempDir(), m, Profiles[0])
+			dir := t.TempDir()
+			copied, _, err := renderAudio(context.Background(), src, dir, m, Profiles[0])
 			if !tc.good {
 				if err == nil {
-					t.Fatal("damaged or unproven audio was converted")
+					t.Fatal("damaged audio was converted")
 				}
 				t.Log(err)
 				return
@@ -90,6 +119,9 @@ func TestFLACConversionUsesTheHeaderMD5(t *testing.T) {
 			}
 			if after, err := os.ReadFile(src); err != nil || !bytes.Equal(after, b) {
 				t.Fatal("conversion changed the source", err)
+			}
+			if left, err := os.ReadDir(dir); err != nil || len(left) != 1 {
+				t.Fatalf("conversion left other files: %v, %v", left, err)
 			}
 			// The noise has the same level everywhere: a missing part would be silent or short.
 			pcm := filepath.Join(t.TempDir(), "copy.pcm")
@@ -130,5 +162,27 @@ func TestFLACFingerprintUsesTheHeaderMD5(t *testing.T) {
 	}
 	if _, err := chromaprint(t.Context(), src); err == nil {
 		t.Fatal("a cut file gave a fingerprint")
+	}
+}
+
+// FFmpeg gives each sample size left-aligned in 32 bits. The MD5 of a FLAC file
+// uses the smallest number of whole bytes, without alignment.
+func TestFLACCheckPacksEachSampleSize(t *testing.T) {
+	for bits, want := range map[int][]byte{8: {5, 0xfd}, 12: {5, 0, 0xfd, 0xff}, 16: {5, 0, 0xfd, 0xff}, 20: {5, 0, 0, 0xfd, 0xff, 0xff}, 24: {5, 0, 0, 0xfd, 0xff, 0xff}} {
+		var pcm []byte
+		for _, sample := range []int32{5, -3} {
+			pcm = binary.LittleEndian.AppendUint32(pcm, uint32(sample<<(32-bits)))
+		}
+		audio := flacAudio{md5: md5.Sum(want), bits: bits, channels: 1}
+		check := audio.check()
+		// A pipe can split the data inside a sample.
+		for _, part := range [][]byte{pcm[:3], pcm[3:5], pcm[5:]} {
+			if _, err := check.Write(part); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !check.complete() {
+			t.Errorf("%d bits: wrong MD5", bits)
+		}
 	}
 }
