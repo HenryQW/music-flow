@@ -217,10 +217,10 @@
   {{end}}{{end}}
   {{- if .StagedCopies}}
   <details class="panel-details" id="staged-copies"><summary>Private copies that no work uses: {{len .StagedCopies}}, {{fileSize .StagedBytes}}</summary>
-    <p>The app keeps these folders in <code>.staging</code> of the output folder, because it cannot prove that each file in them has another copy. A new attempt of the same track removes an older copy when it has that proof. Check a folder before you remove it, and stop the service first.</p>
+    <p>The app keeps these folders in <code>.staging</code> of the output folder, because it cannot prove that each file in them has another copy, or because the original file is missing, not readable or changed. A new attempt of the same track removes an older copy when it has that proof. Check a folder before you remove it, and stop the service first.</p>
     <ul class="items">
       {{- range .StagedCopies}}
-      <li class="item"><div class="item-main"><p class="item-meta"><span class="path">{{.Folder}}</span><span>{{fileSize .Bytes}}</span></p><p class="item-message">{{if .Source}}<a href="/jobs?around={{.Job}}#job-{{.Job}}">Job {{.Job}}</a> <span class="path">{{.Source}}</span>{{else}}No saved job {{.Job}}{{end}}</p></div></li>
+      <li class="item"><div class="item-main"><p class="item-meta"><span class="path">{{.Folder}}</span><span>{{fileSize .Bytes}}</span></p>{{with .Original}}<p class="match-warning">{{template "icon" "warning"}}<span>The original file is {{.}}. The source copy in this folder can be the last whole copy, so keep it.</span></p>{{end}}<p class="item-message">{{if .Source}}<a href="/jobs?around={{.Job}}#job-{{.Job}}">Job {{.Job}}</a> <span class="path">{{.Source}}</span>{{else}}No saved job {{.Job}}{{end}}</p></div></li>
       {{- end}}
     </ul>
   </details>
@@ -594,6 +594,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   </details>
   <section class="panel approve-panel" id="approval" aria-label="Approval" tabindex="-1">
     {{with .MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span>The match has another {{.}} than the file. <a href="#auto-match-outcome">Compare them</a> before you approve.</span></p>{{end}}
+    {{if .Job.CanLookup}}{{template "chosen-candidates" .Job}}{{end}}
     {{with .FutureDate}}<p class="match-warning">{{template "icon" "warning"}}<span>The release date <span class="value">{{.}}</span> is in the future. Approval publishes this date. Correct it first when it is wrong.</span></p>{{end}}
     {{with .Job.DraftCoverArt}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) $.Job.Fresh (eq .Status "staged")}}<div class="cover-choice">{{if $.Job.Proposed.ArtworkBytes}}<figure class="source-cover"><img src="/review/cover?id={{$.Job.ID}}" alt="Cover in the source file" width="128" height="128" data-cover><p class="cover-missing" data-cover-missing hidden>The source file changed, or a browser cannot show this format.</p><figcaption>In the file</figcaption></figure>{{end}}<figure class="source-cover"><img src="/review/recordings/cover-art/image?id={{$.Job.ID}}" alt="Selected Cover Art Archive image" width="128" height="128"><figcaption>Selected image</figcaption></figure></div>{{end}}{{end}}
     {{with .Job.DraftCoverArt}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) $.Job.Fresh}}<p>Selected Cover Art Archive image {{.ImageID}} for release {{.Release}}: {{.Status}}. <a href="/review/recordings/cover-art?id={{$.Job.ID}}">Review image and evidence</a>.</p>{{if eq .Status "staged"}}<p>{{if eq .EmbedSHA256 .SHA256}}Approval uses this image. Embedding rights basis: {{.EmbedBasis}}.{{else}}Authorize embedding this exact image before approval.{{end}} Edition evidence: {{.EditionEvidence}}. Retention rights basis: {{.RightsBasis}}.</p>{{else}}<p>Discard or finish the image request before approval.</p>{{end}}{{end}}{{end}}

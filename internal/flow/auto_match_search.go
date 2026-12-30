@@ -388,7 +388,7 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 			continue
 		}
 		if !failed["MusicBrainz"] {
-			records, err := s.MusicBrainz.searchRecordings(ctx, query)
+			records, err := s.MusicBrainz.searchRecordings(ctx, query, j.Proposed.Value("ALBUM"))
 			attempt := AutoMatchSearch{Provider: "MusicBrainz", Title: term.title, Artist: term.artist, Query: query, Recordings: records}
 			if err != nil {
 				attempt.Failure = clip(err.Error())

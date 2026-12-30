@@ -410,3 +410,99 @@ func TestSupersededStagingRemovesUnfinishedConversions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The published copy can be lossy. Without the original, a private source copy
+// can be the last whole one, whatever else is in its folder.
+func TestStagingKeepsTheLastWholeCopy(t *testing.T) {
+	s, reopen := testStore(t)
+	defer func() { s.Close() }()
+	src := source(t, s, "flac")
+	good, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	j := mustJob(t, s)
+	if err := s.Approve(j.ID, j.Revision, j.Proposed, "", false, false, false, true, j.Profile); err != nil {
+		t.Fatal(err)
+	}
+	if j = runJob(t, s); j.State != "published" {
+		t.Fatal(j.State, j.Message)
+	}
+	staging := filepath.Join(s.OutputPath, ".staging")
+	folder := func(suffix string) string { return "job-" + strconv.FormatInt(j.ID, 10) + "-" + suffix }
+	fill := func() {
+		t.Helper()
+		for suffix, files := range map[string][]string{"own": {"source.flac"}, "plain": {"source.flac"}, "stopped": {"source.flac", "clean.flac"}} {
+			for _, f := range files {
+				if err := errors.Join(os.MkdirAll(filepath.Join(staging, folder(suffix)), 0700), os.WriteFile(filepath.Join(staging, folder(suffix), f), good, 0600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	// Each way that removes a source copy: the end of a publication, and a start.
+	clean := func() {
+		t.Helper()
+		s.mu.Lock()
+		s.cleanupStage(s.earlySourceHash(j.ID), Journal{Directory: ".staging/" + folder("own")}, j.Source, j.ApprovedSourceHash)
+		s.mu.Unlock()
+		s.removeSupersededStaging(j.ID)
+		s.Close()
+		s = reopen()
+	}
+	kept := func(want int, why string) {
+		t.Helper()
+		list, _, err := s.StagedCopies()
+		if err != nil || len(list) != want {
+			t.Fatalf("%d folders stay, want %d: %v", len(list), want, err)
+		}
+		for _, c := range list {
+			if c.Original != why {
+				t.Fatalf("%s: original %q, want %q", c.Folder, c.Original, why)
+			}
+			if b, err := os.ReadFile(filepath.Join(staging, c.Folder, "source.flac")); err != nil || !bytes.Equal(b, good) {
+				t.Fatalf("%s: the source copy changed: %v", c.Folder, err)
+			}
+		}
+	}
+	fill()
+	if err := os.Remove(src); err != nil {
+		t.Fatal(err)
+	}
+	clean()
+	kept(3, "missing")
+	if err := os.WriteFile(src, append(bytes.Clone(good), "changed"...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	clean()
+	if _, err := s.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	kept(3, "changed")
+	if err := os.Chmod(src, 0); err != nil {
+		t.Fatal(err)
+	}
+	clean()
+	kept(3, "not readable")
+	if err := os.Chmod(src, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The original is back, so the copies can go.
+	if err := os.WriteFile(src, good, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if j = mustJob(t, s); j.State != "published" {
+		j.State = "published"
+		if err := s.save(&j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clean()
+	kept(0, "")
+}

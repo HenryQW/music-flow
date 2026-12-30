@@ -88,19 +88,21 @@ func partialRecordingQuery(title, artist string) (string, error) {
 	return strings.Join(parts, " AND "), nil
 }
 
-func (c *MusicBrainz) searchRecordings(ctx context.Context, query string) ([]RecordingSearchResult, error) {
+func (c *MusicBrainz) searchRecordings(ctx context.Context, query, album string) ([]RecordingSearchResult, error) {
 	body, err := c.get(ctx, "/ws/2/recording/?"+url.Values{"query": {query}, "fmt": {"json"}, "limit": {"25"}}.Encode())
 	if err != nil {
 		return nil, err
 	}
-	results, err := readRecordingSearch(body)
+	results, err := readRecordingSearch(ctx, body, album)
 	if err != nil {
 		return nil, &ProviderError{"MusicBrainz returned an unreadable or oversized recording search response."}
 	}
 	return results, nil
 }
 
-func readRecordingSearch(body []byte) ([]RecordingSearchResult, error) {
+// readRecordingSearch names the album of the file among the few albums that it
+// keeps of each recording.
+func readRecordingSearch(ctx context.Context, body []byte, album string) ([]RecordingSearchResult, error) {
 	bad := errors.New("invalid recording search response")
 	// Reuse the existing bounded raw collection and repeated-field readers.
 	if len(body) > 4<<20 || !utf8.Valid(body) || rejectRepeatedLayoutFields(body, "count", "offset", "recordings") != nil {
@@ -156,10 +158,6 @@ func readRecordingSearch(body []byte) ([]RecordingSearchResult, error) {
 				continue
 			}
 			listed[title] = true
-			if len(r.Albums) == maxRecordingAlbums {
-				r.MoreAlbums++
-				continue
-			}
 			r.Albums = append(r.Albums, title)
 		}
 		if len(record.Credit) > 0 && string(record.Credit) != "null" {
@@ -206,6 +204,7 @@ func readRecordingSearch(body []byte) ([]RecordingSearchResult, error) {
 	if err != nil || int64(n) > *response.Count || (n == 0 && *response.Count != 0) {
 		return nil, bad
 	}
+	keepAlbums(ctx, results, album)
 	encoded, err := json.Marshal(results)
 	if err == nil && len(encoded) > 64<<10 {
 		for i := range results {
@@ -217,6 +216,32 @@ func readRecordingSearch(body []byte) ([]RecordingSearchResult, error) {
 		return nil, bad
 	}
 	return results, nil
+}
+
+// keepAlbums keeps the first albums of each result and the album of the file.
+func keepAlbums(ctx context.Context, results []RecordingSearchResult, album string) {
+	texts := []string{album}
+	for _, r := range results {
+		if len(r.Albums) > maxRecordingAlbums {
+			texts = append(texts, r.Albums...)
+		}
+	}
+	if len(texts) == 1 {
+		return
+	}
+	// Without the Chinese converter only the other script is missed.
+	compare, _ := newMatchText(ctx, texts...)
+	for i := range results {
+		r := &results[i]
+		if len(r.Albums) <= maxRecordingAlbums {
+			continue
+		}
+		if at := compare.index(r.Albums, album); at >= maxRecordingAlbums {
+			r.Albums[maxRecordingAlbums-1] = r.Albums[at]
+		}
+		r.MoreAlbums = len(r.Albums) - maxRecordingAlbums
+		r.Albums = slices.Clone(r.Albums[:maxRecordingAlbums])
+	}
 }
 
 // FingerprintRecordingIDs returns bounded saved evidence, not evidence about
@@ -435,7 +460,7 @@ func (s *Store) searchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 	if err == nil {
 		defer done()
 		if err = check(); err == nil {
-			results, err = s.MusicBrainz.searchRecordings(ctx, query)
+			results, err = s.MusicBrainz.searchRecordings(ctx, query, j.Proposed.Value("ALBUM"))
 			if err == nil && len(ids) > 0 {
 				for _, result := range results {
 					if !slices.Contains(ids, result.ID) {

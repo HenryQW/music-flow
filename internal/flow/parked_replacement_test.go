@@ -277,7 +277,7 @@ func TestParkedReplacementCleanupOwnership(t *testing.T) {
 			if err := publish(s.output, j); err != nil {
 				t.Fatal(err)
 			}
-			s.cleanupStage(j, "source.mp3", "")
+			s.cleanupStage(t.Context(), j, "source.mp3", "")
 			got, err := s.output.ReadFile(j.New[0].Stage)
 			if external && (err != nil || string(got) != "old") {
 				t.Fatalf("external bytes not retained: %q, %v", got, err)

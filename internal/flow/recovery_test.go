@@ -25,7 +25,7 @@ func TestCleanupStagePreservesFileAtJournalDirectory(t *testing.T) {
 	if err := s.output.WriteFile(j.Directory, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s.cleanupStage(j, "track.m4a", "")
+	s.cleanupStage(t.Context(), j, "track.m4a", "")
 	got, err := s.output.ReadFile(j.Directory)
 	if err != nil || string(got) != contents {
 		t.Fatalf("cleanup changed an unrelated file: contents %q, error %v", got, err)
@@ -176,11 +176,11 @@ func TestArchiveJournalPreservesAndRetries(t *testing.T) {
 			}
 			check()
 			// Even direct cleanup of the archived journal cannot delete its files.
-			s.cleanupStage(*before.Pending, before.Source, before.SourceHash)
+			s.cleanupStage(t.Context(), *before.Pending, before.Source, before.SourceHash)
 			s.Close()
 			s = reopen()
 			check()
-			s.cleanupStage(*before.Pending, before.Source, before.SourceHash)
+			s.cleanupStage(t.Context(), *before.Pending, before.Source, before.SourceHash)
 			if e = s.ArchiveJournal(j.ID, j.Revision, true); e == nil {
 				t.Fatal("repeated stale request accepted")
 			}
@@ -561,7 +561,7 @@ func TestArchiveLyricPolicyTwoSteps(t *testing.T) {
 			if e = s.db.QueryRow("SELECT body FROM journal_archives WHERE job=?", j.ID).Scan(&archived); e != nil || archived != raw {
 				t.Fatal("archive evidence lost", e)
 			}
-			s.cleanupStage(*original.Pending, original.Source, original.SourceHash)
+			s.cleanupStage(t.Context(), *original.Pending, original.Source, original.SourceHash)
 			if !reflect.DeepEqual(files, recoveryFiles(t, s)) {
 				t.Fatal("restart or cleanup lost archived stage")
 			}

@@ -69,7 +69,7 @@ func TestRecordingSearchResponseBoundary(t *testing.T) {
 		strings.Replace(minimal, `"title":"Title"`, `"title":"Title","artist-credit":[{"artist":{"name":"MUST NOT GUESS"}}],"length":null,"disambiguation":null,"score":99`, 1),
 		strings.Replace(minimal, `"title":"Title"`, `"title":"Title","artist-credit":null`, 1),
 		`{"count":0,"offset":0,"recordings":[]}`} {
-		results, err := readRecordingSearch([]byte(body))
+		results, err := readRecordingSearch(t.Context(), []byte(body), "")
 		if err != nil {
 			t.Fatal("documented optional fields refused", err, body)
 		}
@@ -77,7 +77,7 @@ func TestRecordingSearchResponseBoundary(t *testing.T) {
 			t.Fatal("invented artist display")
 		}
 	}
-	zero, err := readRecordingSearch([]byte(strings.Replace(minimal, `"title":"Title"`, `"title":"Title","length":0`, 1)))
+	zero, err := readRecordingSearch(t.Context(), []byte(strings.Replace(minimal, `"title":"Title"`, `"title":"Title","length":0`, 1)), "")
 	if err != nil || zero[0].Millis == nil || zero[0].Duration() != "0:00" {
 		t.Fatal("zero duration was confused with absence", err)
 	}
@@ -110,7 +110,7 @@ func TestRecordingSearchResponseBoundary(t *testing.T) {
 		strings.Replace(minimal, `"title":"Title"`, `"title":"Title","artist-credit":[{"name":"a","NAME":"b"}]`, 1),
 		strings.Replace(minimal, `Title`, "invalid\xfftext", 1), strings.Repeat(" ", 4<<20)+minimal)
 	for _, trial := range trials {
-		if _, err := readRecordingSearch([]byte(trial)); err == nil {
+		if _, err := readRecordingSearch(t.Context(), []byte(trial), ""); err == nil {
 			t.Fatalf("malformed response accepted: %.150s", trial)
 		}
 	}
@@ -120,7 +120,7 @@ func TestRecordingSearchResponseBoundary(t *testing.T) {
 			records = append(records, map[string]any{"id": fmt.Sprintf("%08x-1111-4111-8111-111111111111", i), "title": "Title"})
 		}
 		b, _ := json.Marshal(map[string]any{"count": size, "offset": 0, "recordings": records})
-		_, err := readRecordingSearch(b)
+		_, err := readRecordingSearch(t.Context(), b, "")
 		if (err == nil) != (size == 25) {
 			t.Fatal("result count boundary", size, err)
 		}
@@ -132,19 +132,19 @@ func TestRecordingSearchResponseBoundary(t *testing.T) {
 		}
 		record["artist-credit"] = credits
 		b, _ := json.Marshal(envelope)
-		_, err := readRecordingSearch(b)
+		_, err := readRecordingSearch(t.Context(), b, "")
 		if (err == nil) != (size == 64) {
 			t.Fatal("artist count boundary", size, err)
 		}
 	}
 	record["artist-credit"] = []any{map[string]any{"name": strings.Repeat("a", 1024)}, map[string]any{"name": "b"}}
 	b, _ := json.Marshal(envelope)
-	if _, err := readRecordingSearch(b); err == nil {
+	if _, err := readRecordingSearch(t.Context(), b, ""); err == nil {
 		t.Fatal("oversized combined credit accepted")
 	}
 	duplicate := strings.Replace(minimal, `}]}`, `},{"id":"11111111-1111-4111-8111-111111111111","title":"Again"}]}`, 1)
 	duplicate = strings.Replace(duplicate, `"count":1`, `"count":2`, 1)
-	if _, err := readRecordingSearch([]byte(duplicate)); err == nil {
+	if _, err := readRecordingSearch(t.Context(), []byte(duplicate), ""); err == nil {
 		t.Fatal("duplicate identifier accepted")
 	}
 	var large []any
@@ -152,7 +152,7 @@ func TestRecordingSearchResponseBoundary(t *testing.T) {
 		large = append(large, map[string]any{"id": fmt.Sprintf("%08x-1111-4111-8111-111111111111", i), "title": strings.Repeat("a", 1024), "disambiguation": strings.Repeat("b", 1024), "artist-credit": []any{map[string]any{"name": strings.Repeat("c", 1024)}}})
 	}
 	b, _ = json.Marshal(map[string]any{"count": 25, "offset": 0, "recordings": large})
-	if _, err := readRecordingSearch(b); err == nil {
+	if _, err := readRecordingSearch(t.Context(), b, ""); err == nil {
 		t.Fatal("compact result byte bound ignored")
 	}
 }

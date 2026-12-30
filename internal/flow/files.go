@@ -742,7 +742,7 @@ func syncPublicationEntries(root *os.Root, first, second publicationEntry) error
 
 // Delete only known, unchanged private files after the completed job is durable.
 // Unknown files and incomplete stages remain for operator inspection.
-func (s *Store) cleanupStage(j Journal, source, sourceHash string) {
+func (s *Store) cleanupStage(ctx context.Context, j Journal, source, sourceHash string) {
 	// An archived directory is permanent evidence, even if a caller supplies
 	// its old journal again. A database failure also leaves all files intact.
 	if filepath.Dir(j.Directory) != ".staging" || filepath.Clean(j.Directory) != j.Directory {
@@ -793,7 +793,10 @@ func (s *Store) cleanupStage(j Journal, source, sourceHash string) {
 			remove(f.Stage, previous.Hash)
 		}
 	}
-	remove(filepath.Join(j.Directory, "source"+strings.ToLower(filepath.Ext(source))), sourceHash)
+	// The check of superseded stages follows, and names a copy that stays here.
+	if s.checkOriginal(ctx, source, sourceHash) == nil {
+		remove(filepath.Join(j.Directory, "source"+strings.ToLower(filepath.Ext(source))), sourceHash)
+	}
 	// Only remove an empty directory. Preserve a file or link at the old name.
 	_ = unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
 }

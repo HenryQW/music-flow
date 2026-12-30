@@ -698,6 +698,9 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .identifier { display: flex; flex-wrap: wrap; gap: 6px 20px; padding-top: 12px; border-top: 1px solid var(--hairline); }
 .identifier > legend, .identifier > p { flex: 1 0 100%; margin: 0; }
 .lookup-none { padding: 16px; border: 1px dashed var(--hairline-strong); border-radius: 8px; color: var(--ink-muted); font-size: 13px; }
+.candidates-file { display: flex; flex-wrap: wrap; gap: 0 8px; margin: 0 0 8px; overflow-wrap: anywhere; }
+.candidates-file > * { min-width: 0; }
+.candidates-file > span:not(:last-child)::after { content: "·"; margin-left: 8px; color: var(--ink-tertiary); }
 .candidates { margin: 0; padding: 0; list-style: none; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface-1); }
 .candidate { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 12px; padding: 10px 12px; }
 .candidate + .candidate { border-top: 1px solid var(--hairline); }
