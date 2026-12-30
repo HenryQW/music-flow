@@ -32,29 +32,56 @@ func (s *Store) removeSupersededStaging() {
 	for _, name := range names {
 		if id, ok := stageJobID(name); ok {
 			s.mu.Lock()
-			s.removeSupersededStage(parent, name, id)
+			if j, err := s.get(id); err == nil && j.State == "published" {
+				s.removeSupersededStage(parent, name, j)
+			}
 			s.mu.Unlock()
 		}
 	}
 }
 
-// Only source.* copies with the approved hash qualify, as in cleanupStage: retained external
+// removeEarlierStages removes the leftovers of earlier attempts of an active
+// job, after its new attempt made a verified private copy of the same source in
+// current. A job that keeps failing then keeps one copy, not one for each attempt.
+func (s *Store) removeEarlierStages(id int64, current, hash string) {
+	parent, err := openDirectory(s.output, ".staging")
+	if err != nil {
+		log.Printf("earlier publication staging check failed: %v", err)
+		return
+	}
+	defer parent.Close()
+	names, err := parent.Readdirnames(-1)
+	if err != nil {
+		log.Printf("earlier publication staging check incomplete: %v", err)
+	}
+	for _, name := range names {
+		if owner, ok := stageJobID(name); !ok || owner != id || name == current {
+			continue
+		}
+		s.mu.Lock()
+		if j, err := s.get(id); err == nil && j.State == "active" && j.ApprovedSourceHash == hash {
+			s.removeSupersededStage(parent, name, j)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// Only source.* copies with the approved hash and unfinished conversions qualify: retained external
 // output keeps audio.*, lyrics.* or obsolete-* names, and a differing copy may be the only one left.
 // Hold s.mu so no publication changes the job state between the check and the removal.
-func (s *Store) removeSupersededStage(parent *os.File, name string, id int64) {
-	j, err := s.get(id)
-	if err != nil || j.State != "published" || j.Pending != nil || j.ApprovedSourceHash == "" {
+func (s *Store) removeSupersededStage(parent *os.File, name string, j Job) {
+	if j.Pending != nil || j.ApprovedSourceHash == "" {
 		return
 	}
 	directory := filepath.Join(".staging", name)
 	probe := j
 	probe.Pending = &Journal{Directory: directory}
-	if _, err = otherJournalForArchiveFrom(s.db, probe); err != nil {
+	if _, err := otherJournalForArchiveFrom(s.db, probe); err != nil {
 		log.Printf("kept publication staging %s: journal check: %v", name, err)
 		return
 	}
 	var archived int
-	if err = s.db.QueryRow("SELECT count(*) FROM journal_archives WHERE directory=?", directory).Scan(&archived); err != nil {
+	if err := s.db.QueryRow("SELECT count(*) FROM journal_archives WHERE directory=?", directory).Scan(&archived); err != nil {
 		log.Printf("kept publication staging %s: archive check: %v", name, err)
 		return
 	}
@@ -73,10 +100,18 @@ func (s *Store) removeSupersededStage(parent *os.File, name string, id int64) {
 	var size int64
 	copies := make([]fs.FileInfo, len(files))
 	for i, f := range files {
-		if !strings.HasPrefix(f, "source.") {
+		var held *os.File
+		var info fs.FileInfo
+		switch {
+		case strings.HasPrefix(f, "source."):
+			held, info, err = openVerified(stage, f, j.ApprovedSourceHash)
+		case unfinishedStage(f):
+			if held, err = openConfinedAt(stage, f, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, false); err == nil {
+				info, err = held.Stat()
+			}
+		default:
 			return
 		}
-		held, info, err := openVerified(stage, f, j.ApprovedSourceHash)
 		if err != nil {
 			return
 		}

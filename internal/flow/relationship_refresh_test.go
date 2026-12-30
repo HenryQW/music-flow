@@ -527,7 +527,6 @@ func TestRelationshipApprovedResolutionAuthority(t *testing.T) {
 		{"unknown source duration", func(j *Job) { j.Duration = 0 }},
 		{"duration conflict", func(j *Job) { j.Duration = 4.001 }},
 		{"unapproved source", func(j *Job) { j.ApprovedSourceHash = "older" }},
-		{"no identity note", func(j *Job) { j.ApprovalNote = "" }},
 		{"pending journal", func(j *Job) { j.Pending = &Journal{} }},
 		{"not published", func(j *Job) { j.State = "review" }},
 		{"broken winning title cannot fall back", func(j *Job) {
@@ -554,6 +553,7 @@ func TestRelationshipApprovedResolutionAuthority(t *testing.T) {
 	// unrelated-source checks cannot replace or contradict the saved decision.
 	for _, change := range []func(*Job){
 		func(j *Job) { delete(j.Approved.Tags, "MUSICBRAINZ_ALBUMID") },
+		func(j *Job) { j.ApprovalNote = "" },
 		func(j *Job) { j.AcoustID = &Fingerprint{SourceHash: j.SourceHash, Failure: "Unavailable"} },
 		func(j *Job) {
 			j.AcoustID = &Fingerprint{SourceHash: "unrelated", At: time.Now().UTC(), Results: []Match{{Recordings: []string{mbOther}}}}
@@ -641,7 +641,7 @@ func TestRelationshipRefreshGatesFailuresAndRetirement(t *testing.T) {
 	j, _, f := publishedTitle(t, s)
 	for _, change := range []func(*Job){
 		func(j *Job) { j.Title = nil }, func(j *Job) { j.ApprovedSourceHash = "old" },
-		func(j *Job) { j.Title.Evidence.Recording = mbOther }, func(j *Job) { j.ApprovalNote = "" },
+		func(j *Job) { j.Title.Evidence.Recording = mbOther },
 		func(j *Job) { j.Title.Evidence.Media = 0; j.Approved.Tags["DISCNUMBER"] = []string{"1"} },
 	} {
 		b, _ := json.Marshal(j)

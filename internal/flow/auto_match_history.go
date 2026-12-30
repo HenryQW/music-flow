@@ -42,15 +42,7 @@ func boundedAutoMatchHistory(result AutoMatchResult) ([]byte, error) {
 	}
 	result.HistoryTruncated = true
 	if len(base) > 1<<20 {
-		result.Summary = clip(result.Summary)
-		result.Attempts = append([]string(nil), result.Attempts[:min(len(result.Attempts), maxAutoMatchAttempts)]...)
-		result.Candidates = append([]string(nil), result.Candidates[:min(len(result.Candidates), 128)]...)
-		for i := range result.Attempts {
-			result.Attempts[i] = clip(result.Attempts[i])
-		}
-		for i := range result.Candidates {
-			result.Candidates[i] = clip(result.Candidates[i])
-		}
+		result = result.shortened()
 	}
 	base, err = json.Marshal(result)
 	if err != nil {

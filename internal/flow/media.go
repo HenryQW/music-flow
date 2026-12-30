@@ -184,11 +184,20 @@ const toolFileLimit = 1 << 30
 // limited by the container. The result is only standard output: a tool can
 // succeed and still write warnings, for example about a damaged cover.
 func tool(ctx context.Context, name string, args ...string) ([]byte, error) {
-	var out, problem limitedBuffer
-	if err := runTool(ctx, &out, &problem, name, args...); err != nil {
-		return nil, fmt.Errorf("%s failed: %w: %s", name, err, strings.TrimSpace(problem.String()))
+	var out limitedBuffer
+	if err := toolTo(ctx, &out, name, args...); err != nil {
+		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// toolTo is tool with a writer for the standard output.
+func toolTo(ctx context.Context, stdout io.Writer, name string, args ...string) error {
+	var problem limitedBuffer
+	if err := runTool(ctx, stdout, &problem, name, args...); err != nil {
+		return fmt.Errorf("%s failed: %w: %s", name, err, strings.TrimSpace(problem.String()))
+	}
+	return nil
 }
 
 func runTool(ctx context.Context, stdout, stderr io.Writer, name string, args ...string) error {
@@ -274,10 +283,18 @@ var chromaprintText = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // logs.
 func chromaprint(ctx context.Context, src string) (string, error) {
 	var out bytes.Buffer
-	var problem limitedBuffer
-	if e := runTool(ctx, &out, &problem, "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp3,flac,wav",
-		"-max_pixels", maxPixels, "-t", "120", "-i", src, "-map", "0:a:0", "-ac", "1", "-f", "chromaprint", "-fp_format", "base64", "pipe:1"); e != nil {
-		return "", fmt.Errorf("ffmpeg failed: %w: %s", e, strings.TrimSpace(problem.String()))
+	compute := func(onError ...string) error {
+		out.Reset()
+		args := append([]string{"-v", "error", "-nostdin", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp3,flac,wav", "-max_pixels", maxPixels}, onError...)
+		return toolTo(ctx, &out, "ffmpeg", append(args, "-t", "120", "-i", src, "-map", "0:a:0", "-ac", "1", "-f", "chromaprint", "-fp_format", "base64", "pipe:1")...)
+	}
+	if e := compute("-xerror"); e != nil {
+		if intact, _ := intactFLAC(ctx, src); !intact {
+			return "", e
+		}
+		if e = compute(tolerateErrors...); e != nil {
+			return "", e
+		}
 	}
 	b := out.Bytes()
 	if len(b) > 65536 || !chromaprintText.Match(b) {
@@ -506,18 +523,77 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 		}
 	}
 	dest := filepath.Join(dir, "audio."+ext)
-	args := []string{"-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-max_pixels", maxPixels, "-i", src, "-map", "0:a:0", "-map_metadata", "-1"}
-	if compatible(info) {
-		args = append(args, "-c:a", "copy")
-	} else {
-		codec := "aac"
-		if ext == "mp3" {
-			codec = "libmp3lame"
+	partial := filepath.Join(dir, partialStage+ext)
+	var promised *flacAudio
+	var strict []string
+	if info.Codec == "flac" {
+		if promised, e = readFLACAudio(src); e != nil {
+			return "", "", e
 		}
-		args = append(args, "-c:a", codec, "-b:a", strconv.Itoa(p.Bitrate)+"k", "-ar", strconv.Itoa(p.Rate), "-ac", strconv.Itoa(p.Channels), "-threads", "1")
+		strict = checkFrames
 	}
-	args = append(args, "-n", dest)
-	if _, e = tool(ctx, "ffmpeg", args...); e != nil {
+	encode := func(from string) error {
+		args := append([]string{"-v", "error", "-xerror", "-nostdin", "-threads", "1", "-protocol_whitelist", "file,pipe", "-max_pixels", maxPixels}, strict...)
+		args = append(args, "-i", from, "-map", "0:a:0", "-map_metadata", "-1")
+		if compatible(info) {
+			args = append(args, "-c:a", "copy")
+		} else {
+			codec := "aac"
+			if ext == "mp3" {
+				codec = "libmp3lame"
+			}
+			args = append(args, "-c:a", codec, "-b:a", strconv.Itoa(p.Bitrate)+"k", "-ar", strconv.Itoa(p.Rate), "-ac", strconv.Itoa(p.Channels), "-threads", "1")
+		}
+		args = append(args, "-n", partial)
+		if promised == nil {
+			return toolTo(ctx, io.Discard, "ffmpeg", args...)
+		}
+		// The same decoded audio goes into the copy and into the check.
+		check := promised.check()
+		if e := toolTo(ctx, check, "ffmpeg", append(args, check.output()...)...); e != nil {
+			return e
+		}
+		if !check.complete() {
+			return errFLACDamaged
+		}
+		return nil
+	}
+	e = encode(src)
+	if e != nil && promised != nil && !errors.Is(e, errFLACDamaged) && ctx.Err() == nil {
+		// The error can come from extra bytes after complete audio. A lossless
+		// file without them must then pass the same strict step and check.
+		if intact, checkErr := intactFLAC(ctx, src); checkErr == nil && !intact {
+			e = errFLACDamaged
+		} else if checkErr == nil {
+			clean := filepath.Join(dir, cleanStage)
+			if e = os.Remove(partial); e != nil && !errors.Is(e, os.ErrNotExist) {
+				return "", "", e
+			}
+			if e = decodeFLAC(ctx, src, io.Discard, "-map_metadata", "-1", "-c:a", "flac", "-n", clean); e == nil {
+				e = encode(clean)
+			}
+			// The source is complete, so do not call it damaged here.
+			if errors.Is(e, errFLACDamaged) {
+				e = errors.New("the temporary file is incomplete")
+			}
+			if e != nil {
+				e = fmt.Errorf("%w: %w", errGoodSource, e)
+			}
+			if removeErr := os.Remove(clean); !errors.Is(removeErr, os.ErrNotExist) {
+				e = errors.Join(e, removeErr)
+			}
+		}
+		// The first error is not the reason when a shutdown stopped these steps.
+		if ctx.Err() != nil {
+			e = ctx.Err()
+		}
+	}
+	if e == nil {
+		e = os.Rename(partial, dest)
+	}
+	if e != nil {
+		// Later attempts and the startup cleanup remove what stays here.
+		_ = os.Remove(partial)
 		return "", "", e
 	}
 	before, e := encodedHash(ctx, dest)

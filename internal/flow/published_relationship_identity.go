@@ -24,9 +24,6 @@ func (j Job) PublishedRelationshipIdentity() (*PublishedRelationshipAuthority, e
 	if err := j.canRefreshPublished(); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(j.ApprovalNote) == "" {
-		return nil, errors.New("the current source needs explicit written identity approval")
-	}
 	a := &PublishedRelationshipAuthority{}
 	conditional := j.Title != nil && j.Title.Origin == recordingDraftTitleOrigin
 	if conditional {

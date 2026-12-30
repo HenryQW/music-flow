@@ -107,6 +107,13 @@ func TestAutoQueueDurableRouting(t *testing.T) {
 	if got := autoQueueVisible(t, s); len(got) != 1 || got[0] != approved.ID {
 		t.Fatalf("pending visible: %v", got)
 	}
+	unfinished := func(want int) {
+		t.Helper()
+		if _, _, n, err := s.VisitReviewList(0, func(ReviewListItem) {}); err != nil || n != want {
+			t.Fatalf("tracks still in matching: %d, want %d, %v", n, want, err)
+		}
+	}
+	unfinished(2)
 	if id, err := s.NextReviewID(context.Background(), 0); err != nil || id != approved.ID {
 		t.Fatalf("next %d %v", id, err)
 	}
@@ -119,9 +126,11 @@ func TestAutoQueueDurableRouting(t *testing.T) {
 	if err := s.autoMatchOne(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	unfinished(1)
 	if err := s.autoMatchOne(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	unfinished(0)
 	if got := autoQueueStatus(t, s, first.ID); got.Status != "matched" {
 		t.Fatal(got)
 	}

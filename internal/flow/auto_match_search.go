@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,10 +18,39 @@ type AutoMatchResult struct {
 	Summary          string
 	Attempts         []string
 	Candidates       []string
+	Names            map[string]string `json:",omitempty"` // title and artist of each candidate
+	NotOffered       []string          `json:",omitempty"` // songs of the answers that are no candidate, with the reason
 	Searches         []AutoMatchSearch `json:",omitempty"`
 	MatchingToken    string            `json:",omitempty"`
 	HistoryTruncated bool              `json:",omitempty"`
 	OmittedSearches  int               `json:",omitempty"`
+}
+
+// shortened limits the number and the length of all texts. The searches stay.
+func (r AutoMatchResult) shortened() AutoMatchResult {
+	first := func(values []string, limit int) []string {
+		var out []string
+		for _, v := range values[:min(len(values), limit)] {
+			out = append(out, clip(v))
+		}
+		return out
+	}
+	r.Summary = clip(r.Summary)
+	r.Attempts = first(r.Attempts, maxAutoMatchAttempts)
+	r.NotOffered = first(r.NotOffered, autoMatchNotOffered+1)
+	keys := r.Candidates[:min(len(r.Candidates), 128)]
+	r.Candidates = first(keys, len(keys))
+	names := r.Names
+	r.Names = nil
+	for _, key := range keys {
+		if name, ok := names[key]; ok {
+			if r.Names == nil {
+				r.Names = map[string]string{}
+			}
+			r.Names[key] = clip(name)
+		}
+	}
+	return r
 }
 
 // AutoMatchSearch retains one ordered provider response, including non-matches.
@@ -30,11 +60,31 @@ type AutoMatchSearch struct {
 	Omitted                                        int                     `json:",omitempty"`
 	ITunes                                         []Candidate             `json:",omitempty"`
 	Recordings                                     []RecordingSearchResult `json:",omitempty"`
+	// Reasons says for each song of the list why it is no candidate, by candidate key.
+	Reasons map[string]string `json:",omitempty"`
+}
+
+// WhyNotOffered returns nothing for a song of the list that is a candidate.
+func (a AutoMatchSearch) WhyNotOffered(song any) string {
+	switch c := song.(type) {
+	case Candidate:
+		return a.Reasons[itunesCandidateKey(a.Store, c)]
+	case RecordingSearchResult:
+		return a.Reasons["MusicBrainz:"+c.ID]
+	}
+	return ""
+}
+
+func itunesCandidateKey(store string, c Candidate) string {
+	return fmt.Sprintf("iTunes:%s:%d:%d", store, c.CollectionID, c.TrackID)
 }
 
 type autoSearchTerms struct{ title, artist string }
 
 const autoMatchArtistLimit = 16
+
+// autoMatchNotOffered limits the songs that Review names one by one.
+const autoMatchNotOffered = 20
 
 var autoChineseLanguage = regexp.MustCompile(`^(zh|zho|chi|cmn)(-[a-z]{3}){0,3}(-[a-z]{4})?(-([a-z]{2}|[0-9]{3}))?(-([a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*(-[0-9a-wy-z](-[a-z0-9]{2,8})+)*(-x(-[a-z0-9]{1,8})+)?$`)
 
@@ -152,6 +202,13 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 		}
 		return v, err
 	}
+	offer := func(key, title, artist string) {
+		if result.Names == nil {
+			result.Names = map[string]string{}
+		}
+		result.Candidates = append(result.Candidates, key)
+		result.Names[key] = title + " · " + artist
+	}
 	var conversionFailed bool
 	var terms []autoSearchTerms
 	add := func(t, a string) {
@@ -210,6 +267,51 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 		failures = append(failures, service+": "+clip(provider.Message))
 		return nil
 	}
+	folded := scriptFold{}
+	// judge returns why a returned song is no candidate. Simplified and
+	// Traditional text can make a song a candidate, but never an automatic
+	// match: that compares the exact text below.
+	judge := func(term autoSearchTerms, title, artist string) string {
+		reason := autoDropReason(term, title, artist)
+		if reason == "" || veto {
+			return reason
+		}
+		return autoDropReason(autoSearchTerms{folded.of(term.title), folded.of(term.artist)}, folded.of(title), folded.of(artist))
+	}
+	fold := func(term autoSearchTerms, texts []string) error {
+		if veto {
+			return nil
+		}
+		err := folded.add(ctx, append(texts, term.title, term.artist)...)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil && !conversionFailed {
+			conversionFailed = true
+			failures = append(failures, "Chinese search conversion unavailable")
+		}
+		return nil
+	}
+	type refusedSong struct {
+		key, provider, title, artist, reason string
+		millis                               int64
+		near                                 bool
+	}
+	var refused []refusedSong
+	refuse := func(search int, song refusedSong) {
+		if search >= 0 {
+			if result.Searches[search].Reasons == nil {
+				result.Searches[search].Reasons = map[string]string{}
+			}
+			result.Searches[search].Reasons[song.key] = song.reason
+		}
+		song.near = song.reason != autoBothDiffer && (song.reason != autoTitleDiffers || !j.MatchExcluded("DURATION") && durationWithin(song.millis, j.Duration, 3000))
+		if i := slices.IndexFunc(refused, func(r refusedSong) bool { return r.key == song.key }); i < 0 {
+			refused = append(refused, song)
+		} else if song.near && !refused[i].near {
+			refused[i] = song
+		}
+	}
 	itunesQueries := map[string][]Candidate{}
 	for _, term := range terms {
 		if err := ctx.Err(); err != nil {
@@ -220,6 +322,7 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 		queryKey := strings.ToLower(itunesQuery)
 		if !failed["iTunes"] {
 			found, seen := itunesQueries[queryKey]
+			search := -1
 			if !seen {
 				var skipped int
 				var err error
@@ -229,6 +332,7 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 					attempt.Failure = clip(err.Error())
 				}
 				result.Searches = append(result.Searches, attempt)
+				search = len(result.Searches) - 1
 				result.Attempts = append(result.Attempts, fmt.Sprintf("iTunes %s: %s / %s", store, term.title, term.artist))
 				if err != nil {
 					found = nil
@@ -242,19 +346,28 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 					}
 				}
 			}
+			var texts []string
+			for _, c := range found {
+				texts = append(texts, c.Title, c.Artist)
+			}
+			if err := fold(term, texts); err != nil {
+				return result, err
+			}
 			for _, c := range found {
 				if c.Title == "" {
 					incomplete = true
 				}
-				if autoPartialPlausible(term, c.Title, c.Artist) {
-					key := fmt.Sprintf("iTunes:%s:%d:%d", store, c.CollectionID, c.TrackID)
-					if old, ok := itunes[key]; !ok {
-						result.Candidates = append(result.Candidates, key)
-					} else if old != c {
-						incomplete = true
-					}
-					itunes[key] = c
+				key := itunesCandidateKey(store, c)
+				if reason := judge(term, c.Title, c.Artist); reason != "" {
+					refuse(search, refusedSong{key: key, provider: "iTunes " + store, title: c.Title, artist: c.Artist, reason: reason, millis: c.Millis})
+					continue
 				}
+				if old, ok := itunes[key]; !ok {
+					offer(key, c.Title, c.Artist)
+				} else if old != c {
+					incomplete = true
+				}
+				itunes[key] = c
 			}
 		}
 		if err := ctx.Err(); err != nil {
@@ -280,19 +393,32 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 				if len(records) >= recordingSearchLimit {
 					incomplete = true
 				}
+				var texts []string
+				for _, c := range records {
+					texts = append(texts, c.Title, c.Artist)
+				}
+				if err := fold(term, texts); err != nil {
+					return result, err
+				}
 				for _, c := range records {
 					if term.artist != "" && c.Artist == "" && (term.title == "" || autoTitlePlausible(term.title, c.Title)) {
 						incomplete = true
 					}
-					if autoPartialPlausible(term, c.Title, c.Artist) {
-						key := "MusicBrainz:" + c.ID
-						if old, ok := brainz[key]; !ok {
-							result.Candidates = append(result.Candidates, key)
-						} else if old.Title != c.Title || old.Artist != c.Artist || old.Disambiguation != c.Disambiguation || (old.Millis == nil) != (c.Millis == nil) || old.Millis != nil && c.Millis != nil && *old.Millis != *c.Millis {
-							incomplete = true
+					key := "MusicBrainz:" + c.ID
+					if reason := judge(term, c.Title, c.Artist); reason != "" {
+						var millis int64
+						if c.Millis != nil {
+							millis = *c.Millis
 						}
-						brainz[key] = c
+						refuse(len(result.Searches)-1, refusedSong{key: key, provider: "MusicBrainz", title: c.Title, artist: c.Artist, reason: reason, millis: millis})
+						continue
 					}
+					if old, ok := brainz[key]; !ok {
+						offer(key, c.Title, c.Artist)
+					} else if old.Title != c.Title || old.Artist != c.Artist || old.Disambiguation != c.Disambiguation || (old.Millis == nil) != (c.Millis == nil) || old.Millis != nil && c.Millis != nil && *old.Millis != *c.Millis {
+						incomplete = true
+					}
+					brainz[key] = c
 				}
 			}
 		}
@@ -301,6 +427,39 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 		return result, err
 	}
 	slices.Sort(result.Candidates)
+	// Another variant of the search terms can still accept a refused song.
+	for _, search := range result.Searches {
+		maps.DeleteFunc(search.Reasons, func(key, _ string) bool { return slices.Contains(result.Candidates, key) })
+	}
+	refused = slices.DeleteFunc(refused, func(song refusedSong) bool { return slices.Contains(result.Candidates, song.key) })
+	near := map[bool]int{} // by MusicBrainz or not
+	brainzSong := func(song refusedSong) bool { return song.provider == "MusicBrainz" }
+	for _, song := range refused {
+		if song.near {
+			near[brainzSong(song)]++
+		}
+	}
+	// Each source has half of the places, and those that the other does not use.
+	places := map[bool]int{}
+	for _, source := range []bool{false, true} {
+		places[source] = max(autoMatchNotOffered/2, autoMatchNotOffered-near[!source])
+	}
+	others := 0
+	for _, song := range refused {
+		if !song.near || places[brainzSong(song)] == 0 {
+			others++
+			continue
+		}
+		places[brainzSong(song)]--
+		length := "unknown length"
+		if song.millis > 0 {
+			length = fmt.Sprintf("%d:%02d", song.millis/60000, song.millis/1000%60)
+		}
+		result.NotOffered = append(result.NotOffered, fmt.Sprintf("%s: “%s” by %s (%s) is not offered, because %s.", song.provider, song.title, song.artist, length, song.reason))
+	}
+	if others > 0 {
+		result.NotOffered = append(result.NotOffered, fmt.Sprintf("More songs in the answers that are not offered: %d. Match history gives the reason for each.", others))
+	}
 	result.Summary = "Search alternatives exhausted; review the candidate evidence."
 	if len(failures) > 0 {
 		result.Status = "retry"
@@ -365,13 +524,23 @@ func autoTitlePlausible(a, b string) bool {
 	return false
 }
 
-func autoPlausible(title string, artists []string, candidateTitle, candidateArtist string) bool {
-	if !autoTitlePlausible(title, candidateTitle) {
-		return false
-	}
-	return slices.ContainsFunc(artists, func(a string) bool { return same(stripMatchBrackets(a), stripMatchBrackets(candidateArtist)) })
-}
+const (
+	autoTitleDiffers  = "the title differs from the source"
+	autoArtistDiffers = "the artist differs from the source"
+	autoBothDiffer    = "the title and the artist differ from the source"
+)
 
-func autoPartialPlausible(term autoSearchTerms, title, artist string) bool {
-	return (term.title == "" || autoTitlePlausible(term.title, title)) && (term.artist == "" || same(stripMatchBrackets(term.artist), stripMatchBrackets(artist)))
+// autoDropReason returns nothing for a song that is a candidate for the terms.
+func autoDropReason(term autoSearchTerms, title, artist string) string {
+	titleOK := term.title == "" || autoTitlePlausible(term.title, title)
+	artistOK := term.artist == "" || same(stripMatchBrackets(term.artist), stripMatchBrackets(artist))
+	switch {
+	case titleOK && artistOK:
+		return ""
+	case titleOK:
+		return autoArtistDiffers
+	case artistOK:
+		return autoTitleDiffers
+	}
+	return autoBothDiffer
 }

@@ -529,6 +529,8 @@ type Store struct {
 	autoMatchSearch       func(context.Context, Job) (AutoMatchResult, error)
 	autoMatchCursor       int64
 	scanMu                sync.Mutex
+	retryFailedMu         sync.Mutex             // Admits one RetryFailed at a time.
+	service               context.Context        // Ends when Run must stop; nil before Run; protected by mu.
 	scanStoppedAt         string                 // Last file where a stopped pass kept the cursor, protected by scanMu.
 	refused               map[string]refusedFile // Refused sources by path, protected by scanMu.
 	scanWake              chan struct{}          // Wakes scheduled discovery after a scan intent acknowledgement.
@@ -694,7 +696,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
 	}
 	// Report before opening the database so a database failure cannot hide it.
 	staging := scanStartupStaging(s)
-	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. After recovery, startup removes each superseded job-* folder: a folder of a published job that no pending or archived journal names and that holds only regular source.* copies with the approved source hash. Startup also removes each recorded private copy that still repeats its source; the next lines name what it removed or kept. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
+	log.Printf("private staging check: %d scan-*, check-*, lookup-* or fingerprint-* names found; %d job-* names found; incomplete: %t. Entries may be active, held, archived or left over; ownership is unknown. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. After recovery, startup removes each superseded job-* folder: a folder of a published job that no pending or archived journal names and that holds only regular source.* copies with the approved source hash and unfinished conversions. Startup also removes each recorded private copy that still repeats its source; the next lines name what it removed or kept. Do not remove publication staging; it may contain journal or retained evidence.", staging.Matches, staging.Publication, staging.Incomplete)
 	if e = refuseOtherDatabase(filepath.Join(paths[0], "music-flow.sqlite")); e != nil {
 		return fail(e)
 	}
@@ -2935,6 +2937,11 @@ func (s *Store) constructApprovalObserved(ctx context.Context, j *Job, rev int, 
 	return checkNumericReviewSize(*j)
 }
 func (s *Store) Action(id int64, rev int, action string) error {
+	return s.act(context.Background(), id, rev, action)
+}
+
+// act accepts a context that holds an early hash of the source.
+func (s *Store) act(ctx context.Context, id int64, rev int, action string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, e := s.get(id)
@@ -3007,6 +3014,10 @@ func (s *Store) Action(id int64, rev int, action string) error {
 		}
 		if j.Pending == nil {
 			if e = checkOwned(s.output, j.Owned); e != nil {
+				// A copy that cannot be read now is no external change.
+				if j.State == "failed" && !errors.As(e, new(safetyHold)) {
+					return fmt.Errorf("the app cannot read a published copy (%w). Check the permissions and the storage, then select Check and retry", e)
+				}
 				j.State = "held"
 				j.Message = e.Error()
 				if saveErr := s.save(&j); saveErr != nil {
@@ -3014,7 +3025,7 @@ func (s *Store) Action(id int64, rev int, action string) error {
 				}
 				return e
 			}
-			h, e := rootHash(s.input, j.Source)
+			h, e := rootHashContext(ctx, s.input, j.Source)
 			if e != nil {
 				return e
 			}
@@ -3566,6 +3577,9 @@ func (s *Store) Retain(id int64, rev int, seen []string) error {
 	return s.save(&j)
 }
 func (s *Store) Run(ctx context.Context) error {
+	s.mu.Lock()
+	s.service = ctx
+	s.mu.Unlock()
 	if !s.awaitStartup(ctx) {
 		return nil
 	}
@@ -3666,6 +3680,8 @@ func (s *Store) ProcessOne(ctx context.Context) (bool, error) {
 		} else if shutdownInterrupted(ctx, e) {
 			job.State = "queued"
 			job.Message = "Interrupted during shutdown. Saved approval will resume after restart."
+		} else {
+			job.Message = failureAdvice(e) + " Details: " + e.Error()
 		}
 	}
 	if saveErr := s.saveWorkerJob(job, e); saveErr != nil {
@@ -3768,6 +3784,7 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 		if hash != j.ApprovedSourceHash {
 			return safetyHold{errors.New("approved source changed; scan and review again")}
 		}
+		s.removeEarlierStages(j.ID, filepath.Base(dir), hash)
 		enter("Audio preparation")
 		var selectedArtwork [][]byte
 		if j.Approved.CoverArt != nil {

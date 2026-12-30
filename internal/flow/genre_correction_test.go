@@ -65,7 +65,7 @@ func TestGenreCorrectionExactIndependentReplacement(t *testing.T) {
 }
 
 func TestGenreCorrectionRefusalsAndAtomicRollback(t *testing.T) {
-	for _, reason := range []string{"consent", "identity", "note", "long-note", "invalid-note", "stale", "source", "missing-source", "output", "missing-output", "unowned", "no-approval", "approval", "approval-note", "hash", "review", "queued", "active", "held", "failed", "skipped", "replaced", "journal", "mixed-title", "mixed-artist", "unchanged", "empty-set", "multi-value", "empty", "blank", "padded", "unicode-padding", "newline", "carriage-return", "tab", "control", "invalid-unicode", "overlong", "alias", "ambiguous-alias", "source-alias", "designation", "uncertain", "designation-alias", "verified", "verified-alias", "field-source-alias", "job-limit", "current-preview-limit", "job-save", "history-save", "edition-unknown", "edition-nested-unknown"} {
+	for _, reason := range []string{"consent", "identity", "note", "long-note", "invalid-note", "stale", "source", "missing-source", "output", "missing-output", "unowned", "no-approval", "approval", "hash", "review", "queued", "active", "held", "failed", "skipped", "replaced", "journal", "mixed-title", "mixed-artist", "unchanged", "empty-set", "multi-value", "empty", "blank", "padded", "unicode-padding", "newline", "carriage-return", "tab", "control", "invalid-unicode", "overlong", "alias", "ambiguous-alias", "source-alias", "designation", "uncertain", "designation-alias", "verified", "verified-alias", "field-source-alias", "job-limit", "current-preview-limit", "job-save", "history-save", "edition-unknown", "edition-nested-unknown"} {
 		t.Run(reason, func(t *testing.T) {
 			s, _ := testStore(t)
 			defer s.Close()
@@ -105,8 +105,6 @@ func TestGenreCorrectionRefusalsAndAtomicRollback(t *testing.T) {
 				j.Approved = nil
 			case "approval":
 				j.ApprovedSourceHash = "previous"
-			case "approval-note":
-				j.ApprovalNote = " "
 			case "hash":
 				j.SourceHash, j.ApprovedSourceHash = "", ""
 			case "review", "queued", "active", "held", "failed", "skipped", "replaced":

@@ -964,7 +964,7 @@ func TestRetryKeepsApprovedProfileAndHistory(t *testing.T) {
 			queued[strings.SplitN(v.Message, " ", 2)[0]] = true
 		}
 	}
-	if outcome[1].State != "failed" || !strings.HasPrefix(outcome[1].Message, "Source copy: ") ||
+	if outcome[1].State != "failed" || !strings.Contains(outcome[1].Message, " Details: Source copy: ") ||
 		outcome[2].State != "published" || outcome[2].Profile != 7 || !strings.HasSuffix(outcome[2].Outputs[0], ".m4a") ||
 		outcome[3].State != "published" || outcome[3].Profile != 1 || !strings.HasSuffix(outcome[3].Outputs[0], ".mp3") ||
 		outcome[3].SourceHash != j.SourceHash || !j.FullHistory || !queued["Retry"] || !queued["Rebuild"] {
@@ -1628,7 +1628,7 @@ func TestDamagedSourceRetainsPublishedCopy(t *testing.T) {
 		t.Fatal(e)
 	}
 	j = runJob(t, s)
-	if j.State != "failed" || !strings.Contains(j.Message, "ffmpeg failed") {
+	if j.State != "failed" || !strings.Contains(j.Message, errFLACDamaged.Error()) {
 		t.Errorf("damaged source was not stopped by conversion: %s: %s", j.State, j.Message)
 	}
 	if e = checkOwned(s.output, old); e != nil {

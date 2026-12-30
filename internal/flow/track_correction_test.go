@@ -81,7 +81,7 @@ func TestTrackCorrectionIndependentFields(t *testing.T) {
 }
 
 func TestTrackCorrectionRefusalsAndRollback(t *testing.T) {
-	for _, reason := range []string{"consent", "identity", "evidence", "long-evidence", "invalid-evidence", "stale", "source", "missing-source", "output", "missing-output", "no-output", "no-approval", "approval", "empty-hash", "identity-note", "review", "queued", "active", "held", "failed", "skipped", "replaced", "journal", "no-selection", "other-field", "unchanged-title", "unchanged-artists", "empty", "blank-artist", "empty-artist", "many-artists", "multi-title", "newline", "control", "invalid-text", "long-value", "invalid-approval", "job-save", "history-save"} {
+	for _, reason := range []string{"consent", "identity", "evidence", "long-evidence", "invalid-evidence", "stale", "source", "missing-source", "output", "missing-output", "no-output", "no-approval", "approval", "empty-hash", "review", "queued", "active", "held", "failed", "skipped", "replaced", "journal", "no-selection", "other-field", "unchanged-title", "unchanged-artists", "empty", "blank-artist", "empty-artist", "many-artists", "multi-title", "newline", "control", "invalid-text", "long-value", "invalid-approval", "job-save", "history-save"} {
 		t.Run(reason, func(t *testing.T) {
 			s, _ := testStore(t)
 			defer s.Close()
@@ -116,8 +116,6 @@ func TestTrackCorrectionRefusalsAndRollback(t *testing.T) {
 				j.ApprovedSourceHash = "older source"
 			case "empty-hash":
 				j.SourceHash, j.ApprovedSourceHash = "", ""
-			case "identity-note":
-				j.ApprovalNote = " "
 			case "review", "queued", "active", "held", "failed", "skipped", "replaced":
 				j.State = reason
 			case "journal":

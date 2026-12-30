@@ -107,9 +107,6 @@ func (j Job) CanPriorityTitleRefresh() error {
 	if j.FieldSources["TITLE"] == "manual" {
 		return errors.New("manual titles are preserved and cannot use title refresh")
 	}
-	if strings.TrimSpace(j.ApprovalNote) == "" {
-		return errors.New("the current source needs explicit written identity approval")
-	}
 	var problems []string
 	for _, o := range j.titleRefreshSources([]string{"iTunes", "MusicBrainz"}).Outcomes {
 		if o.Eligibility == "eligible" {

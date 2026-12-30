@@ -9,6 +9,9 @@ type autoCandidateLink struct {
 // AutoCandidate links only to a choice already available in this review.
 func (p Page) AutoCandidate(key string) autoCandidateLink {
 	fallback := autoCandidateLink{Label: key}
+	if name := p.AutoMatch.Names[key]; name != "" {
+		fallback.Label = fmt.Sprintf("%s (%s)", name, key)
+	}
 	j := p.Job
 	if !j.CanLookup() {
 		return fallback

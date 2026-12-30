@@ -57,37 +57,59 @@ func autoMatchIdentifiers(m Metadata) (Identifiers, error) {
 	return ids, nil
 }
 
-// autoMatchAudio selects only one recording above the existing automation
-// threshold. An empty result is not a contradiction because coverage is partial.
-func autoMatchAudio(f *Fingerprint) (id, reason string) {
+// autoMatchAudio compares the confident recordings of the fingerprint with the
+// imported recording identifier, which can be empty. An answer with no
+// confident recording is no contradiction, because the AcoustID coverage is
+// partial. More than one confident recording can agree with the imported one, but
+// identifies no recording: only the release layout can then confirm it.
+func autoMatchAudio(f *Fingerprint, imported string) (id, reason string, blocked bool) {
 	if f.Failure != "" {
-		return "", "the current fingerprint lookup failed: " + f.Failure
+		return "", "the current fingerprint lookup failed: " + f.Failure, true
 	}
-	var ids []string
+	var ids, weak []string
 	for _, match := range f.Results {
 		if math.IsNaN(match.Score) || math.IsInf(match.Score, 0) || match.Score < 0 || match.Score > 1 {
-			return "", "the fingerprint returned an invalid score"
+			return "", "the fingerprint returned an invalid score", true
 		}
 		if match.Score < automationMinScore {
+			for _, id := range match.Recordings {
+				if id = strings.ToLower(id); mbid.MatchString(id) {
+					// Round down, so that no weak score looks like a confident one.
+					weak = append(weak, fmt.Sprintf("%s (score %.3f)", id, math.Floor(match.Score*1000)/1000))
+				}
+			}
 			continue
 		}
 		for _, raw := range match.Recordings {
 			id := strings.ToLower(raw)
 			if !mbid.MatchString(id) {
-				return "", "the fingerprint returned an invalid recording identifier"
+				return "", "the fingerprint returned an invalid recording identifier", true
 			}
 			if !slices.Contains(ids, id) {
 				ids = append(ids, id)
 			}
 		}
 	}
-	switch len(ids) {
-	case 0:
-		return "", "the fingerprint has no confident recording match"
-	case 1:
-		return ids[0], "the fingerprint supports recording " + ids[0]
+	found := strings.Join(ids, ", ")
+	switch {
+	case len(ids) == 0 && len(weak) > 0:
+		names := strings.Join(weak[:min(len(weak), 5)], ", ")
+		if len(weak) > 5 {
+			names += fmt.Sprintf(" and %d more", len(weak)-5)
+		}
+		return "", "the fingerprint has no confident recording match, only weaker ones: " + names + "; this does not contradict other evidence", false
+	case len(ids) == 0:
+		return "", "the fingerprint has no confident recording match; this does not contradict other evidence", false
+	case len(ids) == 1 && (imported == "" || imported == ids[0]):
+		return ids[0], "the fingerprint supports recording " + found, false
+	case len(ids) == 1:
+		return ids[0], "the fingerprint contradicts the imported recording identifier " + imported + ": it supports recording " + found, true
+	case slices.Contains(ids, imported):
+		return "", fmt.Sprintf("the fingerprint supports %d recordings, and the imported recording %s is one of them; this agrees with other evidence, but identifies no recording", len(ids), imported), false
+	case imported == "":
+		return "", "the fingerprint has multiple confident recording matches: " + found, true
 	default:
-		return "", "the fingerprint has multiple confident recording matches"
+		return "", "the fingerprint contradicts the imported recording identifier " + imported + ": it has multiple confident recording matches: " + found, true
 	}
 }
 
@@ -246,15 +268,10 @@ func (s *Store) identifyAutoMatch(ctx context.Context, j Job) (AutoMatchResult, 
 	}
 	if audioAvailable {
 		var reason string
-		audioID, reason = autoMatchAudio(f)
+		var audioBlocks bool
+		audioID, reason, audioBlocks = autoMatchAudio(f, ids.Recording)
 		attempts = append(attempts, "AcoustID: "+clip(reason))
-		if audioID == "" {
-			blocked = true
-		}
-		if audioID != "" && ids.Recording != "" && audioID != ids.Recording {
-			blocked = true
-			attempts = append(attempts, "The fingerprint recording contradicts the imported recording identifier.")
-		}
+		blocked = blocked || audioBlocks
 	}
 	if err := checkSource(); err != nil {
 		return AutoMatchResult{}, err

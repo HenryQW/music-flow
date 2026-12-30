@@ -41,9 +41,6 @@ func (j Job) RelationshipIdentity() (*TitleChoice, error) {
 	if err := j.canRefreshPublished(); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(j.ApprovalNote) == "" {
-		return nil, errors.New("the current source needs explicit written identity approval")
-	}
 	if j.Title != nil && j.Title.Origin == recordingDraftTitleOrigin {
 		return nil, errors.New("conditional saved-inspection titles do not authorize shared title-identity consumers; use the exact-source published identity action")
 	}

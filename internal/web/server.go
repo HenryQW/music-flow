@@ -281,7 +281,7 @@ type Page struct {
 	Store, By                                                                                 string
 	Missing                                                                                   []string
 	Jobs                                                                                      []flow.Job
-	ReviewTotal                                                                               int
+	ReviewTotal, ReviewMatching                                                               int
 	JobRows                                                                                   []jobRow
 	Job                                                                                       flow.Job
 	Collision                                                                                 *flow.OutputCheck
@@ -351,6 +351,7 @@ type Page struct {
 	LidarrError                                                                               string
 	HintPage, HintPrevious, HintNext                                                          int
 	JobCursor, JobNext                                                                        int64
+	FailedCount                                                                               int
 	Settings                                                                                  flow.Settings
 	SettingsUnavailable                                                                       bool
 	Input, Output                                                                             string
@@ -620,6 +621,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("GET /refresh/cover-art/old", s.auth(s.publishedCoverArtImage))
 	mux.HandleFunc("GET /refresh/cover-art/new", s.auth(s.publishedCoverArtImage))
 	mux.HandleFunc("POST /scan", s.auth(s.scan))
+	mux.HandleFunc("POST /jobs/retry-failed", s.auth(s.retryFailed))
 	mux.HandleFunc("POST /providers/cooldown/recover", s.auth(s.recoverProviderCooldown))
 	mux.HandleFunc("POST /notifications/lidarr/action", s.auth(s.lidarrAction))
 	mux.HandleFunc("POST /approve", s.auth(s.approve))
@@ -991,6 +993,9 @@ func (s *Server) jobPage(csrf string, at int64) (Page, error) {
 		return p, e
 	}
 	p.JobRows, p.JobNext = rows, next
+	if p.FailedCount, e = s.store.FailedCount(); e != nil {
+		return p, e
+	}
 	if p.PublicationBlock, e = s.store.PublicationBlock(); e != nil {
 		log.Printf("publication check failed: %v", e)
 		p.PublicationBlock = &flow.PublicationBlock{Reason: "the saved jobs could not be checked for an interrupted publication"}
@@ -1163,6 +1168,53 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 		return
 	}
 	http.Redirect(w, r, "/review?notice="+url.QueryEscape(fmt.Sprintf("Directory discovery found %d new or changed files.%s Lidarr path observations are shown in Jobs. Nothing has been approved by this scan.", n, skipped)), 303)
+}
+
+// retryFailed runs Check and retry for each failed track, on all pages.
+func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request, csrf string) {
+	// A closed or reloaded page does not stop the retry. The end of the service does.
+	done, e := s.store.RetryFailed(context.WithoutCancel(r.Context()))
+	if e != nil {
+		p, pageErr := s.jobPage(csrf, 0)
+		message := fmt.Sprintf("The retry of the failed tracks stopped after %d queued tracks: %v", done.Queued, e)
+		if errors.Is(e, flow.ErrRetryRunning) {
+			message = humanize(e.Error()) + "."
+		}
+		if pageErr != nil {
+			s.jobPageError(w, r, p, message+" Cannot read jobs.")
+			return
+		}
+		p.Error = message
+		s.render(w, p, http.StatusBadRequest, "")
+		return
+	}
+	http.Redirect(w, r, "/jobs?notice="+url.QueryEscape(retriedNotice(done)), http.StatusSeeOther)
+}
+
+func retriedNotice(done flow.RetriedJobs) string {
+	if done == (flow.RetriedJobs{}) {
+		return "No failed track needs a retry."
+	}
+	notice := fmt.Sprintf("Failed tracks checked. Queued again with the saved approval: %d.", done.Queued)
+	if done.Review > 0 {
+		notice += fmt.Sprintf(" Back in review, because the source or its approval changed: %d.", done.Review)
+	}
+	if done.Held > 0 {
+		notice += fmt.Sprintf(" Held, because a published copy or its record changed: %d.", done.Held)
+	}
+	if done.Refused > 0 {
+		notice += fmt.Sprintf(" Not retried: %d.", done.Refused)
+	}
+	if done.Review+done.Held+done.Refused > 0 {
+		notice += " Each of these tracks shows its reason."
+	}
+	if done.Unusable > 0 {
+		notice += fmt.Sprintf(" Saved records that the app cannot read: %d. The service log names them.", done.Unusable)
+	}
+	if done.Left > 0 {
+		notice += fmt.Sprintf(" Not checked before the time limit: %d. Select Retry all failed tracks again.", done.Left)
+	}
+	return notice
 }
 func id(r *http.Request) (int64, error) { return number(r, "id") }
 func number(r *http.Request, key string) (int64, error) {
@@ -1580,7 +1632,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			http.Error(w, "Invalid Review page cursor.", http.StatusBadRequest)
 			return
 		}
-		p.JobNext, p.ReviewTotal, err = s.store.VisitReviewPage(p.JobCursor, func(item flow.ReviewListItem) {
+		p.JobNext, p.ReviewTotal, p.ReviewMatching, err = s.store.VisitReviewList(p.JobCursor, func(item flow.ReviewListItem) {
 			row := jobRow{
 				ID: item.ID, State: "review", Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
 				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album},

@@ -308,3 +308,92 @@ func TestSupersededStagingKeepsUnverifiedCopies(t *testing.T) {
 		t.Fatalf("journal check failure: removed %t, log %q", removed, logged)
 	}
 }
+
+// Unfinished conversions are private work of one attempt. Only the verified
+// source copy beside them decides whether the folder can go.
+func TestSupersededStagingRemovesUnfinishedConversions(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	src := source(t, s, "flac")
+	good, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	j := mustJob(t, s)
+	if err := s.Approve(j.ID, j.Revision, j.Proposed, "", false, false, false, true, j.Profile); err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(s.OutputPath, ".staging")
+	stage := func(suffix string, files map[string]string) string {
+		t.Helper()
+		name := "job-" + strconv.FormatInt(j.ID, 10) + "-" + suffix
+		if err := os.MkdirAll(filepath.Join(staging, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for f, text := range files {
+			if err := os.WriteFile(filepath.Join(staging, name, f), []byte(text), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return name
+	}
+	left := func() (names []string) {
+		t.Helper()
+		entries, err := os.ReadDir(staging)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "job-") {
+				names = append(names, strings.SplitN(e.Name(), "-", 3)[2])
+			}
+		}
+		return names
+	}
+	fill := func() {
+		stage("killed", map[string]string{"source.flac": string(good), "clean.flac": "cut", "partial.m4a": "cut"})
+		stage("source", map[string]string{"source.flac": string(good)})
+		// These can hold the only copy of some bytes.
+		stage("keep-audio", map[string]string{"source.flac": string(good), "clean.flac": "cut", "audio.m4a": "external bytes"})
+		stage("keep-other", map[string]string{"source.flac": "another source", "clean.flac": "cut"})
+		stage("keep-unknown", map[string]string{"source.flac": string(good), "partial.flac": "unknown"})
+	}
+	fill()
+	link := stage("keep-link", nil)
+	if err := os.Symlink(src, filepath.Join(staging, link, "clean.flac")); err != nil {
+		t.Fatal(err)
+	}
+	// A new attempt cleans up after the earlier ones, before the job is published.
+	breakEncoder(t)
+	path := os.Getenv("PATH")
+	for range 3 {
+		if j = runJob(t, s); j.State != "failed" {
+			t.Fatal(j.State, j.Message)
+		}
+		names := slices.DeleteFunc(left(), func(name string) bool { return strings.HasPrefix(name, "keep-") })
+		if len(names) != 1 {
+			t.Fatalf("repeated failures keep %v, want one stage", names)
+		}
+		if err := s.Action(j.ID, j.Revision, "retry"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", path[strings.Index(path, ":")+1:])
+	if j = runJob(t, s); j.State != "published" {
+		t.Fatal(j.State, j.Message)
+	}
+	fill()
+	s.removeSupersededStaging()
+	if got := left(); !slices.Equal(got, []string{"keep-audio", "keep-link", "keep-other", "keep-unknown"}) {
+		t.Fatalf("startup kept %v", got)
+	}
+	if b, err := os.ReadFile(filepath.Join(staging, "job-"+strconv.FormatInt(j.ID, 10)+"-keep-audio", "audio.m4a")); err != nil || string(b) != "external bytes" {
+		t.Fatal("kept bytes changed", err)
+	}
+	if err := checkOwned(s.output, j.Owned); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -97,7 +97,7 @@ A separate, consented [recording genre observation](RECORDING-GENRE-OBSERVATION.
 
 | Boundary | Behavior |
 | --- | --- |
-| Scope | One already published track with current-source approval, written identity evidence, owned output and no pending work. |
+| Scope | One already published track with current-source approval, owned output and no pending work. |
 | Input | One exact nonempty canonical `GENRE` scalar and an independent explicit field selection. |
 | Meaning | Administrator descriptive judgement or independently usable evidence, not an asserted original music credit. |
 | Evidence | Independent written genre rationale, 1 to 2000 bytes after surrounding whitespace removal. |
