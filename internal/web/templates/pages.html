@@ -169,7 +169,7 @@
     {{with .JobsProgress.Discovery}}
     <p class="scan-summary">
       <strong>Scan: {{.State}}</strong>
-      {{if ne .State "not started"}}<span>{{.Visited}} {{if eq .Visited 1}}path{{else}}paths{{end}} · {{if .Changed}}{{.Changed}} new or changed{{else}}no changes{{end}}{{with .Refused}} · {{.}} refused{{end}}{{with .Failures}} · {{.}} {{if eq . 1}}error{{else}}errors{{end}}{{end}}</span>{{end}}
+      {{if ne .State "not started"}}<span>{{.Visited}} {{if eq .Visited 1}}path{{else}}paths{{end}} · {{if .Changed}}{{.Changed}} new or changed{{else}}no changes{{end}}{{with .Refused}} · {{.}} refused{{end}}{{with .Links}} · {{.}} {{if eq . 1}}link{{else}}links{{end}} skipped{{end}}{{with .Failures}} · {{.}} {{if eq . 1}}error{{else}}errors{{end}}{{end}}</span>{{end}}
       {{with .Outputs}}{{if .State}}<span>Output check: {{.State}} · {{.Visited}} {{if eq .Visited 1}}job{{else}}jobs{{end}}{{if .Errors}} · {{.Errors}} errors{{end}}</span>{{end}}{{end}}
       {{if not .LastComplete.IsZero}}<span>Last complete <time datetime="{{.LastComplete.UTC.Format "2006-01-02T15:04:05Z"}}">{{.LastComplete.UTC.Format "2006-01-02 15:04 UTC"}}</time></span>{{end}}
     </p>
@@ -221,11 +221,22 @@
   {{- end}}
   {{- if .Refusals}}
   <div class="group" id="scan-refusals">
-    <h3 class="group-head">{{template "status-icon" "failed"}}Files that the scan refused<span class="count">{{.RefusalCount}}</span></h3>
+    <h3 class="group-head">{{template "status-icon" "failed"}}Files that the scan refused or could not check<span class="count">{{.RefusalCount}}</span></h3>
     <p class="group-note">These files did not change and have no new review. Correct the cause; the next scan reads a file again after its size or time changes. A check that did not finish runs again in each scan.{{if gt .RefusalCount (len .Refusals)}} The list shows the first {{len .Refusals}} paths.{{end}}</p>
     <ul class="items">
       {{- range .Refusals}}
       <li class="item">{{template "status-icon" "failed"}}<div class="item-main"><p class="item-meta"><span class="path">{{.Path}}</span></p><p class="item-message">{{.Reason}}</p></div></li>
+      {{- end}}
+    </ul>
+  </div>
+  {{- end}}
+  {{- if .Links}}
+  <div class="group" id="scan-links">
+    <h3 class="group-head">{{template "status-icon" "skipped"}}Links that the scan skipped<span class="count">{{.LinkCount}}</span></h3>
+    <p class="group-note">The scan does not follow symbolic links, so it does not see music that is only behind a link. This is no error. To import that music, put the real folder or file into the source folder.{{if gt .LinkCount (len .Links)}} The list shows the first {{len .Links}} paths.{{end}}</p>
+    <ul class="items">
+      {{- range .Links}}
+      <li class="item">{{template "status-icon" "skipped"}}<div class="item-main"><p class="item-meta"><span class="path">{{.Path}}</span></p><p class="item-message">{{.Reason}}</p></div></li>
       {{- end}}
     </ul>
   </div>

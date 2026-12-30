@@ -478,7 +478,7 @@ func TestScanAnswerNamesWhatStoppedTheCheck(t *testing.T) {
 	s, reopen := testStore(t)
 	defer func() { s.Close() }()
 	in := func(name string) string { return filepath.Join(s.InputPath, name) }
-	if err := errors.Join(os.Symlink("z.flac", in("a.flac")), os.WriteFile(in("b.flac"), nil, 0), os.Mkdir(in("m"), 0700), os.WriteFile(in("z.flac"), []byte("no audio"), 0600)); err != nil {
+	if err := errors.Join(os.WriteFile(in("a.flac"), nil, 0), os.WriteFile(in("b.flac"), nil, 0), os.Mkdir(in("m"), 0700), os.WriteFile(in("z.flac"), []byte("no audio"), 0600)); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 2000 {

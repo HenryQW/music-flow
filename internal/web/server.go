@@ -274,6 +274,8 @@ type Page struct {
 	HoldFinal                                                                                 bool
 	Refusals                                                                                  []flow.ScanRefusal
 	RefusalCount                                                                              int
+	Links                                                                                     []flow.ScanRefusal
+	LinkCount                                                                                 int
 	Title, CSRF, Error, Notice                                                                string
 	InitialNote                                                                               string
 	Store, By                                                                                 string
@@ -996,6 +998,9 @@ func (s *Server) jobPage(csrf string, at int64) (Page, error) {
 	if p.Refusals, p.RefusalCount, e = s.store.ScanRefusals(500); e != nil {
 		return p, e
 	}
+	if p.Links, p.LinkCount, e = s.store.ScanLinks(500); e != nil {
+		return p, e
+	}
 	p.HintPage = 1
 	p.Lidarr, e = s.store.LidarrStatus()
 	p.LidarrHints = p.Lidarr.Hints[:min(50, len(p.Lidarr.Hints))]
@@ -1105,14 +1110,40 @@ func (s *Server) jobPageError(w http.ResponseWriter, r *http.Request, p Page, me
 	}
 	http.Error(w, fmt.Sprintf("%s Private staging check: %d immediate scan-*, check-*, lookup-* or fingerprint-* names; %d job-* names; incomplete: %t. Entries may be active or left over; ownership is unknown. Publication entries may also be held or archived. Do not remove publication staging; it may contain journal or retained evidence. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspection. Nothing was removed.", message, p.ScanStaging.Matches, p.ScanStaging.Publication, p.ScanStaging.Incomplete), http.StatusInternalServerError)
 }
+
+// skippedLinks names the links that a finished scan skipped. A saved answer
+// goes into an address, so it holds one short name.
+func skippedLinks(list []flow.ScanRefusal, total int) string {
+	if total == 0 {
+		return ""
+	}
+	name := list[0].Path
+	if len(name) > 200 {
+		name = strings.ToValidUTF8(name[:200], "") + " [truncated]"
+	}
+	if total == 1 {
+		return fmt.Sprintf(" It skipped 1 link: %s. Jobs shows the reason.", name)
+	}
+	return fmt.Sprintf(" It skipped %d links: %s and %d more. Jobs shows all with their reasons.", total, name, total-1)
+}
+
 func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := s.store.Scan(r.Context())
-	if refused, ok := e.(flow.ScanRefused); ok {
+	refused, isRefused := e.(flow.ScanRefused)
+	skipped := ""
+	if e == nil || isRefused {
+		list, total, err := s.store.ScanLinks(1)
+		if err != nil {
+			e, isRefused = err, false
+		}
+		skipped = skippedLinks(list, total)
+	}
+	if isRefused {
 		files := "1 file"
 		if refused.Files != 1 {
 			files = fmt.Sprintf("%d files", refused.Files)
 		}
-		http.Redirect(w, r, "/jobs?notice="+url.QueryEscape(fmt.Sprintf("The scan finished. It found %d new or changed files and refused %s. The list below shows refused files with their reasons. Nothing has been approved by this scan.", n, files)), 303)
+		http.Redirect(w, r, "/jobs?notice="+url.QueryEscape(fmt.Sprintf("The scan finished. It found %d new or changed files and refused %s.%s The list below shows refused files with their reasons. Nothing has been approved by this scan.", n, files, skipped)), 303)
 		return
 	}
 	if e != nil {
@@ -1131,7 +1162,7 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, p, status, "")
 		return
 	}
-	http.Redirect(w, r, "/review?notice="+url.QueryEscape(fmt.Sprintf("Directory discovery found %d new or changed files. Lidarr path observations are shown in Jobs. Nothing has been approved by this scan.", n)), 303)
+	http.Redirect(w, r, "/review?notice="+url.QueryEscape(fmt.Sprintf("Directory discovery found %d new or changed files.%s Lidarr path observations are shown in Jobs. Nothing has been approved by this scan.", n, skipped)), 303)
 }
 func id(r *http.Request) (int64, error) { return number(r, "id") }
 func number(r *http.Request, key string) (int64, error) {
