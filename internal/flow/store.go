@@ -530,6 +530,7 @@ type Store struct {
 	autoMatchCursor       int64
 	scanMu                sync.Mutex
 	retryFailedMu         sync.Mutex             // Admits one RetryFailed at a time.
+	service               context.Context        // Ends when Run must stop; nil before Run; protected by mu.
 	scanStoppedAt         string                 // Last file where a stopped pass kept the cursor, protected by scanMu.
 	refused               map[string]refusedFile // Refused sources by path, protected by scanMu.
 	scanWake              chan struct{}          // Wakes scheduled discovery after a scan intent acknowledgement.
@@ -3013,6 +3014,10 @@ func (s *Store) act(ctx context.Context, id int64, rev int, action string) error
 		}
 		if j.Pending == nil {
 			if e = checkOwned(s.output, j.Owned); e != nil {
+				// A copy that cannot be read now is no external change.
+				if j.State == "failed" && !errors.As(e, new(safetyHold)) {
+					return fmt.Errorf("the app cannot read a published copy (%w). Check the permissions and the storage, then select Check and retry", e)
+				}
 				j.State = "held"
 				j.Message = e.Error()
 				if saveErr := s.save(&j); saveErr != nil {
@@ -3572,6 +3577,9 @@ func (s *Store) Retain(id int64, rev int, seen []string) error {
 	return s.save(&j)
 }
 func (s *Store) Run(ctx context.Context) error {
+	s.mu.Lock()
+	s.service = ctx
+	s.mu.Unlock()
 	if !s.awaitStartup(ctx) {
 		return nil
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -244,7 +245,11 @@ func TestProcessingIntegrityFailures(t *testing.T) {
 						cause = "owned output changed or is missing: "
 					}
 				}
-				if got.State != state || !strings.HasPrefix(got.Message, stage+": ") || !strings.Contains(got.Message, cause) {
+				prefix := stage + ": "
+				if state == "failed" {
+					prefix = failureAdvice(fs.ErrPermission) + " Details: " + prefix
+				}
+				if got.State != state || !strings.HasPrefix(got.Message, prefix) || !strings.Contains(got.Message, cause) {
 					t.Fatal("integrity failure lost classification, cause or stage", got.State, got.Message)
 				}
 				want := before
@@ -345,7 +350,11 @@ func TestProcessingIntegrityCancelledOpenFailures(t *testing.T) {
 			if fault == "permission" {
 				state, cause = "failed", "permission denied"
 			}
-			if got.State != state || !strings.HasPrefix(got.Message, "Ownership check: check file integrity ") || !strings.Contains(got.Message, cause) {
+			prefix := "Ownership check: check file integrity "
+			if state == "failed" {
+				prefix = failureAdvice(fs.ErrPermission) + " Details: " + prefix
+			}
+			if got.State != state || !strings.HasPrefix(got.Message, prefix) || !strings.Contains(got.Message, cause) {
 				t.Fatal("cancelled context relabelled a real open failure", got.State, got.Message)
 			}
 			want := before

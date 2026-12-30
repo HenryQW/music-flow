@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -81,6 +82,24 @@ func TestJobsRetriesAllFailedTracks(t *testing.T) {
 		t.Fatal("a form without its token was accepted", w.Code)
 	}
 	form := url.Values{"csrf": {token.FindStringSubmatch(page)[1]}}
+	// The browser leaves the page at once; the retry continues.
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	r := httptest.NewRequestWithContext(gone, "POST", "/jobs/retry-failed", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
+	handler.ServeHTTP(httptest.NewRecorder(), r)
+	for id := int64(1); id <= 2; id++ {
+		j, err := s.Get(id)
+		if err != nil || j.State != "queued" {
+			t.Fatal("the closed page stopped the retry", j.State, err)
+		}
+		if _, err := s.ProcessOne(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, want := range []string{"Queued again with the saved approval: 2.", "No failed track needs a retry."} {
 		w := request("POST", "/jobs/retry-failed", form)
 		location, err := w.Result().Location()

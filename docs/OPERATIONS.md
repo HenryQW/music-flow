@@ -352,7 +352,7 @@ MusicBrainz can check embedded identifiers against the release layout and durati
 | One or more recordings, and the embedded one is not one of them | Manual matching is necessary. The attempt list names the recordings and the contradiction. |
 | A failed lookup or an invalid answer | Manual matching or a new attempt is necessary. |
 
-Without an embedded recording identifier, only one single confident recording matches. This matching approves nothing. The audio rule of automatic intake is stricter: it needs a confident score for the embedded recording and no other confident recording.
+When the embedded release, release track and recording are not complete, or MusicBrainz could not check them, more than one recording identifies nothing, also when the embedded one is among them. Without an embedded recording identifier, only one single confident recording matches. This matching approves nothing. The audio rule of automatic intake is stricter: it needs a confident score for the embedded recording and no other confident recording.
 
 MusicBrainz and iTunes can search track text. Search variants preserve imported tags and previously approved metadata. A shared title and artist can identify candidates for manual review. Establishing recording identity requires stronger evidence. Import completion, edition choice and permission to publish remain separate decisions.
 
@@ -1804,11 +1804,13 @@ Jobs shows how many tracks failed, on all pages, with one button: **Retry all fa
 | The source file changed | Back in Review, with the reason. The published copy stays. |
 | The saved approval does not belong to this source version | Back in Review, with the reason. |
 | Somebody changed or removed a published copy | Held, with the reason. The changed file stays. |
-| The source file is missing or unreadable, or a scan is running while the source file changed | Failed, with the text "Not retried:" and the reason. |
+| The source file or a published copy cannot be read, or the source file is missing | Failed, with the text "Not retried:", the reason and what to do. |
+| The source file changed, but the app cannot use the new file, or scans are running or on hold | Failed, with the text "Not retried:", the reason and what to do. |
+| The app cannot read the saved record | Unchanged. The answer counts it, and the service log names it. The other tracks continue. |
 
 A correction that you confirmed on a failed track or its release is an approval. The retry uses the corrected values. Held tracks are not part of this action, because each of them needs a decision.
 
-Each track is saved alone. A restart keeps the tracks that are already queued, and the others stay failed for the next press. A track that another action took in the meantime is left alone. A second press during a retry is refused, and a later press takes only tracks that are failed then. One press stops after two minutes and says how many tracks it did not check. While the worker is paused, the queued tracks wait.
+Each track is saved alone. The retry continues when you close or reload the page. A restart keeps the tracks that are already queued, and the others stay failed for the next press. A track that another action took in the meantime is left alone. A second press during a retry is refused, and a later press takes only tracks that are failed then. One press reads each source file and published copy completely, stops after two minutes and says how many tracks it did not check. A large number of failed tracks can need more than one press. While the worker is paused, the queued tracks wait.
 
 When a track fails, its message first says in plain words what is wrong and what to do, then gives the technical details.
 

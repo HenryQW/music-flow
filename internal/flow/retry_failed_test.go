@@ -2,11 +2,15 @@ package flow
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -150,7 +154,7 @@ func TestRetryFailedStopsAndContinues(t *testing.T) {
 	}
 	s.retryFailedMu.Lock()
 	defer s.retryFailedMu.Unlock()
-	if _, err := s.RetryFailed(t.Context()); err == nil || !strings.Contains(err.Error(), "already running") {
+	if _, err := s.RetryFailed(t.Context()); !errors.Is(err, ErrRetryRunning) {
 		t.Fatal(err)
 	}
 }
@@ -228,5 +232,70 @@ func TestRetryFailedLeavesTheRestAfterTheTimeLimit(t *testing.T) {
 	}
 	if n, err := s.FailedCount(); err != nil || n != 2 {
 		t.Fatal(n, err)
+	}
+}
+
+func TestRetryFailedKeepsTracksThatItCannotCheck(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	before := failedTracks(t, s, 4)
+	// 1: the new source file is no audio. 2: the copy cannot be read now.
+	// 3: the saved record is damaged. 4: unchanged.
+	if err := os.WriteFile(filepath.Join(s.InputPath, before[0].Source), []byte("no audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(s.OutputPath, before[1].Owned[0].Path)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE jobs SET body=json_set(body, '$.Attempt', 'damaged') WHERE id=3`); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := s.RetryFailed(t.Context()); err != nil || done != (RetriedJobs{Queued: 1, Refused: 2, Unusable: 1}) {
+		t.Fatal(done, err)
+	}
+	for id, want := range map[int64]string{1: "the source file changed, and the app cannot use the new file", 2: "the app cannot read a published copy"} {
+		if j := getJob(t, s, id); j.State != "failed" || !strings.HasPrefix(j.Message, "Not retried: "+want) || !reflect.DeepEqual(j.Owned, before[id-1].Owned) {
+			t.Errorf("job %d: %s: %s", id, j.State, j.Message)
+		}
+	}
+	if err := os.Chmod(locked, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := s.RetryFailed(t.Context()); err != nil || done != (RetriedJobs{Queued: 1, Refused: 1, Unusable: 1}) {
+		t.Fatal(done, err)
+	}
+}
+
+func TestRetryFailedStopsWithTheService(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	failedTracks(t, s, 2)
+	service, stop := context.WithCancel(t.Context())
+	stop()
+	if err := s.Run(service); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := s.RetryFailed(t.Context()); err != nil || done.Left == 0 {
+		t.Fatal("the end of the service did not stop the retry", done, err)
+	}
+}
+
+func TestFailureAdviceNamesTheCause(t *testing.T) {
+	killed := exec.Command("sh", "-c", "kill -KILL $$").Run()
+	exited := exec.Command("false").Run()
+	for want, err := range map[string]error{
+		"Replace it":             fmt.Errorf("x: %w", errFLACDamaged),
+		"disk is full":           fmt.Errorf("x: %w", syscall.ENOSPC),
+		"may not read or write":  fmt.Errorf("x: %w", fs.ErrPermission),
+		"storage reported":       fmt.Errorf("x: %w: Input/output error", exited),
+		"stopped the audio tool": fmt.Errorf("x: %w", killed),
+		"source file is good":    fmt.Errorf("%w: %w", errGoodSource, exited),
+		"Play the source file":   fmt.Errorf("x: %w", exited),
+		"technical fault":        errors.New("x"),
+	} {
+		if got := failureAdvice(err); !strings.Contains(got, want) {
+			t.Errorf("%v: %s", err, got)
+		}
 	}
 }

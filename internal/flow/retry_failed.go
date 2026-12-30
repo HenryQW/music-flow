@@ -3,7 +3,9 @@ package flow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"log"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -23,9 +25,14 @@ var retryFailedLimit = 2 * time.Minute
 // RetriedJobs counts what RetryFailed did with the failed jobs.
 type RetriedJobs struct {
 	Queued, Review, Held, Refused int
+	// Unusable counts the saved records that the app cannot read.
+	Unusable int
 	// Left counts the jobs that were not checked before the time limit.
 	Left int
 }
+
+// ErrRetryRunning refuses a second press; the first one continues.
+var ErrRetryRunning = errors.New("a retry of the failed tracks is already running. Refresh the tracks to see its result")
 
 // FailedCount counts the failed jobs on all pages.
 func (s *Store) FailedCount() (n int, err error) {
@@ -38,13 +45,14 @@ func (s *Store) FailedCount() (n int, err error) {
 // RetryFailed runs Check and retry for each failed job. It saves each job
 // alone, so an interruption leaves the other jobs failed and unchanged. A job
 // that another action took in the meantime is left alone. A job with a changed
-// source goes back to review through the normal scan of that file.
+// source goes back to review through the normal scan of that file. The end of
+// ctx or of the service stops it between two jobs.
 func (s *Store) RetryFailed(ctx context.Context) (done RetriedJobs, err error) {
 	if err = s.StartupValidationError(); err != nil {
 		return done, err
 	}
 	if !s.retryFailedMu.TryLock() {
-		return done, errors.New("a retry of the failed tracks is already running; reload Jobs to see its result")
+		return done, ErrRetryRunning
 	}
 	defer s.retryFailedMu.Unlock()
 	ids, err := s.failedIDs()
@@ -58,6 +66,15 @@ func (s *Store) RetryFailed(ctx context.Context) (done RetriedJobs, err error) {
 	}()
 	ctx, cancel := context.WithTimeout(ctx, retryFailedLimit)
 	defer cancel()
+	s.mu.Lock()
+	service := s.service
+	s.mu.Unlock()
+	if service != nil {
+		defer context.AfterFunc(service, cancel)()
+		if service.Err() != nil {
+			cancel()
+		}
+	}
 	for i, id := range ids {
 		state, err := "", ctx.Err()
 		if err == nil {
@@ -79,6 +96,8 @@ func (s *Store) RetryFailed(ctx context.Context) (done RetriedJobs, err error) {
 			done.Held++
 		case "failed":
 			done.Refused++
+		case "unusable":
+			done.Unusable++
 		}
 	}
 	return done, nil
@@ -108,6 +127,10 @@ func (s *Store) retryFailedJob(ctx context.Context, id int64) (string, error) {
 	s.mu.Lock()
 	j, err := s.get(id)
 	s.mu.Unlock()
+	if err != nil && databaseError(err) == nil {
+		log.Printf("retry of failed tracks: cannot use saved job %d: %v", id, err)
+		return "unusable", nil
+	}
 	if err != nil || j.State != "failed" {
 		return "", err
 	}
@@ -121,9 +144,9 @@ func (s *Store) retryFailedJob(ctx context.Context, id int64) (string, error) {
 			return "", ctx.Err()
 		}
 		if errors.Is(err, fs.ErrNotExist) {
-			refusal = errors.New("the source file is missing. Put it back, then retry")
+			refusal = errors.New("the source file is missing. Put it back, then select Check and retry")
 		} else if err != nil {
-			refusal = err
+			refusal = fmt.Errorf("the app cannot read the source file (%w). Check the permissions and the storage, then select Check and retry", err)
 		} else if hash != j.SourceHash {
 			refusal = s.reviewChangedSource(ctx, j.Source)
 		} else {
@@ -164,8 +187,19 @@ func (s *Store) reviewChangedSource(ctx context.Context, source string) error {
 		return errors.New("the source file changed, and a scan is running. A scan returns the track to review")
 	}
 	defer s.scanMu.Unlock()
-	_, err := s.scanFile(ctx, source, strings.ToLower(filepath.Ext(source)))
-	return err
+	err := s.holdInvalidLidarrReports()
+	if err == nil {
+		_, err = s.scanFile(ctx, source, strings.ToLower(filepath.Ext(source)))
+	}
+	switch {
+	case err == nil || databaseError(err) != nil:
+		return err
+	case errors.As(err, new(fileRefusal)):
+		return fmt.Errorf("the source file changed, and the app cannot use the new file (%w). Replace it with a good audio file; the next scan then returns the track to review", err)
+	case errors.Is(err, errScanHeld):
+		return fmt.Errorf("the source file changed, but scans are on hold (%w). Open Scan recovery; a scan after it returns the track to review", err)
+	}
+	return fmt.Errorf("the source file changed, but the check of the new file did not finish (%w). The next scan checks it again", err)
 }
 
 // failureAdvice says in plain words what is wrong and what a person can do.
@@ -178,8 +212,19 @@ func failureAdvice(err error) string {
 		return "The disk is full. Free some space, then select Check and retry."
 	case errors.Is(err, fs.ErrPermission), strings.Contains(text, "Permission denied"):
 		return "The app may not read or write a file. Correct the permissions, then select Check and retry."
+	case errors.Is(err, syscall.EIO), strings.Contains(text, "Input/output error"):
+		return "The storage reported a fault. Check the disk or the network share, then select Check and retry."
+	case errors.As(err, &exit) && stoppedBySignal(exit):
+		return "The system or the time limit stopped the audio tool. Check the free memory and the load, then select Check and retry."
+	case errors.Is(err, errGoodSource):
+		return "The source file is good, but the app could not write its copy. Check the free space and the storage, then select Check and retry."
 	case errors.As(err, &exit):
-		return "The audio tool could not process this file. Play the source file to its end. If it has a fault, replace it; the next scan then returns the track to review. If it is good, select Check and retry after the next update of the app."
+		return "The audio tool could not process this file. Play the source file to its end. If it has a fault, replace it; the next scan then returns the track to review. If it is good, check the free space and the storage, then select Check and retry."
 	}
 	return "The work stopped with a technical fault. Select Check and retry. If the same fault returns, read the details."
+}
+
+func stoppedBySignal(exit *exec.ExitError) bool {
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	return ok && status.Signaled()
 }

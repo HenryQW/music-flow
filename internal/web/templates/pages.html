@@ -220,7 +220,7 @@
   <div class="callout callout-warn" id="publication-block" role="status">{{template "icon" "warning"}}<div><p><strong>New publications wait.</strong> Reason: {{.Reason}}. Approved tracks stay queued and keep their approval. Other work continues.{{if .Final}} The service cannot repair this record. <a href="/jobs/capacity-hold?id={{.JobID}}">See what to do about job {{.JobID}}</a>.{{else if .JobID}} <a href="/jobs?around={{.JobID}}#job-{{.JobID}}">Resolve job {{.JobID}}</a> first.{{end}}</p></div></div>
   {{- end}}
   {{- if .FailedCount}}
-  <div class="callout callout-warn" id="retry-failed">{{template "icon" "warning"}}<div><p><strong>Failed tracks: {{.FailedCount}}.</strong> A retry checks each source file and published copy, then uses the saved approval again. A track with a changed source file goes back to review.</p><form method="post" action="/jobs/retry-failed"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="jobs-retry-failed" class="btn btn-secondary">Retry all failed tracks</button></form></div></div>
+  <div class="callout callout-warn" id="retry-failed">{{template "icon" "warning"}}<div><p><strong>Failed tracks: {{.FailedCount}}.</strong> A retry checks each source file and published copy, then uses the saved approval again. A track with a changed source file goes back to review.</p><form method="post" action="/jobs/retry-failed"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="jobs-retry-failed" class="btn btn-secondary" data-busy="Checking failed tracks…">Retry all failed tracks</button></form></div></div>
   {{- end}}
   {{- if .Refusals}}
   <div class="group" id="scan-refusals">

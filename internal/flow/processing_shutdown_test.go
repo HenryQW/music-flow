@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -218,7 +219,11 @@ func TestProcessingSourceCopyNonCancellationFailures(t *testing.T) {
 				t.Fatal("non-cancellation failure was not saved", ran, err)
 			}
 			got := mustJob(t, s)
-			if got.State != state || !strings.HasPrefix(got.Message, "Source copy:") || !strings.Contains(got.Message, cause) {
+			prefix := "Source copy:"
+			if state == "failed" {
+				prefix = failureAdvice(fs.ErrPermission) + " Details: " + prefix
+			}
+			if got.State != state || !strings.HasPrefix(got.Message, prefix) || !strings.Contains(got.Message, cause) {
 				t.Fatal("unrelated failure became a shutdown retry", got.State, got.Message)
 			}
 			want := before

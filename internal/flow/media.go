@@ -573,10 +573,10 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 			}
 			// The source is complete, so do not call it damaged here.
 			if errors.Is(e, errFLACDamaged) {
-				e = errors.New("the file is incomplete")
+				e = errors.New("the temporary file is incomplete")
 			}
 			if e != nil {
-				e = fmt.Errorf("the source audio is complete, but the conversion through a temporary file without its extra bytes failed: %w", e)
+				e = fmt.Errorf("%w: %w", errGoodSource, e)
 			}
 			if removeErr := os.Remove(clean); !errors.Is(removeErr, os.ErrNotExist) {
 				e = errors.Join(e, removeErr)

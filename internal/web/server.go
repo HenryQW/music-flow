@@ -1172,10 +1172,14 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 
 // retryFailed runs Check and retry for each failed track, on all pages.
 func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request, csrf string) {
-	done, e := s.store.RetryFailed(r.Context())
+	// A closed or reloaded page does not stop the retry. The end of the service does.
+	done, e := s.store.RetryFailed(context.WithoutCancel(r.Context()))
 	if e != nil {
 		p, pageErr := s.jobPage(csrf, 0)
 		message := fmt.Sprintf("The retry of the failed tracks stopped after %d queued tracks: %v", done.Queued, e)
+		if errors.Is(e, flow.ErrRetryRunning) {
+			message = humanize(e.Error()) + "."
+		}
 		if pageErr != nil {
 			s.jobPageError(w, r, p, message+" Cannot read jobs.")
 			return
@@ -1203,6 +1207,9 @@ func retriedNotice(done flow.RetriedJobs) string {
 	}
 	if done.Review+done.Held+done.Refused > 0 {
 		notice += " Each of these tracks shows its reason."
+	}
+	if done.Unusable > 0 {
+		notice += fmt.Sprintf(" Saved records that the app cannot read: %d. The service log names them.", done.Unusable)
 	}
 	if done.Left > 0 {
 		notice += fmt.Sprintf(" Not checked before the time limit: %d. Select Retry all failed tracks again.", done.Left)

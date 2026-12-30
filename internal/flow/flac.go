@@ -22,6 +22,9 @@ type flacAudio struct {
 
 var errFLACDamaged = errors.New("the decoded audio does not match the MD5 or the length in the FLAC header")
 
+// errGoodSource marks a failed conversion of a source that is proved complete.
+var errGoodSource = errors.New("the source audio is complete, but its conversion through a temporary lossless file failed")
+
 // readFLACAudio returns nil when the file is no plain FLAC file, or when its
 // header promises neither an MD5 nor a length.
 func readFLACAudio(path string) (*flacAudio, error) {
