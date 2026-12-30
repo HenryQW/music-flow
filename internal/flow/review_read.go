@@ -64,7 +64,7 @@ func matchDiffers(result []byte) string {
 	if len(result) == 0 || json.Unmarshal(result, &saved) != nil {
 		return ""
 	}
-	return strings.Join(saved.Song.Warnings(), " and ")
+	return saved.Song.Warning()
 }
 
 // ReviewListItem contains the fields the Review list displays. A nil Message

@@ -729,6 +729,7 @@ func openStoreGuarded(data, input, output string, asynchronous bool, beforeValid
  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, source TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS job_changes(id INTEGER PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS edition_capacity_holds(job INTEGER PRIMARY KEY, body_hash TEXT NOT NULL, cause TEXT NOT NULL DEFAULT '');
+` + jobStateIndex + `;
 ` + jobChangeTriggers + `
  CREATE TABLE IF NOT EXISTS discovery(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS lidarr_hints(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
@@ -796,7 +797,7 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
 	if _, e = s.db.Exec(reviewListSchema); e != nil {
 		return fail(e)
 	}
-	if _, e = s.db.Exec(autoMatchSchema); e != nil {
+	if _, e = s.db.Exec(autoMatchSchema + staleSongs); e != nil {
 		return fail(e)
 	}
 	if _, e = s.db.Exec(correctionLedgerSchema); e != nil {

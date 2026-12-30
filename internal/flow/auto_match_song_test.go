@@ -24,6 +24,14 @@ func TestAutoMatchSongComparesTheTags(t *testing.T) {
 	const duet = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"One & Two","joinphrase":" feat. ","artist":{"name":"One & Two"}},{"name":"Three","joinphrase":"","artist":{"name":"Three"}}]}`
 	const guests = `{"id":"` + mbRecording + `","title":"Song (No. 1)","artist-credit":[{"name":"Alpha","joinphrase":" feat. ","artist":{"name":"Alpha"}},{"name":"Beta","joinphrase":" & ","artist":{"name":"Beta"}},{"name":"Gamma","joinphrase":"","artist":{"name":"Gamma"}}]}`
 	const bracket = `{"id":"` + mbRecording + `","title":"Song (Live)","artist-credit":[{"name":"(G)Group","joinphrase":" feat. ","artist":{"name":"(G)Group"}},{"name":"Beta","joinphrase":"","artist":{"name":"Beta"}}]}`
+	one := func(title, more string) string {
+		return `{"id":"` + mbRecording + `","title":"` + title + `","artist-credit":[{"name":"Alpha","joinphrase":""}]` + more + `}`
+	}
+	plain, instrumental, remark, inTitle := one("Song", ""), one("Song (Instrumental)", ""), one("Song", `,"disambiguation":"live, 2001"`), one("Song (feat. Beta)", "")
+	const signs = `{"id":"` + mbRecording + `","title":"Don’t Stop… (It’s “Cafe”) – One","artist-credit":[{"name":"Beyoncé","joinphrase":" & "},{"name":"AC/DC","joinphrase":""}],"releases":[{"title":"Rock’n’Roll – Vol. 1"}]}`
+	const pair = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"甲一","joinphrase":"、"},{"name":"乙二","joinphrase":""}]}`
+	const joinedPair = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"甲一和乙二","joinphrase":""}]}`
+	const titleGuest = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"Alpha","joinphrase":" feat. "},{"name":"Beta","joinphrase":""}]}`
 	for _, tc := range []struct {
 		name, answer  string
 		title, artist []string
@@ -36,21 +44,43 @@ func TestAutoMatchSongComparesTheTags(t *testing.T) {
 		{"cover singer", answer, []string{"測試樂章"}, []string{"另一位歌手"}, "虚构合辑", "same differs differs same", "artist"},
 		{"another song", answer, []string{"另一首歌"}, []string{"合成樂隊"}, "", "differs same unknown same", "title"},
 		{"another song and singer", answer, []string{"另一首歌"}, []string{"另一位歌手"}, "", "differs differs unknown same", "title and artist"},
-		{"live version", answer, []string{"測試樂章 (Live)"}, []string{"合成樂隊"}, "第一張專輯", "similar same same same", ""},
-		{"extra singer in the file", answer, []string{"測試樂章"}, []string{"合成樂隊", "另一位歌手"}, "", "same similar unknown same", ""},
+		{"live version", answer, []string{"測試樂章 (Live)"}, []string{"合成樂隊"}, "第一張專輯", "similar same same same", "kind of recording"},
+		{"extra singer in the file", answer, []string{"測試樂章"}, []string{"合成樂隊", "另一位歌手"}, "", "same similar unknown same", "list of singers"},
 		{"no tags", answer, nil, nil, "", "unknown unknown unknown same", ""},
-		{"one text for all singers", duet, []string{"Song"}, []string{"One, Two feat. Three"}, "", "same similar unknown unknown", ""},
-		{"exact names", duet, []string{"Song"}, []string{"One & Two", "Three"}, "", "same similar unknown unknown", ""},
-		{"first singer only", duet, []string{"Song"}, []string{"One"}, "", "same similar unknown unknown", ""},
+		{"one text for all singers", duet, []string{"Song"}, []string{"One, Two feat. Three"}, "", "same same unknown unknown", ""},
+		{"exact names", duet, []string{"Song"}, []string{"One & Two", "Three"}, "", "same same unknown unknown", ""},
+		{"first singer only", duet, []string{"Song"}, []string{"One"}, "", "same similar unknown unknown", "list of singers"},
 		{"guests in brackets", guests, []string{"Song (No. 1)"}, []string{"Alpha (feat. Beta & Gamma)"}, "", "same same unknown unknown", ""},
 		{"guests in wide brackets", guests, []string{"Song (No.1)"}, []string{"Alpha（feat. Beta、Gamma）"}, "", "similar same unknown unknown", ""},
 		{"no space after feat.", guests, []string{"Song (No. 1) [feat. Beta]"}, []string{"Alpha feat.Beta × Gamma"}, "", "similar same unknown unknown", ""},
 		{"and for a sign", guests, []string{"Song"}, []string{"Alpha and Beta and Gamma"}, "", "similar same unknown unknown", ""},
 		{"another singer in the brackets", guests, []string{"Song (No. 2)"}, []string{"Delta (feat. Beta & Gamma)"}, "", "differs differs unknown unknown", "title and artist"},
-		{"another number", guests, []string{"Song (No. 12)"}, []string{"Alpha"}, "", "differs similar unknown unknown", "title"},
+		{"another number", guests, []string{"Song (No. 12)"}, []string{"Alpha"}, "", "differs similar unknown unknown", "title and list of singers"},
 		{"brackets in a name", bracket, []string{"Song (Live 2001)"}, []string{"(G)Group feat. Beta"}, "", "similar same unknown unknown", ""},
-		{"brackets in a name, two values", bracket, []string{"Song (Night)"}, []string{"(G)Group", "Beta"}, "", "differs same unknown unknown", "title"},
+		{"brackets in a name, two values", bracket, []string{"Song (Night)"}, []string{"(G)Group", "Beta"}, "", "differs same unknown unknown", "title and kind of recording"},
 		{"one right and one wrong singer", duet, []string{"Song"}, []string{"Three", "Four"}, "", "same differs unknown unknown", "artist"},
+		// Another way to write the same thing is no warning.
+		{"typographic signs", signs, []string{"Don't Stop... (It's \"Café\") - One"}, []string{"Beyonce", "AC/DC"}, "Rock'n'Roll - Vol. 1", "same same same unknown", ""},
+		{"wide signs", signs, []string{"Ｄｏｎ＇ｔ　Ｓｔｏｐ… （It's ＂Cafe\u0301＂） — One"}, []string{"BEYONCÉ", "ＡＣ／ＤＣ"}, "Rock’n’Roll — Vol. 1", "same same same unknown", ""},
+		{"singers with _", pair, []string{"Song"}, []string{"甲一_乙二"}, "", "same same unknown unknown", ""},
+		{"singers with |", pair, []string{"Song"}, []string{"甲一 | 乙二"}, "", "same same unknown unknown", ""},
+		{"singers with \\", pair, []string{"Song"}, []string{"甲一\\乙二"}, "", "same same unknown unknown", ""},
+		{"singers with a space", pair, []string{"Song"}, []string{"乙二 甲一"}, "", "same same unknown unknown", ""},
+		{"singers with 和", pair, []string{"Song"}, []string{"甲一和乙二"}, "", "same same unknown unknown", ""},
+		{"singers with spaces and 和", pair, []string{"Song"}, []string{"甲一 和 乙二"}, "", "same same unknown unknown", ""},
+		{"singers with 和 in the match", joinedPair, []string{"Song"}, []string{"乙二", "甲一"}, "", "same same unknown unknown", ""},
+		{"和 inside one name", pair, []string{"Song"}, []string{"甲一和丙三"}, "", "same differs unknown unknown", "artist"},
+		{"guest in the title", titleGuest, []string{"Song feat. Beta"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"guest in the title of the match", inTitle, []string{"Song"}, []string{"Alpha", "Beta"}, "", "similar same unknown unknown", ""},
+		{"another guest in the title", titleGuest, []string{"Song feat. Delta"}, []string{"Alpha"}, "", "similar differs unknown unknown", "artist"},
+		// Another version is no clear match.
+		{"instrumental match", instrumental, []string{"Song"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"伴奏 in the file", plain, []string{"Song (伴奏)"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"伴奏 for instrumental", instrumental, []string{"Song（伴奏）"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"remark of the match", remark, []string{"Song"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"live album in the file", remark, []string{"Song"}, []string{"Alpha"}, "Alpha: Live 2001", "same same unknown unknown", ""},
+		{"cover in the singer", plain, []string{"Song"}, []string{"Alpha (cover by Beta)"}, "", "same similar unknown unknown", "kind of recording"},
+		{"live in the name of the song", plain, []string{"Song"}, []string{"Alpha"}, "", "same same unknown unknown", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := Job{Duration: 201, Proposed: Metadata{Tags: map[string][]string{"TITLE": tc.title, "ARTIST": tc.artist, "ALBUM": {tc.album}}}}
@@ -158,7 +188,25 @@ func TestAutoMatchChecksOldMatchesAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := mustJob(t, s)
-	for id, body := range map[int64]string{j.ID: `{"Status":"matched"}`, 91: `{"Status":"matched","Song":{"ID":"x"}}`, 92: `{"Status":"exhausted"}`} {
+	left := func() (jobs string) {
+		t.Helper()
+		if err := s.db.QueryRow("SELECT COALESCE(group_concat(job),'') FROM (SELECT job FROM auto_match_results ORDER BY job)").Scan(&jobs); err != nil {
+			t.Fatal(err)
+		}
+		return jobs
+	}
+	policy := func(enabled bool) {
+		t.Helper()
+		_, revision, err := s.AutoMatchPolicy()
+		if err == nil {
+			err = s.SetAutoMatchEnabled(enabled, revision)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy(false)
+	for id, body := range map[int64]string{j.ID: `{"Status":"matched"}`, 91: `{"Status":"matched","Song":{"ID":"x"}}`, 92: `{"Status":"exhausted"}`, 93: fmt.Sprintf(`{"Status":"matched","Song":{"ID":"x","Rules":%d}}`, songRules)} {
 		status := "matched"
 		if id == 92 {
 			status = "exhausted"
@@ -167,12 +215,25 @@ func TestAutoMatchChecksOldMatchesAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A match without names goes at once. One with an earlier comparison stays
+	// readable while matching is off, because nothing would make it again.
+	s.Close()
+	s = reopen()
+	if got := left(); got != "91,92,93" {
+		t.Fatalf("matching off, left %q", got)
+	}
+	policy(true)
+	if got := left(); got != "92,93" {
+		t.Fatalf("matching on, left %q", got)
+	}
+	if _, err := s.db.Exec(`INSERT INTO auto_match_results VALUES(94,'t','matched',CAST('{"Status":"matched","Song":{"ID":"x"}}' AS BLOB),1,0,0,'')`); err != nil {
+		t.Fatal(err)
+	}
 	s.Close()
 	s = reopen()
 	defer s.Close()
-	var left string
-	if err := s.db.QueryRow("SELECT group_concat(job) FROM (SELECT job FROM auto_match_results ORDER BY job)").Scan(&left); err != nil || left != "91,92" {
-		t.Fatalf("left %q: %v", left, err)
+	if got := left(); got != "92,93" {
+		t.Fatalf("a start with matching on, left %q", got)
 	}
 	if k := mustJob(t, s); k.Revision != j.Revision || k.State != j.State {
 		t.Fatal("the migration changed a job")

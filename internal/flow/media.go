@@ -424,8 +424,9 @@ var lyricInfo = regexp.MustCompile(`^\[(?:ar|al|ti|au|by|offset|length|re|ve|ver
 
 // lyricHeader finds any header line, such as [tool:...]. Each program adds its
 // own keys, so this holds only above the first time code. Below it, a line in
-// brackets can be a part of the song.
-var lyricHeader = regexp.MustCompile(`^\[[A-Za-z#][A-Za-z0-9_-]{0,31}:[^\r\n]*\]$`)
+// brackets can be a part of the song. A key can have letters of any language,
+// such as [歌名:...], and then often a wide colon.
+var lyricHeader = regexp.MustCompile(`^\[[\p{L}#][\p{L}\p{M}\p{N}_-]{0,31}[:：][^\r\n]*\]$`)
 
 // Only a complete timed lyric selection is treated as an LRC sidecar.
 // LRC is the time-stamped lyric file format. Unknown text remains plain text.

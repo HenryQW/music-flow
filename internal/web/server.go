@@ -1503,7 +1503,7 @@ func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 		var err error
 		p.AutoMatch, err = s.store.AutoMatchStatus(j.ID)
 		if err == nil {
-			p.AutoChoices, err = s.store.AutoMatchChoices(j, p.AutoMatch)
+			p.AutoChoices, err = s.store.AutoMatchChoices(context.Background(), j, p.AutoMatch)
 		}
 		if err == nil && p.AutoMatch.Status != "" {
 			var enabled bool
@@ -1523,7 +1523,7 @@ func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 		}
 	}
 	if p.AutoMatch.Status == "matched" {
-		p.MatchWarning = strings.Join(p.AutoMatch.Song.Warnings(), " and ")
+		p.MatchWarning = p.AutoMatch.Song.Warning()
 	}
 	if j.State == "review" {
 		p.FutureDate = j.FutureDate(time.Now())

@@ -12,6 +12,7 @@ func TestTimedLyricsWithExtraHeaders(t *testing.T) {
 		"version":           "[ver:v1.0]\n[ar:甲]\n[ti:合成曲]\n[00:00.000]合成曲 (Live)\n[00:01.500]第一行",
 		"other headers":     "[id:$00000000]\n[tool:Synthetic editor 1.2]\n[total:183000]\n[00:00.000]合成曲 (Live)\n[00:01.500]第一行",
 		"text without key":  "[#:made by a tool]\n[kana:1:2]\n[00:00.000]合成曲 (Live)\n[00:01.500]第一行",
+		"Chinese keys":      "[歌名:合成曲]\n[歌手：甲]\n[编曲_2:乙]\n[00:00.000]合成曲 (Live)\n[00:01.500]第一行",
 		"spaces and marker": "\ufeff[ver:v1.0] \n \n[00:00.000]合成曲 (Live)\n  \n[00:01.500]第一行\n",
 		"late header":       "[00:00.000]合成曲 (Live)\n[offset:0]\n[00:01.500]第一行",
 	}
@@ -27,6 +28,7 @@ func TestTimedLyricsWithExtraHeaders(t *testing.T) {
 		"no time code":               "[ver:v1.0]\n第一行",
 		"sung line without a time":   "[ver:v1.0]\n[00:00.00]第一行\n第二行",
 		"text before the first time": "[ver:v1.0]\n第一行\n[00:00.00]第二行",
+		"Chinese section":            "[00:00.00]第一行\n[合唱:甲]\n[00:01.00]第二行",
 		"section in brackets":        "[00:00.00]第一行\n[Chorus: all together]\n[00:01.00]第二行",
 	} {
 		t.Run(name, func(t *testing.T) {

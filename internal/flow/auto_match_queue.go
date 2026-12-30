@@ -164,6 +164,9 @@ func (s *Store) SetAutoMatchEnabled(enabled bool, revision int64) error {
 		if _, err = tx.Exec("UPDATE auto_match_results SET attempts=0, due=0, stopped=0 WHERE status='retry' AND stopped=1"); err != nil {
 			return err
 		}
+		if _, err = tx.Exec(staleSongs); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err

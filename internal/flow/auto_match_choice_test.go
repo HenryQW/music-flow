@@ -54,7 +54,7 @@ func choices(t *testing.T, s *Store, j Job) []AutoMatchChoice {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := s.AutoMatchChoices(j, result)
+	list, err := s.AutoMatchChoices(t.Context(), j, result)
 	if err != nil {
 		t.Fatal(err)
 	}
