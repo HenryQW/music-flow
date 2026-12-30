@@ -169,7 +169,7 @@
     {{with .JobsProgress.Discovery}}
     <p class="scan-summary">
       <strong>Scan: {{.State}}</strong>
-      {{if ne .State "not started"}}<span>{{.Visited}} {{if eq .Visited 1}}path{{else}}paths{{end}} · {{if .Changed}}{{.Changed}} new or changed{{else}}no changes{{end}}{{if .Errors}} · {{.Errors}} errors{{end}}</span>{{end}}
+      {{if ne .State "not started"}}<span>{{.Visited}} {{if eq .Visited 1}}path{{else}}paths{{end}} · {{if .Changed}}{{.Changed}} new or changed{{else}}no changes{{end}}{{with .Refused}} · {{.}} refused{{end}}{{with .Failures}} · {{.}} {{if eq . 1}}error{{else}}errors{{end}}{{end}}</span>{{end}}
       {{with .Outputs}}{{if .State}}<span>Output check: {{.State}} · {{.Visited}} {{if eq .Visited 1}}job{{else}}jobs{{end}}{{if .Errors}} · {{.Errors}} errors{{end}}</span>{{end}}{{end}}
       {{if not .LastComplete.IsZero}}<span>Last complete <time datetime="{{.LastComplete.UTC.Format "2006-01-02T15:04:05Z"}}">{{.LastComplete.UTC.Format "2006-01-02 15:04 UTC"}}</time></span>{{end}}
     </p>

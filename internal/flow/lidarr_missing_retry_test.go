@@ -706,6 +706,11 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 				if !errors.Is(firstErr, errLidarrCleanupPersistence) || !errors.Is(firstErr, os.ErrPermission) || !strings.Contains(firstErr.Error(), "synthetic cleanup persistence failure") {
 					t.Fatalf("manual scan lost cleanup evidence: %v", firstErr)
 				}
+				// The first wake can meet the end of the manual scan and find it busy.
+				select {
+				case s.scanWake <- struct{}{}:
+				default:
+				}
 			}
 			var sawFailure, sawScheduledHold bool
 			timer := time.NewTimer(5 * time.Second)
@@ -720,6 +725,12 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 				case <-timer.C:
 					t.Fatalf("cleanup notification missing: failure=%t scheduled hold=%t", sawFailure, sawScheduledHold)
 				}
+			}
+			// The cleanup failure wakes the scheduler once more. Its pass must not
+			// overlap the later scan.
+			cancel()
+			if err := <-scheduledDone; err != nil {
+				t.Fatal(err)
 			}
 			if err := os.Chmod(staging, 0700); err != nil {
 				t.Fatal(err)
@@ -743,10 +754,6 @@ func TestLidarrCleanupFailureCannotBeRecorded(t *testing.T) {
 			}
 			if err := s.LidarrAction(before.ID, before.Revision, "dismiss"); err == nil {
 				t.Fatal("dismissal escaped unresolved cleanup")
-			}
-			cancel()
-			if err := <-scheduledDone; err != nil {
-				t.Fatal(err)
 			}
 			recovery, err := s.ScanRecovery()
 			if err != nil || len(recovery.Intents) != 1 {
