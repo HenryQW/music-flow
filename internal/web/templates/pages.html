@@ -221,7 +221,7 @@
   {{- end}}
   {{- if .Refusals}}
   <div class="group" id="scan-refusals">
-    <h3 class="group-head">{{template "status-icon" "failed"}}Files that the scan refused<span class="count">{{.RefusalCount}}</span></h3>
+    <h3 class="group-head">{{template "status-icon" "failed"}}Files that the scan refused or could not check<span class="count">{{.RefusalCount}}</span></h3>
     <p class="group-note">These files did not change and have no new review. Correct the cause; the next scan reads a file again after its size or time changes. A check that did not finish runs again in each scan.{{if gt .RefusalCount (len .Refusals)}} The list shows the first {{len .Refusals}} paths.{{end}}</p>
     <ul class="items">
       {{- range .Refusals}}

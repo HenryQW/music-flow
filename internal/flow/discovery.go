@@ -490,7 +490,11 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		return count, ScanRefused{d.Refused, d.Problem}
 	}
 	if d.Errors > 0 {
-		return count, errors.Join(fmt.Errorf("%d problems prevented a complete check; latest: %s; refused files: %d", d.Failures(), cmp.Or(d.Unchecked, d.Problem), d.Refused), broken)
+		problems := "1 problem"
+		if d.Failures() != 1 {
+			problems = fmt.Sprintf("%d problems", d.Failures())
+		}
+		return count, errors.Join(fmt.Errorf("%s prevented a complete check; latest: %s; refused files: %d", problems, cmp.Or(d.Unchecked, d.Problem), d.Refused), broken)
 	}
 	if renames.complete && len(renames.files) == attempted {
 		if err := s.linkScannedRenames(ctx, renames); err != nil {

@@ -99,7 +99,7 @@ func TestScanLinksBesideErrors(t *testing.T) {
 	}
 	before := s.Discovery().LastComplete
 	_, err = s.Scan(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "1 problems") || !strings.Contains(err.Error(), "b.flac") {
+	if err == nil || !strings.Contains(err.Error(), "1 problem prevented") || !strings.Contains(err.Error(), "b.flac") {
 		t.Fatalf("scan with a link and an unreadable file: %v", err)
 	}
 	if d := s.Discovery(); d.State != "error" || d.Links != 1 || !d.LastComplete.Equal(before) {
