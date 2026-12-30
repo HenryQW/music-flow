@@ -28,8 +28,31 @@ func TestAutoMatchIdentityEvidence(t *testing.T) {
 		}},
 		{"no audio configured", "matched", "edition remains unverified", func(j *Job) { j.AcoustID = nil }},
 		{"contradictory audio", "exhausted", "contradicts", func(j *Job) { j.AcoustID.Results[0].Recordings = []string{mbTrack} }},
-		{"ambiguous audio", "exhausted", "multiple confident", func(j *Job) { j.AcoustID.Results[0].Recordings = []string{mbTrack, mbRecording} }},
-		{"weak audio", "exhausted", "no confident", func(j *Job) { j.AcoustID.Results[0].Score = 0.89 }},
+		{"empty audio answer", "matched", "no confident", func(j *Job) { j.AcoustID.Results = nil }},
+		{"audio answer without recordings", "matched", "no confident", func(j *Job) { j.AcoustID.Results[0].Recordings = nil }},
+		{"weak audio", "matched", "no confident", func(j *Job) { j.AcoustID.Results[0].Score = 0.89 }},
+		{"empty audio answer without identifiers", "exhausted", "no confident", func(j *Job) {
+			j.AcoustID.Results = nil
+			delete(j.Proposed.Tags, "MUSICBRAINZ_ALBUMID")
+			delete(j.Proposed.Tags, "MUSICBRAINZ_RELEASETRACKID")
+			delete(j.Proposed.Tags, "MUSICBRAINZ_TRACKID")
+		}},
+		{"empty audio answer, wrong position", "exhausted", "Imported track conflicts", func(j *Job) {
+			j.AcoustID.Results = nil
+			j.Proposed.Tags["TRACKNUMBER"] = []string{"2"}
+		}},
+		{"several recordings, imported one included", "matched", "is one of them", func(j *Job) { j.AcoustID.Results[0].Recordings = []string{mbTrack, mbRecording} }},
+		{"several recordings, imported one missing", "exhausted", mbTrack + ", " + mbOther + ", which contradicts the imported recording identifier " + mbRecording, func(j *Job) {
+			j.AcoustID.Results[0].Recordings = []string{mbTrack, mbOther}
+		}},
+		{"several recordings, no identifiers", "exhausted", "multiple confident", func(j *Job) {
+			j.AcoustID.Results[0].Recordings = []string{mbTrack, mbRecording}
+			delete(j.Proposed.Tags, "MUSICBRAINZ_ALBUMID")
+			delete(j.Proposed.Tags, "MUSICBRAINZ_RELEASETRACKID")
+			delete(j.Proposed.Tags, "MUSICBRAINZ_TRACKID")
+		}},
+		{"invalid audio score", "exhausted", "invalid score", func(j *Job) { j.AcoustID.Results[0].Score = 2 }},
+		{"failed audio lookup", "exhausted", "lookup failed", func(j *Job) { j.AcoustID.Failure = "synthetic failure" }},
 		{"stale audio", "exhausted", "different source version", func(j *Job) { j.AcoustID.SourceHash = "another source" }},
 		{"conflicting aliases", "exhausted", "duplicate or ambiguous", func(j *Job) { j.Proposed.Tags["MUSICBRAINZ TRACK ID"] = []string{mbTrack} }},
 		{"wrong position", "exhausted", "Imported track conflicts", func(j *Job) { j.Proposed.Tags["TRACKNUMBER"] = []string{"2"} }},
@@ -45,6 +68,9 @@ func TestAutoMatchIdentityEvidence(t *testing.T) {
 			got, err := f.s.identifyAutoMatch(context.Background(), j)
 			if err != nil || got.Status != tc.want || !strings.Contains(got.Summary+strings.Join(got.Attempts, " "), tc.reason) {
 				t.Fatalf("result %+v, error %v; want %s / %s", got, err, tc.want, tc.reason)
+			}
+			if tc.want == "matched" && !reflect.DeepEqual(got.Candidates, []string{"MusicBrainz:" + mbRecording}) {
+				t.Fatalf("matched another recording: %v", got.Candidates)
 			}
 			if snapshot(t, f.s) != before {
 				t.Fatal("identity discovery changed jobs or files")
