@@ -1,0 +1,248 @@
+package flow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// AutoMatchSong names the recording of an automatic match and compares it with
+// the tags of the file. It is evidence for a person, never a field choice.
+type AutoMatchSong struct {
+	ID     string
+	Fields []AutoMatchField
+}
+
+// AutoMatchField is one value of the file beside the value of the match.
+type AutoMatchField struct {
+	Name, File, Match string
+	State             string // one of the matchField constants
+}
+
+const (
+	matchFieldSame    = "same"
+	matchFieldSimilar = "similar" // the same song or singer, written in another way
+	matchFieldDiffers = "differs"
+	matchFieldUnknown = "unknown" // one side has no value
+)
+
+// Warnings names the fields that make the match another song than the tags say:
+// the title and the artist. An album differs often, because a recording is on
+// many releases.
+func (m *AutoMatchSong) Warnings() []string {
+	var names []string
+	if m != nil {
+		for _, f := range m.Fields {
+			if f.State == matchFieldDiffers && (f.Name == "Title" || f.Name == "Artist") {
+				names = append(names, strings.ToLower(f.Name))
+			}
+		}
+	}
+	return names
+}
+
+// mbSong is the answer of a recording lookup. The artists carry their aliases,
+// so that a Latin spelling of a Chinese name is no difference.
+type mbSong struct {
+	ID, Title string
+	Length    *int64
+	Credit    []mbSongCredit `json:"artist-credit"`
+	Releases  []struct{ Title string }
+}
+
+type mbSongCredit struct {
+	Name, Joinphrase string
+	Artist           struct {
+		Name    string
+		Aliases []struct{ Name string }
+	}
+}
+
+func (c *MusicBrainz) song(ctx context.Context, id string) (mbSong, error) {
+	unreadable := &ProviderError{"MusicBrainz returned data that could not be read."}
+	body, err := c.get(ctx, "/ws/2/recording/"+id+"?"+url.Values{"inc": {"artist-credits releases aliases"}, "fmt": {"json"}}.Encode())
+	if err != nil {
+		return mbSong{}, err
+	}
+	var r mbSong
+	// A merged recording answers with its new identifier.
+	if json.Unmarshal(body, &r) != nil || !mbid.MatchString(r.ID) || !text(r.Title) || r.Length != nil && *r.Length < 0 || len(r.Credit) == 0 {
+		return mbSong{}, unreadable
+	}
+	for _, credit := range r.Credit {
+		if !text(credit.Name) || credit.Joinphrase != "" && !text(credit.Joinphrase) {
+			return mbSong{}, unreadable
+		}
+	}
+	for _, release := range r.Releases {
+		if !text(release.Title) {
+			return mbSong{}, unreadable
+		}
+	}
+	return r, nil
+}
+
+// artistSeparator splits the text of several artists. Both sides are split in
+// the same way, so a name that holds one of these signs still compares equal.
+var artistSeparator = regexp.MustCompile(`(?i)\s*[/;,&+、，；／＆]\s*|\s+(?:feat|ft|featuring|with|vs|x)\.?\s+`)
+
+func artistNames(values ...string) (names []string) {
+	for _, value := range values {
+		for _, name := range artistSeparator.Split(words(value), -1) {
+			if name = words(stripMatchBrackets(name)); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+// matchedSong looks up the recording and compares the file with it. e is the
+// checked release of the file tags, or nothing. It also answers for a failed
+// lookup, with less detail.
+func (s *Store) matchedSong(ctx context.Context, j Job, id string, e *Evidence) (*AutoMatchSong, error) {
+	r, err := s.MusicBrainz.song(ctx, id)
+	if err != nil {
+		var provider *ProviderError
+		if !errors.As(err, &provider) || e == nil || e.RecordingTitle == "" || e.RecordingArtist == "" {
+			return nil, err
+		}
+		r = mbSong{Title: e.RecordingTitle}
+		if e.Millis > 0 {
+			r.Length = &e.Millis
+		}
+		r.Credit = append(r.Credit, mbSongCredit{Name: e.RecordingArtist})
+	}
+	return compareSong(ctx, j, id, r, e)
+}
+
+func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (*AutoMatchSong, error) {
+	var credit strings.Builder
+	var credited [][]string // each artist of the match, with all known spellings
+	for _, c := range r.Credit {
+		credit.WriteString(c.Name + c.Joinphrase)
+		spellings := []string{words(c.Name), words(c.Artist.Name)}
+		for _, alias := range c.Artist.Aliases {
+			spellings = append(spellings, words(alias.Name))
+		}
+		credited = append(credited, spellings)
+	}
+	albums := make([]string, 0, len(r.Releases)+1)
+	if e != nil && e.ReleaseTitle != "" {
+		albums = append(albums, e.ReleaseTitle)
+	}
+	for _, release := range r.Releases {
+		if !slices.Contains(albums, release.Title) {
+			albums = append(albums, release.Title)
+		}
+	}
+	title, album := strings.Join(j.Proposed.Tags["TITLE"], " / "), strings.Join(j.Proposed.Tags["ALBUM"], " / ")
+	artists := j.Proposed.Tags["ARTIST"]
+	folded := scriptFold{}
+	texts := append([]string{title, r.Title, album}, albums...)
+	texts = append(texts, artistNames(artists...)...)
+	for _, spellings := range credited {
+		texts = append(texts, spellings...)
+	}
+	// Without the converter, Simplified and Traditional text can look different.
+	// That gives a warning too many, never one too few.
+	if err := folded.add(ctx, texts...); err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	compare := func(file, match string) string {
+		switch {
+		case words(file) == "" || words(match) == "":
+			return matchFieldUnknown
+		case same(folded.of(file), folded.of(match)):
+			return matchFieldSame
+		case autoTitlePlausible(folded.of(file), folded.of(match)):
+			return matchFieldSimilar
+		}
+		return matchFieldDiffers
+	}
+	song := &AutoMatchSong{ID: id}
+	song.Fields = append(song.Fields, AutoMatchField{"Title", title, r.Title, compare(title, r.Title)})
+
+	state := matchFieldUnknown
+	if names := artistNames(artists...); len(names) > 0 {
+		known := func(spellings []string, name string) bool {
+			return slices.ContainsFunc(spellings, func(v string) bool { return same(folded.of(v), folded.of(name)) })
+		}
+		// A credit such as "A & B" can be one artist or two, so the parts count too.
+		parts := append([][]string{}, credited...)
+		for _, spellings := range credited {
+			if split := artistNames(spellings[0]); len(split) > 1 {
+				for _, name := range split {
+					parts = append(parts, []string{name})
+				}
+				texts = append(texts, split...)
+			}
+		}
+		_ = folded.add(ctx, texts...)
+		found, missing := 0, 0
+		for _, name := range names {
+			if slices.ContainsFunc(parts, func(spellings []string) bool { return known(spellings, name) }) {
+				found++
+			} else {
+				missing++
+			}
+		}
+		absent := 0
+		for _, spellings := range credited {
+			if !slices.ContainsFunc(names, func(name string) bool { return known(spellings, name) }) {
+				absent++
+			}
+		}
+		whole := slices.ContainsFunc(credited, func(spellings []string) bool { return known(spellings, strings.Join(artists, " / ")) })
+		switch {
+		case whole && len(credited) == 1, missing == 0 && absent == 0:
+			state = matchFieldSame
+		case found > 0 && (missing == 0 || absent == 0):
+			state = matchFieldSimilar
+		default:
+			state = matchFieldDiffers
+		}
+	}
+	song.Fields = append(song.Fields, AutoMatchField{"Artist", strings.Join(artists, " / "), credit.String(), state})
+
+	field := AutoMatchField{Name: "Album", File: album, State: matchFieldUnknown}
+	if len(albums) > 0 {
+		best := 0
+		for _, want := range []string{matchFieldSame, matchFieldSimilar} {
+			if i := slices.IndexFunc(albums, func(v string) bool { return compare(album, v) == want }); i >= 0 {
+				best = i
+				break
+			}
+		}
+		field.Match, field.State = albums[best], compare(album, albums[best])
+		if more := len(albums) - 1; more > 0 {
+			field.Match += fmt.Sprintf(" (and %d more)", more)
+		}
+	}
+	song.Fields = append(song.Fields, field)
+
+	length := AutoMatchField{Name: "Duration", State: matchFieldUnknown}
+	if j.Duration > 0 {
+		length.File = clock(int64(j.Duration + 0.5))
+	}
+	millis := int64(0)
+	if r.Length != nil {
+		millis = *r.Length
+	}
+	if millis > 0 {
+		length.Match = clock((millis + 500) / 1000)
+		if j.Duration > 0 {
+			length.State = matchFieldDiffers
+			if durationWithin(millis, j.Duration, 3000) {
+				length.State = matchFieldSame
+			}
+		}
+	}
+	song.Fields = append(song.Fields, length)
+	return song, nil
+}

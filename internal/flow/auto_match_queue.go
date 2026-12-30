@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS auto_match_projection(job INTEGER PRIMARY KEY, token 
 CREATE TRIGGER IF NOT EXISTS auto_match_projection_update AFTER UPDATE OF body,id ON jobs BEGIN DELETE FROM auto_match_projection WHERE job=OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS auto_match_projection_delete AFTER DELETE ON jobs BEGIN DELETE FROM auto_match_projection WHERE job=OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS auto_match_projection_source AFTER UPDATE OF source ON jobs BEGIN DELETE FROM auto_match_projection WHERE job=OLD.id; UPDATE review_list SET waiting=NULL,item=NULL WHERE job=NEW.id; END;
-DELETE FROM auto_match_projection;`
+DELETE FROM auto_match_projection;
+-- A match from before the comparison with the file tags runs again. Its history stays.
+DELETE FROM auto_match_results WHERE status='matched' AND json_valid(CAST(body AS TEXT)) AND json_extract(CAST(body AS TEXT),'$.Song') IS NULL;`
 
 // autoMatchRules is part of the token of a saved result. A higher number makes
 // the matcher check waiting tracks again with changed rules.

@@ -56,12 +56,21 @@ func autoMatchActionState(status string, stopped bool) string {
 	return status
 }
 
+func matchDiffers(result []byte) string {
+	var saved AutoMatchResult
+	if len(result) == 0 || json.Unmarshal(result, &saved) != nil {
+		return ""
+	}
+	return strings.Join(saved.Song.Warnings(), " and ")
+}
+
 // ReviewListItem contains the fields the Review list displays. A nil Message
 // hides the message, including large diagnostics from an unsearched import.
 type ReviewListItem struct {
 	ID                            int64
 	Source, Title, Artists, Album string
 	MatchState                    string  `json:"-"`
+	MatchDiffers                  string  `json:"-"` // "title", "artist" or both, when the match is another song than the tags say
 	SavedInitial                  bool    `json:",omitempty"`
 	Message                       *string `json:",omitempty"`
 }
@@ -219,7 +228,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		item *ReviewListItem // nil for a validated entry
 	}
 	var changed []entry
-	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job) FROM jobs j JOIN review_list r ON r.job=j.id
+	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job), CASE WHEN a.status='matched' THEN a.body END FROM jobs j JOIN review_list r ON r.job=j.id
  LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IS NULL ORDER BY r.job DESC`)
 	if err != nil {
 		return 0, 0, 0, err
@@ -231,12 +240,12 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 	}()
 	for rows.Next() {
 		var id int64
-		var body []byte
+		var body, match []byte
 		var token, status, witness sql.NullString
 		var source string
 		var stopped sql.NullBool
 		var held bool
-		if err := rows.Scan(&id, &body, &token, &status, &stopped, &source, &witness, &held); err != nil {
+		if err := rows.Scan(&id, &body, &token, &status, &stopped, &source, &witness, &held, &match); err != nil {
 			return 0, 0, 0, err
 		}
 		var j Job
@@ -261,6 +270,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 			item := reviewListItem(&j)
 			if enabled && autoMatchEligible(j) && token.String == autoMatchToken(j) && j.ID == id && j.Source == source && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 				item.MatchState = autoMatchActionState(status.String, stopped.Bool)
+				item.MatchDiffers = matchDiffers(match)
 			}
 			changed = append(changed, entry{id, &item})
 		}
@@ -326,7 +336,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		// Validated entries between the oldest displayed key and the cursor are
 		// exactly the validated entries on this page.
 		args = append(args, page[len(page)-1].id)
-		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL THEN j.body END, CASE WHEN p.eligible=1 AND p.token=a.token THEN a.status END, a.stopped, j.source, a.witness`+query+
+		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL THEN j.body END, CASE WHEN p.eligible=1 AND p.token=a.token THEN a.status END, a.stopped, j.source, a.witness, CASE WHEN a.status='matched' THEN a.body END`+query+
 			` AND r.job>=? ORDER BY r.job DESC`, args...); err != nil {
 			return 0, 0, 0, err
 		}
@@ -346,7 +356,8 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		var status, witness sql.NullString
 		var source string
 		var stopped sql.NullBool
-		if err := rows.Scan(&summary, &body, &status, &stopped, &source, &witness); err != nil {
+		var match []byte
+		if err := rows.Scan(&summary, &body, &status, &stopped, &source, &witness, &match); err != nil {
 			return 0, 0, 0, err
 		}
 		var item ReviewListItem
@@ -361,6 +372,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		}
 		if enabled && status.Valid && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 			item.MatchState = autoMatchActionState(status.String, stopped.Bool)
+			item.MatchDiffers = matchDiffers(match)
 		}
 		visit(item)
 	}
