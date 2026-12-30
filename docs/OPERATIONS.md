@@ -920,8 +920,9 @@ A FLAC header can hold an MD5 and the length of the complete audio. Conversion c
 | --- | --- |
 | The MD5 agrees | The copy is made. Extra bytes after the last audio frame do not matter. |
 | The MD5 differs: the audio is damaged, or a part is missing | The job fails, and no copy is published. Replace the source file. |
-| The header holds no MD5, but the length | The checksum of each frame must be right, and the number of samples must agree with the header. Then the copy is made, also with extra bytes at the end. |
-| The header holds no MD5 and no length, or the FLAC audio is in an MP4 file | FFmpeg must decode the file without an error, and the checksum of each frame must be right. Whole missing frames cannot be found. |
+| The header holds no MD5, but the length | The checksum of each frame must be right, and the number of samples must agree with the header. Then the copy is made, also with extra bytes at the end. FFmpeg can replace a frame that has a damaged frame header with a repeat of the frame before it; the length then still agrees, and only an MD5 can find this. |
+| The header holds no length, for example because the encoder wrote to a pipe | The file is refused with "expected one audio stream, at most four hours and eight channels". Encode it again to a file. |
+| The FLAC audio is in an MP4 file | FFmpeg must decode the file without an error, and the checksum of each frame must be right. Whole missing frames cannot be found. |
 
 For a file with extra bytes, conversion first writes a temporary lossless file without them in private staging, checks it against the same header, and removes it afterwards.
 
