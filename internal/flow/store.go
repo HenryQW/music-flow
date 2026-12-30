@@ -858,7 +858,7 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
 			s.startupErr = s.removeInterruptedCopies()
 		}
 		if s.startupErr == nil {
-			s.removeSupersededStaging()
+			s.removeSupersededStaging(0)
 		}
 		close(s.startupDone)
 	}
@@ -3677,6 +3677,8 @@ func (s *Store) ProcessOne(ctx context.Context) (bool, error) {
 			succeeded = true
 		}
 		s.mu.Unlock()
+		// The verified copy now proves the unfinished files of earlier attempts.
+		s.removeSupersededStaging(job.ID)
 		return true, nil
 	}
 	s.mu.Lock()
