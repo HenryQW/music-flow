@@ -362,6 +362,8 @@ The comparison of the answers needs no language tag. It ignores bracketed text s
 
 Review shows the title and artist of each candidate. **Found but not offered** names each returned song that has the title of the file with another artist, or the artist and length of the file with another title, and gives the reason. It names at most 20 songs and counts the others. **Match history** gives the reason beside each song of the saved lists.
 
+When an app version changes the matching rules, waiting tracks are checked again, also those with a finished result. They leave Review until then. The provider request limits apply, so many tracks need some time. A list that was saved under earlier rules stays readable in **Match history**, but cannot be opened in Review; use the new list.
+
 Text comparison never converts saved values.
 
 Open a track from Jobs to see the matching result, candidates and attempted searches. **Match history** in Review shows each saved search, its source revision, provider, storefront, criteria and ordered supported results. Failed attempts retain any completed lists. Older records show when lists were not retained. Provider validation may omit unsupported or invalid rows; a full response limit can still hide further catalogue results.
@@ -912,15 +914,18 @@ Compatible AAC-LC and MP3 audio at 44,100 or 48,000 hertz with at most two chann
 
 ### FLAC sources and damaged audio
 
-A FLAC header can hold an MD5 of the complete decoded audio. Conversion computes the MD5 of the same decoded audio that goes into the copy, and compares the two:
+A FLAC header can hold an MD5 and the length of the complete audio. Conversion compares them with the same decoded audio that goes into the copy:
 
 | Source file | Result |
 | --- | --- |
 | The MD5 agrees | The copy is made. Extra bytes after the last audio frame do not matter. |
 | The MD5 differs: the audio is damaged, or a part is missing | The job fails, and no copy is published. Replace the source file. |
-| The header holds no MD5 | FFmpeg must decode the file without an error, and the checksum of each frame must be right. A file with extra bytes at the end is refused, because nothing proves that its audio is complete. |
+| The header holds no MD5, but the length | The checksum of each frame must be right, and the number of samples must agree with the header. Then the copy is made, also with extra bytes at the end. |
+| The header holds no MD5 and no length, or the FLAC audio is in an MP4 file | FFmpeg must decode the file without an error, and the checksum of each frame must be right. Whole missing frames cannot be found. |
 
-The same MD5 decides whether AcoustID gets a fingerprint of a file with extra bytes. Conversion never changes the source file. Sources in other formats must decode without an error.
+For a file with extra bytes, conversion first writes a temporary lossless file without them in private staging, checks it against the same header, and removes it afterwards.
+
+The same comparison decides whether AcoustID gets a fingerprint of a file with extra bytes. Conversion never changes the source file. Sources in other formats must decode without an error.
 
 At first publication, output mirrors the imported directories and filename stem. Only the audio extension can change. Rebuilds retain the recorded published stem and reuse saved approvals, artwork, lyric selection and corrections. Profile changes do not alter existing approvals or copies; select Rebuild explicitly. Rebuild never asks a provider; to ask iTunes for newer values, see [Metadata refresh](#metadata-refresh). Source changes at the same path return to review. Confirm the same recording and edition to carry the saved metadata forward, or record a different identity; see [Changed recording or edition](#changed-recording-or-edition). A changed source filename is a new scan entry. You can link it to the published track by hand; see [Link a new source to a published track](#link-a-new-source-to-a-published-track). Automatic upgrade association is not implemented.
 
@@ -1215,6 +1220,7 @@ The identity note on the approval form is optional: one person approves many tra
 A note stays necessary in these cases:
 
 - The source is a different recording or edition than the approved one.
+- A new source is linked to a published track.
 - The track reuses the edition evidence of another track.
 - A batch review approves the track.
 
