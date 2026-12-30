@@ -279,7 +279,7 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	if w := request("POST", "/scan", url.Values{"csrf": {csrf}}); w.Code != 303 {
 		t.Fatalf("finished scan with a refused file: %d", w.Code)
 	}
-	if page := request("GET", "/jobs", nil).Body.String(); !strings.Contains(page, "Scan: error") || !strings.Contains(page, "bad&lt;script&gt;.flac") || strings.Contains(page, "bad<script>.flac") {
+	if page := request("GET", "/jobs", nil).Body.String(); !strings.Contains(page, "Scan: complete") || !strings.Contains(page, "1 refused") || !strings.Contains(page, "bad&lt;script&gt;.flac") || strings.Contains(page, "bad<script>.flac") {
 		t.Fatal("scan error or escaped source path not shown")
 	}
 	if e := os.Remove(bad); e != nil {

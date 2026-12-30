@@ -357,6 +357,21 @@ func TestFinishedScanReportsRefusedFiles(t *testing.T) {
 	if refused, ok := err.(ScanRefused); n != 1 || !ok || refused.Files != 2 {
 		t.Fatalf("scan: %d %v", n, err)
 	}
+	finished := s.Discovery()
+	if finished.State != "complete" || finished.LastComplete.IsZero() || finished.Refused != 2 || !strings.Contains(finished.Problem, "b.flac") {
+		t.Fatalf("a finished scan shows as %+v", finished)
+	}
+	unread := filepath.Join(s.InputPath, "c.flac")
+	if err := os.WriteFile(unread, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	s.Scan(t.Context())
+	if d := s.Discovery(); d.State != "error" || !d.LastComplete.Equal(finished.LastComplete) {
+		t.Fatalf("a scan with an unread file shows as %+v", d)
+	}
+	if err := os.Remove(unread); err != nil {
+		t.Fatal(err)
+	}
 	digest = func(io.Reader) (string, error) { return "", errors.New("synthetic") }
 	defer func() { digest = digestReader }()
 	if _, err = s.db.Exec("CREATE TRIGGER broken BEFORE INSERT ON scan_refusals BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END"); err != nil {
@@ -454,5 +469,38 @@ func TestDamagedTagsAreRememberedRefusal(t *testing.T) {
 	}
 	if n := copies(); n != 1 {
 		t.Fatalf("%d copies, want 1", n)
+	}
+}
+
+// The last error of this traversal is an ordinary refused file, and a restart
+// comes between the cause and the end.
+func TestScanAnswerNamesWhatStoppedTheCheck(t *testing.T) {
+	s, reopen := testStore(t)
+	defer func() { s.Close() }()
+	in := func(name string) string { return filepath.Join(s.InputPath, name) }
+	if err := errors.Join(os.Symlink("z.flac", in("a.flac")), os.WriteFile(in("b.flac"), nil, 0), os.Mkdir(in("m"), 0700), os.WriteFile(in("z.flac"), []byte("no audio"), 0600)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2000 {
+		if err := os.WriteFile(in(filepath.Join("m", strconv.Itoa(i))), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Scan(t.Context()); !errors.Is(err, errScanPartial) {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = reopen()
+	_, err := s.Scan(t.Context())
+	if err == nil {
+		t.Fatal("the scan reports no error")
+	}
+	for _, want := range []string{"2 problems", `"b.flac": `, "permission denied", "refused files: 1"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the answer does not say %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "z.flac") {
+		t.Errorf("the answer names an ordinary refused file as the cause: %v", err)
 	}
 }

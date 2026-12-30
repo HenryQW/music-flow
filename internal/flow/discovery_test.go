@@ -567,8 +567,8 @@ func TestDiscoveryCursorKeepsFilenameBytesAcrossRestart(t *testing.T) {
 	if n, e := s.Scan(t.Context()); n != 1 || e == nil {
 		t.Fatal("valid Unicode file starved or errors hidden", n, e)
 	}
-	if d := s.Discovery(); d.State != "error" || d.Errors != 2 || d.Visited != 3 || !d.LastComplete.IsZero() || d.Cursor != "" {
-		t.Fatalf("failed traversal marked complete: %+v", d)
+	if d := s.Discovery(); d.State != "complete" || d.Errors != 2 || d.Refused != 2 || d.Visited != 3 || d.LastComplete.IsZero() || d.Cursor != "" {
+		t.Fatalf("finished traversal with refused files: %+v", d)
 	}
 	if j := mustJob(t, s); j.Source != "音.flac" || j.State != "review" || j.Approved != nil {
 		t.Fatal("wrong source persisted", j)
@@ -781,7 +781,7 @@ func TestPartialPassKeepsRefusalList(t *testing.T) {
 		t.Fatal(err)
 	}
 	list("a.flac")
-	if _, err := s.Scan(t.Context()); err == nil || s.Discovery().State != "error" {
+	if _, err := s.Scan(t.Context()); err == nil || s.Discovery().State != "complete" {
 		t.Fatalf("the traversal did not end: %v", err)
 	}
 	list("a.flac", "z.flac")

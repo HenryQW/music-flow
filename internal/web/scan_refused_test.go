@@ -47,10 +47,13 @@ func TestManualScanSaysThatItRefusedFiles(t *testing.T) {
 	}
 	page = httptest.NewRecorder()
 	handler.ServeHTTP(page, httptest.NewRequest("GET", w.Header().Get("Location"), nil))
-	for _, want := range []string{"The scan finished.", "refused 2 files", `<span class="path">a.flac</span>`, `<span class="path">b.flac</span>`} {
+	for _, want := range []string{"The scan finished.", "refused 2 files", "Scan: complete", "· 2 refused", "Last complete", `<span class="path">a.flac</span>`, `<span class="path">b.flac</span>`} {
 		if !strings.Contains(page.Body.String(), want) {
 			t.Errorf("the page does not say %q", want)
 		}
+	}
+	if strings.Contains(page.Body.String(), "2 errors") {
+		t.Error("the page shows refused files as errors")
 	}
 	if strings.Contains(page.Body.String(), "Action not completed") {
 		t.Error("the page says that the action did not complete")

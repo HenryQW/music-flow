@@ -29,16 +29,21 @@ const DiscoveryInterval = 5 * time.Minute
 
 // Discovery records a traversal, not import completion. Cursor is the last
 // attempted path in WalkDir order. Errors belong to the whole traversal.
-// Only a traversal that reaches its end without errors sets LastComplete.
-// Refused is the part of Errors that a file itself caused.
+// A traversal that reaches its end sets LastComplete, unless a check failed.
+// Refused is the part of Errors that a file itself caused. Unchecked is the
+// latest error of the other part.
 type Discovery struct {
 	State, Problem                 string
 	Cursor                         string `json:"-"`
 	Visited, Changed, Errors       int
 	Started, Updated, LastComplete time.Time
 	Outputs                        OutputDiscovery
-	Refused                        int `json:",omitempty"`
+	Refused                        int    `json:",omitempty"`
+	Unchecked                      string `json:",omitempty"`
 }
+
+// Failures counts the errors that are no refused files.
+func (d Discovery) Failures() int { return d.Errors - d.Refused }
 
 // JSON text replaces invalid UTF-8 bytes. Store the filesystem cursor as
 // bytes instead; the standard encoder preserves them with base64 encoding.
@@ -316,6 +321,11 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	}
 	refuse := func(rel string, e error) error {
 		problem(rel, e)
+		if errors.As(e, new(fileRefusal)) {
+			d.Refused++
+		} else {
+			d.Unchecked = d.Problem
+		}
 		_, err := s.db.Exec("INSERT OR REPLACE INTO scan_refusals(path, reason, traversal) VALUES(?, ?, ?)", []byte(rel), shorten(e.Error()), d.Started.UnixNano())
 		return err
 	}
@@ -387,9 +397,6 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 				fileErr = fmt.Errorf("the check of this file did not finish in time; slow storage or a very large file can cause this: %w", fileErr)
 			}
 			refusalErr = refuse(rel, fileErr)
-			if errors.As(fileErr, new(fileRefusal)) {
-				d.Refused++
-			}
 			if r, ok := s.refused[rel]; ok {
 				r.traversal = d.Started
 				s.refused[rel] = r
@@ -434,12 +441,16 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 		d.State = "partial"
 		if !errors.Is(e, errScanPartial) && outer.Err() == nil {
 			problem("Scan stopped", e)
+			d.Unchecked = d.Problem
 		}
-	case d.Errors > 0:
+	case d.Failures() > 0:
 		d.State, d.Cursor = "error", ""
-	case e == nil:
-		d.State, d.Cursor, d.Problem = "complete", "", ""
+	default:
+		d.State, d.Cursor = "complete", ""
 		d.LastComplete = time.Now().UTC()
+		if d.Refused == 0 {
+			d.Problem = ""
+		}
 	}
 	if saveErr := s.saveDiscovery(d); saveErr != nil {
 		return count, saveErr
@@ -447,11 +458,11 @@ func (s *Store) scanDirectory(outer context.Context) (int, error) {
 	if e != nil {
 		return count, errors.Join(e, broken)
 	}
-	if d.Errors > 0 && d.Refused == d.Errors && broken == nil {
+	if d.Refused > 0 && d.Failures() == 0 {
 		return count, ScanRefused{d.Refused, d.Problem}
 	}
 	if d.Errors > 0 {
-		return count, errors.Join(fmt.Errorf("scan has %d errors; latest: %s", d.Errors, d.Problem), broken)
+		return count, errors.Join(fmt.Errorf("%d problems prevented a complete check; latest: %s; refused files: %d", d.Failures(), cmp.Or(d.Unchecked, d.Problem), d.Refused), broken)
 	}
 	if renames.complete && len(renames.files) == attempted {
 		if err := s.linkScannedRenames(ctx, renames); err != nil {
