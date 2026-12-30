@@ -2,8 +2,8 @@ package flow
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
-	"path/filepath"
 
 	"go.senan.xyz/taglib"
 )
@@ -19,12 +19,14 @@ func (s *Store) SourceCover(id int64) (art []byte, mediaType string, err error) 
 	if j.Proposed.ArtworkBytes == 0 {
 		return nil, "", errors.New("the source file has no cover")
 	}
-	f, err := openRegularMetadata(s.input, j.Source)
+	f, err := openRegular(s.input, j.Source)
 	if err != nil {
 		return nil, "", withoutPath(err)
 	}
-	f.Close()
-	if art, err = taglib.ReadImage(filepath.Join(s.InputPath, j.Source)); err != nil {
+	defer f.Close()
+	// The tag library opens a path. This one is the file that is open here, also
+	// when another file or a link takes its place in the folder.
+	if art, err = taglib.ReadImage(fmt.Sprintf("/proc/self/fd/%d", f.Fd())); err != nil {
 		return nil, "", errors.New("the cover of the source file cannot be read")
 	}
 	if len(art) != j.Proposed.ArtworkBytes || artworkHash(art) != j.Proposed.ArtworkSHA256 {

@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // newDryRunAlbum makes a complete synthetic album in Review that passes each
@@ -116,5 +119,38 @@ func TestAutomationDryRunKeepsReadsWhenAJobChanges(t *testing.T) {
 	t.Logf("%d source reads in 5 discarded passes", total(reads))
 	if total(reads) > 2 {
 		t.Fatalf("%d source reads in 5 passes that a changed job discarded: %v", total(reads), reads)
+	}
+}
+
+// A dirty mapped page can change bytes without a new time or size, so a file
+// that a process can write is read each time.
+func TestAutomationReadsDoNotRememberAWritableFile(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	p := filepath.Join(s.InputPath, "mapped.bin")
+	if err := os.WriteFile(p, make([]byte, 64<<10), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), statWitnessKey{}, &statWitness{db: s.db, seen: map[string]earlyHash{}})
+	check := func(want []byte) {
+		t.Helper()
+		if got, _, err := scanHash(ctx, s.input, "mapped.bin"); err != nil || got != sha(want) {
+			t.Fatalf("the hash of earlier bytes was returned: %v", err)
+		}
+	}
+	check(make([]byte, 64<<10)) // Nobody writes: this read is remembered.
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	m, err := unix.Mmap(int(f.Fd()), 0, 64<<10, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Munmap(m)
+	for _, b := range []byte("XYZ") {
+		m[100] = b
+		check(m)
 	}
 }

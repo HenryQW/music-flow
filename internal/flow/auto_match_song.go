@@ -16,6 +16,9 @@ import (
 type AutoMatchSong struct {
 	ID     string
 	Fields []AutoMatchField
+	// Partial is the failure of the lookup when the names come from the checked
+	// release instead: no aliases and no other albums.
+	Partial string `json:",omitempty"`
 }
 
 // AutoMatchField is one value of the file beside the value of the match.
@@ -161,18 +164,24 @@ func bracketsDiffer(a, b string) bool {
 // lookup, with less detail.
 func (s *Store) matchedSong(ctx context.Context, j Job, id string, e *Evidence) (*AutoMatchSong, error) {
 	r, err := s.MusicBrainz.song(ctx, id)
+	partial := ""
 	if err != nil {
 		var provider *ProviderError
 		if !errors.As(err, &provider) || e == nil || e.RecordingTitle == "" || e.RecordingArtist == "" {
 			return nil, err
 		}
+		partial = clip(err.Error())
 		r = mbSong{Title: e.RecordingTitle}
 		if e.Millis > 0 {
 			r.Length = &e.Millis
 		}
 		r.Credit = append(r.Credit, mbSongCredit{Name: e.RecordingArtist})
 	}
-	return compareSong(ctx, j, id, r, e)
+	song, err := compareSong(ctx, j, id, r, e)
+	if song != nil {
+		song.Partial = partial
+	}
+	return song, err
 }
 
 func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (*AutoMatchSong, error) {

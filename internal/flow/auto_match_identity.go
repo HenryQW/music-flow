@@ -296,6 +296,9 @@ func (s *Store) identifyAutoMatch(ctx context.Context, j Job) (AutoMatchResult, 
 		if err := checkSource(); err != nil {
 			return AutoMatchResult{}, err
 		}
+		if song.Partial != "" {
+			attempts = append(attempts, "MusicBrainz recording: "+song.Partial)
+		}
 		return AutoMatchResult{Status: "matched", Summary: "Recording " + id + " matched; the edition remains unverified.", Attempts: attempts, Candidates: []string{"MusicBrainz:" + id}, Song: song}, nil
 	}
 	result, err := s.searchAutoMatch(ctx, j)

@@ -114,6 +114,24 @@ func TestAutoMatchWarnsOfAnotherSinger(t *testing.T) {
 	}
 }
 
+// The release of the file tags can name the song when the recording lookup
+// fails. A person must see that failure and what was not compared.
+func TestAutoMatchShowsAFailedRecordingLookup(t *testing.T) {
+	f := newDryRunFixture(t)
+	release := f.mb.reply
+	f.mb.respond(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.Contains(r.URL.Path, "/recording/") {
+			return release(w, r)
+		}
+		w.WriteHeader(500)
+		return true
+	})
+	got, err := f.s.identifyAutoMatch(t.Context(), mustJob(t, f.s))
+	if err != nil || got.Status != "matched" || got.Song == nil || got.Song.Partial == "" || !strings.Contains(strings.Join(got.Attempts, "\n"), "MusicBrainz recording: "+got.Song.Partial) {
+		t.Fatalf("%+v %+v %v", got, got.Song, err)
+	}
+}
+
 // Without its names, a match is no result: nobody could see a wrong singer.
 func TestAutoMatchNeedsTheNamesOfTheMatch(t *testing.T) {
 	f := newDryRunFixture(t)

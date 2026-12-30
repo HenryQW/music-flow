@@ -222,6 +222,22 @@ func TestSourceCoverShowsOnlyTheScannedPicture(t *testing.T) {
 	if got, _, err := s.SourceCover(j.ID); err == nil || got != nil {
 		t.Fatal("a picture that no scan checked was shown")
 	}
+	// Another folder at the path of the input is not the folder that the app opened.
+	writeTestArtwork(t, src, 16, 1)
+	moved := s.InputPath + "-moved"
+	if err := os.Rename(s.InputPath, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(src), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("another file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := s.SourceCover(j.ID); err != nil || !bytes.Equal(got, art) {
+		t.Fatalf("the cover does not come from the opened folder: %d bytes, %v", len(got), err)
+	}
+	src = filepath.Join(moved, j.Source)
 	outside := filepath.Join(t.TempDir(), "outside.flac")
 	if err := os.Rename(src, outside); err != nil {
 		t.Fatal(err)
@@ -231,6 +247,20 @@ func TestSourceCoverShowsOnlyTheScannedPicture(t *testing.T) {
 	}
 	if got, _, err := s.SourceCover(j.ID); err == nil || got != nil {
 		t.Fatal("a link was followed")
+	}
+}
+
+func TestSourceCoverOfEachFormat(t *testing.T) {
+	for _, ext := range []string{"m4a", "mp3", "wav"} {
+		s, _ := testStore(t)
+		art := writeTestArtwork(t, source(t, s, ext), 16, 1)
+		if n, err := s.Scan(t.Context()); err != nil || n != 1 {
+			t.Fatal(ext, n, err)
+		}
+		if got, _, err := s.SourceCover(mustJob(t, s).ID); err != nil || !bytes.Equal(got, art) {
+			t.Errorf("%s: %d bytes, %v", ext, len(got), err)
+		}
+		s.Close()
 	}
 }
 

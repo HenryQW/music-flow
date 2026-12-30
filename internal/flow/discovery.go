@@ -619,9 +619,10 @@ type statWitness struct {
 	// Startup collects rows and commits them in one transaction: one fsync, not one per file.
 	batch   bool
 	pending [][]any
-	// seen answers from memory on each file system and for new files too. Only
-	// the dry run and one pass of automatic intake use it: neither publishes
-	// bytes, and a publication reads its source again.
+	// seen answers from memory on each file system and for new files too, but not
+	// for a file that a process holds open for writing. Only the dry run and one
+	// pass of automatic intake use it: neither publishes bytes, and a publication
+	// reads its source again.
 	seen map[string]earlyHash
 }
 
@@ -659,8 +660,10 @@ func (w *statWitness) hash(ctx context.Context, root *os.Root, rel string, f *os
 		return w.saved(ctx, root, rel, f)
 	}
 	key := root.Name() + "\x00" + rel
+	// A writer that holds the file can change bytes without a new ctime.
+	writing := openForWriting(f)
 	if known, ok := w.seen[key]; ok {
-		if info, e := f.Stat(); e == nil && sameSource(known.info, info) {
+		if info, e := f.Stat(); e == nil && !writing && sameSource(known.info, info) {
 			if e := f.Close(); e != nil {
 				return "", nil, scanHashCloseError{fmt.Errorf("close hashed file: %w", e)}
 			}
@@ -669,7 +672,7 @@ func (w *statWitness) hash(ctx context.Context, root *os.Root, rel string, f *os
 		delete(w.seen, key)
 	}
 	hash, info, e := w.saved(ctx, root, rel, f)
-	if e == nil {
+	if e == nil && !writing {
 		w.seen[key] = earlyHash{hash, info}
 	}
 	return hash, info, e
