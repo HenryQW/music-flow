@@ -571,9 +571,20 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 			if e = decodeFLAC(ctx, src, io.Discard, "-map_metadata", "-1", "-c:a", "flac", "-n", clean); e == nil {
 				e = encode(clean)
 			}
+			// The source is complete, so do not call it damaged here.
+			if errors.Is(e, errFLACDamaged) {
+				e = errors.New("the file is incomplete")
+			}
+			if e != nil {
+				e = fmt.Errorf("the source audio is complete, but the conversion through a temporary file without its extra bytes failed: %w", e)
+			}
 			if removeErr := os.Remove(clean); !errors.Is(removeErr, os.ErrNotExist) {
 				e = errors.Join(e, removeErr)
 			}
+		}
+		// The first error is not the reason when a shutdown stopped these steps.
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
 		}
 	}
 	if e != nil {

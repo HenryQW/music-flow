@@ -5,13 +5,17 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go.senan.xyz/taglib"
 )
@@ -65,6 +69,12 @@ func TestFLACConversionUsesTheHeaderMD5(t *testing.T) {
 		return func(b []byte) []byte { return slices.Delete(b, frames[from], frames[to]) }
 	}
 	withoutLast := func(b []byte) []byte { return b[:frames[len(frames)-1]] }
+	// Two ID3v2 tags of 20 bytes, the second with a footer.
+	withID3 := func(b []byte) []byte {
+		first := append([]byte("ID3\x03\x00\x00\x00\x00\x00\x14"), make([]byte, 20)...)
+		second := append([]byte("ID3\x04\x00\x10\x00\x00\x00\x14"), make([]byte, 20)...)
+		return slices.Concat(first, second, []byte("3DI\x04\x00\x10\x00\x00\x00\x14"), b)
+	}
 	for _, tc := range []struct {
 		name, format string
 		change       []func([]byte) []byte
@@ -80,6 +90,9 @@ func TestFLACConversionUsesTheHeaderMD5(t *testing.T) {
 		{"cut", "s16", []func([]byte) []byte{func(b []byte) []byte { return b[:len(b)*2/3] }}, false},
 		{"cut in the last frame", "s16", []func([]byte) []byte{func(b []byte) []byte { return b[:len(b)-200] }}, false},
 		{"whole frames missing", "s16", []func([]byte) []byte{withoutFrames(20, 40)}, false},
+		{"after ID3 tags", "s16", []func([]byte) []byte{withID3}, true},
+		{"after ID3 tags, extra bytes at the end", "s16", []func([]byte) []byte{withID3, withTail}, true},
+		{"after ID3 tags, whole frames missing", "s16", []func([]byte) []byte{withoutFrames(20, 40), withID3}, false},
 		{"last frame missing", "s16", []func([]byte) []byte{withoutLast}, false},
 		{"no MD5, whole frames missing", "s16", []func([]byte) []byte{zeroMD5, withoutFrames(20, 40)}, false},
 		{"no MD5, one frame missing", "s16", []func([]byte) []byte{zeroMD5, withoutFrames(20, 21)}, false},
@@ -142,6 +155,66 @@ func TestFLACConversionUsesTheHeaderMD5(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A shutdown or a full disk in the steps for extra bytes says nothing about the source.
+func TestFLACExtraBytesStepsDoNotBlameTheSource(t *testing.T) {
+	encoder, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "source.flac")
+	b := append(syntheticFLAC(t, src, "s16"), 0x00, 0xff, 0xf8, 0xc9, 0x18, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0xff, 0xf0)
+	if err := os.WriteFile(src, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := readMetadata(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	render := func(t *testing.T, ctx context.Context, script string) error {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte("#!/bin/bash\n"+script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+":"+path)
+		dir := t.TempDir()
+		_, _, err := renderAudio(ctx, src, dir, m, Profiles[0])
+		if err == nil {
+			t.Fatal("the failed step was ignored")
+		}
+		if errors.Is(err, errFLACDamaged) || strings.Contains(err.Error(), "Replace the source") {
+			t.Fatal("a good source was called damaged:", err)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "clean.flac")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatal("the temporary file was left behind", statErr)
+		}
+		return err
+	}
+	t.Run("shutdown", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		started := filepath.Join(t.TempDir(), "started")
+		go func() {
+			for ctx.Err() == nil {
+				if _, err := os.Stat(started); err == nil {
+					cancel()
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		err := render(t, ctx, fmt.Sprintf("if [[ \" $* \" == *\" -max_error_rate \"* ]]; then touch %q; exec sleep 60; fi\nexec %q \"$@\"\n", started, encoder))
+		if !shutdownInterrupted(ctx, err) {
+			t.Fatal("the shutdown was reported as a failure:", err)
+		}
+	})
+	t.Run("temporary file cut", func(t *testing.T) {
+		err := render(t, t.Context(), fmt.Sprintf("%q \"$@\" || exit\nif [[ ${@: -1} == */clean.flac ]]; then truncate -s 200000 \"${@: -1}\"; fi\n", encoder))
+		if !strings.Contains(err.Error(), "temporary") {
+			t.Fatal("the error does not name the temporary file:", err)
+		}
+	})
 }
 
 func TestFLACFingerprintUsesTheHeaderMD5(t *testing.T) {

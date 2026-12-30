@@ -33,8 +33,15 @@ func readFLACAudio(path string) (*flacAudio, error) {
 	// "fLaC", the header of the first metadata block, then STREAMINFO.
 	var b [4 + 4 + 34]byte
 	at := int64(0)
-	if _, e = io.ReadFull(f, b[:10]); e == nil && string(b[:3]) == "ID3" {
-		at = 10 + int64(b[6]&0x7f)<<21 + int64(b[7]&0x7f)<<14 + int64(b[8]&0x7f)<<7 + int64(b[9]&0x7f)
+	// FFmpeg also skips each ID3v2 tag before the FLAC data.
+	for {
+		if _, e = f.ReadAt(b[:10], at); e != nil || string(b[:3]) != "ID3" {
+			break
+		}
+		at += 10 + int64(b[6]&0x7f)<<21 + int64(b[7]&0x7f)<<14 + int64(b[8]&0x7f)<<7 + int64(b[9]&0x7f)
+		if b[5]&0x10 != 0 {
+			at += 10 // footer
+		}
 	}
 	if e == nil {
 		_, e = f.ReadAt(b[:], at)
