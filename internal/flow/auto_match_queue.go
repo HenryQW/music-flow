@@ -189,11 +189,12 @@ func (s *Store) AutoMatchPolicy() (enabled bool, revision int64, err error) {
 	return
 }
 
-// AutoMatchStatus returns only current, source-bound search evidence.
+// AutoMatchStatus returns only current, source-bound search evidence. With
+// matching off, a finished result stays readable and nothing waits.
 func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	s.mu.Lock()
 	enabled, err := autoMatchEnabledQuery(s.db)
-	if err != nil || !enabled {
+	if err != nil {
 		s.mu.Unlock()
 		return AutoMatchResult{}, err
 	}
@@ -217,6 +218,9 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	err = s.db.QueryRow("SELECT token,body,witness FROM auto_match_results WHERE job=?", id).Scan(&token, &raw, &witness)
 	s.mu.Unlock()
 	if errors.Is(err, sql.ErrNoRows) || err == nil && token != autoMatchToken(j) {
+		if !enabled {
+			return AutoMatchResult{}, nil
+		}
 		return AutoMatchResult{Status: "pending"}, nil
 	}
 	if err != nil {
@@ -228,6 +232,9 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	}
 	if result.Status == "matched" || result.Status == "exhausted" {
 		current, witnessErr := s.automationFileWitness(j.Source)
+		if !enabled && (witnessErr != nil || current != witness) {
+			return AutoMatchResult{}, nil // The source changed. A later start checks it again.
+		}
 		if witnessErr != nil || current != witness {
 			s.mu.Lock()
 			_, err = s.db.Exec("DELETE FROM auto_match_results WHERE job=? AND token=? AND witness=?", id, token, witness)

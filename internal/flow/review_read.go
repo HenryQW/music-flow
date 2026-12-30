@@ -56,6 +56,9 @@ func autoMatchActionState(status string, stopped bool) string {
 	return status
 }
 
+// autoMatchFinished reports a result that stays useful while matching is off.
+func autoMatchFinished(status string) bool { return status == "matched" || status == "exhausted" }
+
 func matchDiffers(result []byte) string {
 	var saved AutoMatchResult
 	if len(result) == 0 || json.Unmarshal(result, &saved) != nil {
@@ -268,7 +271,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		total++
 		if (at == 0 || id <= at) && len(changed) <= 100 {
 			item := reviewListItem(&j)
-			if enabled && autoMatchEligible(j) && token.String == autoMatchToken(j) && j.ID == id && j.Source == source && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
+			if (enabled || autoMatchFinished(status.String)) && autoMatchEligible(j) && token.String == autoMatchToken(j) && j.ID == id && j.Source == source && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 				item.MatchState = autoMatchActionState(status.String, stopped.Bool)
 				item.MatchDiffers = matchDiffers(match)
 			}
@@ -370,7 +373,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		} else if err := json.Unmarshal(summary, &item); err != nil {
 			return 0, 0, 0, err
 		}
-		if enabled && status.Valid && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
+		if (enabled || autoMatchFinished(status.String)) && status.Valid && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 			item.MatchState = autoMatchActionState(status.String, stopped.Bool)
 			item.MatchDiffers = matchDiffers(match)
 		}

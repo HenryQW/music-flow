@@ -1,5 +1,5 @@
 {{define "manual-match"}}{{$l := .Job.Lookup}}{{$sel := .Job.Selection}}
-<section class="panel lookup" id="manual-match" aria-labelledby="match-heading" data-match-result="{{.MatchResult}}">
+<section class="panel lookup" id="manual-match" aria-labelledby="match-heading" data-match-result="{{.MatchResult}}">{{if not .AutoChoices}}<span id="match"></span>{{end}}
   <div class="panel-head"><h2 id="match-heading">Match manually</h2>
     <p>Search using a title and artist, or <a href="#metadata">enter metadata yourself</a>.</p>
   </div>

@@ -19,7 +19,13 @@ const recordingSearchLimit = 25
 type RecordingSearchResult struct {
 	ID, Title, Artist, Disambiguation string
 	Millis                            *int64
+	Video                             bool     `json:",omitempty"`
+	Albums                            []string `json:",omitempty"` // the first releases of the answer
+	MoreAlbums                        int      `json:",omitempty"`
 }
+
+// maxRecordingAlbums limits the releases that a result names.
+const maxRecordingAlbums = 3
 
 func (r RecordingSearchResult) Link() string { return "https://musicbrainz.org/recording/" + r.ID }
 
@@ -118,6 +124,8 @@ func readRecordingSearch(body []byte) ([]RecordingSearchResult, error) {
 			Length         *int64
 			Disambiguation *string
 			Credit         json.RawMessage `json:"artist-credit"`
+			Video          any
+			Releases       json.RawMessage
 		}
 		if json.Unmarshal(raw, &record) != nil || !mbid.MatchString(record.ID) || seen[record.ID] || !text(record.Title) || strings.TrimSpace(record.Title) == "" {
 			return bad
@@ -135,6 +143,22 @@ func readRecordingSearch(body []byte) ([]RecordingSearchResult, error) {
 				return bad
 			}
 			r.Disambiguation = *record.Disambiguation
+		}
+		// These two only help a person to compare. An odd value is no reason to
+		// refuse the whole answer.
+		r.Video = record.Video == true
+		var releases []struct{ Title any }
+		_ = json.Unmarshal(record.Releases, &releases)
+		for _, release := range releases {
+			title, _ := release.Title.(string)
+			if strings.TrimSpace(title) == "" || !text(title) || len(title) > 200 || slices.Contains(r.Albums, title) {
+				continue
+			}
+			if len(r.Albums) == maxRecordingAlbums {
+				r.MoreAlbums++
+				continue
+			}
+			r.Albums = append(r.Albums, title)
 		}
 		if len(record.Credit) > 0 && string(record.Credit) != "null" {
 			var credit strings.Builder
@@ -181,6 +205,12 @@ func readRecordingSearch(body []byte) ([]RecordingSearchResult, error) {
 		return nil, bad
 	}
 	encoded, err := json.Marshal(results)
+	if err == nil && len(encoded) > 64<<10 {
+		for i := range results {
+			results[i].Albums, results[i].MoreAlbums = nil, 0
+		}
+		encoded, err = json.Marshal(results)
+	}
 	if err != nil || len(encoded) > 64<<10 {
 		return nil, bad
 	}
@@ -449,12 +479,8 @@ func (s *Store) searchMusicBrainzRecordings(ctx context.Context, id int64, rev i
 	default:
 		p.Status, p.Results, p.ResultTitle, p.ResultArtist, p.ResultAt = "results", results, p.Title, p.Artist, time.Now().UTC()
 		p.ResultMethod, p.ResultImportedID = p.Method, p.ImportedID
-		current.discardConditionalTitleConversion()
 		p.ResultRevision, p.Selected, p.HistoryOmitted = current.Revision+1, nil, 0
-		current.DraftEditionReuse = nil
-		current.FirstChineseAlbumArtist, current.FirstChineseAlbumArtistPreview, current.FirstChineseAlbumArtistRequest = nil, nil, nil
-		current.DraftDate = nil
-		current.retireRecordingAlbumTitleConversion()
+		current.retireRecordingChoices()
 	}
 	current.decision = "MusicBrainz recording search attempt: " + p.Status + ". Discovery evidence only; no identity, metadata, files or queue changed."
 	if p.Selected != nil {

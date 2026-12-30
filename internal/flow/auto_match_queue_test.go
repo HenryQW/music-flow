@@ -158,7 +158,8 @@ func TestAutoQueueDurableRouting(t *testing.T) {
 	if err := s.SetAutoMatchEnabled(false, 1); err != nil {
 		t.Fatal(err)
 	}
-	if got := autoQueueStatus(t, s, first.ID); got.Status != "" {
+	// The finished result stays readable while matching is off.
+	if got := autoQueueStatus(t, s, first.ID); got.Status != "matched" {
 		t.Fatal(got)
 	}
 	s.Close()

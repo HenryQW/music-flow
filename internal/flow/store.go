@@ -1724,8 +1724,10 @@ func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, st
 			stage = p.name
 		}
 		matchState := ""
-		if enabled && autoMatchEligible(j) {
-			matchState = "pending"
+		if (enabled || autoMatchFinished(status.String)) && autoMatchEligible(j) {
+			if enabled {
+				matchState = "pending"
+			}
 			if token.Valid && j.ID == id && j.Source == source && token.String == autoMatchToken(j) {
 				if s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 					matchState = autoMatchActionState(status.String, stopped.Bool)

@@ -416,7 +416,7 @@
 
 {{define "review-row-action"}}
 {{if .SavedInitial}}<a class="btn btn-sm btn-secondary" href="/initial#initial-member-{{.ID}}">Select for batch<span class="visually-hidden"> {{.Track.Title}}</span></a>{{end}}
-<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if eq .MatchState "matched"}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#manual-match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{.Track.Title}}</span></a>
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if eq .MatchState "matched"}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{.Track.Title}}</span></a>
 {{end}}
 
 {{define "review-items"}}<ul class="items items-cards">
@@ -451,7 +451,7 @@
   <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}{{if .Job.Duration}}<span>Source {{clock (seconds .Job.Duration)}}</span>{{end}}</p>
   {{- end}}
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links">{{if $editor}}{{if .Job.CanLookup}}<a href="#manual-match">Match manually</a>{{end}}<a href="#metadata">Edit metadata</a><a href="#approval">Approval</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a>{{template "match-history-link" .Job}}{{if .Job.Replaces}}<a href="/link/cancel?id={{.Job.ID}}">Cancel source link…</a>{{end}}</p>
+  <p class="track-links">{{if $editor}}{{if .Job.CanLookup}}<a href="#match">Match manually</a>{{end}}<a href="#metadata">Edit metadata</a><a href="#approval">Approval</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a>{{template "match-history-link" .Job}}{{if .Job.Replaces}}<a href="/link/cancel?id={{.Job.ID}}">Cancel source link…</a>{{end}}</p>
   </div>
   {{template "source-cover" .Job}}
 </section>
@@ -519,7 +519,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 {{end}}
 {{end}}
 {{if or (not .Job.WrongMatch) .Job.Fresh}}
-<form method="post" action="/approve" class="approve" {{if .CanEditFieldPolicies}}data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}"{{end}}>
+<form method="post" action="/approve" class="approve" id="review-form" {{if .CanEditFieldPolicies}}data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}"{{end}}>
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   {{$earlyMatch := and .Job.CanLookup (not $sel) (ne .AutoMatch.Status "matched")}}
   {{if $earlyMatch}}
