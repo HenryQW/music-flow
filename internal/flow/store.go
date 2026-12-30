@@ -562,7 +562,9 @@ type Store struct {
 	// slots admits at most two on-request metadata jobs at once, whichever
 	// provider they ask, so concurrent requests cannot fill staging, exhaust
 	// processes or queue unbounded provider work.
-	slots          chan struct{}
+	slots chan struct{}
+	// dryRunReads remembers the sources that the dry run read. Only EvaluateAutomation uses it.
+	dryRunReads    map[string]earlyHash
 	dateRequests   map[int64]int64
 	albumRequests  map[int64]int64
 	databaseFailed atomic.Bool
@@ -3784,7 +3786,7 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 		if hash != j.ApprovedSourceHash {
 			return safetyHold{errors.New("approved source changed; scan and review again")}
 		}
-		s.removeEarlierStages(j.ID, filepath.Base(dir), hash)
+		s.removeEarlierStages(j.ID, src, hash)
 		enter("Audio preparation")
 		var selectedArtwork [][]byte
 		if j.Approved.CoverArt != nil {

@@ -63,6 +63,9 @@ func newDryRunFixture(t *testing.T) dryRunFixture {
 func (f dryRunFixture) serveRelease(position int, length int64) {
 	credit := []any{map[string]any{"name": "甲", "joinphrase": ""}}
 	f.mb.respond(func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasPrefix(r.URL.Path, "/ws/2/recording/") {
+			return false
+		}
 		track := map[string]any{"id": mbTrack, "position": position, "title": "合成曲", "length": length, "artist-credit": credit,
 			"recording": map[string]any{"id": mbRecording, "title": "合成曲", "artist-credit": credit}}
 		json.NewEncoder(w).Encode(map[string]any{"id": mbReleaseID, "title": "测试专辑", "artist-credit": credit, "release-group": map[string]string{"id": queueGroup},
@@ -1061,6 +1064,26 @@ func TestAutomationDryRunCountsLegacyEditionMember(t *testing.T) {
 	}
 	if reason := failedRules(evaluate(t, s, 1).Runs[0])[RuleEdition]; !strings.Contains(reason, "2 jobs, need exactly one") {
 		t.Fatalf("oversized edition member refusal = %q", reason)
+	}
+}
+
+// An item without album data blocks each release, but the text must not say
+// that the item belongs to the release of this track.
+func TestAutomationLidarrRuleNamesTheUnknownItem(t *testing.T) {
+	f := newDryRunFixture(t)
+	startDryRun(t, f.s)
+	for want, items := range map[string][]queueItem{
+		"1 queue item(s) without album data, so nobody can know if they belong to release group " + queueGroup + ": Unrelated download": {{"Unrelated download", ""}},
+		"Lidarr is still busy with release group " + queueGroup + ": 1 queue item(s): Wanted release":                                   {{"Wanted release", queueGroup}, {"Unrelated download", ""}},
+	} {
+		f.useLidarr(t, items)
+		got := failedRules(evaluate(t, f.s, 1).Runs[0])[RuleLidarrQueue]
+		if !strings.Contains(got, want) {
+			t.Errorf("reason %q, want %q", got, want)
+		}
+		if len(items) == 1 && strings.Contains(got, "still busy") {
+			t.Errorf("the text blames the release of the track: %q", got)
+		}
 	}
 }
 

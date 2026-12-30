@@ -356,6 +356,10 @@ func TestSupersededStagingRemovesUnfinishedConversions(t *testing.T) {
 	fill := func() {
 		stage("killed", map[string]string{"source.flac": string(good), "clean.flac": "cut", "partial.m4a": "cut"})
 		stage("source", map[string]string{"source.flac": string(good)})
+		stage("cut", map[string]string{"source.flac": string(good[:len(good)/2])})
+		stage("empty", map[string]string{"source.flac": ""})
+		// A cut copy that is no exact start of the approved source proves nothing.
+		stage("keep-cut", map[string]string{"source.flac": string(good[:len(good)/2]) + "\x00\x00"})
 		// These can hold the only copy of some bytes.
 		stage("keep-audio", map[string]string{"source.flac": string(good), "clean.flac": "cut", "audio.m4a": "external bytes"})
 		stage("keep-other", map[string]string{"source.flac": "another source", "clean.flac": "cut"})
@@ -385,10 +389,19 @@ func TestSupersededStagingRemovesUnfinishedConversions(t *testing.T) {
 	if j = runJob(t, s); j.State != "published" {
 		t.Fatal(j.State, j.Message)
 	}
+	if got := left(); !slices.Equal(got, []string{"keep-audio", "keep-cut", "keep-link", "keep-other", "keep-unknown"}) {
+		t.Fatalf("the retry kept %v", got)
+	}
 	fill()
 	s.removeSupersededStaging()
-	if got := left(); !slices.Equal(got, []string{"keep-audio", "keep-link", "keep-other", "keep-unknown"}) {
+	// Startup has no verified copy beside a cut one, so it proves nothing.
+	if got := left(); !slices.Equal(got, []string{"cut", "empty", "keep-audio", "keep-cut", "keep-link", "keep-other", "keep-unknown"}) {
 		t.Fatalf("startup kept %v", got)
+	}
+	// The owner sees what stays, with its size.
+	kept, bytes, err := s.StagedCopies()
+	if err != nil || len(kept) != 7 || kept[0].Job != j.ID || kept[0].Source != j.Source || kept[0].Bytes != int64(len(good)/2) || kept[1].Bytes != 0 || bytes < kept[0].Bytes {
+		t.Fatalf("shown copies %+v, %d bytes, %v", kept, bytes, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(staging, "job-"+strconv.FormatInt(j.ID, 10)+"-keep-audio", "audio.m4a")); err != nil || string(b) != "external bytes" {
 		t.Fatal("kept bytes changed", err)

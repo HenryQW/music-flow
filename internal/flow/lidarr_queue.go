@@ -89,10 +89,11 @@ type LidarrQueueCheck struct {
 	// queue item has its release group, or an item has no release group and
 	// can be the same import.
 	Busy bool
-	// Blocking counts the items that make the queue busy. Titles names the
-	// first ten of them for display.
-	Blocking int
-	Titles   []string
+	// Blocking counts the items that make the queue busy, and Unknown those of
+	// them without a release group. Titles names the first ten items of the
+	// release group, or the first ten unknown items when it has none.
+	Blocking, Unknown int
+	Titles            []string
 }
 
 // Check reads every page of Lidarr's queue, including items of unknown
@@ -124,6 +125,7 @@ type lidarrQueueSnapshot struct {
 func (s *lidarrQueueSnapshot) check(group string) LidarrQueueCheck {
 	blocks := func(item lidarrQueueItem) bool { return item.group == "" || item.group == group }
 	var check LidarrQueueCheck
+	var own, unknown []string
 	for i, item := range s.first {
 		if !blocks(item) {
 			if s.second == nil || !blocks(s.second[i]) {
@@ -131,12 +133,21 @@ func (s *lidarrQueueSnapshot) check(group string) LidarrQueueCheck {
 			}
 			item = s.second[i]
 		}
-		check.Blocking++
-		if len(check.Titles) < lidarrQueueTitles {
-			check.Titles = append(check.Titles, item.title)
+		if item.group == "" && s.second != nil && s.second[i].group == group {
+			item = s.second[i]
+		}
+		if item.group == "" {
+			unknown = append(unknown, item.title)
+		} else {
+			own = append(own, item.title)
 		}
 	}
+	check.Blocking, check.Unknown = len(own)+len(unknown), len(unknown)
 	check.Busy = check.Blocking > 0
+	if check.Titles = own; len(own) == 0 {
+		check.Titles = unknown
+	}
+	check.Titles = check.Titles[:min(len(check.Titles), lidarrQueueTitles)]
 	return check
 }
 

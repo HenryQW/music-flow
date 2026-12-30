@@ -294,6 +294,8 @@ func TestFailureAdviceNamesTheCause(t *testing.T) {
 		"Play the source file":   fmt.Errorf("x: %w", exited),
 		"not at the audio":       fmt.Errorf("x: %w: [flac @ ] Unknown attached picture mimetype: image/x.", exited),
 		"technical fault":        errors.New("x"),
+		// The message that the app shows has no memory address any more.
+		"cover picture in this file": fmt.Errorf("x: %w: %s", exited, toolAddress.ReplaceAllString("[mjpeg @ 0x55d0c0ffee] No JPEG data found in image", "]")),
 	} {
 		if got := failureAdvice(err); !strings.Contains(got, want) {
 			t.Errorf("%v: %s", err, got)

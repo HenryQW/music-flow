@@ -228,7 +228,7 @@ func failureAdvice(err error) string {
 }
 
 // pictureFault finds the messages of FFmpeg about embedded pictures.
-var pictureFault = regexp.MustCompile(`(?i)attached picture|picture type|picture metadata|\[(mjpeg|png|webp|gif|bmp|tiff) @`)
+var pictureFault = regexp.MustCompile(`(?i)attached picture|picture type|picture metadata|\[(mjpeg|png|webp|gif|bmp|tiff)( @|\])`)
 
 func stoppedBySignal(exit *exec.ExitError) bool {
 	status, ok := exit.Sys().(syscall.WaitStatus)
