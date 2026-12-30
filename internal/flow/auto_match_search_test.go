@@ -333,3 +333,73 @@ func TestAutoMatchLongTitleStillTriesCleanVariant(t *testing.T) {
 		t.Fatalf("searches %v, %v, result %+v, error %v", queries, itunes, result, err)
 	}
 }
+
+type syntheticSong struct {
+	title, artist string
+	millis        int
+}
+
+// serveSongs gives the same songs as the iTunes and the MusicBrainz answer.
+func serveSongs(s *Store, songs ...syntheticSong) *[]string {
+	var itunes, brainz []string
+	for i, song := range songs {
+		itunes = append(itunes, fmt.Sprintf(`{"wrapperType":"track","kind":"song","trackId":%d,"collectionId":2,"trackName":%q,"artistName":%q,"collectionName":"合成专辑","discNumber":1,"trackNumber":3,"trackTimeMillis":%d}`, i+1, song.title, song.artist, song.millis))
+		brainz = append(brainz, fmt.Sprintf(`{"id":"11111111-1111-4111-8111-%012d","title":%q,"length":%d,"artist-credit":[{"name":%q}]}`, i+1, song.title, song.millis, song.artist))
+	}
+	var queries []string
+	s.MusicBrainz.interval = 0
+	s.Catalogue.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		queries = append(queries, r.URL.Query().Get("term"))
+		return recordingSearchResponse(`{"results":[` + strings.Join(itunes, ",") + `]}`), nil
+	})
+	s.MusicBrainz.client.Transport = dispatchTransport(func(r *http.Request) (*http.Response, error) {
+		return recordingSearchResponse(fmt.Sprintf(`{"count":%d,"offset":0,"recordings":[%s]}`, len(brainz), strings.Join(brainz, ","))), nil
+	})
+	return &queries
+}
+
+func TestAutoMatchLooseTextIsOnlyACandidate(t *testing.T) {
+	const second = 1000
+	for _, tc := range []struct {
+		name          string
+		title, artist string
+		language      []string
+		answer        syntheticSong
+		status        string
+		reason        string // of a song that is not offered
+	}{
+		{"same text", "测试乐章", "合成乐队", nil, syntheticSong{"测试乐章", "合成乐队", 100 * second}, "matched", ""},
+		{"Traditional artist", "测试", "合成乐队", nil, syntheticSong{"测试", "合成樂隊", 100 * second}, "exhausted", ""},
+		{"Traditional title and artist", "测试乐章", "合成乐队", nil, syntheticSong{"測試樂章", "合成樂隊", 100 * second}, "exhausted", ""},
+		{"Simplified answer", "測試樂章", "合成樂隊", nil, syntheticSong{"测试乐章", "合成乐队", 100 * second}, "exhausted", ""},
+		{"Traditional answer with a live mark", "测试乐章", "合成乐队", nil, syntheticSong{"測試樂章 (LIVE)", "合成樂隊", 100 * second}, "exhausted", ""},
+		{"live mark on both sides", "测试乐章（Live）", "合成乐队", nil, syntheticSong{"測試樂章 (LIVE)", "合成樂隊", 100 * second}, "exhausted", ""},
+		{"live answer for a studio file", "测试乐章", "合成乐队", nil, syntheticSong{"测试乐章 (LIVE)", "合成乐队", 100 * second}, "exhausted", ""},
+		{"studio answer for a live file", "测试乐章 (Live)", "合成乐队", nil, syntheticSong{"测试乐章", "合成乐队", 100 * second}, "exhausted", ""},
+		{"another recording with the same title", "测试乐章", "合成乐队", nil, syntheticSong{"測試樂章", "合成樂隊", 160 * second}, "exhausted", ""},
+		{"cover version", "测试乐章", "合成乐队", nil, syntheticSong{"測試樂章", "翻唱歌手", 100 * second}, "exhausted", "the artist differs from the source"},
+		{"another title", "测试乐章", "合成乐队", nil, syntheticSong{"別的歌", "合成樂隊", 100 * second}, "exhausted", "the title differs from the source"},
+		{"Japanese source", "測試", "合成樂隊", []string{"ja"}, syntheticSong{"测试", "合成樂隊", 100 * second}, "exhausted", "the title differs from the source"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			serveSongs(s, tc.answer)
+			tags := map[string][]string{"TITLE": {tc.title}, "ARTIST": {tc.artist}, "ALBUM": {"合成专辑"}, "DISCNUMBER": {"1"}, "TRACKNUMBER": {"3"}}
+			if tc.language != nil {
+				tags["LANGUAGE"] = tc.language
+			}
+			got, err := s.searchAutoMatch(t.Context(), Job{Duration: 100, Proposed: Metadata{Tags: tags}})
+			if err != nil || got.Status != tc.status {
+				t.Fatalf("result %+v, error %v; want %s", got, err, tc.status)
+			}
+			want := []string{"MusicBrainz:11111111-1111-4111-8111-000000000001", "iTunes:HK:2:1"}
+			if tc.reason != "" {
+				want = nil
+			}
+			if !slices.Equal(got.Candidates, want) {
+				t.Fatalf("candidates %v, want %v", got.Candidates, want)
+			}
+		})
+	}
+}
