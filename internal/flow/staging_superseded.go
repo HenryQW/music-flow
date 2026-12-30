@@ -2,6 +2,7 @@ package flow
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
@@ -38,15 +39,34 @@ func (s *Store) removeSupersededStaging(only int64) {
 	if err != nil {
 		log.Printf("superseded publication staging check incomplete: %v", err)
 	}
+	early := map[int64]context.Context{}
 	for _, name := range names {
-		if id, ok := stageJobID(name); ok && (only == 0 || id == only) {
-			s.mu.Lock()
-			if j, err := s.get(id); err == nil && j.State == "published" {
-				s.removeSupersededStage(parent, name, j, "")
-			}
-			s.mu.Unlock()
+		id, ok := stageJobID(name)
+		if !ok || only != 0 && id != only {
+			continue
 		}
+		s.mu.Lock()
+		j, err := s.get(id)
+		s.mu.Unlock()
+		if err != nil || j.State != "published" {
+			continue
+		}
+		if early[id] == nil { // One read for each job, and it does not hold the store.
+			early[id] = s.earlySourceHash(id)
+		}
+		s.mu.Lock()
+		if j, err = s.get(id); err == nil && j.State == "published" {
+			s.removeSupersededStage(early[id], parent, name, j, "")
+		}
+		s.mu.Unlock()
 	}
+}
+
+// checkOriginal allows the removal of a private source copy only while the
+// input file still holds the approved bytes. The published copy can be lossy, so
+// without that file the private copy can be the last whole one.
+func (s *Store) checkOriginal(ctx context.Context, source, hash string) error {
+	return checkHashContext(ctx, s.input, source, hash, "the original file changed, so a private source copy can be the last one")
 }
 
 // removeEarlierStages removes the leftovers of earlier attempts of an active
@@ -70,7 +90,7 @@ func (s *Store) removeEarlierStages(id int64, copied, hash string) {
 		}
 		s.mu.Lock()
 		if j, err := s.get(id); err == nil && j.State == "active" && j.ApprovedSourceHash == hash {
-			s.removeSupersededStage(parent, name, j, filepath.Join(current, filepath.Base(copied)))
+			s.removeSupersededStage(context.Background(), parent, name, j, filepath.Join(current, filepath.Base(copied)))
 		}
 		s.mu.Unlock()
 	}
@@ -174,6 +194,8 @@ func openCutSource(parent, stage *os.File, name, verified string) (*os.File, fs.
 type StagedCopy struct {
 	Folder, Source string
 	Job, Bytes     int64
+	// Original says why the source copy in the folder can be the last whole one.
+	Original string
 }
 
 // StagedCopies lists the private folders of tracks that no work and no saved
@@ -216,7 +238,9 @@ func (s *Store) StagedCopies() (list []StagedCopy, total int64, err error) {
 			continue
 		}
 		files, readErr := stage.Readdirnames(scanStagingEntryLimit)
+		source := false
 		for _, f := range files {
+			source = source || strings.HasPrefix(f, "source.")
 			var st unix.Stat_t
 			if unix.Fstatat(int(stage.Fd()), f, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFREG {
 				copied.Bytes += st.Size
@@ -226,19 +250,38 @@ func (s *Store) StagedCopies() (list []StagedCopy, total int64, err error) {
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			return nil, 0, readErr
 		}
+		if source && jobErr == nil {
+			copied.Original = s.originalNote(j)
+		}
 		total += copied.Bytes
 		list = append(list, copied)
 	}
 	return list, total, nil
 }
 
+// originalNote reads no file content: each scan already compares it.
+func (s *Store) originalNote(j Job) string {
+	f, err := openRegular(s.input, j.Source)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "missing"
+	} else if err != nil {
+		return "not readable"
+	}
+	f.Close()
+	if j.ApprovedSourceHash != "" && j.SourceHash != j.ApprovedSourceHash {
+		return "changed"
+	}
+	return ""
+}
+
 // Only source.* copies with the approved hash, cut copies and unfinished conversions qualify: retained external
 // output keeps audio.*, lyrics.* or obsolete-* names, and a differing copy may be the only one left.
 // One rule covers a cut source copy and an unfinished audio.m4a: a verified copy of this job holds each byte.
+// Without a newer verified copy, the original must still be there, see checkOriginal.
 // Hold s.mu so no publication changes the job state between the check and the removal.
 // A cut source copy needs the path of a newer verified copy; a published job has none and passes nothing.
 // An unfinished audio.m4a needs the published copy, so only a published job qualifies.
-func (s *Store) removeSupersededStage(parent *os.File, name string, j Job, verified string) {
+func (s *Store) removeSupersededStage(ctx context.Context, parent *os.File, name string, j Job, verified string) {
 	if j.Pending != nil || j.ApprovedSourceHash == "" {
 		return
 	}
@@ -292,6 +335,12 @@ func (s *Store) removeSupersededStage(parent *os.File, name string, j Job, verif
 		defer held.Close()
 		copies[i] = info
 		size += info.Size()
+	}
+	if verified == "" {
+		if err = s.checkOriginal(ctx, j.Source, j.ApprovedSourceHash); err != nil {
+			log.Printf("kept publication staging %s: %v", name, err)
+			return
+		}
 	}
 	for i, f := range files {
 		if err = removeOwned(stage, f, copies[i]); err != nil {

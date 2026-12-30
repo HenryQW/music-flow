@@ -28,7 +28,7 @@ func TestAutoMatchSongComparesTheTags(t *testing.T) {
 		return `{"id":"` + mbRecording + `","title":"` + title + `","artist-credit":[{"name":"Alpha","joinphrase":""}]` + more + `}`
 	}
 	plain, instrumental, remark, inTitle := one("Song", ""), one("Song (Instrumental)", ""), one("Song", `,"disambiguation":"live, 2001"`), one("Song (feat. Beta)", "")
-	const signs = `{"id":"` + mbRecording + `","title":"Don’t Stop… (It’s “Cafe”) – One","artist-credit":[{"name":"Beyoncé","joinphrase":" & "},{"name":"AC/DC","joinphrase":""}],"releases":[{"title":"Rock’n’Roll – Vol. 1"}]}`
+	const signs = `{"id":"` + mbRecording + `","title":"Don’t Stop… (It’s “Cafe”) – One","artist-credit":[{"name":"Vélanté","joinphrase":" & "},{"name":"QX/ZT","joinphrase":""}],"releases":[{"title":"Rock’n’Roll – Vol. 1"}]}`
 	const pair = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"甲一","joinphrase":"、"},{"name":"乙二","joinphrase":""}]}`
 	const wa = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"甲一","joinphrase":"、"},{"name":"和田","joinphrase":""}]}`
 	const joinedPair = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"甲一和乙二","joinphrase":""}]}`
@@ -61,8 +61,8 @@ func TestAutoMatchSongComparesTheTags(t *testing.T) {
 		{"brackets in a name, two values", bracket, []string{"Song (Night)"}, []string{"(G)Group", "Beta"}, "", "differs same unknown unknown", "title and kind of recording"},
 		{"one right and one wrong singer", duet, []string{"Song"}, []string{"Three", "Four"}, "", "same differs unknown unknown", "artist"},
 		// Another way to write the same thing is no warning.
-		{"typographic signs", signs, []string{"Don't Stop... (It's \"Café\") - One"}, []string{"Beyonce", "AC/DC"}, "Rock'n'Roll - Vol. 1", "same same same unknown", ""},
-		{"wide signs", signs, []string{"Ｄｏｎ＇ｔ　Ｓｔｏｐ… （It's ＂Cafe\u0301＂） — One"}, []string{"BEYONCÉ", "ＡＣ／ＤＣ"}, "Rock’n’Roll — Vol. 1", "same same same unknown", ""},
+		{"typographic signs", signs, []string{"Don't Stop... (It's \"Café\") - One"}, []string{"Velante", "QX/ZT"}, "Rock'n'Roll - Vol. 1", "same same same unknown", ""},
+		{"wide signs", signs, []string{"Ｄｏｎ＇ｔ　Ｓｔｏｐ… （It's ＂Cafe\u0301＂） — One"}, []string{"VÉLANTÉ", "ＱＸ／ＺＴ"}, "Rock’n’Roll — Vol. 1", "same same same unknown", ""},
 		{"singers with _", pair, []string{"Song"}, []string{"甲一_乙二"}, "", "same same unknown unknown", ""},
 		{"singers with |", pair, []string{"Song"}, []string{"甲一 | 乙二"}, "", "same same unknown unknown", ""},
 		{"singers with \\", pair, []string{"Song"}, []string{"甲一\\乙二"}, "", "same same unknown unknown", ""},
@@ -94,6 +94,26 @@ func TestAutoMatchSongComparesTheTags(t *testing.T) {
 		{"concert album", remark, []string{"Song"}, []string{"Alpha"}, "The Concert in the Garden", "same same unknown unknown", ""},
 		{"live as a verb", remark, []string{"Song"}, []string{"Alpha"}, "The Way We Live", "similar same unknown unknown", "kind of recording"},
 		{"cover in the name of the song", one("Cover Me", `,"disambiguation":"cover"`), []string{"Cover Me"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"粤语 in the file", plain, []string{"Song (粤语)"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"粵語版 for Cantonese", one("Song", `,"disambiguation":"Cantonese"`), []string{"Song (粵語版)"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"language without the word version", one("Song (English version)", ""), []string{"Song (English)"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"language in the name of the song", one("English Rain", ""), []string{"English Rain"}, []string{"Alpha"}, "", "same same unknown unknown", ""},
+		{"other languages", one("Song (Japanese Ver.)", ""), []string{"Song (国语版)"}, []string{"Alpha"}, "", "differs same unknown unknown", "title and kind of recording"},
+		{"DJ版", plain, []string{"Song (DJ版)"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"DJ Mix for DJ版", one("Song (DJ Mix)", ""), []string{"Song (DJ版)"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"钢琴版 for Piano Version", one("Song (Piano Version)", ""), []string{"Song（钢琴版）"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"sped up", one("Song (Sped Up)", ""), []string{"Song"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"slowed", one("Song - Slowed + Reverb", ""), []string{"Song"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"Korean in Japanese text", one("Song (Korean Ver.)", ""), []string{"Song (韓国語版)"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"日本語バージョン", one("Song (Japanese Version)", ""), []string{"Song (日本語バージョン)"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"中文 for Chinese Ver.", one("Song (Chinese Ver.)", ""), []string{"Song (中文)"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"国 for Mandarin", one("Song (Mandarin Version)", ""), []string{"Song (国)"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"language without brackets", one("Song (English)", ""), []string{"Song English"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"language at the end of the name", one("Speak English (Live)", ""), []string{"Speak English"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"DJ with a name", plain, []string{"Song (DJ阿某版)"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"speed up", plain, []string{"Song (Speed Up Ver.)"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"solo piano", plain, []string{"Song (Solo Piano)"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"reprise", one("Song (Reprise)", ""), []string{"Song"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
 		{"guest in wide brackets", titleGuest, []string{"Song（feat. Beta）"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
 		{"guest in lenticular brackets", titleGuest, []string{"Song【feat. Beta】"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
 		{"guest named by with", titleGuest, []string{"Song (with Beta)"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},

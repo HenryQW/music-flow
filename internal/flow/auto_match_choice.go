@@ -25,6 +25,7 @@ type AutoMatchChoice struct {
 	// Kind and Singers say what the title and artist tags of the file do not
 	// agree with, such as a live version or one more singer.
 	Kind, Singers string
+	albums        []string
 }
 
 // AutoMatchChoices describes the candidates of a saved result from the provider
@@ -45,7 +46,7 @@ func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchRes
 		c := AutoMatchChoice{Key: key, Title: result.Names[key]}
 		c.Provider, _, _ = strings.Cut(key, ":")
 		if i := savedCandidate(searches, key); i >= 0 {
-			c.describe(searches[i], j.Proposed.Value("ALBUM"))
+			c.describe(searches[i])
 			c.Usable = j.canUseAutoMatch(searches[i], key)
 		}
 		if id, ok := strings.CutPrefix(key, "MusicBrainz:"); ok && mbid.MatchString(id) {
@@ -83,7 +84,8 @@ func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchRes
 	return choices, nil
 }
 
-// compareChoices notes how each candidate differs from the file. It removes no
+// compareChoices notes how each candidate differs from the file, and names the
+// album of the file when the candidate is on it. It removes no
 // candidate and changes no order.
 func compareChoices(ctx context.Context, j Job, choices []AutoMatchChoice) {
 	title, artists := strings.Join(j.Proposed.Tags["TITLE"], " / "), j.Proposed.Tags["ARTIST"]
@@ -95,7 +97,10 @@ func compareChoices(ctx context.Context, j Job, choices []AutoMatchChoice) {
 		}
 	}
 	add(file, title)
+	fileAlbum := j.Proposed.Value("ALBUM")
+	texts = append(texts, fileAlbum)
 	for _, c := range choices {
+		texts = append(texts, c.albums...)
 		add(fileSingers([]string{c.Artist}), c.Title)
 	}
 	compare, err := newMatchText(ctx, texts...)
@@ -105,6 +110,9 @@ func compareChoices(ctx context.Context, j Job, choices []AutoMatchChoice) {
 	named, said := titleKinds(append([]string{title}, artists...)...), saidKinds(append([]string{title}, j.Proposed.Tags["ALBUM"]...)...)
 	for i := range choices {
 		c := &choices[i]
+		if at := compare.index(c.albums, fileAlbum); at >= 0 {
+			c.Album, c.MoreAlbums = c.albums[at], 0
+		}
 		if c.Title == "" {
 			continue
 		}
@@ -113,7 +121,7 @@ func compareChoices(ctx context.Context, j Job, choices []AutoMatchChoice) {
 	}
 }
 
-func (c *AutoMatchChoice) describe(search AutoMatchSearch, album string) {
+func (c *AutoMatchChoice) describe(search AutoMatchSearch) {
 	for _, i := range search.ITunes {
 		if itunesCandidateKey(search.Store, i) == c.Key {
 			c.Provider, c.Title, c.Artist, c.Album, c.Millis, c.Link = "iTunes "+search.Store, i.Title, i.Artist, i.Album, i.Millis, i.TrackURL
@@ -132,8 +140,7 @@ func (c *AutoMatchChoice) describe(search AutoMatchSearch, album string) {
 			c.Millis = *r.Millis
 		}
 		if len(r.Albums) > 0 {
-			i := max(0, slices.IndexFunc(r.Albums, func(v string) bool { return same(v, album) }))
-			c.Album, c.MoreAlbums = r.Albums[i], len(r.Albums)-1+r.MoreAlbums
+			c.albums, c.Album, c.MoreAlbums = r.Albums, r.Albums[0], len(r.Albums)-1+r.MoreAlbums
 		}
 		return
 	}

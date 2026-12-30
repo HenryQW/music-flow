@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/HenryQW/music-flow/internal/flow"
 )
@@ -37,7 +38,7 @@ func TestReviewShowsAndUsesEachCandidate(t *testing.T) {
 	if at(`id="match"`) > at(`id="manual-match"`) || strings.Count(body, `id="match"`) != 1 || !strings.Contains(body, `<a href="#match">Match manually</a>`) {
 		t.Fatal("Match manually does not lead to the candidates")
 	}
-	for _, text := range []string{"Song &lt;b&gt;", "Album &lt;i&gt; and 2 more", "music video", "0:01", `form="review-form" name="auto_candidate" value="MusicBrainz:` + other + `"`} {
+	for _, text := range []string{"Song &lt;b&gt;", "Album &lt;i&gt; and 2 more", "music video", "0:01", `<p class="candidates-file"><strong>File</strong><span>`, `form="review-form" name="auto_candidate" value="MusicBrainz:` + other + `"`} {
 		at(text)
 	}
 	if strings.Contains(body, "Automatic matching is off") {
@@ -71,6 +72,18 @@ func TestReviewShowsAndUsesEachCandidate(t *testing.T) {
 	}
 	if o := j.RecordingObservation(); o == nil || o.Result.ID != other || j.Draft["TITLE"] != "Typed by hand" || j.State != "review" {
 		t.Fatalf("%+v %v", o, j.Draft)
+	}
+
+	// Both catalogues can have a chosen candidate. The approval panel says what counts.
+	if body = page(); !strings.Contains(body, "Chosen from MusicBrainz") || !strings.Contains(body, "does not use it, because its identity is not reviewed") || strings.Contains(body, "Two candidates are chosen") {
+		t.Fatal("the page does not say what the approval does with the MusicBrainz candidate")
+	}
+	j.Selected = &flow.Selection{SourceHash: j.SourceHash, At: time.Now().UTC(), UniqueTrack: true, Candidate: flow.Candidate{Store: "HK", CollectionID: 7, TrackID: 42, Title: "Other <title>", Artist: "Other artist", Disc: 1, Discs: 1, Track: 1, Tracks: 3, Millis: 1000}}
+	saveArrivalWebJob(t, f, j, false)
+	f.saveAutoMatch(t, result)
+	body = page()
+	if panel := at(`id="approval"`); at("Two candidates are chosen") < panel || at("Other &lt;title&gt;</span>, track 42: the approval saves it as evidence") < panel || at(`<a href="#chosen-candidates">`) > panel || strings.Count(body, `id="chosen-candidates"`) != 1 {
+		t.Fatal("the approval panel does not name both candidates")
 	}
 
 	// Without a candidate the same link leads to the search.

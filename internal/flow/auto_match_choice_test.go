@@ -199,7 +199,7 @@ func TestRecordingSearchReadsAlbumsAndVideo(t *testing.T) {
 		`"video":"odd","releases":{"title":1}`:   "false [] 0",
 		`"releases":[{"title":7},{"title":"A"}]`: "false [A] 0",
 	} {
-		r, err := readRecordingSearch([]byte(`{"count":1,"offset":0,"recordings":[{` + id + `,` + body + `}]}`))
+		r, err := readRecordingSearch(t.Context(), []byte(`{"count":1,"offset":0,"recordings":[{`+id+`,`+body+`}]}`), "")
 		if err != nil || len(r) != 1 || fmt.Sprint(r[0].Video, " ", r[0].Albums, " ", r[0].MoreAlbums) != want {
 			t.Errorf("%s: %+v %v", body, r, err)
 		}
@@ -269,5 +269,51 @@ func TestAutoMatchResultStaysWhenMatchingIsOff(t *testing.T) {
 	}
 	if got, err := s.AutoMatchStatus(j.ID); err != nil || got.Status != "" {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// MusicBrainz lists many albums. The one of the file is not lost among them.
+func TestCandidateNamesTheAlbumOfTheFile(t *testing.T) {
+	const answer = `{"count":1,"offset":0,"recordings":[{"id":"11111111-1111-4111-8111-111111111111","title":"Song","releases":[{"title":"A"},{"title":"B"},{"title":"C"},{"title":"D"},{"title":"測試專輯"}]}]}`
+	list, err := readRecordingSearch(t.Context(), []byte(answer), "测试专辑")
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := AutoMatchSearch{Provider: "MusicBrainz", Recordings: list}
+	for album, want := range map[string]string{"测试专辑": "測試專輯 0", "Another": "A 4"} {
+		s, j := choiceStore(t, map[string][]string{"ALBUM": {album}}, search)
+		if got := choices(t, s, j); len(got) != 1 || fmt.Sprint(got[0].Album, " ", got[0].MoreAlbums) != want {
+			t.Errorf("%s: %+v, want %s", album, got, want)
+		}
+	}
+}
+
+// Both choices can stand together, because some reviews need both. The approval
+// takes the fields from neither: it keeps the iTunes one and drops the other.
+func TestApprovalWithTwoChosenCandidates(t *testing.T) {
+	r := choiceRecording(1, "Song", "", 200)
+	song := Candidate{TrackID: 1, CollectionID: 5, Store: "US", Title: "Another title", Artist: "Artist", Album: "Album", Disc: 1, Discs: 1, Track: 1, Tracks: 1, Millis: 200000}
+	s, j := choiceStore(t, nil, AutoMatchSearch{Provider: "iTunes", Store: "US", ITunes: []Candidate{song}}, AutoMatchSearch{Provider: "MusicBrainz", Recordings: []RecordingSearchResult{r}})
+	s.Catalogue.client.Transport = dispatchTransport(func(*http.Request) (*http.Response, error) {
+		return recordingSearchResponse(`{"results":[{"wrapperType":"collection","collectionId":5,"collectionName":"Album","artistName":"Artist","trackCount":1},{"wrapperType":"track","kind":"song","trackId":1,"collectionId":5,"trackName":"Another title","artistName":"Artist","collectionName":"Album","discNumber":1,"discCount":1,"trackNumber":1,"trackCount":1,"trackTimeMillis":200000}]}`), nil
+	})
+	for _, key := range []string{"iTunes:US:5:1", "MusicBrainz:" + r.ID} {
+		if _, err := s.UseAutoMatchCandidate(t.Context(), j.ID, j.Revision, key, nil); err != nil {
+			t.Fatal(key, err)
+		}
+		j = mustJob(t, s)
+	}
+	for _, c := range choices(t, s, j) {
+		if !c.Chosen {
+			t.Fatalf("%+v", c)
+		}
+	}
+	m := metadata()
+	if err := s.Approve(j.ID, j.Revision, m, "", false, false, false, true, j.Profile); err != nil {
+		t.Fatal(err)
+	}
+	after := mustJob(t, s)
+	if after.Approved.Value("TITLE") != m.Value("TITLE") || after.Selected == nil || after.Selected.TrackID != 1 || after.RecordingSearch != nil || after.AcceptedRecordingIdentity != nil || strings.Contains(after.Message, r.ID) {
+		t.Fatalf("%+v", after)
 	}
 }

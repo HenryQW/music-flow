@@ -34,7 +34,7 @@ type AutoMatchField struct {
 
 // songRules is the version of the comparison. A saved match with an earlier one
 // is compared again, see staleSongs.
-const songRules = 2
+const songRules = 3
 
 // staleSongs removes the matches that an earlier comparison made, so that the
 // matcher makes them again. While matching is off they stay as they are.

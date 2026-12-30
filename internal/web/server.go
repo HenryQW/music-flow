@@ -480,7 +480,6 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 		return ""
 	}, "humanize": humanize, "fileSize": fileSize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel,
 		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
-		"seconds": func(f float64) int64 { return int64(f * 1000) },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
 		"label":   func(k string) string { return fieldText[k][0] },
@@ -2432,6 +2431,8 @@ func stateLabel(s string) string {
 var choiceFuncs = template.FuncMap{
 	"clock":        clock,
 	"lengthNote":   lengthNote,
+	"seconds":      func(f float64) int64 { return int64(f * 1000) },
+	"tagText":      func(j flow.Job, k string) string { return strings.Join(j.Proposed.Tags[k], " / ") },
 	"firstChoices": func(c []flow.AutoMatchChoice) []flow.AutoMatchChoice { return c[:min(shownChoices, len(c))] },
 	"moreChoices":  func(c []flow.AutoMatchChoice) []flow.AutoMatchChoice { return c[min(shownChoices, len(c)):] },
 	"autoChoice": func(p Page, c flow.AutoMatchChoice) any {

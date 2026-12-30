@@ -3675,9 +3675,10 @@ func (s *Store) ProcessOne(ctx context.Context) (bool, error) {
 	if e == nil {
 		// Publication and the completed row commit under one writer lock.
 		job.Pending = nil
+		early := s.earlySourceHash(job.ID)
 		s.mu.Lock()
 		if completed != nil {
-			s.cleanupStage(*completed, job.Source, job.ApprovedSourceHash)
+			s.cleanupStage(early, *completed, job.Source, job.ApprovedSourceHash)
 			succeeded = true
 		}
 		s.mu.Unlock()
