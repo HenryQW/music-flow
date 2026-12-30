@@ -149,11 +149,13 @@ func readRecordingSearch(body []byte) ([]RecordingSearchResult, error) {
 		r.Video = record.Video == true
 		var releases []struct{ Title any }
 		_ = json.Unmarshal(record.Releases, &releases)
+		listed := map[string]bool{}
 		for _, release := range releases {
 			title, _ := release.Title.(string)
-			if strings.TrimSpace(title) == "" || !text(title) || len(title) > 200 || slices.Contains(r.Albums, title) {
+			if strings.TrimSpace(title) == "" || !text(title) || len(title) > 200 || listed[title] {
 				continue
 			}
+			listed[title] = true
 			if len(r.Albums) == maxRecordingAlbums {
 				r.MoreAlbums++
 				continue

@@ -63,10 +63,13 @@ func plainText(value string) string {
 
 // matchText compares texts of one page or one match. Simplified and Traditional
 // text is equal after add.
-type matchText struct{ folded scriptFold }
+type matchText struct {
+	folded    scriptFold
+	knownText map[string]string
+}
 
 func newMatchText(ctx context.Context, values ...string) (matchText, error) {
-	m := matchText{scriptFold{}}
+	m := matchText{scriptFold{}, map[string]string{}}
 	plain := make([]string, 0, len(values))
 	for _, v := range values {
 		plain = append(plain, plainText(v))
@@ -74,13 +77,24 @@ func newMatchText(ctx context.Context, values ...string) (matchText, error) {
 	return m, m.folded.add(ctx, plain...)
 }
 
-func (m matchText) of(value string) string { return m.folded.of(plainText(value)) }
+func (m matchText) of(value string) string {
+	text, ok := m.knownText[value]
+	if !ok {
+		text = m.folded.of(plainText(value))
+		m.knownText[value] = text
+	}
+	return text
+}
 
 // openGuests is the end of a title that names guests without brackets.
 var openGuests = regexp.MustCompile(`(?i)\s(?:feat|ft)(?:\.|\s)\s*.+$|(?i)\sfeaturing\s.+$`)
 
-// guestName is a guest in a title. A bracket such as "(With You)" names nobody.
-var guestName = regexp.MustCompile(`(?i)[\s(\[](?:(?:feat|ft)(?:\.\s*|\s+)|featuring\s+)([^()\[\]]+)`)
+// guestName is a guest in a title. withName can be a guest too, but a bracket
+// such as "(With You)" names nobody, so it only confirms a singer.
+var (
+	guestName = regexp.MustCompile(`(?i)[\s(（\[［【](?:(?:feat|ft)(?:\.\s*|\s+)|featuring\s+)([^()（）\[\]［］【】]+)`)
+	withName  = regexp.MustCompile(`(?i)[(（\[［【]\s*with\s+([^()（）\[\]［］【】]+)`)
+)
 
 // title compares two titles outside the names of guests.
 func (m matchText) title(file, match string) string {
@@ -108,9 +122,9 @@ type recordingKind struct {
 }
 
 var recordingKinds = []recordingKind{
-	{"instrumental", regexp.MustCompile(`\binstrumentals?\b|\binst\b|\boff vocal\b|\bkaraoke\b|伴奏|纯音乐|純音樂|卡拉ok|カラオケ`)},
+	{"instrumental", regexp.MustCompile(`\binstrumentals?\b|\binst\b|\boff[ -]vocal\b|\bkaraoke\b|伴奏|纯音乐|純音樂|卡拉ok|カラオケ`)},
 	{"cover", regexp.MustCompile(`\bcover(?:ed)?\b|翻唱`)},
-	{"live", regexp.MustCompile(`\blive\b|\bconcert\b|现场|現場|演唱会|演唱會|音乐会|音樂會`)},
+	{"live", regexp.MustCompile(`\blive(?:\b|\d)|\bconcert\b|现场|現場|演唱会|演唱會|音乐会|音樂會`)},
 	{"remix", regexp.MustCompile(`\bremix(?:ed)?\b|混音`)},
 	{"acoustic", regexp.MustCompile(`\bacoustic\b|\bunplugged\b|不插电|不插電`)},
 	{"demo", regexp.MustCompile(`\bdemo\b|小样|小樣`)},
@@ -121,6 +135,21 @@ func kindsIn(text string) (names []string) {
 		if kind.text.MatchString(plainText(text)) {
 			names = append(names, kind.name)
 		}
+	}
+	return names
+}
+
+// liveAlbum is an album that names a concert, and not only the word "live".
+var liveAlbum = regexp.MustCompile(`\blive (?:at|in|from|on|\d)|\blive$|\bin concert\b|现场|現場|演唱会|演唱會|音乐会|音樂會`)
+
+// albumKinds reads the kinds in the name of an album.
+func albumKinds(albums ...string) (names []string) {
+	for _, album := range albums {
+		inside := titleKinds(album)
+		if liveAlbum.MatchString(plainText(album)) {
+			inside = append(inside, "live")
+		}
+		names = append(names, inside...)
 	}
 	return names
 }
@@ -144,12 +173,10 @@ func titleKinds(values ...string) (names []string) {
 	return names
 }
 
-// kindNote says which kind of recording only one side names. named holds what
-// makes the kind of a side; the whole other side can confirm it, for example
-// with a live album.
-func kindNote(fileNamed []string, fileWhole string, matchNamed []string, matchWhole string) string {
-	only := func(named []string, other string) (names []string) {
-		confirmed := kindsIn(other)
+// kindNote says which kind of recording only one side names. An album alone
+// makes no kind, but it can confirm the kind that the other side names.
+func kindNote(file, fileAlbum, match, matchAlbum []string) string {
+	only := func(named, confirmed []string) (names []string) {
 		for _, name := range named {
 			if !slices.Contains(confirmed, name) && !slices.Contains(names, name) {
 				names = append(names, name)
@@ -158,10 +185,10 @@ func kindNote(fileNamed []string, fileWhole string, matchNamed []string, matchWh
 		return names
 	}
 	var notes []string
-	if names := only(matchNamed, fileWhole); len(names) > 0 {
+	if names := only(match, append(slices.Clone(file), fileAlbum...)); len(names) > 0 {
 		notes = append(notes, "The file does not say: "+strings.Join(names, ", "))
 	}
-	if names := only(fileNamed, matchWhole); len(names) > 0 {
+	if names := only(file, append(slices.Clone(match), matchAlbum...)); len(names) > 0 {
 		notes = append(notes, "Only the file says: "+strings.Join(names, ", "))
 	}
 	return strings.Join(notes, ". ")
@@ -171,9 +198,12 @@ func kindNote(fileNamed []string, fileWhole string, matchNamed []string, matchWh
 type singer []string
 
 // guests returns the singers that a title names.
-func guests(title string) (names []singer) {
-	for _, m := range guestName.FindAllStringSubmatch(" "+title, -1) {
-		names = append(names, artistNames(m[1])...)
+func guests(title string) []singer { return namesIn(guestName, title) }
+
+func namesIn(pattern *regexp.Regexp, title string) (names []singer) {
+	for _, m := range pattern.FindAllStringSubmatch(" "+title, -1) {
+		name, _, _ := strings.Cut(m[1], " - ") // "feat. Beta - Live"
+		names = append(names, artistNames(name)...)
 	}
 	return names
 }
@@ -201,23 +231,24 @@ func (m matchText) joined(s singer, others []singer) []singer {
 		if _, ok := reached[at]; !ok {
 			continue
 		}
-		rest := text[at:]
-		if at > 0 {
-			next := strings.TrimLeft(rest, " ")
+		starts := []string{text[at:]}
+		if at > 0 { // Two names need a sign between them. A name can begin with 和.
+			next := strings.TrimLeft(text[at:], " ")
+			if starts = nil; next != text[at:] {
+				starts = append(starts, next)
+			}
 			if after, ok := strings.CutPrefix(next, "和"); ok {
-				next = strings.TrimLeft(after, " ")
+				starts = append(starts, strings.TrimLeft(after, " "))
 			}
-			if next == rest {
-				continue // Two names need a sign between them.
-			}
-			rest = next
 		}
-		for _, other := range others {
-			for _, spelling := range other {
-				name := m.of(spelling)
-				end := len(text) - len(rest) + len(name)
-				if _, ok := reached[end]; name != "" && !ok && strings.HasPrefix(rest, name) {
-					reached[end] = step{at, other}
+		for _, rest := range starts {
+			for _, other := range others {
+				for _, spelling := range other {
+					name := m.of(spelling)
+					end := len(text) - len(rest) + len(name)
+					if _, ok := reached[end]; name != "" && !ok && strings.HasPrefix(rest, name) {
+						reached[end] = step{at, other}
+					}
 				}
 			}
 		}
@@ -277,11 +308,13 @@ func withParts(list []singer) []singer {
 	return all
 }
 
-// singers compares two lists of singers. The note names those of only one side.
-func (m matchText) singers(file, match []singer) (state, note string) {
+// singers compares two lists of singers and the guests in the two titles. The
+// note names those of only one side.
+func (m matchText) singers(file []singer, title string, match []singer, matchTitle string) (state, note string) {
 	if len(file) == 0 || len(match) == 0 {
 		return matchFieldUnknown, ""
 	}
+	file, match = append(slices.Clone(file), guests(title)...), append(slices.Clone(match), guests(matchTitle)...)
 	left, right := m.split(file, withParts(match)), m.split(match, withParts(file))
 	only := func(list, others []singer) (names []string) {
 		for _, s := range list {
@@ -292,7 +325,7 @@ func (m matchText) singers(file, match []singer) (state, note string) {
 		return names
 	}
 	// A name that one side splits and the other does not is on both sides.
-	missing, absent := only(left, append(slices.Clone(right), match...)), only(right, append(slices.Clone(left), file...))
+	missing, absent := only(left, slices.Concat(right, match, namesIn(withName, matchTitle))), only(right, slices.Concat(left, file, namesIn(withName, title)))
 	switch {
 	case len(missing) == 0 && len(absent) == 0:
 		return matchFieldSame, ""

@@ -223,6 +223,29 @@ func TestAutoMatchResultStaysWhenMatchingIsOff(t *testing.T) {
 	if _, _, err := s.VisitReviewPage(0, func(item ReviewListItem) { state = item.MatchState }); err != nil || state != "exhausted" {
 		t.Fatalf("Review list %q: %v", state, err)
 	}
+	if _, err := s.VisitJobsPage(0, func(_ Job, _, match string) { state = match }); err != nil || state != "exhausted" {
+		t.Fatalf("Jobs list %q: %v", state, err)
+	}
+	// A check that a person asks for keeps the saved answers. Another title does not.
+	j.MusicBrainz = &Evidence{SourceHash: j.SourceHash, Failure: "synthetic"}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if got := choices(t, s, j); len(got) != 1 || !got[0].Usable {
+		t.Fatalf("saved candidates after a check: %+v", got)
+	}
+	title := j.Proposed.Tags["TITLE"]
+	j.Proposed.Tags["TITLE"] = []string{"Another"}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.AutoMatchStatus(j.ID); err != nil || got.Status != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	j.Proposed.Tags["TITLE"] = title
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
 	// Another file at the same path: the old result does not fit, and nothing waits.
 	if err := os.WriteFile(filepath.Join(s.InputPath, j.Source), []byte("changed"), 0600); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package web
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -448,5 +449,38 @@ func TestPagesWorkBesideUnusableRecord(t *testing.T) {
 		if page == "/review" && strings.Contains(w.Body.String(), "other.flac") {
 			t.Error("Review shows a held record, whose link can open another job")
 		}
+	}
+}
+
+// An action in a filtered list keeps the filter, and says when the track left it.
+func TestJobActionKeepsTheFilter(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	const filter = "/jobs?state=review&q=Imported+%26"
+	f.job.Proposed.Tags["ALBUM"] = []string{"Imported & Co"}
+	raw, _ := json.Marshal(f.job)
+	if _, err := f.db.Exec("UPDATE jobs SET body=?", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	page := f.request("GET", filter, "", "").Body.String()
+	if !strings.Contains(page, `<input type="hidden" name="state" value="review"><input type="hidden" name="q" value="Imported &amp;"><input type="hidden" name="id" value="1">`) {
+		t.Fatal("the action form has no filter")
+	}
+	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(page)[1]
+	values := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {"wrong"}, "action": {"skip"}, "state": {"review"}, "q": {"Imported &"}}
+	if w := f.request("POST", "/action", values.Encode(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), `value="Imported &amp;"`) {
+		t.Fatal("a refused action drops the filter", w.Code)
+	}
+	values.Set("revision", strconv.Itoa(f.job.Revision))
+	w := f.request("POST", "/action", values.Encode(), "")
+	target, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || w.Code != 303 || target.Path != "/jobs" || target.Query().Get("state") != "review" || target.Query().Get("q") != "Imported &" || !strings.Contains(target.Query().Get("notice"), "no longer in this list") {
+		t.Fatal(w.Code, target, err)
+	}
+	if body := f.request("GET", target.RequestURI(), "", "").Body.String(); !strings.Contains(body, "no longer in this list") || strings.Contains(body, `id="job-1"`) {
+		t.Fatal("the list is not the filtered one")
+	}
+	values.Set("state", "invented")
+	if w := f.request("POST", "/action", values.Encode(), ""); w.Code != 400 {
+		t.Fatal("unknown filter", w.Code)
 	}
 }

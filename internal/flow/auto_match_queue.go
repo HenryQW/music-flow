@@ -112,6 +112,19 @@ func autoMatchToken(j Job) string {
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
+
+// autoMatchInputs is the token without the evidence that a person can ask for in
+// Review. That evidence starts a new search, but the saved answers stay true.
+func autoMatchInputs(j Job) string {
+	j.MusicBrainz, j.AcoustID, j.SearchVariantPreview = nil, nil, nil
+	return autoMatchToken(j)
+}
+
+// sameInputs reports a search without a match that still fits the track.
+func (r AutoMatchResult) sameInputs(j Job) bool {
+	return r.Status == "exhausted" && r.Inputs != "" && r.Inputs == autoMatchInputs(j)
+}
+
 func (s *Store) autoMatchWitnessCurrent(source, witness, status string) bool {
 	if status != "matched" && status != "exhausted" {
 		return true
@@ -220,7 +233,7 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	var raw []byte
 	err = s.db.QueryRow("SELECT token,body,witness FROM auto_match_results WHERE job=?", id).Scan(&token, &raw, &witness)
 	s.mu.Unlock()
-	if errors.Is(err, sql.ErrNoRows) || err == nil && token != autoMatchToken(j) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && enabled && token != autoMatchToken(j) {
 		if !enabled {
 			return AutoMatchResult{}, nil
 		}
@@ -232,6 +245,9 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	var result AutoMatchResult
 	if err = json.Unmarshal(raw, &result); err != nil {
 		return AutoMatchResult{}, err
+	}
+	if token != autoMatchToken(j) && !result.sameInputs(j) {
+		return AutoMatchResult{}, nil // Matching is off, and the answers do not fit.
 	}
 	if result.Status == "matched" || result.Status == "exhausted" {
 		current, witnessErr := s.automationFileWitness(j.Source)
@@ -432,7 +448,7 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 		return nil
 	}
 	if len(result.Searches) > 0 {
-		result.MatchingToken = token
+		result.MatchingToken, result.Inputs = token, autoMatchInputs(j)
 	}
 	// Save completed attempts and partial results from interrupted searches.
 	var historyBody []byte

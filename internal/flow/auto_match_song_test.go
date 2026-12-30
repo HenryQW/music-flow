@@ -30,6 +30,7 @@ func TestAutoMatchSongComparesTheTags(t *testing.T) {
 	plain, instrumental, remark, inTitle := one("Song", ""), one("Song (Instrumental)", ""), one("Song", `,"disambiguation":"live, 2001"`), one("Song (feat. Beta)", "")
 	const signs = `{"id":"` + mbRecording + `","title":"Don’t Stop… (It’s “Cafe”) – One","artist-credit":[{"name":"Beyoncé","joinphrase":" & "},{"name":"AC/DC","joinphrase":""}],"releases":[{"title":"Rock’n’Roll – Vol. 1"}]}`
 	const pair = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"甲一","joinphrase":"、"},{"name":"乙二","joinphrase":""}]}`
+	const wa = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"甲一","joinphrase":"、"},{"name":"和田","joinphrase":""}]}`
 	const joinedPair = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"甲一和乙二","joinphrase":""}]}`
 	const titleGuest = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"Alpha","joinphrase":" feat. "},{"name":"Beta","joinphrase":""}]}`
 	for _, tc := range []struct {
@@ -80,7 +81,16 @@ func TestAutoMatchSongComparesTheTags(t *testing.T) {
 		{"remark of the match", remark, []string{"Song"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
 		{"live album in the file", remark, []string{"Song"}, []string{"Alpha"}, "Alpha: Live 2001", "same same unknown unknown", ""},
 		{"cover in the singer", plain, []string{"Song"}, []string{"Alpha (cover by Beta)"}, "", "same similar unknown unknown", "kind of recording"},
-		{"live in the name of the song", plain, []string{"Song"}, []string{"Alpha"}, "", "same same unknown unknown", ""},
+		{"live in the name of the song", one("Live Forever", `,"disambiguation":"live, 1996"`), []string{"Live Forever"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"live in the name of the album", remark, []string{"Song"}, []string{"Alpha"}, "Live Through It", "similar same unknown unknown", "kind of recording"},
+		{"guest in wide brackets", titleGuest, []string{"Song（feat. Beta）"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"guest in lenticular brackets", titleGuest, []string{"Song【feat. Beta】"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"guest named by with", titleGuest, []string{"Song (with Beta)"}, []string{"Alpha"}, "", "similar same unknown unknown", ""},
+		{"guest before a dash", titleGuest, []string{"Song feat. Beta - Live"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"with is no guest", one("Song (With You)", ""), []string{"Song (With Me)"}, []string{"Alpha"}, "", "differs same unknown unknown", "title"},
+		{"name that begins with 和", wa, []string{"Song"}, []string{"甲一 和田"}, "", "same same unknown unknown", ""},
+		{"off-vocal", plain, []string{"Song (off-vocal)"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
+		{"live with a year", plain, []string{"Song (Live2001)"}, []string{"Alpha"}, "", "similar same unknown unknown", "kind of recording"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := Job{Duration: 201, Proposed: Metadata{Tags: map[string][]string{"TITLE": tc.title, "ARTIST": tc.artist, "ALBUM": {tc.album}}}}

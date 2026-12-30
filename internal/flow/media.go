@@ -650,6 +650,11 @@ func renderAudio(ctx context.Context, src, dir string, m Metadata, p Profile, se
 		if reflect.DeepEqual(got.Tags[readKey], v) || ext == "m4a" && m4aPositionKeys[k] && samePositions(got.Tags[readKey], v) {
 			continue
 		}
+		// An approval of an earlier version can hold timed lyrics as plain text.
+		// The copy has exactly that text; only its reading is another one now.
+		if k == "LYRICS" && got.TimedLyrics && got.Lyrics == strings.Join(v, "\n") {
+			continue
+		}
 		if ext == "m4a" && k == "BPM" {
 			return "", "", errors.New("tag validation failed for BPM: M4A stores BPM as a whole number")
 		}

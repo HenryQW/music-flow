@@ -478,12 +478,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "fileSize": fileSize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": func(s string) string {
-		if l, ok := stateLabels[s]; ok {
-			return l
-		}
-		return s
-	},
+	}, "humanize": humanize, "fileSize": fileSize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel,
 		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "releases": releases, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"seconds": func(f float64) int64 { return int64(f * 1000) },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
@@ -2133,14 +2128,16 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request, csrf string) {
 }
 
 // useITunesFields copies the chosen candidate into the fields as manual edits.
+// recordingCandidate reports a choice that answers as the MusicBrainz list does:
+// with the page itself, so that the other unsaved fields stay.
+func recordingCandidate(r *http.Request) bool {
+	return r.URL.Path == "/review/candidate" && strings.HasPrefix(r.PostForm.Get("auto_candidate"), "MusicBrainz:")
+}
+
 // useAutoCandidate takes one candidate of the automatic search.
 func (s *Server) useAutoCandidate(w http.ResponseWriter, r *http.Request, csrf string) {
 	key := r.PostForm.Get("auto_candidate")
-	next := "/review?id=%d#metadata"
-	if strings.HasPrefix(key, "MusicBrainz:") {
-		next = "/review?id=%d#recording-observation"
-	}
-	s.reviewRevisionStep(w, r, csrf, next, func(id int64, rev int, draft map[string]string) (int, error) {
+	s.reviewRevisionStep(w, r, csrf, "/review?id=%d#metadata", func(id int64, rev int, draft map[string]string) (int, error) {
 		if err := recordingObservationFields(r, "auto_candidate"); err != nil {
 			return rev, err
 		}
@@ -2287,7 +2284,7 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			}
 		}
 	}
-	recordingSearch := r.URL.Path == "/review/recordings" || r.URL.Path == "/review/lrclib" || r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" || recordingObservationRequest(r.URL.Path)
+	recordingSearch := r.URL.Path == "/review/recordings" || r.URL.Path == "/review/lrclib" || r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" || recordingObservationRequest(r.URL.Path) || recordingCandidate(r)
 	retainIdentity := recordingIdentityPending(r, before)
 	if e == nil && !relationship && !release && !classification && !artistDiscard && !recordingSearch && !queryLookup && !retainIdentity {
 		http.Redirect(w, r, fmt.Sprintf(next, n), 303)
@@ -2373,7 +2370,7 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			if r.URL.Path == "/review/qqmusic/select" {
 				p.Notice = "QQ Music selection saved unapproved. Other form choices remain unsaved."
 			}
-			if recordingObservationRequest(r.URL.Path) {
+			if recordingObservationRequest(r.URL.Path) || recordingCandidate(r) {
 				p.Notice = "Recording observation action saved UNAPPROVED. No identity, metadata, files or queue changed. Other form choices remain unsaved below."
 			}
 			if r.URL.Path == "/review/recordings/artists" || r.URL.Path == "/review/artists/resolve" {
@@ -2422,6 +2419,14 @@ func gap(ms int64, seconds float64) string {
 
 // shownChoices is the number of candidates that are open at first.
 const shownChoices = 8
+
+// stateLabel is the name of a job state on the pages.
+func stateLabel(s string) string {
+	if l, ok := stateLabels[s]; ok {
+		return l
+	}
+	return s
+}
 
 // choiceFuncs are the functions of the candidate list.
 var choiceFuncs = template.FuncMap{
@@ -2486,8 +2491,9 @@ func releases(c []flow.Candidate) int {
 func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := id(r)
 	at, cursorErr := jobsCursor(r.PostForm)
+	filter, filterErr := jobFilter(r.PostForm)
 	if e == nil {
-		e = cursorErr
+		e = cmp.Or(cursorErr, filterErr)
 	}
 	if e == nil {
 		rev, err := strconv.Atoi(r.PostForm.Get("revision"))
@@ -2498,7 +2504,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 	}
 	if e != nil {
-		p, _ := s.jobPage(csrf, at)
+		p, _ := s.jobPageFiltered(r.Context(), csrf, at, filter)
 		p.Error = e.Error()
 		s.render(w, p, 400, "")
 		return
@@ -2506,6 +2512,21 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	notice := ""
 	if r.FormValue("action") == "cancel" {
 		notice = "Queued work cancelled. Track moved to Skipped."
+	}
+	if filter != (flow.JobFilter{}) {
+		// The filtered list stays. A track that left it needs a word.
+		if j, err := s.store.Get(n); err == nil && notice == "" && filter.State != "" && j.State != filter.State {
+			notice = fmt.Sprintf("Track %d is now in the state %s, so it is no longer in this list.", n, stateLabel(j.State))
+		}
+		target := "/jobs?" + strings.TrimPrefix(string(Page{JobFilter: filter}.FilterQuery()), "&")
+		if at != 0 {
+			target += "&at=" + strconv.FormatInt(at, 10)
+		}
+		if notice != "" {
+			target += "&notice=" + url.QueryEscape(notice)
+		}
+		http.Redirect(w, r, target+fmt.Sprintf("#job-%d", n), http.StatusSeeOther)
+		return
 	}
 	http.Redirect(w, r, jobContextURL(n, notice), http.StatusSeeOther)
 }

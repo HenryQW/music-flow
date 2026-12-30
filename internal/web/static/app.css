@@ -527,7 +527,8 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .item:last-child { border-bottom: 0; }
 .item > .icon { margin-top: 2px; }
 .item > .item-main:only-child { grid-column: 1 / -1; min-width: 0; }
-.item-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.item-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; overflow-wrap: anywhere; }
+.item-title > * { min-width: 0; }
 .item-title .title { color: var(--ink); font-weight: 500; }
 .item-title .artist { color: var(--ink-subtle); }
 .item-meta { display: grid; margin-top: 2px; color: var(--ink-subtle); font-size: 12px; overflow-wrap: anywhere; }

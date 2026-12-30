@@ -182,7 +182,7 @@ func fileSingers(artists []string) (names []singer) {
 
 var (
 	bracketText = regexp.MustCompile(`[(（\[［【]([^()（）\[\]［］【】]*)[)）\]］】]`)
-	guestText   = regexp.MustCompile(`(?i)^\s*(?:feat|ft|featuring|with)\b`)
+	guestText   = regexp.MustCompile(`(?i)^\s*(?:feat|ft|featuring)\b`)
 	bracketWord = regexp.MustCompile(`\p{Han}|\p{N}+|[^\p{Han}\P{L}]+`)
 )
 
@@ -253,9 +253,8 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	title, album := strings.Join(j.Proposed.Tags["TITLE"], " / "), strings.Join(j.Proposed.Tags["ALBUM"], " / ")
 	artists := j.Proposed.Tags["ARTIST"]
 	file := fileSingers(artists)
-	guestsOfFile, guestsOfMatch := guests(title), guests(r.Title)
 	texts := append([]string{title, r.Title, album}, albums...)
-	for _, list := range [][]singer{withParts(file), withParts(credited), guestsOfFile, guestsOfMatch} {
+	for _, list := range [][]singer{withParts(file), withParts(credited), guests(title), guests(r.Title), namesIn(withName, title), namesIn(withName, r.Title)} {
 		for _, spellings := range list {
 			texts = append(texts, spellings...)
 		}
@@ -270,21 +269,25 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	songTitle := AutoMatchField{Name: "Title", File: title, Match: r.Title, State: compare.title(title, r.Title)}
 	artist := AutoMatchField{Name: "Artist", File: strings.Join(artists, " / "), Match: credit.String(), State: matchFieldUnknown}
 	if len(file) > 0 {
-		artist.State, artist.Note = compare.singers(append(file, guestsOfFile...), append(credited, guestsOfMatch...))
+		artist.State, artist.Note = compare.singers(file, title, credited, r.Title)
 	}
-	fileText, matched := strings.Join(append([]string{title, artist.File}, album), " / "), strings.Join(append([]string{r.Title, artist.Match, r.Disambiguation}, albums...), " / ")
-	if songTitle.State != matchFieldUnknown {
-		songTitle.Kind = kindNote(titleKinds(title), fileText, append(titleKinds(r.Title), kindsIn(r.Disambiguation)...), matched)
-		if songTitle.Kind != "" && songTitle.State == matchFieldSame {
-			songTitle.State = matchFieldSimilar
+	fileAlbum, matchAlbums := albumKinds(album), albumKinds(albums...)
+	remark := kindsIn(r.Disambiguation)
+	note := func(f *AutoMatchField, file, match []string) {
+		if f.State == matchFieldUnknown {
+			return
+		}
+		if f.Kind = kindNote(file, fileAlbum, match, matchAlbums); f.Kind != "" && f.State == matchFieldSame {
+			f.State = matchFieldSimilar
 		}
 	}
-	if artist.State != matchFieldUnknown {
-		artist.Kind = kindNote(titleKinds(artists...), fileText, titleKinds(artist.Match), matched)
-		if artist.Kind != "" && artist.State == matchFieldSame {
-			artist.State = matchFieldSimilar
-		}
-	}
+	// A kind in the title of one side can stand in the singer of the other.
+	inTitles, inArtists := titleKinds(title), titleKinds(artists...)
+	matchTitles, matchArtists := append(titleKinds(r.Title), remark...), titleKinds(artist.Match)
+	fileAlbum, matchAlbums = append(fileAlbum, inArtists...), append(matchAlbums, matchArtists...)
+	note(&songTitle, inTitles, matchTitles)
+	fileAlbum, matchAlbums = append(fileAlbum, inTitles...), append(matchAlbums, matchTitles...)
+	note(&artist, inArtists, matchArtists)
 	song.Fields = append(song.Fields, songTitle, artist)
 
 	field := AutoMatchField{Name: "Album", File: album, State: matchFieldUnknown}

@@ -14,8 +14,8 @@ import (
 type JobFilter struct{ State, Text string }
 
 // savedState reads the state of a saved job. The index jobs_state holds it, so
-// that a count or a filter does not read each job. SQLite uses the index only
-// for this exact text.
+// that a count does not read each job. SQLite uses the index only for this
+// exact text.
 const savedState = `COALESCE(json_extract(CASE WHEN json_valid(body) THEN body END, '$.State'), '')`
 
 const jobStateIndex = `CREATE INDEX IF NOT EXISTS jobs_state ON jobs(` + savedState + `)`

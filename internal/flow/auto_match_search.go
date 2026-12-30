@@ -23,6 +23,7 @@ type AutoMatchResult struct {
 	NotOffered       []string          `json:",omitempty"` // songs of the answers that are no candidate, with the reason
 	Searches         []AutoMatchSearch `json:",omitempty"`
 	MatchingToken    string            `json:",omitempty"`
+	Inputs           string            `json:",omitempty"` // autoMatchInputs of the search
 	HistoryTruncated bool              `json:",omitempty"`
 	OmittedSearches  int               `json:",omitempty"`
 }

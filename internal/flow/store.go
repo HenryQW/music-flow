@@ -1672,7 +1672,7 @@ func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, st
 	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness
  FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
  LEFT JOIN auto_match_policy policy ON policy.id=1
- LEFT JOIN auto_match_results a ON policy.enabled=1 AND a.job=j.id`
+ LEFT JOIN auto_match_results a ON a.job=j.id`
 	query += " WHERE 1"
 	var args []any
 	if at != 0 {

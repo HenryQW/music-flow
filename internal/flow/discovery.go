@@ -1119,6 +1119,9 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		return e
 	}
 	if !changed {
+		if ownedErr == nil && j.readLyricsAgain() {
+			return false, save(&j)
+		}
 		if ownedErr == nil || (j.State == "held" && j.Message == ownedErr.Error()) {
 			return false, save()
 		}

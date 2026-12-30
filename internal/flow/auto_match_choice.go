@@ -27,11 +27,6 @@ type AutoMatchChoice struct {
 	Kind, Singers string
 }
 
-// saysLive reports a title, an album or a remark that names a live version.
-func saysLive(values ...string) bool {
-	return slices.Contains(kindsIn(strings.Join(values, " / ")), "live")
-}
-
 // AutoMatchChoices describes the candidates of a saved result from the provider
 // lists that belong to it. The nearest length comes first, and for a live file
 // the live versions come before the others.
@@ -66,10 +61,10 @@ func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchRes
 		choices = append(choices, c)
 	}
 	compareChoices(ctx, j, choices)
-	live := saysLive(append(slices.Clone(j.Proposed.Tags["TITLE"]), j.Proposed.Tags["ALBUM"]...)...)
+	live := slices.Contains(append(titleKinds(j.Proposed.Tags["TITLE"]...), albumKinds(j.Proposed.Tags["ALBUM"]...)...), "live")
 	order := func(c AutoMatchChoice) (int, int64) {
 		group := 0
-		if live && !saysLive(c.Title, c.Album, c.Remark) {
+		if live && !slices.Contains(slices.Concat(titleKinds(c.Title), albumKinds(c.Album), kindsIn(c.Remark)), "live") {
 			group = 1
 		}
 		if j.MatchExcluded("DURATION") || j.Duration <= 0 {
@@ -92,29 +87,29 @@ func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchRes
 // candidate and changes no order.
 func compareChoices(ctx context.Context, j Job, choices []AutoMatchChoice) {
 	title, artists := strings.Join(j.Proposed.Tags["TITLE"], " / "), j.Proposed.Tags["ARTIST"]
-	file := append(fileSingers(artists), guests(title)...)
+	file := fileSingers(artists)
 	var texts []string
-	for _, c := range choices {
-		for _, spellings := range append(withParts(fileSingers([]string{c.Artist})), guests(c.Title)...) {
+	add := func(names []singer, title string) {
+		for _, spellings := range slices.Concat(withParts(names), guests(title), namesIn(withName, title)) {
 			texts = append(texts, spellings...)
 		}
 	}
-	for _, spellings := range withParts(file) {
-		texts = append(texts, spellings...)
+	add(file, title)
+	for _, c := range choices {
+		add(fileSingers([]string{c.Artist}), c.Title)
 	}
 	compare, err := newMatchText(ctx, texts...)
 	if err != nil && ctx.Err() == nil {
 		log.Printf("candidate list without Chinese conversion: %v", err)
 	}
-	whole := strings.Join(append([]string{title, j.Proposed.Value("ALBUM")}, artists...), " / ")
+	named, album := titleKinds(append([]string{title}, artists...)...), albumKinds(j.Proposed.Tags["ALBUM"]...)
 	for i := range choices {
 		c := &choices[i]
 		if c.Title == "" {
 			continue
 		}
-		c.Kind = kindNote(titleKinds(append([]string{title}, artists...)...), whole,
-			append(titleKinds(c.Title, c.Artist), kindsIn(c.Remark)...), strings.Join([]string{c.Title, c.Artist, c.Album, c.Remark}, " / "))
-		_, c.Singers = compare.singers(file, append(fileSingers([]string{c.Artist}), guests(c.Title)...))
+		c.Kind = kindNote(named, album, append(titleKinds(c.Title, c.Artist), kindsIn(c.Remark)...), albumKinds(c.Album))
+		_, c.Singers = compare.singers(file, title, fileSingers([]string{c.Artist}), c.Title)
 	}
 }
 
@@ -198,7 +193,7 @@ func (s *Store) savedAutoMatchSearches(j Job) ([]AutoMatchSearch, time.Time, err
 	if err = json.Unmarshal(raw, &result); err != nil {
 		return nil, time.Time{}, err
 	}
-	if j.SourceHash == "" || result.MatchingToken == "" || result.MatchingToken != autoMatchToken(j) {
+	if j.SourceHash == "" || result.MatchingToken == "" || result.MatchingToken != autoMatchToken(j) && !result.sameInputs(j) {
 		return nil, time.Time{}, nil
 	}
 	return result.Searches, time.Unix(0, at).UTC(), nil

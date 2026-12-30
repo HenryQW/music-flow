@@ -55,13 +55,13 @@ func TestReviewShowsAndUsesEachCandidate(t *testing.T) {
 	at("music video")
 
 	form := f.form(t)
-	values := url.Values{"csrf": {form.Get("csrf")}, "id": {"1"}, "revision": {form.Get("revision")}, "auto_candidate": {"MusicBrainz:" + other}}
+	values := url.Values{"csrf": {form.Get("csrf")}, "id": {"1"}, "revision": {form.Get("revision")}, "auto_candidate": {"MusicBrainz:" + other}, "identifier_note": {"Pending <identifier>"}}
 	for _, k := range flow.Core {
 		values.Set(k, form.Get(k))
 	}
 	values.Set("TITLE", "Typed by hand")
 	w := f.browse("POST", "/review/candidate", values, "http://localhost:8080/review?id=1")
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/review?id=1#recording-observation" {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Pending &lt;identifier&gt;") || !strings.Contains(w.Body.String(), `id="recording-observation"`) {
 		t.Fatalf("%d %s %.500s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
 	j, err := f.store.Get(1)

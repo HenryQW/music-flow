@@ -299,6 +299,23 @@ func (j Job) LyricProposal() *Metadata {
 	return &m
 }
 
+// readLyricsAgain corrects lyrics that an earlier version read as plain because
+// of a header line that it did not know. The saved text is the text of the file.
+// After the correction the lyrics are timed, so it happens one time. A save
+// clears open previews, so a track with an approval or with a complete saved
+// review stays as a person left it.
+func (j *Job) readLyricsAgain() bool {
+	if j.State != "review" || j.Approved != nil || j.Pending != nil || j.InitialReview != nil || j.Proposed.TimedLyrics || j.Proposed.Lyrics == "" || j.FieldPolicies["LYRICS"].Locked {
+		return false
+	}
+	plain, timed := plainLyrics(j.Proposed.Lyrics)
+	if !timed {
+		return false
+	}
+	j.Proposed.Tags["LYRICS"], j.Proposed.TimedLyrics = []string{plain}, true
+	return true
+}
+
 // Competing names the lyrics that choosing the file with extension ext would
 // replace: lyrics imported with the source and, for a plain file, a timed file
 // that could be chosen, because timed lyrics are preferred. A lyric refresh
