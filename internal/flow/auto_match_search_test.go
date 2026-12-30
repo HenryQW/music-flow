@@ -372,6 +372,7 @@ func TestAutoMatchLooseTextIsOnlyACandidate(t *testing.T) {
 		{"same text", "测试乐章", "合成乐队", nil, syntheticSong{"测试乐章", "合成乐队", 100 * second}, "matched", ""},
 		{"Traditional artist", "测试", "合成乐队", nil, syntheticSong{"测试", "合成樂隊", 100 * second}, "exhausted", ""},
 		{"Traditional title and artist", "测试乐章", "合成乐队", nil, syntheticSong{"測試樂章", "合成樂隊", 100 * second}, "exhausted", ""},
+		{"characters that the conversion keeps apart", "测着试你什么", "合成乐队", nil, syntheticSong{"測著試妳甚麼", "合成樂隊", 100 * second}, "exhausted", ""},
 		{"Simplified answer", "測試樂章", "合成樂隊", nil, syntheticSong{"测试乐章", "合成乐队", 100 * second}, "exhausted", ""},
 		{"Traditional answer with a live mark", "测试乐章", "合成乐队", nil, syntheticSong{"測試樂章 (LIVE)", "合成樂隊", 100 * second}, "exhausted", ""},
 		{"live mark on both sides", "测试乐章（Live）", "合成乐队", nil, syntheticSong{"測試樂章 (LIVE)", "合成樂隊", 100 * second}, "exhausted", ""},

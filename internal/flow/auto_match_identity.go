@@ -91,13 +91,13 @@ func autoMatchAudio(f *Fingerprint, imported string) (id, reason string, blocked
 	case len(ids) == 1 && (imported == "" || imported == ids[0]):
 		return ids[0], "the fingerprint supports recording " + found, false
 	case len(ids) == 1:
-		return ids[0], "the fingerprint supports recording " + found + ", which contradicts the imported recording identifier " + imported, true
+		return ids[0], "the fingerprint contradicts the imported recording identifier " + imported + ": it supports recording " + found, true
 	case slices.Contains(ids, imported):
 		return imported, fmt.Sprintf("the fingerprint supports %d recordings, and the imported recording %s is one of them", len(ids), imported), false
 	case imported == "":
 		return "", "the fingerprint has multiple confident recording matches: " + found, true
 	default:
-		return "", "the fingerprint has multiple confident recording matches: " + found + ", which contradicts the imported recording identifier " + imported, true
+		return "", "the fingerprint contradicts the imported recording identifier " + imported + ": it has multiple confident recording matches: " + found, true
 	}
 }
 

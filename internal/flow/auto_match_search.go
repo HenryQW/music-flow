@@ -447,7 +447,7 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 		result.NotOffered = append(result.NotOffered, fmt.Sprintf("%s: “%s” by %s (%s) is not offered, because %s.", song.provider, song.title, song.artist, length, song.reason))
 	}
 	if others > 0 {
-		result.NotOffered = append(result.NotOffered, fmt.Sprintf("Other songs in the answers that are not offered: %d. Match history gives the reason for each.", others))
+		result.NotOffered = append(result.NotOffered, fmt.Sprintf("More songs in the answers that are not offered: %d. Match history gives the reason for each.", others))
 	}
 	result.Summary = "Search alternatives exhausted; review the candidate evidence."
 	if len(failures) > 0 {

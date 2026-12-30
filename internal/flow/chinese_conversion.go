@@ -59,6 +59,10 @@ func runChineseConversion(ctx context.Context, input, executable, config string,
 // changes no search term and no saved value, so it needs no language evidence.
 type scriptFold map[string]string
 
+// foldVariants holds common pairs that the Traditional to Simplified conversion
+// keeps apart.
+var foldVariants = strings.NewReplacer("著", "着", "妳", "你", "甚么", "什么")
+
 // add converts all new Chinese values in one step, one value for each line.
 func (f scriptFold) add(ctx context.Context, values ...string) error {
 	var lines []string
@@ -84,7 +88,7 @@ func (f scriptFold) add(ctx context.Context, values ...string) error {
 		return errors.New("Chinese text conversion returned invalid text")
 	}
 	for i, v := range lines {
-		f[v] = converted[i]
+		f[v] = foldVariants.Replace(converted[i])
 	}
 	return nil
 }
