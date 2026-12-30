@@ -103,7 +103,7 @@ func TestWrongCodecEncodeKeepsPublishedCopy(t *testing.T) {
 	}
 	bin := t.TempDir()
 	// Produce MP3 bytes with the selected AAC profile's output filename.
-	script := fmt.Sprintf("#!/bin/bash\nargs=(\"$@\")\nfor ((i=0; i<${#args[@]}; i++)); do\n  if [[ ${args[i]} == -c:a && ${args[i+1]} == aac ]]; then\n    args[i+1]=libmp3lame\n    args=(\"${args[@]:0:${#args[@]}-1}\" -f mp3 \"${args[-1]}\")\n    break\n  fi\ndone\nexec %q \"${args[@]}\"\n", encoder)
+	script := fmt.Sprintf("#!/bin/bash\nargs=(\"$@\")\nfor ((i=0; i<${#args[@]}; i++)); do\n  if [[ ${args[i]} == -c:a && ${args[i+1]} == aac ]]; then\n    args[i+1]=libmp3lame\n    args=(\"${args[@]:0:i+2}\" -f mp3 \"${args[@]:i+2}\")\n    break\n  fi\ndone\nexec %q \"${args[@]}\"\n", encoder)
 	if err = os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

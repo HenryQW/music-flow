@@ -1628,7 +1628,7 @@ func TestDamagedSourceRetainsPublishedCopy(t *testing.T) {
 		t.Fatal(e)
 	}
 	j = runJob(t, s)
-	if j.State != "failed" || !strings.Contains(j.Message, "ffmpeg failed") {
+	if j.State != "failed" || !strings.Contains(j.Message, errFLACDamaged.Error()) {
 		t.Errorf("damaged source was not stopped by conversion: %s: %s", j.State, j.Message)
 	}
 	if e = checkOwned(s.output, old); e != nil {
