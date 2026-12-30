@@ -529,10 +529,11 @@ type Store struct {
 	autoMatchSearch       func(context.Context, Job) (AutoMatchResult, error)
 	autoMatchCursor       int64
 	scanMu                sync.Mutex
-	scanStoppedAt         string         // Last file where a stopped pass kept the cursor, protected by scanMu.
-	scanWake              chan struct{}  // Wakes scheduled discovery after a scan intent acknowledgement.
-	activeScanIntent      atomic.Int64   // Intent of the scan copy that this process is inspecting now.
-	lidarrInspections     map[int64]bool // Active report IDs, protected by mu.
+	scanStoppedAt         string                 // Last file where a stopped pass kept the cursor, protected by scanMu.
+	refused               map[string]refusedFile // Refused sources by path, protected by scanMu.
+	scanWake              chan struct{}          // Wakes scheduled discovery after a scan intent acknowledgement.
+	activeScanIntent      atomic.Int64           // Intent of the scan copy that this process is inspecting now.
+	lidarrInspections     map[int64]bool         // Active report IDs, protected by mu.
 	discovery             Discovery
 	scanning              bool   // An admitted discovery pass is in progress.
 	jobsGeneration        uint64 // Advances when discovery or processing can have changed the Jobs list.
@@ -3689,6 +3690,15 @@ type processingStage struct {
 	publication *publicationAttempt
 }
 
+// shownError replaces the text of a failure and keeps its causes.
+type shownError struct {
+	text string
+	error
+}
+
+func (e shownError) Error() string { return e.text }
+func (e shownError) Unwrap() error { return e.error }
+
 // process shares each entered stage between live display and failure labels.
 func (s *Store) process(ctx context.Context, j *Job) (err error) {
 	attempt := j.Attempt
@@ -3705,7 +3715,7 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 	enter("Ownership check")
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("%s: %w", stage, err)
+			err = shownError{s.withoutPrivate(stage + ": " + err.Error()), err}
 		}
 	}()
 	s.mu.Lock()
