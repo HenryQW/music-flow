@@ -127,6 +127,23 @@ func TestJobsLeadToTimedLyrics(t *testing.T) {
 	if body := page("/lyrics?id=1"); !strings.Contains(body, "[ver:v1.0]\n[00:01.00]one &lt;b&gt;\n[00:02.00]two</pre>") {
 		t.Error("the page does not show the approved text")
 	}
+	file := f.request("GET", "/lyrics/timed?id=1", "", "")
+	if disposition := file.Header().Get("Content-Disposition"); file.Code != 200 || file.Body.String() != "[ver:v1.0]\n[00:01.00]one <b>\n[00:02.00]two\n" || !strings.HasPrefix(disposition, "attachment") || !strings.Contains(disposition, ".lrc") {
+		t.Errorf("download: %d %q %q", file.Code, disposition, file.Body.String())
+	}
+	if body := page("/lyrics?id=1"); !strings.Contains(body, `href="/lyrics/timed?id=1"`) {
+		t.Error("the page has no download")
+	}
+	if w := f.request("GET", "/lyrics/timed?id=99", "", ""); w.Code != http.StatusNotFound {
+		t.Error("download of a missing track", w.Code)
+	}
+	// The message of an action stands at its track, where the link leads.
+	if body := page("/jobs?at=1&notice=Synthetic+message"); strings.Count(body, "Synthetic message") != 1 || strings.Index(body, "Synthetic message") < strings.Index(body, `id="job-1"`) {
+		t.Error("the message is not at the track")
+	}
+	if body := page("/jobs?at=1&state=published&notice=Synthetic+message"); strings.Index(body, "Synthetic message") > strings.Index(body, `id="job-1"`) {
+		t.Error("a filtered page gives the message to its first track")
+	}
 	// A search keeps the filter, and so does the link that clears the search.
 	if body := page("/jobs?lyrics=timed&q=synthetic"); strings.Count(body, `name="lyrics" value="timed"`) < 2 || !strings.Contains(body, `href="/jobs?reports=1&amp;lyrics=timed#jobs-title">Clear the search`) {
 		t.Error("the search loses the lyrics filter")
@@ -135,6 +152,9 @@ func TestJobsLeadToTimedLyrics(t *testing.T) {
 	saveArrivalWebJob(t, f, j, false)
 	if body := page("/jobs"); strings.Contains(body, "job-1-timed-lyrics") {
 		t.Error("timed lyrics are offered again")
+	}
+	if w := f.request("GET", "/lyrics/timed?id=1", "", ""); w.Code != http.StatusNotFound {
+		t.Error("download of timed lyrics as plain ones", w.Code)
 	}
 	if w := f.request("GET", "/jobs?lyrics=other", "", ""); w.Code != http.StatusBadRequest {
 		t.Error("unknown lyrics filter", w.Code)

@@ -54,7 +54,7 @@ func TestAutoMatchSongComparesTheTags(t *testing.T) {
 		{"guests in brackets", guests, []string{"Song (No. 1)"}, []string{"Alpha (feat. Beta & Gamma)"}, "", "same same unknown unknown", ""},
 		{"guests in wide brackets", guests, []string{"Song (No.1)"}, []string{"Alpha（feat. Beta、Gamma）"}, "", "similar same unknown unknown", ""},
 		{"no space after feat.", guests, []string{"Song (No. 1) [feat. Beta]"}, []string{"Alpha feat.Beta × Gamma"}, "", "similar same unknown unknown", ""},
-		{"and for a sign", guests, []string{"Song"}, []string{"Alpha and Beta and Gamma"}, "", "similar same unknown unknown", ""},
+		{"and for a sign", guests, []string{"Song (No. 1)"}, []string{"Alpha and Beta and Gamma"}, "", "same same unknown unknown", ""},
 		{"another singer in the brackets", guests, []string{"Song (No. 2)"}, []string{"Delta (feat. Beta & Gamma)"}, "", "differs differs unknown unknown", "title and artist"},
 		{"another number", guests, []string{"Song (No. 12)"}, []string{"Alpha"}, "", "differs similar unknown unknown", "title and list of singers"},
 		{"brackets in a name", bracket, []string{"Song (Live 2001)"}, []string{"(G)Group feat. Beta"}, "", "similar same unknown unknown", ""},

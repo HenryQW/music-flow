@@ -551,6 +551,9 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
       <p>Required for the listening copy.</p>
       {{if .CanEditFieldPolicies}}{{template "field-policy-help" .}}{{end}}
     </div>
+    {{- if and .SingersAdded (not .MissingSingers)}}
+    <div class="selection" role="status"><p>The missing singers are in the artist field now, as a draft. Nothing is approved. Compare the field with the recording, then approve.</p></div>
+    {{- end}}
     {{- with $sel}}
     {{$gap := gap .Millis $.Job.Duration}}{{if or $gap (lt .Listed .Total)}}<div class="selection">
       {{- with $gap}}<p class="warn">{{template "icon" "warning"}}<span>Duration {{clock $sel.Millis}} differs from the source ({{clock (seconds $.Job.Duration)}}) by {{.}}. Check that this is the same recording and edit.</span></p>{{end}}
@@ -1584,7 +1587,10 @@ a change after loading refuses the choice. */}}
 {{- if not $fresh}}
 <p class="hint">Lyric refresh of a published track: choosing a file only previews it beside the approved lyrics. A separate approval replaces the approved lyrics and queues publication; identity, other metadata and your corrections stay as approved.</p>
 {{- if .Job.TimedLyricsPossible}}
-<section class="callout" id="timed-lyrics">{{template "icon" "info"}}<div><p><strong>Timed lyrics are possible.</strong> The approved text has time codes, but an earlier version read it as plain text. Preview the .lrc file below. If there is none, save the text below as <span class="path">{{lyricFileName .Job.Source}}</span> in the folder of the source, then <a href="/lyrics?id={{.Job.ID}}">load this page again</a>.</p>
+<section class="callout" id="timed-lyrics">{{template "icon" "info"}}<div><p><strong>Timed lyrics are possible.</strong> The approved text has time codes, but an earlier version read it as plain text. {{$timed := false}}{{range .Lyrics}}{{if and (eq .Ext ".lrc") (or .Hash .Problem)}}{{$timed = true}}{{end}}{{end}}{{if $timed}}See the .lrc file below.</p>
+{{- else}}No .lrc file is beside the source. Download the text, put the file <span class="path">{{lyricFileName .Job.Source}}</span> in the folder of the source, then <a href="/lyrics?id={{.Job.ID}}">load this page again</a>.</p>
+<div class="form-actions"><a class="btn btn-sm btn-secondary" id="timed-lyrics-download" href="/lyrics/timed?id={{.Job.ID}}" download="{{lyricFileName .Job.Source}}">Download the .lrc file</a></div>
+{{- end}}
 <details><summary>Approved text with time codes</summary><pre class="lyric-text" tabindex="0">{{.Job.Approved.Value "LYRICS"}}</pre></details></div></section>
 {{- end}}
 {{if .Job.LRCLIBLyricsRefreshable}}
@@ -1874,6 +1880,7 @@ releases. */}}
 {{else}}
 <form method="get" action="/release" class="approve" aria-describedby="releases-choice-help">
 <p id="releases-choice-help" class="hint">{{$l.Tracks}} track(s) on {{$l.Pages}} page(s); this is page {{$l.Page}}. Ticked tracks stay chosen when you move between pages with the page buttons.</p>
+<div class="form-actions"><button class="btn btn-secondary" id="release-compare-top">Compare chosen tracks</button></div>
 {{- if $l.ReleaseMissing}}
 <p class="callout" role="status">The requested release has no current member. Page 1 is shown.</p>
 {{- end}}

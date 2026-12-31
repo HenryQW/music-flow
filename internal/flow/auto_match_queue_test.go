@@ -402,6 +402,9 @@ func TestAutoQueueInvalidatesChangedCompletedSource(t *testing.T) {
 	if got := autoQueueStatus(t, s, j.ID); got.Status != "pending" {
 		t.Fatal(got)
 	}
+	if err := s.autoMatchOne(context.Background()); err != nil { // It reads the content.
+		t.Fatal(err)
+	}
 	if got := autoQueueVisible(t, s); len(got) != 0 {
 		t.Fatal(got)
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -84,7 +85,25 @@ func TestAutoMatchSongKeepsTheWarningAboutAnotherPart(t *testing.T) {
 		{"合成曲（贰）", "合成曲（壹）", "title"},
 		{"合成曲下", "合成曲上", "title"},
 		{"夜曲 作品9 第1号", "Nocturne Op. 9 No. 2", "title"},
+		{"故事 二", "Story 3", "title"},
+		{"故事二", "Story 3", "title"},
+		{"故事 二 (Live)", "Story 3 (Live)", "title"},
+		{"故事 下", "Story 1", "title"},
+		{"Song (Part 2)", "Song", "title"},
+		{"Song, Part 2", "Song, Vol. 2", "title"},
 		// The same part, or no part to compare.
+		{"星期三", "星期五", "title"},
+		{"张三", "Someone 5", "title"}, // too many, but "故事二" looks the same
+		{"星期三", "Wednesday 5AM", ""},
+		{"黑色周五", "Black Friday 13", ""},
+		{"故事 二", "Story 2", ""},
+		{"第一章", "Chapter 1", ""},
+		{"第二号", "No. 2", ""},
+		{"故事二", "Story, Part II", ""},
+		{"故事 二", "Story", ""},
+		{"夏天一九九二", "Summer 1992", ""},
+		{"Song, Part II", "Song, Part 2", ""},
+		{"Song Vol. 1", "Song Volume 1", ""},
 		{"夜曲 第2号", "Nocturne No. 2", ""},
 		{"合成曲（二）", "Song II", ""},
 		{"合成曲（下）", "Song (Part 2)", ""},
@@ -184,8 +203,222 @@ func requireKept(t *testing.T, s *Store, j Job, changed bool, failed, state stri
 	}
 }
 
+// restoreCopy replaces a source with a copy of the same bytes, as a restored
+// backup does.
+func restoreCopy(t *testing.T, s *Store, j Job) {
+	t.Helper()
+	path := filepath.Join(s.InputPath, j.Source)
+	body, err := os.ReadFile(path)
+	if err == nil {
+		err = os.WriteFile(path+".copy", body, 0600)
+	}
+	if err == nil {
+		err = os.Rename(path+".copy", path)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The same bytes keep the candidates of a search without a match, also while
+// matching is off. Other bytes start a new search.
+func TestAutoMatchKeepsTheCandidatesOfARestoredFile(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		s, _ := testStore(t)
+		defer s.Close()
+		j, searches := autoQueueJob(t, s, "sample.flac"), 0
+		s.autoMatchSearch = func(context.Context, Job) (AutoMatchResult, error) {
+			searches++
+			return AutoMatchResult{Status: "exhausted", Candidates: []string{fmt.Sprint("candidate ", searches)}}, nil
+		}
+		if err := s.SetAutoMatchEnabled(true, 0); err != nil {
+			t.Fatal(err)
+		}
+		runQueue(t, s, 1)
+		if !on {
+			if err := s.SetAutoMatchEnabled(false, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		restoreCopy(t, s, j)
+		autoQueueStatus(t, s, j.ID) // A person opens the track before the check.
+		runQueue(t, s, 1)
+		if got := autoQueueStatus(t, s, j.ID); got.Status != "exhausted" || !slices.Equal(got.Candidates, []string{"candidate 1"}) || searches != 1 {
+			t.Fatalf("matching %v: %d searches, %+v", on, searches, got)
+		}
+		path := filepath.Join(s.InputPath, j.Source)
+		if err := os.Rename(path, path+".away"); err != nil { // such as a share that is not mounted
+			t.Fatal(err)
+		}
+		autoQueueStatus(t, s, j.ID)
+		runQueue(t, s, 1)
+		if err := os.Rename(path+".away", path); err != nil {
+			t.Fatal(err)
+		}
+		autoQueueStatus(t, s, j.ID)
+		runQueue(t, s, 1)
+		if got := autoQueueStatus(t, s, j.ID); got.Status != "exhausted" || searches != 1 {
+			t.Fatalf("matching %v, file away and back: %d searches, %+v", on, searches, got)
+		}
+		if err := os.WriteFile(path, []byte("other content"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		autoQueueStatus(t, s, j.ID)
+		runQueue(t, s, 1)
+		if got := autoQueueStatus(t, s, j.ID); len(got.Candidates) != 0 {
+			t.Fatalf("matching %v: candidates of other content: %+v", on, got)
+		}
+	}
+}
+
+// One visit of the list is enough after a restored backup: no track needs a visit.
+func TestReviewListChecksRestoredFiles(t *testing.T) {
+	s, first, _, searches := matchedQueue(t)
+	second := autoQueueJob(t, s, "second.flac")
+	runQueue(t, s, 1)
+	want := listedReview(t, s)
+	if len(want) != 2 || want[0].MatchState != "matched" || want[1].MatchState != "matched" {
+		t.Fatalf("%+v", want)
+	}
+	restoreCopy(t, s, first)
+	restoreCopy(t, s, second)
+	if got := listedReview(t, s); got[0].MatchState != "kept" || got[1].MatchState != "kept" {
+		t.Fatalf("the list trusts a file that nobody compared: %+v", got)
+	}
+	runQueue(t, s, 1)
+	if got := listedReview(t, s); !reflect.DeepEqual(got, want) || *searches != 2 {
+		t.Fatalf("%d searches, %+v", *searches, got)
+	}
+}
+
+// A file without read permission keeps its match, also while matching is off.
+func TestAutoMatchIsCurrentWhenTheFileIsReadableAgain(t *testing.T) {
+	s, j, _, searches := matchedQueue(t)
+	if err := s.SetAutoMatchEnabled(false, 1); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.InputPath, j.Source)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.Open(path); err == nil {
+		f.Close()
+		t.Skip("this user can read each file")
+	}
+	requireKept(t, s, j, false, "", "kept")
+	runQueue(t, s, 1)
+	requireKept(t, s, j, false, "", "kept")
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	listedReview(t, s)
+	runQueue(t, s, 1)
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "matched" || got.Kept+got.Failed != "" || *searches != 1 {
+		t.Fatalf("%d searches, %+v", *searches, got)
+	}
+}
+
+// Many new tracks delay the comparison of saved matches, but do not stop it.
+func TestAutoMatchTakesASavedMatchBetweenNewTracks(t *testing.T) {
+	s, saved, _, _ := matchedQueue(t)
+	if err := s.setSavedMatch(saved.ID, "$.Song.Rules", songRules-1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(staleSongs); err != nil {
+		t.Fatal(err)
+	}
+	for i := range newBeforeKept + 3 {
+		autoQueueJob(t, s, fmt.Sprintf("new %d.flac", i))
+	}
+	var order []int64
+	answer := s.autoMatchSearch
+	s.autoMatchSearch = func(ctx context.Context, j Job) (AutoMatchResult, error) {
+		order = append(order, j.ID)
+		return answer(ctx, j)
+	}
+	s.autoMatchNew = 0
+	for range newBeforeKept + 8 {
+		if err := s.autoMatchOne(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(order) != newBeforeKept+4 || slices.Index(order, saved.ID) != newBeforeKept {
+		t.Fatalf("order %v, the saved match is track %d", order, saved.ID)
+	}
+}
+
+// After an update, the comparison of all saved matches can take long. A new
+// track, and a match that a person asked for, do not wait for it.
+func TestAutoMatchTakesANewTrackFirst(t *testing.T) {
+	s, saved, _, _ := matchedQueue(t)
+	other := autoQueueJob(t, s, "other.flac")
+	runQueue(t, s, 1)
+	if err := s.setSavedMatch(saved.ID, "$.Song.Rules", songRules-1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setSavedMatch(other.ID, "$.Song.Rules", songRules-1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(staleSongs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE auto_match_results SET due=due-60"); err != nil {
+		t.Fatal(err)
+	}
+	fresh := autoQueueJob(t, s, "new.flac")
+	var order []int64
+	answer := s.autoMatchSearch
+	s.autoMatchSearch = func(ctx context.Context, j Job) (AutoMatchResult, error) {
+		order = append(order, j.ID)
+		return answer(ctx, j)
+	}
+	if err := s.compareMatchAgain(other.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 6 {
+		if err := s.autoMatchOne(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []int64{other.ID, fresh.ID, saved.ID}; !slices.Equal(order, want) {
+		t.Fatalf("order %v, want %v", order, want)
+	}
+}
+
+// A search that ended after three attempts starts again on request.
+func TestSearchMatchAgain(t *testing.T) {
+	s, j, next, searches := matchedQueue(t)
+	if err := s.compareMatchAgain(j.ID); err != nil {
+		t.Fatal(err)
+	}
+	*next = AutoMatchResult{}
+	runQueue(t, s, 4)
+	if got := autoQueueStatus(t, s, j.ID); !got.Stopped || *searches != 4 {
+		t.Fatalf("%d searches, %+v", *searches, got)
+	}
+	*next = AutoMatchResult{Status: "exhausted"}
+	if err := s.SearchMatchAgain(j.ID, j.Revision, map[string]string{"TITLE": "Typed"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := autoQueueStatus(t, s, j.ID); got.Stopped {
+		t.Fatalf("%+v", got)
+	}
+	if err := s.SearchMatchAgain(j.ID, j.Revision+1, nil); err == nil {
+		t.Fatal("a running search was started again")
+	}
+	if err := s.autoMatchOne(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "exhausted" || *searches != 5 {
+		t.Fatalf("%d searches, %+v", *searches, got)
+	}
+	if saved, err := s.Get(j.ID); err != nil || saved.Draft["TITLE"] != "Typed" {
+		t.Fatalf("%+v %v", saved.Draft, err)
+	}
+}
+
 // A copy or a restore gives the same bytes another time and inode. The match
-// stays, and the same bytes need no new search.
+// stays, and the same bytes need no new search, also while matching is off.
 func TestAutoMatchStaysWhenOnlyTheFileStateChanged(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		s, j, next, searches := matchedQueue(t)
@@ -200,13 +433,25 @@ func TestAutoMatchStaysWhenOnlyTheFileStateChanged(t *testing.T) {
 		*next = AutoMatchResult{}
 		requireKept(t, s, j, false, "", "kept")
 		runQueue(t, s, 1)
-		if !on {
-			requireKept(t, s, j, false, "", "kept")
-			continue
-		}
 		if got := autoQueueStatus(t, s, j.ID); got.Status != "matched" || got.Kept+got.Failed != "" || *searches != 1 {
 			t.Fatalf("%d searches, %+v", *searches, got)
 		}
+	}
+}
+
+// While matching is off, the check still says what it found.
+func TestAutoMatchNamesOtherContentWhileMatchingIsOff(t *testing.T) {
+	s, j, _, _ := matchedQueue(t)
+	if err := s.SetAutoMatchEnabled(false, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.InputPath, j.Source), []byte("other content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.autoMatchChanged = true // as after a scan, without a visit
+	runQueue(t, s, 1)
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "kept" || !got.Changed {
+		t.Fatalf("%+v", got)
 	}
 }
 

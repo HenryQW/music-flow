@@ -234,6 +234,8 @@ func (s *Store) Scan(ctx context.Context) (n int, e error) {
 		s.mu.Lock()
 		s.scanning = false
 		s.jobsGeneration++
+		s.autoMatchChanged = true // The matcher checks the files of all saved searches.
+		s.wakeAutoMatch()
 		s.mu.Unlock()
 		s.scanMu.Unlock()
 	}()
