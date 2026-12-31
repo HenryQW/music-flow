@@ -16,7 +16,7 @@ func TestGenreFollowupRenderFailure(t *testing.T) {
 	templates := template.Must(template.New("page").Parse(`partial page {{index .Job.DraftGenre.Correction.Values 0}}`))
 	s := &Server{templates: templates}
 	w := httptest.NewRecorder()
-	s.render(w, Page{Job: flow.Job{DraftGenre: &flow.FirstGenre{}}}, http.StatusOK, "")
+	s.render(w, Page{HasCounts: true, Job: flow.Job{DraftGenre: &flow.FirstGenre{}}}, http.StatusOK, "")
 	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "partial page") {
 		t.Fatalf("template failure returned status %d and body %q", w.Code, w.Body.String())
 	}

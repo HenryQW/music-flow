@@ -10,11 +10,12 @@ import (
 	"strings"
 )
 
-// JobFilter limits the Jobs list to one state, to a text, or to both. Lyrics
+// JobFilter limits the Songs list to one state, to a text, or to both. State can
+// also be StateSearching or StateWork, and Reason one of ReviewReasons. Lyrics
 // keeps only the published tracks that can get timed lyrics.
 type JobFilter struct {
-	State, Text string
-	Lyrics      bool
+	State, Reason, Text string
+	Lyrics              bool
 }
 
 // WithoutText is the filter that stays when a person searches again.
@@ -23,9 +24,18 @@ func (f JobFilter) WithoutText() JobFilter {
 	return f
 }
 
+// Selects reports that the list with this filter shows songs in the state.
+func (f JobFilter) Selects(state string) bool {
+	return f.State != "" && JobFilter{State: f.State}.selects(songPlace{state: state})
+}
+
 // Shows reports that a track in this state can still be in the list.
 func (f JobFilter) Shows(j Job) bool {
-	return (f.State == "" || f.State == j.State) && (!f.Lyrics || j.TimedLyricsPossible())
+	state := j.State
+	if state == "review" && f.State == StateSearching {
+		state = StateSearching // Only the list itself knows which of the two it is.
+	}
+	return JobFilter{State: f.State}.selects(songPlace{state: state}) && (f.Reason == "" || state == "review") && (!f.Lyrics || j.TimedLyricsPossible())
 }
 
 // savedState reads the state of a saved job. The index jobs_state holds it, so
@@ -38,49 +48,8 @@ const jobStateIndex = `CREATE INDEX IF NOT EXISTS jobs_state ON jobs(` + savedSt
 // jobState is the state that the Jobs list shows for a row of jobs.
 const jobState = `CASE WHEN jobs.id IN (SELECT job FROM edition_capacity_holds) THEN 'held' ELSE ` + savedState + ` END`
 
-// JobCounts returns the number of saved jobs in each state.
-func (s *Store) JobCounts() (map[string]int, error) {
-	// The few held jobs leave the count of their saved state.
-	const held = ` FROM jobs WHERE id IN (SELECT job FROM edition_capacity_holds)`
-	rows, err := s.db.Query(`SELECT ` + savedState + `, count(*) FROM jobs GROUP BY 1
- UNION ALL SELECT ` + savedState + `, -count(*)` + held + ` GROUP BY 1
- UNION ALL SELECT 'held', count(*)` + held)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	counts := map[string]int{}
-	for rows.Next() {
-		var state string
-		var n int
-		if err = rows.Scan(&state, &n); err != nil {
-			return nil, err
-		}
-		if counts[state] += n; counts[state] == 0 {
-			delete(counts, state)
-		}
-	}
-	return counts, rows.Err()
-}
-
-// VisitJobsFiltered is VisitJobsPage for the jobs that match the filter.
-func (s *Store) VisitJobsFiltered(ctx context.Context, at int64, filter JobFilter, visit func(Job, string, string)) (int64, error) {
-	if filter == (JobFilter{}) {
-		return s.VisitJobsPage(at, visit)
-	}
-	ids, err := s.matchingJobs(ctx, filter)
-	if err != nil {
-		return 0, err
-	}
-	only, err := json.Marshal(ids)
-	if err != nil {
-		return 0, err
-	}
-	return s.visitJobsIn(at, 100, string(only), visit)
-}
-
 // matchingJobs finds the text in the source path and in the title, artist and
-// album that the file, the draft or the approval holds.
+// album that the file, the draft or the approval holds. It ignores the state.
 func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, error) {
 	term := strings.ToLower(strings.TrimSpace(filter.Text))
 	if len(term) > 256 {
@@ -95,7 +64,7 @@ func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, er
 		// A list with a bracket in a value. Few plain lyrics have one, so few tracks are decoded.
 		lyrics = "CASE WHEN " + jobState + "='published' AND json_extract(CASE WHEN json_valid(body) THEN body END, '$.Approved.Tags.LYRICS') LIKE '%[%[%]%]%' THEN body END"
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id, source, "+tags+", "+lyrics+" FROM jobs WHERE ?1='' OR "+jobState+"=?1", filter.State)
+	rows, err := s.db.QueryContext(ctx, "SELECT id, source, "+tags+", "+lyrics+" FROM jobs")
 	if err != nil {
 		return nil, err
 	}

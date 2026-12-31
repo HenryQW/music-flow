@@ -5,11 +5,11 @@ document.documentElement.classList.add('js');
 document.addEventListener('htmx:before:request', function (event) {
   if (document.hidden && event.target.hasAttribute('hx-get')) event.preventDefault();
 });
-// Carry open track controls into a refreshed Jobs list. Use the new forms and revisions.
+// Carry open details into a refreshed Songs list or Overview. Use the new forms and revisions.
 document.addEventListener('htmx:before:swap', function (event) {
   for (const {target, fragment} of event.detail.tasks) {
-    if (target?.id !== 'job-list') continue;
-    for (const tools of target.querySelectorAll('.job-tools[open]')) {
+    if (target?.id !== 'job-list' && target?.id !== 'overview-live') continue;
+    for (const tools of target.querySelectorAll('details[id][open]')) {
       const next = fragment.getElementById(tools.id);
       if (next) next.open = true;
     }

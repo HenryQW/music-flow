@@ -101,7 +101,7 @@ func TestJobsLiveProcessingStage(t *testing.T) {
 				t.Error("paused active worker did not finish normally", err, saved.Message)
 			}
 			w := request("GET", statusURL, nil, true)
-			if w.Code != 200 || !strings.Contains(w.Body.String(), `hx-get="/jobs?reports=2" hx-trigger="load"`) || strings.Contains(w.Body.String(), "Worker processing") {
+			if w.Code != 200 || !strings.Contains(w.Body.String(), `hx-get="/jobs?reports=2" hx-trigger="load"`) || strings.Contains(w.Body.String(), "In work:") {
 				t.Error("completed worker did not request one track refresh", w.Code)
 			}
 			for _, partial := range []bool{false, true} {
@@ -126,7 +126,7 @@ func TestJobsLiveProcessingStage(t *testing.T) {
 	}
 	w := request("GET", statusURL, nil, true)
 	body := w.Body.String()
-	if w.Code != 200 || !strings.Contains(body, "Worker processing 1") || !strings.Contains(body, "Audio preparation") || strings.Contains(body, "Synthetic &lt;track&gt;") || strings.Contains(body, `hx-trigger="load"`) {
+	if w.Code != 200 || !strings.Contains(body, "In work: 1") || !strings.Contains(body, "Audio preparation") || strings.Contains(body, "Synthetic &lt;track&gt;") || strings.Contains(body, `hx-trigger="load"`) {
 		t.Fatalf("active poll should show progress only: %d %s", w.Code, body)
 	}
 	active, err := s.Get(j.ID)

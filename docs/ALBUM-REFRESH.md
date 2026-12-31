@@ -16,7 +16,7 @@ Focused offline tests used fake providers and generated audio. They covered one-
 
 ## iTunes album artist
 
-On **Releases**, open **Refresh iTunes album artist** for the associated release. Request a fresh observation from its accepted storefront and collection. Every approved source needs an independently accepted digital edition. A release keeps at most 100 artist observations within 1 MiB. A request that could exceed either limit is refused before dispatch; earlier observations and decisions stay. Only the collection wrapper's `artistName` may differ from the accepted responses. The full wrapper credit becomes one `ALBUMARTIST` value.
+On **Albums**, open **Refresh iTunes album artist** for the associated release. Request a fresh observation from its accepted storefront and collection. Every approved source needs an independently accepted digital edition. A release keeps at most 100 artist observations within 1 MiB. A request that could exceed either limit is refused before dispatch; earlier observations and decisions stay. Only the collection wrapper's `artistName` may differ from the accepted responses. The full wrapper credit becomes one `ALBUMARTIST` value.
 
 Enter separate evidence for the original credit, the single-language release and the non-classical credit rule. Confirm each finding and preview the effect on every member. Application requires a separate confirmation of that exact preview. It protects manual and previously reviewed credits. A repeat iTunes refresh must match the prior application, job lifetime, source, edition and recording identity.
 

@@ -27,7 +27,7 @@ func (s *Server) capacityHold(w http.ResponseWriter, r *http.Request, csrf strin
 		if err != nil || r.URL.RawQuery != "" || len(form["id"]) != 1 || len(form["csrf"]) != 1 ||
 			len(form["token"]) != 1 || len(form["rationale"]) != 1 || len(form["confirm"]) > 1 ||
 			len(form["action"]) != 1 || form.Get("action") != "release" {
-			http.Error(w, "Invalid capacity hold form. Reload Jobs and review the hold again.", http.StatusBadRequest)
+			http.Error(w, "Invalid capacity hold form. Reload Songs and review the hold again.", http.StatusBadRequest)
 			return
 		}
 		restart, err := s.store.ReleaseCapacityHold(n, form.Get("token"), form.Get("rationale"), form.Get("confirm") == "yes")

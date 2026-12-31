@@ -38,7 +38,7 @@ func TestPublishedCoverArtRefreshWeb(t *testing.T) {
 	if page.Code != 200 {
 		t.Fatal(page.Code, page.Body.String())
 	}
-	for _, want := range []string{"Edition &lt;evidence&gt;", "Rights &lt;basis&gt;", "/refresh/cover-art/old?id=1", "/refresh/cover-art/new?id=1", "Use Rebuild in Jobs"} {
+	for _, want := range []string{"Edition &lt;evidence&gt;", "Rights &lt;basis&gt;", "/refresh/cover-art/old?id=1", "/refresh/cover-art/new?id=1", "Use Rebuild in Songs"} {
 		if !strings.Contains(page.Body.String(), want) {
 			t.Fatal("missing", want)
 		}

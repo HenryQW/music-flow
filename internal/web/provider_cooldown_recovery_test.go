@@ -23,7 +23,7 @@ func TestProviderCooldownRecoveryForm(t *testing.T) {
 		}
 		return saved
 	}
-	page := f.request("GET", "/jobs", "", "").Body.String()
+	page := f.request("GET", "/repair", "", "").Body.String()
 	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(page)
 	if len(csrf) != 2 || !strings.Contains(page, `action="/providers/cooldown/recover"`) || !strings.Contains(page, `name="observed" value="pending"`) {
 		t.Fatal("recovery form missing", page)
@@ -40,10 +40,10 @@ func TestProviderCooldownRecoveryForm(t *testing.T) {
 	}
 	w := f.request("POST", "/providers/cooldown/recover", form.Encode(), "http://localhost:8080")
 	until, err := time.Parse(time.RFC3339Nano, marker())
-	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/jobs?notice=") || err != nil || time.Until(until) < 59*time.Minute {
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/repair?notice=") || err != nil || time.Until(until) < 59*time.Minute {
 		t.Fatal("recovery not saved", w.Code, marker())
 	}
-	if page := f.request("GET", "/jobs", "", "").Body.String(); strings.Contains(page, "Provider requests need investigation") {
+	if page := f.request("GET", "/repair", "", "").Body.String(); strings.Contains(page, "Provider requests need investigation") {
 		t.Fatal("recovered hold still shown")
 	}
 }

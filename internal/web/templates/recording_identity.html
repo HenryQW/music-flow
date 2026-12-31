@@ -59,14 +59,14 @@
 </head>
 <body>{{template "standalone-navigation" .}}<main id="main" class="container" tabindex="-1">
   <h1>Processing approval succeeded</h1>
-  <p role="status">Your processing approval was saved and the job was queued. See Jobs for its current state.</p>
+  <p role="status">Your processing approval was saved and the job was queued. See Songs for its current state.</p>
   <h2>Submitted identity draft inputs: not saved</h2>
   <p>These exact inputs remain read-only. They were not saved as identity evidence and did not grant identity-draft consent.</p>
   <dl>{{range $key, $values := .RelationshipInputs}}
     <dt class="path">{{$key}}</dt>
     {{range $values}}<dd class="value">{{if .}}{{.}}{{else}}Empty{{end}}</dd>{{end}}
   {{end}}</dl>
-  <p>{{if .ReviewNext}}<a href="{{.ReviewNext}}">Continue after approval</a>{{else}}<a href="{{jobURL .Job.ID}}">Open Jobs</a>{{end}}</p>
+  <p>{{if .ReviewNext}}<a href="{{.ReviewNext}}">Continue after approval</a>{{else}}<a href="{{jobURL .Job.ID}}">Open Songs</a>{{end}}</p>
 </main></body></html>
 {{end}}
 

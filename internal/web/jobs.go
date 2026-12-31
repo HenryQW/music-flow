@@ -18,8 +18,9 @@ import (
 type jobRow struct {
 	ID                             int64
 	Revision                       int
-	Source, State, Message, Notice string
+	Source, State, Message, Notice string // State can be flow.StateSearching.
 	OutputOverride, MatchState     string
+	Reason                         string // why the song waits, see flow.ReviewReasons
 	MatchDiffers                   string
 	SavedInitial                   bool
 	Track                          Track
@@ -92,9 +93,10 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 }
 
 func jobFilter(query url.Values) (flow.JobFilter, error) {
-	f := flow.JobFilter{State: query.Get("state"), Text: strings.TrimSpace(query.Get("q")), Lyrics: query.Get("lyrics") == "timed"}
-	if len(query["state"]) > 1 || len(query["q"]) > 1 || len(query["lyrics"]) > 1 || query.Get("lyrics") != "" && !f.Lyrics || f.State != "" && !slices.Contains(stateOrder, f.State) {
-		return flow.JobFilter{}, errors.New("Invalid Jobs filter.")
+	f := flow.JobFilter{State: query.Get("state"), Reason: query.Get("reason"), Text: strings.TrimSpace(query.Get("q")), Lyrics: query.Get("lyrics") == "timed"}
+	if len(query["state"]) > 1 || len(query["reason"]) > 1 || len(query["q"]) > 1 || len(query["lyrics"]) > 1 || query.Get("lyrics") != "" && !f.Lyrics || f.State != "" && f.State != flow.StateWork && !slices.Contains(stateOrder, f.State) ||
+		f.Reason != "" && (f.State != "review" || !slices.Contains(flow.ReviewReasons, f.Reason)) {
+		return flow.JobFilter{}, errors.New("Invalid Songs filter.")
 	}
 	if len(f.Text) > 256 || !utf8.ValidString(f.Text) {
 		return flow.JobFilter{}, errors.New("The search text is too long or is not valid text.")
@@ -107,6 +109,9 @@ func (p Page) FilterQuery() template.URL {
 	query := ""
 	if p.JobFilter.State != "" {
 		query += "&state=" + url.QueryEscape(p.JobFilter.State)
+	}
+	if p.JobFilter.Reason != "" {
+		query += "&reason=" + url.QueryEscape(p.JobFilter.Reason)
 	}
 	if p.JobFilter.Text != "" {
 		query += "&q=" + url.QueryEscape(p.JobFilter.Text)
@@ -132,18 +137,11 @@ type StateCount struct {
 // StateCounts lists the states that have tracks, and the chosen state.
 func (p Page) StateCounts() (list []StateCount) {
 	for _, state := range stateOrder {
-		if n := p.JobCounts[state]; n > 0 || state == p.JobFilter.State {
+		if n := p.Counts.States[state]; n > 0 || state == p.JobFilter.State {
 			list = append(list, StateCount{state, n})
 		}
 	}
 	return list
-}
-
-func (p Page) TotalJobs() (n int) {
-	for _, count := range p.JobCounts {
-		n += count
-	}
-	return n
 }
 
 // lyricFileName is the name of the timed lyric file that belongs to a source.

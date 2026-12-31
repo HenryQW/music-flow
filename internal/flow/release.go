@@ -115,7 +115,7 @@ func approvedConflict(approved []approvedMember) error {
 		m, first := *j.Approved, approved[0]
 		for _, k := range []string{"ALBUM", "ALBUMARTIST"} {
 			if !reflect.DeepEqual(m.Tags[k], first.Approved.Tags[k]) {
-				return fmt.Errorf("%s of %s differs from release member %s; members of one release share it; change it for every member with Correct album and album artists on the Releases page", k, j.Source, first.Source)
+				return fmt.Errorf("%s of %s differs from release member %s; members of one release share it; change it for every member with Correct album and album artists on the Albums page", k, j.Source, first.Source)
 			}
 		}
 		disc, d, _ := position(m.Value("DISCNUMBER"))

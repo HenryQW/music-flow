@@ -226,7 +226,7 @@ func (s *Store) StagedCopies() (list []StagedCopy, total int64, err error) {
 		s.mu.Unlock()
 		switch {
 		case jobErr != nil && !errors.Is(jobErr, sql.ErrNoRows):
-			continue // The Jobs page names a track that cannot be read.
+			continue // The Songs page names a track that cannot be read.
 		case archiveErr != nil:
 			return nil, 0, archiveErr
 		case jobErr == nil && (j.State == "active" || j.Pending != nil && j.Pending.Directory == directory), archived != 0:

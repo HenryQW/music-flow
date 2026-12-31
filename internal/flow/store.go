@@ -1690,13 +1690,14 @@ func (s *Store) JobsContextCursor(id int64) (int64, error) {
 }
 
 func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) (int64, error) {
-	return s.visitJobsIn(at, limit, "", visit)
-}
-
-// visitJobsIn visits only the jobs in the JSON list, or all jobs without a list.
-func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, string, string)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.visitJobsUsing(s.db, at, limit, "", visit)
+}
+
+// visitJobsUsing visits only the jobs in the JSON list, or all jobs without a
+// list. Hold s.mu.
+func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, visit func(Job, string, string)) (int64, error) {
 	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness,
  CASE WHEN COALESCE(policy.enabled,0)=0 THEN ` + savedMatchInputs + ` END
  FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
@@ -1717,7 +1718,7 @@ func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, st
 		query += " LIMIT ?"
 		args = append(args, limit)
 	}
-	rows, e := s.db.Query(query, args...)
+	rows, e := q.Query(query, args...)
 	if e != nil {
 		return 0, e
 	}
@@ -1772,12 +1773,7 @@ func (s *Store) visitJobsIn(at int64, limit int, only string, visit func(Job, st
 		return 0, e
 	}
 	var next int64
-	older, args := "SELECT COALESCE(MAX(id), 0) FROM jobs WHERE id<?", []any{id}
-	if only != "" {
-		older += " AND id IN (SELECT value FROM json_each(?))"
-		args = append(args, only)
-	}
-	e = s.db.QueryRow(older, args...).Scan(&next)
+	e = q.QueryRow("SELECT COALESCE(MAX(id), 0) FROM jobs WHERE id<?", id).Scan(&next)
 	return next, e
 }
 
@@ -2999,7 +2995,7 @@ func (s *Store) act(ctx context.Context, id int64, rev int, action string) error
 		return e
 	}
 	if j.Revision != rev {
-		return errors.New("track changed; reload Jobs before choosing an action")
+		return errors.New("track changed; reload Songs before choosing an action")
 	}
 	switch action {
 	case "skip":

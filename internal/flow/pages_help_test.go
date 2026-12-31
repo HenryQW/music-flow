@@ -117,6 +117,9 @@ func TestApprovalReadsTheSourceBeforeTheLock(t *testing.T) {
 func TestJobFilterEndsAtTheLastHit(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
+	if err := s.SetAutoMatchEnabled(false, 0); err != nil { // Nothing is searching.
+		t.Fatal(err)
+	}
 	for i := range 130 {
 		j := Job{Source: strings.Repeat("a", i+1) + ".flac", SourceHash: "h", State: "skipped", Proposed: metadata()}
 		if i >= 30 {
@@ -127,8 +130,8 @@ func TestJobFilterEndsAtTheLastHit(t *testing.T) {
 		}
 	}
 	n := 0
-	next, err := s.VisitJobsFiltered(t.Context(), 0, JobFilter{State: "review"}, func(Job, string, string) { n++ })
-	if err != nil || n != 100 || next != 0 {
+	next, matching, _, err := s.VisitSongs(t.Context(), 0, JobFilter{State: "review"}, func(Job, string, string, string, string) { n++ })
+	if err != nil || n != 100 || matching != 100 || next != 0 {
 		t.Fatalf("%d jobs, next page %d, %v", n, next, err)
 	}
 }
@@ -136,6 +139,9 @@ func TestJobFilterEndsAtTheLastHit(t *testing.T) {
 func TestJobFilterCountsAndPages(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
+	if err := s.SetAutoMatchEnabled(false, 0); err != nil { // Nothing is searching.
+		t.Fatal(err)
+	}
 	for i := range 230 {
 		j := Job{Source: "folder/" + strings.Repeat("a", i+1) + ".flac", SourceHash: "h", State: "review", Proposed: metadata()}
 		if i%2 == 0 {
@@ -148,14 +154,14 @@ func TestJobFilterCountsAndPages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if counts, err := s.JobCounts(); err != nil || counts["review"] != 115 || counts["skipped"] != 115 {
+	if counts, err := s.SongCounts(); err != nil || counts.States["review"] != 115 || counts.States["skipped"] != 115 {
 		t.Fatal(counts, err)
 	}
 	// A held job counts once, and SQLite answers from the index of the states.
 	if _, err := s.db.Exec("INSERT INTO edition_capacity_holds(job,body_hash) VALUES(2,'x')"); err != nil {
 		t.Fatal(err)
 	}
-	if counts, err := s.JobCounts(); err != nil || counts["review"]+counts["skipped"] != 229 || counts["held"] != 1 || len(counts) != 3 {
+	if counts, err := s.SongCounts(); err != nil || counts.States["review"]+counts.States["skipped"] != 229 || counts.States["held"] != 1 || len(counts.States) != 3 || counts.Total != 230 {
 		t.Fatal(counts, err)
 	}
 	if _, err := s.db.Exec("DELETE FROM edition_capacity_holds"); err != nil {
@@ -163,13 +169,13 @@ func TestJobFilterCountsAndPages(t *testing.T) {
 	}
 	var id, parent, unused int
 	var plan string
-	if err := s.db.QueryRow("EXPLAIN QUERY PLAN SELECT "+savedState+", count(*) FROM jobs GROUP BY 1").Scan(&id, &parent, &unused, &plan); err != nil || !strings.Contains(plan, "jobs_state") {
+	if err := s.db.QueryRow("EXPLAIN QUERY PLAN SELECT "+savedState+", id FROM jobs ORDER BY 1").Scan(&id, &parent, &unused, &plan); err != nil || !strings.Contains(plan, "COVERING INDEX jobs_state") {
 		t.Fatalf("the count reads each job: %q %v", plan, err)
 	}
 	seen := map[int64]bool{}
 	pages := 0
 	for at := int64(0); ; pages++ {
-		next, err := s.VisitJobsFiltered(t.Context(), at, JobFilter{State: "review"}, func(j Job, _, _ string) {
+		next, _, _, err := s.VisitSongs(t.Context(), at, JobFilter{State: "review"}, func(j Job, _, _, _, _ string) {
 			if j.State != "review" || seen[j.ID] {
 				t.Errorf("job %d in state %s", j.ID, j.State)
 			}
@@ -187,7 +193,7 @@ func TestJobFilterCountsAndPages(t *testing.T) {
 	}
 	for filter, want := range map[JobFilter]int{{Text: "虚构专辑"}: 1, {State: "skipped", Text: "虚构专辑"}: 0, {Text: "folder/"}: 100, {Text: "none"}: 0} {
 		n := 0
-		if _, err := s.VisitJobsFiltered(t.Context(), 0, filter, func(Job, string, string) { n++ }); err != nil || n != want {
+		if _, _, _, err := s.VisitSongs(t.Context(), 0, filter, func(Job, string, string, string, string) { n++ }); err != nil || n != want {
 			t.Errorf("%+v: %d jobs, %v", filter, n, err)
 		}
 	}

@@ -91,9 +91,9 @@ func TestApprovalProfileOrdinaryForm(t *testing.T) {
 		t.Fatal("settings did not show the stereo default and channel-policy limits")
 	}
 	settings("7")
-	jobs := request("GET", "/jobs", nil).Body.String()
-	if !strings.Contains(jobs, "Default output <span>"+flow.Profiles[7].Summary()+"</span>") {
-		t.Fatal("Jobs did not show the selected mono profile accurately")
+	overview := request("GET", "/", nil).Body.String()
+	if !strings.Contains(overview, "New copies: "+flow.Profiles[7].Summary()+".") {
+		t.Fatal("Overview did not show the selected mono profile accurately")
 	}
 	if _, e = s.Scan(t.Context()); e != nil {
 		t.Fatal(e)

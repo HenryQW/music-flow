@@ -135,7 +135,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 		if !ok {
 			t.Fatalf("job %d is missing", j.ID)
 		}
-		if got, want := strings.Contains(row, "Output for this track: "+profileSummary(6)), j.State == "queued" && j.Profile == 6; got != want {
+		if got, want := strings.Contains(row, "Output for this song: "+profileSummary(6)), j.State == "queued" && j.Profile == 6; got != want {
 			t.Fatalf("job %d queued profile visibility = %t, want %t", j.ID, got, want)
 		}
 		// The oracle uses the original full Job conditions, not jobRow.
@@ -329,7 +329,7 @@ INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Re
 		t.Fatal(err)
 	}
 	older := check("/jobs?reports=1&at=4", 2, 4)
-	if !strings.Contains(older, `href="/jobs?reports=1#jobs-title">Newest tracks`) || strings.Contains(older, "Older tracks</a>") {
+	if !strings.Contains(older, `href="/jobs?reports=1#jobs-title">Newest songs`) || strings.Contains(older, "Older songs</a>") {
 		t.Fatal("last page has incorrect navigation")
 	}
 	if !strings.Contains(older, `name="at" value="4"`) {
@@ -431,7 +431,7 @@ func TestPagesWorkBesideUnusableRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	for page, wanted := range map[string][]string{
-		"/jobs":                    {"bad.flac", "good.flac", `href="/jobs/capacity-hold?id=1"`, "See what to do about job", "Files that the scan refused", `<span class="path">refused.flac</span>`, "expected one audio stream"},
+		"/jobs":                    {"bad.flac", "good.flac", `href="/jobs/capacity-hold?id=1"`, "See what to do about song", "Files that the scan refused", `<span class="path">refused.flac</span>`, "expected one audio stream"},
 		"/jobs/capacity-hold?id=1": {"bad.flac", "This record cannot be released", "empty data folder"},
 		"/review":                  {"good.flac"},
 		"/review?id=2":             {"good.flac"},
@@ -455,6 +455,10 @@ func TestPagesWorkBesideUnusableRecord(t *testing.T) {
 // An action in a filtered list keeps the filter, and says when the track left it.
 func TestJobActionKeepsTheFilter(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
+	// Matching off: the song waits for a person, not for the search.
+	if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
 	const filter = "/jobs?state=review&q=Imported+%26"
 	f.job.Proposed.Tags["ALBUM"] = []string{"Imported & Co"}
 	raw, _ := json.Marshal(f.job)
@@ -489,8 +493,8 @@ func TestJobsFilteredActionReceipt(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
 	csrf := f.form(t).Get("csrf")
 	for _, step := range []struct{ action, state, q, want string }{
-		{"skip", "", "Imported", "Track skipped."},
-		{"review", "", "Imported", "Track returned to Review."},
+		{"skip", "", "Imported", "Song skipped."},
+		{"review", "", "Imported", "Song returned to Review."},
 		{"cancel", "queued", "", "Queued work cancelled."},
 	} {
 		j, err := f.store.Get(1)

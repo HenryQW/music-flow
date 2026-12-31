@@ -18,6 +18,9 @@ type matchHistoryPage struct {
 	Next     int64
 	CSRF     string
 	NoSignIn bool
+	// The navigation shows the number of songs that wait in Review.
+	HasCounts bool
+	Counts    flow.SongCounts
 }
 
 func (s *Server) reuseMatchHistory(w http.ResponseWriter, r *http.Request, csrf string) {
@@ -82,6 +85,7 @@ func (s *Server) matchHistory(w http.ResponseWriter, r *http.Request, csrf strin
 		return
 	}
 	page := matchHistoryPage{Title: "History", Job: job, Entries: entries, Before: before, CSRF: csrf, NoSignIn: s.noSignIn}
+	page.Counts, page.HasCounts = s.navigationCounts()
 	if older && len(entries) > 0 {
 		page.Next = entries[len(entries)-1].ID
 	}

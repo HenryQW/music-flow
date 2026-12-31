@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#010102">
-<title>{{.Title}} · Music Flow</title>
+<title>{{pageName .Title}} · Music Flow</title>
 <meta name="htmx-config" content='{"includeIndicatorCSS":false,"mode":"same-origin"}'>
 <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
 <link rel="stylesheet" href="/static/app.css">
@@ -24,50 +24,52 @@
       {{- else if or (eq .Title "Review first date") (eq .Title "Review first genre")}}
       <nav class="crumbs" aria-label="Breadcrumb"><a href="/review">Review</a>{{template "icon" "chevron"}}<a href="/review?id={{.Job.ID}}">{{(track .Job).File}}</a>{{template "icon" "chevron"}}<span aria-current="page">{{if eq .Title "Review first date"}}Date{{else}}Genre{{end}}</span></nav>
       {{- else if eq .Title "Instrumental status"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Instrumental status of {{(track .Job).File}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Songs</a>{{template "icon" "chevron"}}<span aria-current="page">Instrumental status of {{(track .Job).File}}</span></nav>
       {{- else if eq .Title "History"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">{{if .HistoryJobUnavailable}}History of job {{.Job.ID}}{{else}}History of {{(track .Job).File}}{{end}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Songs</a>{{template "icon" "chevron"}}<span aria-current="page">{{if .HistoryJobUnavailable}}History of job {{.Job.ID}}{{else}}History of {{(track .Job).File}}{{end}}</span></nav>
       {{- else if eq .Title "Outputs"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Outputs of {{(track .Job).File}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Songs</a>{{template "icon" "chevron"}}<span aria-current="page">Outputs of {{(track .Job).File}}</span></nav>
       {{- else if eq .Title "Refresh"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Metadata refresh of {{(track .Job).File}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Songs</a>{{template "icon" "chevron"}}<span aria-current="page">Metadata refresh of {{(track .Job).File}}</span></nav>
       {{- else if eq .Title "Lyric content policy"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Lyric content policy</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Songs</a>{{template "icon" "chevron"}}<span aria-current="page">Lyric content policy</span></nav>
       {{- else if eq .Title "Review capacity hold"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Review capacity hold</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Songs</a>{{template "icon" "chevron"}}<span aria-current="page">Review capacity hold</span></nav>
       {{- else if eq .Title "Archive held journal"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Archive held journal of {{(track .Job).File}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Songs</a>{{template "icon" "chevron"}}<span aria-current="page">Archive held journal of {{(track .Job).File}}</span></nav>
       {{- else if eq .Title "Identifiers"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Identifiers of {{(track .Job).File}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Songs</a>{{template "icon" "chevron"}}<span aria-current="page">Identifiers of {{(track .Job).File}}</span></nav>
       {{- else if eq .Title "Releases"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Releases</span></nav>
+      <h1>Albums</h1>
       {{- else if eq .Title "Observe release date"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<a href="/releases">Releases</a>{{template "icon" "chevron"}}<span aria-current="page">Observe release date {{.ProviderDate.Release}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases">Albums</a>{{template "icon" "chevron"}}<span aria-current="page">Observe release date {{.ProviderDate.Release}}</span></nav>
       {{- else if eq .Title "Refresh iTunes album"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<a href="/releases">Releases</a>{{template "icon" "chevron"}}<span aria-current="page">Refresh iTunes album {{.ITunesAlbumRefresh.Release}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases">Albums</a>{{template "icon" "chevron"}}<span aria-current="page">Refresh iTunes album {{.ITunesAlbumRefresh.Release}}</span></nav>
       {{- else if eq .Title "iTunes album fallback"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<a href="/releases">Releases</a>{{template "icon" "chevron"}}<span aria-current="page">iTunes album fallback {{.AlbumTitleFallback.Release}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases">Albums</a>{{template "icon" "chevron"}}<span aria-current="page">iTunes album fallback {{.AlbumTitleFallback.Release}}</span></nav>
       {{- else if eq .Title "Refresh MusicBrainz album"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<a href="/releases">Releases</a>{{template "icon" "chevron"}}<span aria-current="page">Refresh album {{.ProviderAlbum.Release}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases">Albums</a>{{template "icon" "chevron"}}<span aria-current="page">Refresh album {{.ProviderAlbum.Release}}</span></nav>
       {{- else if eq .Title "Correct release"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<a href="/releases">Releases</a>{{template "icon" "chevron"}}<span aria-current="page">Correct release {{.Correction.Release}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases">Albums</a>{{template "icon" "chevron"}}<span aria-current="page">Correct release {{.Correction.Release}}</span></nav>
       {{- else if eq .Title "Leave"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<a href="/releases">Releases</a>{{template "icon" "chevron"}}<span aria-current="page">Remove {{(track .Job).File}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases">Albums</a>{{template "icon" "chevron"}}<span aria-current="page">Remove {{(track .Job).File}}</span></nav>
       {{- else if eq .Title "Release"}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<a href="/releases">Releases</a>{{template "icon" "chevron"}}<span aria-current="page">Compare tracks</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/releases">Albums</a>{{template "icon" "chevron"}}<span aria-current="page">Compare tracks</span></nav>
       {{- else if eq .Title "Cancel source link"}}
       <nav class="crumbs" aria-label="Breadcrumb"><a href="/review">Review</a>{{template "icon" "chevron"}}<a href="/review?id={{.Job.ID}}">{{(track .Job).File}}</a>{{template "icon" "chevron"}}<span aria-current="page">Cancel source link</span></nav>
       {{- else if eq .Title "Link"}}
       <nav class="crumbs" aria-label="Breadcrumb"><a href="/review">Review</a>{{template "icon" "chevron"}}<a href="/review?id={{.Job.ID}}">{{(track .Job).File}}</a>{{template "icon" "chevron"}}<span aria-current="page">Link to a published track</span></nav>
       {{- else if and (eq .Title "Lyrics") (not .Job.Fresh)}}
-      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Jobs</a>{{template "icon" "chevron"}}<span aria-current="page">Lyric refresh of {{(track .Job).File}}</span></nav>
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/jobs">Songs</a>{{template "icon" "chevron"}}<span aria-current="page">Lyric refresh of {{(track .Job).File}}</span></nav>
       {{- else if eq .Title "Lyrics"}}
       <nav class="crumbs" aria-label="Breadcrumb"><a href="/review">Review</a>{{template "icon" "chevron"}}<a href="/review?id={{.Job.ID}}">{{(track .Job).File}}</a>{{template "icon" "chevron"}}<span aria-current="page">Lyric files</span></nav>
+      {{- else if or (eq .Title "Scan recovery") (eq .Title "Song versions")}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/repair">Repair</a>{{template "icon" "chevron"}}<span aria-current="page">{{.Title}}</span></nav>
       {{- else}}
-      <h1>{{.Title}}</h1>
+      <h1>{{pageName .Title}}</h1>
       {{- end}}
       {{- if eq .Title "Jobs"}}
-      <a class="topbar-meta" href="/settings" id="worker-status">{{if .Settings.Paused}}<span class="dot dot-paused"></span>Worker paused{{else}}<span class="dot dot-on"></span>Worker running{{end}}</a>
+      <a class="topbar-meta" href="/settings" id="worker-status">{{if .Settings.Paused}}{{template "status-icon" "held"}}Worker paused{{else}}{{template "status-icon" "active"}}Worker running{{end}}</a>
       {{- else if and (eq .Title "Review") (not .Job.ID)}}
       <span class="topbar-meta">{{if .OnlyWarnings}}{{.ReviewWarned}} with a match warning{{else}}{{.ReviewTotal}} waiting{{end}}</span>
       {{- end}}
@@ -102,9 +104,9 @@
       {{- if .Notice}}
       <div class="alert alert-notice" role="status">{{template "icon" "check"}}<p>{{.Notice}}</p></div>
       {{- end}}
-      {{if eq .Title "Request not completed"}}{{template "problem" .}}{{else if eq .Title "Refresh iTunes album artist"}}{{template "itunes-release-artist" .}}{{else if eq .Title "Refresh iTunes album"}}{{template "itunes-album-refresh" .}}{{else if eq .Title "iTunes album fallback"}}{{template "album-title-fallback" .}}{{else if eq .Title "Refresh MusicBrainz album artist"}}{{template "provider-album-artist" .}}{{else if eq .Title "Refresh MusicBrainz album"}}{{template "provider-album" .}}{{else if eq .Title "Observe release date"}}{{template "provider-date-observation" .}}{{else if eq .Title "Apply MusicBrainz date"}}{{template "provider-date-application" .}}{{else if eq .Title "Convert Chinese genre"}}{{template "published-chinese-genre" .}}{{else if eq .Title "Review iTunes date"}}{{template "itunes-date-review" .}}{{else if eq .Title "Review iTunes album artist"}}{{template "itunes-album-artist-review" .}}{{else if eq .Title "Review iTunes album"}}{{template "itunes-album-review" .}}{{else if eq .Title "Tracklist evidence"}}{{template "tracklist-evidence" .}}{{else if eq .Title "iTunes edition eligibility"}}{{template "itunes-edition-eligibility" .}}{{else if eq .Title "iTunes collection observation"}}{{template "itunes-collection-observation" .}}{{else if eq .Title "Review first date"}}{{template "first-date" .}}{{else if eq .Title "Review first genre"}}{{template "first-genre" .}}{{else if eq .Title "Convert first genre"}}{{template "first-chinese-genre" .}}{{else if eq .Title "Convert first album title"}}{{template "first-chinese-album-title" .}}{{else if eq .Title "Convert first album artist"}}{{template "first-chinese-album-artist" .}}{{else if eq .Title "Convert first artist"}}{{template "first-chinese-artist" .}}{{else if eq .Title "Convert Chinese artist"}}{{template "chinese-artist" .}}{{else if eq .Title "Convert first title"}}{{template "first-chinese-title" .}}{{else if eq .Title "Convert Chinese title"}}{{template "chinese-title" .}}{{else if eq .Title "Collection discovery"}}{{template "collection-discovery" .}}{{else if eq .Title "Initial member"}}{{template "initial-detail" .}}{{else if eq .Title "Reviewed initial library"}}{{template "initial" .}}{{else if eq .Title "Scan recovery"}}{{template "scan-recovery" .}}{{else if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "Song versions"}}{{template "track-versions" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else if eq .Title "Outputs"}}{{template "outputs" .}}{{else if eq .Title "Review capacity hold"}}{{template "capacity-hold" .}}{{else if eq .Title "Archive held journal"}}{{template "journal-recovery" .}}{{else if eq .Title "Lyric content policy"}}{{template "lyric-policy" .}}{{else if eq .Title "Link"}}{{template "link" .}}{{else if eq .Title "Cancel source link"}}{{template "cancel-link" .}}{{else if eq .Title "Refresh"}}{{template "refresh" .}}{{else if eq .Title "Identifiers"}}{{template "identifiers-page" .}}{{else if eq .Title "Instrumental status"}}{{template "instrumental" .}}{{else if eq .Title "Lyrics"}}{{template "lyrics" .}}{{else if eq .Title "Classical mapping"}}{{template "classical-mapping" .}}{{else if eq .Title "Release composers"}}{{template "release-composers" .}}{{else if eq .Title "Release layout"}}{{template "release-layout" .}}{{else if eq .Title "Releases"}}{{template "releases" .}}{{else if eq .Title "Release"}}{{template "release" .}}{{else if eq .Title "Leave"}}{{template "leave" .}}{{else if eq .Title "Correct genre"}}{{template "genre-correction" .}}{{else if eq .Title "Correct title and artists"}}{{template "track-correction" .}}{{else if eq .Title "Correct release"}}{{template "correction" .}}{{else if or (eq .Title "Automatic-intake dry-run") (eq .Title "Active intake results")}}{{template "automation-dry-run" .}}{{else}}{{template "settings" .}}{{end}}
+      {{if eq .Title "Overview"}}{{template "overview" .}}{{else if eq .Title "Repair"}}{{template "repair" .}}{{else if eq .Title "Request not completed"}}{{template "problem" .}}{{else if eq .Title "Refresh iTunes album artist"}}{{template "itunes-release-artist" .}}{{else if eq .Title "Refresh iTunes album"}}{{template "itunes-album-refresh" .}}{{else if eq .Title "iTunes album fallback"}}{{template "album-title-fallback" .}}{{else if eq .Title "Refresh MusicBrainz album artist"}}{{template "provider-album-artist" .}}{{else if eq .Title "Refresh MusicBrainz album"}}{{template "provider-album" .}}{{else if eq .Title "Observe release date"}}{{template "provider-date-observation" .}}{{else if eq .Title "Apply MusicBrainz date"}}{{template "provider-date-application" .}}{{else if eq .Title "Convert Chinese genre"}}{{template "published-chinese-genre" .}}{{else if eq .Title "Review iTunes date"}}{{template "itunes-date-review" .}}{{else if eq .Title "Review iTunes album artist"}}{{template "itunes-album-artist-review" .}}{{else if eq .Title "Review iTunes album"}}{{template "itunes-album-review" .}}{{else if eq .Title "Tracklist evidence"}}{{template "tracklist-evidence" .}}{{else if eq .Title "iTunes edition eligibility"}}{{template "itunes-edition-eligibility" .}}{{else if eq .Title "iTunes collection observation"}}{{template "itunes-collection-observation" .}}{{else if eq .Title "Review first date"}}{{template "first-date" .}}{{else if eq .Title "Review first genre"}}{{template "first-genre" .}}{{else if eq .Title "Convert first genre"}}{{template "first-chinese-genre" .}}{{else if eq .Title "Convert first album title"}}{{template "first-chinese-album-title" .}}{{else if eq .Title "Convert first album artist"}}{{template "first-chinese-album-artist" .}}{{else if eq .Title "Convert first artist"}}{{template "first-chinese-artist" .}}{{else if eq .Title "Convert Chinese artist"}}{{template "chinese-artist" .}}{{else if eq .Title "Convert first title"}}{{template "first-chinese-title" .}}{{else if eq .Title "Convert Chinese title"}}{{template "chinese-title" .}}{{else if eq .Title "Collection discovery"}}{{template "collection-discovery" .}}{{else if eq .Title "Initial member"}}{{template "initial-detail" .}}{{else if eq .Title "Reviewed initial library"}}{{template "initial" .}}{{else if eq .Title "Scan recovery"}}{{template "scan-recovery" .}}{{else if eq .Title "Jobs"}}{{template "jobs" .}}{{else if eq .Title "Review"}}{{template "review" .}}{{else if eq .Title "Song versions"}}{{template "track-versions" .}}{{else if eq .Title "History"}}{{template "history" .}}{{else if eq .Title "Outputs"}}{{template "outputs" .}}{{else if eq .Title "Review capacity hold"}}{{template "capacity-hold" .}}{{else if eq .Title "Archive held journal"}}{{template "journal-recovery" .}}{{else if eq .Title "Lyric content policy"}}{{template "lyric-policy" .}}{{else if eq .Title "Link"}}{{template "link" .}}{{else if eq .Title "Cancel source link"}}{{template "cancel-link" .}}{{else if eq .Title "Refresh"}}{{template "refresh" .}}{{else if eq .Title "Identifiers"}}{{template "identifiers-page" .}}{{else if eq .Title "Instrumental status"}}{{template "instrumental" .}}{{else if eq .Title "Lyrics"}}{{template "lyrics" .}}{{else if eq .Title "Classical mapping"}}{{template "classical-mapping" .}}{{else if eq .Title "Release composers"}}{{template "release-composers" .}}{{else if eq .Title "Release layout"}}{{template "release-layout" .}}{{else if eq .Title "Releases"}}{{template "releases" .}}{{else if eq .Title "Release"}}{{template "release" .}}{{else if eq .Title "Leave"}}{{template "leave" .}}{{else if eq .Title "Correct genre"}}{{template "genre-correction" .}}{{else if eq .Title "Correct title and artists"}}{{template "track-correction" .}}{{else if eq .Title "Correct release"}}{{template "correction" .}}{{else if or (eq .Title "Automatic-intake dry-run") (eq .Title "Active intake results")}}{{template "automation-dry-run" .}}{{else}}{{template "settings" .}}{{end}}
     </div>
-    <footer class="foot">Manual-import milestone, not the full first release. Sources stay read-only; only approved, validated copies enter the library.</footer>
+    <footer class="foot">The source files stay unchanged. Only approved and checked copies enter the library.</footer>
   </main>
 </div>
 {{- end}}
@@ -132,36 +134,17 @@
 {{end}}
 
 {{define "jobs"}}
-<section class="panel scan" aria-labelledby="scan-title">
-  <div class="scan-head">
-    <div>
-      <h2 id="scan-title">Input discovery</h2>
-      <p class="scan-profile">Default output <span>{{profileSummary .Settings.Profile}}</span> <a href="/settings">Change</a></p>
-    </div>
-    <form method="post" action="/scan">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <button class="btn btn-primary">Scan for review</button>
-    </form>
-  </div>
-  <details class="panel-details">
-    <summary>Scan details</summary>
-    <p>Scanning and Lidarr reports find tracks. Confirm the import has finished before approval.</p>
-    <p>Scans run at startup and every five minutes, even when the worker is paused. Each pass stops at 500 supported paths, 2,000 entries or two minutes.</p>
-    <p>The independent output check visits up to 100 saved jobs per pass. It checks owned files when published or skipped tracks have missing or unreadable sources. Both checks resume after restart.</p>
-    <p>Staging warnings count scan-, check-, lookup-, fingerprint- and job- names. Renamed files may go undetected.</p>
-  </details>
-</section>
-{{template "provider-recovery" .}}
-{{if .TotalJobs}}<form method="get" action="/jobs" class="job-search" role="search" aria-label="Tracks">
+{{if .Counts.Total}}<form method="get" action="/jobs" class="job-search" role="search" aria-label="Songs">
   {{template "job-filter-fields" .JobFilter.WithoutText}}
-  <label class="form-label" for="job-search">Find a track by title, artist, album or path</label>
+  <label class="form-label" for="job-search">Find a song by title, artist, album or path</label>
   <div class="job-search-row"><input class="form-control" type="search" name="q" id="job-search" maxlength="256" value="{{.JobFilter.Text}}"><button class="btn btn-secondary">Find</button></div>
 </form>{{end}}
 {{template "job-list" .}}
+{{template "signs" .}}
 {{end}}
 
 {{define "problem"}}{{if .Submitted}}<p>Your browser can also go back to the form, but not each browser keeps the text that you entered.</p>{{end}}
-<div class="form-actions"><a class="btn btn-secondary" href="{{.Back}}">Back</a>{{if ne .Back "/jobs"}}<a class="btn btn-ghost" href="/jobs">Open Jobs</a>{{end}}</div>{{end}}
+<div class="form-actions"><a class="btn btn-secondary" href="{{.Back}}">Back</a>{{if ne .Back "/jobs"}}<a class="btn btn-ghost" href="/jobs">Open Songs</a>{{end}}</div>{{end}}
 
 {{define "provider-recovery"}}{{range .ProviderHolds}}{{if not .Unreadable}}<form class="panel" method="post" action="/providers/cooldown/recover" aria-label="Recover {{.Name}} cooldown">
   <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="provider" value="{{.Provider}}"><input type="hidden" name="observed" value="{{.Observed}}">
@@ -171,25 +154,27 @@
 {{end}}{{end}}{{end}}
 {{define "provider-holds"}}{{with .ProviderHolds}}<div class="callout callout-warn" role="status"><div><strong>Provider requests need investigation</strong><p>Providers: {{range $i, $hold := .}}{{if $i}}, {{end}}<span class="value">{{$hold.Name}}</span>{{end}}. A provider may be paused, or its status could not be checked. Stop the service before inspecting the database. Preserve the database and its companion files together. No automatic recovery is available.</p></div></div>{{end}}{{end}}
 
-{{define "job-list-error"}}<section id="job-list" class="jobs" aria-label="Jobs" hx-get="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML"><div class="callout callout-warn" role="alert"><div><strong>{{.Error}}</strong><p>Private staging check: {{.ScanStaging.Matches}} immediate <code>scan-</code>, <code>check-</code>, <code>lookup-</code> or <code>fingerprint-</code> names; <code>job-</code>: {{.ScanStaging.Publication}}; incomplete: {{.ScanStaging.Incomplete}}. Entries may be active or left over; ownership is unknown. Publication entries may also be held or archived. Do not remove publication staging; it may contain journal or retained evidence. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspecting private staging. Nothing was removed.</p></div></div>{{template "provider-holds" .}}</section>{{end}}
+{{define "job-list-error"}}<section id="job-list" class="jobs" aria-label="Songs" hx-get="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML"><div class="callout callout-warn" role="alert"><div><strong>{{.Error}}</strong><p>Private staging check: {{.ScanStaging.Matches}} immediate <code>scan-</code>, <code>check-</code>, <code>lookup-</code> or <code>fingerprint-</code> names; <code>job-</code>: {{.ScanStaging.Publication}}; incomplete: {{.ScanStaging.Incomplete}}. Entries may be active or left over; ownership is unknown. Publication entries may also be held or archived. Do not remove publication staging; it may contain journal or retained evidence. No matching names do not prove staging is clear; renamed or unidentified leftovers may exist. Stop the service before inspecting private staging. Nothing was removed.</p></div></div>{{template "provider-holds" .}}</section>{{end}}
 
 {{define "jobs-status"}}<div id="jobs-status" hx-get="/jobs/status?generation={{.JobsGeneration}}&amp;reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}" hx-trigger="every {{if .JobsProgress.PollQuickly}}2s{{else}}30s{{end}}" hx-target="this" hx-swap="outerHTML">
-  <div class="scan-status" role="status">
+  {{template "scan-status" .}}
+  {{if .RefreshJobs}}<div hidden hx-get="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}" hx-trigger="load" hx-target="#job-list" hx-swap="outerHTML"></div>{{end}}
+</div>{{end}}
+
+{{define "scan-status"}}<div class="scan-status" role="status">
     {{with .JobsProgress.Discovery}}
     <p class="scan-summary">
       <strong>Scan: {{.State}}</strong>
       {{if ne .State "not started"}}<span>{{.Visited}} {{if eq .Visited 1}}path{{else}}paths{{end}} · {{if .Changed}}{{.Changed}} new or changed{{else}}no changes{{end}}{{with .Refused}} · {{.}} refused{{end}}{{with .Links}} · {{.}} {{if eq . 1}}link{{else}}links{{end}} skipped{{end}}{{with .Failures}} · {{.}} {{if eq . 1}}error{{else}}errors{{end}}{{end}}</span>{{end}}
-      {{with .Outputs}}{{if .State}}<span>Output check: {{.State}} · {{.Visited}} {{if eq .Visited 1}}job{{else}}jobs{{end}}{{if .Errors}} · {{.Errors}} errors{{end}}</span>{{end}}{{end}}
+      {{with .Outputs}}{{if .State}}<span>Output check: {{.State}} · {{.Visited}} {{if eq .Visited 1}}song{{else}}songs{{end}}{{if .Errors}} · {{.Errors}} errors{{end}}</span>{{end}}{{end}}
       {{if not .LastComplete.IsZero}}<span>Last complete <time datetime="{{.LastComplete.UTC.Format "2006-01-02T15:04:05Z"}}">{{.LastComplete.UTC.Format "2006-01-02 15:04 UTC"}}</time></span>{{end}}
     </p>
     {{with .Problem}}<p class="status-problem">{{.}}</p>{{end}}
     {{with .Cursor}}<p>Scan resumes after <code>{{printf "%q" .}}</code>.</p>{{end}}
-    {{with .Outputs}}{{with .Problem}}<p class="status-problem">{{.}}</p>{{end}}{{if .Through}}<p>Output check resumes after job {{.Cursor}}, through job {{.Through}}.</p>{{end}}{{end}}
+    {{with .Outputs}}{{with .Problem}}<p class="status-problem">{{.}}</p>{{end}}{{if .Through}}<p>Output check resumes after song {{.Cursor}}, through song {{.Through}}.</p>{{end}}{{end}}
     {{end}}
-    {{if .JobsProgress.Processing}}<p>Worker processing {{len .JobsProgress.Processing}}{{range $id, $stage := .JobsProgress.Processing}}{{if $stage}} · Job {{$id}} · {{$stage}}{{end}}{{end}}</p>{{end}}
-  </div>
-  {{if .RefreshJobs}}<div hidden hx-get="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}" hx-trigger="load" hx-target="#job-list" hx-swap="outerHTML"></div>{{end}}
-</div>{{end}}
+    {{if .JobsProgress.Processing}}<p>In work: {{len .JobsProgress.Processing}}{{range $id, $stage := .JobsProgress.Processing}}{{if $stage}} · Song {{$id}} · {{$stage}}{{end}}{{end}}</p>{{end}}
+  </div>{{end}}
 
 {{define "job-metadata"}}
 {{if or .Instrumental (eq .State "published")}}<p class="item-message">Instrumental status: {{if .Instrumental}}Verified instrumental{{else}}Unknown{{end}}.</p>{{end}}
@@ -204,11 +189,7 @@
           {{- end}}
 {{end}}
 
-{{define "job-history-link"}}<a class="btn btn-sm btn-ghost" id="job-{{.ID}}-history" href="/history?id={{.ID}}">History<span class="visually-hidden"> of {{.Track.Title}}</span></a>{{end}}
-
-{{define "job-list"}}<section id="job-list" class="jobs" aria-labelledby="jobs-title">
-  {{template "provider-holds" .}}
-  {{template "jobs-status" .}}
+{{define "private-files"}}
   {{with .ScanStaging}}{{if or .Matches .Publication .Incomplete}}
   <div class="callout callout-warn" role="status">{{template "icon" "warning"}}<div>
     <strong>Private staging check{{if .Incomplete}} incomplete{{end}}</strong>
@@ -218,42 +199,58 @@
   {{end}}{{end}}
   {{- if .StagedCopies}}
   <details class="panel-details" id="staged-copies"><summary>Private copies that no work uses: {{len .StagedCopies}}, {{fileSize .StagedBytes}}</summary>
-    <p>The app keeps these folders in <code>.staging</code> of the output folder, because it cannot prove that each file in them has another copy, or because the original file is missing, not readable, refused by the scan or changed. A new attempt of the same track removes an older copy when it has that proof. Check a folder before you remove it, and stop the service first.</p>
+    <p>The app keeps these folders in <code>.staging</code> of the output folder, because it cannot prove that each file in them has another copy, or because the original file is missing, not readable, refused by the scan or changed. A new attempt of the same song removes an older copy when it has that proof. Check a folder before you remove it, and stop the service first.</p>
     <ul class="items">
       {{- range .StagedCopies}}
-      <li class="item"><div class="item-main"><p class="item-meta"><span class="path">{{.Folder}}</span><span>{{fileSize .Bytes}}</span></p>{{with .Original}}<p class="match-warning">{{template "icon" "warning"}}<span>The original file is {{.}}. The source copy in this folder can be the last whole copy, so keep it.</span></p>{{end}}<p class="item-message">{{if .Source}}<a href="/jobs?around={{.Job}}#job-{{.Job}}">Job {{.Job}}</a> <span class="path">{{.Source}}</span>{{else}}No saved job {{.Job}}{{end}}</p></div></li>
+      <li class="item"><div class="item-main"><p class="item-meta"><span class="path">{{.Folder}}</span><span>{{fileSize .Bytes}}</span></p>{{with .Original}}<p class="match-warning">{{template "icon" "warning"}}<span>The original file is {{.}}. The source copy in this folder can be the last whole copy, so keep it.</span></p>{{end}}<p class="item-message">{{if .Source}}<a href="/jobs?around={{.Job}}#job-{{.Job}}">Song {{.Job}}</a> <span class="path">{{.Source}}</span>{{else}}No saved song {{.Job}}{{end}}</p></div></li>
       {{- end}}
     </ul>
   </details>
   {{- else if .StagedUnread}}<p role="status">Cannot read the private copies in the output folder.</p>{{- end}}
+{{end}}
+
+{{define "job-history-link"}}<a class="btn btn-sm btn-ghost" id="job-{{.ID}}-history" href="/history?id={{.ID}}">History<span class="visually-hidden"> of {{.Track.Title}}</span></a>{{end}}
+
+{{define "job-list"}}<section id="job-list" class="jobs" aria-labelledby="jobs-title">
+  {{template "provider-holds" .}}
+  {{template "jobs-status" .}}
   <div class="list-head">
-    <h2 id="jobs-title">Tracks</h2>
-    <a class="btn btn-sm btn-ghost" id="song-history-link" href="/versions">Search song history</a>
-    <a id="jobs-refresh" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}#jobs-title">Refresh tracks</a>
-    <p class="list-summary" aria-live="polite">{{if .JobRows}}{{len .JobRows}} on this page{{end}}</p>
+    <h2 id="jobs-title">{{.SongsTitle}}</h2>
+    <a class="btn btn-sm btn-ghost" id="song-history-link" href="/versions">Search song versions</a>
+    <a id="jobs-refresh" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}{{with .JobCursor}}&amp;at={{.}}{{end}}{{.FilterQuery}}#jobs-title">Refresh the list</a>
+    <p class="list-summary" aria-live="polite">{{.Matching}} of {{.Counts.Total}} {{if eq .Counts.Total 1}}song{{else}}songs{{end}}{{if lt (len .JobRows) .Matching}}, {{len .JobRows}} on this page{{end}}</p>
   </div>
-  {{- if .TotalJobs}}
-  <nav class="state-filter" aria-label="Tracks by state">
-    <a class="state-link" href="/jobs?reports={{.HintPage}}{{with .JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if not (or .JobFilter.State .JobFilter.Lyrics)}} aria-current="true"{{end}}>All <span class="count">{{.TotalJobs}}</span></a>
+  {{- if .Counts.Total}}
+  <nav class="state-filter" aria-label="Songs by state">
+    <a class="state-link" href="/jobs?reports={{.HintPage}}{{with .JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if not (or .JobFilter.State .JobFilter.Lyrics)}} aria-current="true"{{end}}>All <span class="count">{{.Counts.Total}}</span></a>
     {{- range .StateCounts}}
-    <a class="state-link" href="/jobs?reports={{$.HintPage}}&amp;state={{.State}}{{with $.JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if eq .State $.JobFilter.State}} aria-current="true"{{end}}>{{template "status-icon" .State}}{{stateLabel .State}} <span class="count">{{.Count}}</span></a>
+    <a class="state-link" href="/jobs?reports={{$.HintPage}}&amp;state={{.State}}{{with $.JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if $.JobFilter.Selects .State}} aria-current="true"{{end}}>{{template "status-icon" .State}}{{stateLabel .State}} <span class="count">{{.Count}}</span></a>
     {{- end}}
-    {{- if or .JobFilter.Lyrics (index .JobCounts "published")}}
+    {{- if or .JobFilter.Lyrics (index .Counts.States "published")}}
     <a class="state-link" href="/jobs?reports={{.HintPage}}{{with .JobFilter.Text}}&amp;q={{.}}{{end}}&amp;lyrics=timed#jobs-title"{{if .JobFilter.Lyrics}} aria-current="true"{{end}}>Timed lyrics possible</a>
     {{- end}}
   </nav>
-  {{- if .JobFilter.Lyrics}}<p class="group-note">Published tracks whose approved lyrics have time codes, but were published as plain text. <strong>Refresh lyrics</strong> on a track corrects it.</p>{{end}}
-  {{- with .JobFilter.Text}}<p class="group-note">Tracks with <strong class="value">{{.}}</strong> in the title, artist, album or path. The numbers above count all tracks. <a href="/jobs?reports={{$.HintPage}}{{$.WithoutText.FilterQuery}}#jobs-title">Clear the search</a></p>{{end}}
+  {{- if eq .JobFilter.State "review"}}
+  <nav class="state-filter" aria-label="Songs by reason">
+    <a class="state-link" href="/jobs?reports={{.HintPage}}&amp;state=review{{with .JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if not .JobFilter.Reason}} aria-current="true"{{end}}>Each reason <span class="count">{{index .Counts.States "review"}}</span></a>
+    {{- range .ReasonCounts}}
+    <a class="state-link" href="/jobs?reports={{$.HintPage}}&amp;state=review&amp;reason={{.Reason}}{{with $.JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if eq .Reason $.JobFilter.Reason}} aria-current="true"{{end}}>{{template "sign" .Icon}}{{.Text}} <span class="count">{{.Count}}</span></a>
+    {{- end}}
+  </nav>
+  {{- end}}
+  {{- if .JobFilter.Lyrics}}<p class="group-note">Published songs whose approved lyrics have time codes, but were published as plain text. <strong>Refresh lyrics</strong> on a song corrects it.</p>{{end}}
+  {{- with .JobFilter.Text}}<p class="group-note">Songs with <strong class="value">{{.}}</strong> in the title, artist, album or path. The numbers above count all songs. <a href="/jobs?reports={{$.HintPage}}{{$.WithoutText.FilterQuery}}#jobs-title">Clear the search</a></p>{{end}}
   {{- end}}
   {{- if .Settings.Paused}}
-  <div class="callout callout-warn">{{template "icon" "warning"}}<div><p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker.</p><form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="jobs"><button id="jobs-resume" class="btn btn-secondary" name="worker" value="resume">Resume worker</button></form></div></div>
+  <div class="callout callout-warn">{{template "icon" "warning"}}<div><p><strong>Worker paused.</strong> Queued songs wait until you resume the worker.</p><form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="jobs"><button id="jobs-resume" class="btn btn-secondary" name="worker" value="resume">Resume worker</button></form></div></div>
   {{- end}}
   {{- with .PublicationBlock}}
-  <div class="callout callout-warn" id="publication-block" role="status">{{template "icon" "warning"}}<div><p><strong>New publications wait.</strong> Reason: {{.Reason}}. Approved tracks stay queued and keep their approval. Other work continues.{{if .Final}} The service cannot repair this record. <a href="/jobs/capacity-hold?id={{.JobID}}">See what to do about job {{.JobID}}</a>.{{else if .JobID}} <a href="/jobs?around={{.JobID}}#job-{{.JobID}}">Resolve job {{.JobID}}</a> first.{{end}}</p></div></div>
+  <div class="callout callout-warn" id="publication-block" role="status">{{template "icon" "warning"}}<div><p><strong>New publications wait.</strong> Reason: {{.Reason}}. Approved songs stay queued and keep their approval. Other work continues.{{if .Final}} The service cannot repair this record. <a href="/jobs/capacity-hold?id={{.JobID}}">See what to do about song {{.JobID}}</a>.{{else if .JobID}} <a href="/jobs?around={{.JobID}}#job-{{.JobID}}">Resolve song {{.JobID}}</a> first.{{end}}</p></div></div>
   {{- end}}
-  {{- if .FailedCount}}
-  <div class="callout callout-warn" id="retry-failed">{{template "icon" "warning"}}<div><p><strong>Failed tracks: {{.FailedCount}}.</strong> A retry checks each source file and published copy, then uses the saved approval again. A track with a changed source file goes back to review.</p><form method="post" action="/jobs/retry-failed"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="jobs-retry-failed" class="btn btn-secondary" data-busy="Checking failed tracks…">Retry all failed tracks</button></form></div></div>
-  {{- end}}
+  {{- if or (not (or .JobFilter.State .JobFilter.Lyrics)) (eq .JobFilter.State "failed")}}{{with index .Counts.States "failed"}}
+  <div class="callout callout-warn" id="retry-failed">{{template "icon" "warning"}}<div><p><strong>Failed songs: {{.}}.</strong> A retry checks each source file and published copy, then uses the saved approval again. A song with a changed source file goes back to review.</p><form method="post" action="/jobs/retry-failed"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button id="jobs-retry-failed" class="btn btn-secondary" data-busy="Checking failed songs…">Retry all failed songs</button></form></div></div>
+  {{- end}}{{end}}
+  {{- if not (or .JobFilter.State .JobFilter.Lyrics)}}
   {{- if .Refusals}}
   <div class="group" id="scan-refusals">
     <h3 class="group-head">{{template "status-icon" "failed"}}Files that the scan refused or could not check<span class="count">{{.RefusalCount}}</span></h3>
@@ -276,21 +273,24 @@
     </ul>
   </div>
   {{- end}}
+  {{- end}}
   {{- range groups .JobRows}}
   <div class="group">
-    <h3 class="group-head">{{template "status-icon" .State}}{{stateLabel .State}}<span class="count">{{len .Jobs}}</span></h3>
+    <h3 class="group-head">{{template "status-icon" .State}}{{stateLabel .State}}<span class="count">{{len .Jobs}} on this page</span></h3>
     {{- if eq .State "held"}}
     <p class="group-note group-note-warn"><strong>Blocked until you act.</strong> External changes are never accepted automatically. Restore the recorded files from your backup and select Check and retry, or check the outputs to retain changed or deleted files as they are. Both actions keep saved skips. Source changes need a new scan.</p>
     {{- else if eq .State "failed"}}
     <p class="group-note">Check and retry rechecks the source and output ownership before it processes the saved approval again.</p>
     {{- else if eq .State "review"}}
-    <p class="group-note">Confirm each track before processing.</p>
+    <p class="group-note">Confirm each song before the app makes its copy.</p>
+    {{- else if eq .State "searching"}}
+    <p class="group-note">The app looks for the data of these songs. They come to Review when the search ends.</p>
     {{- else if eq .State "queued"}}
-    <p class="group-note">Waiting for the worker. Cancelling moves a track to Skipped.</p>
+    <p class="group-note">Waiting for the worker. Cancelling moves a song to Skipped.</p>
     {{- else if eq .State "skipped"}}
     <p class="group-note">Skips persist across scans until the source changes.</p>
     {{- else if eq .State "replaced"}}
-    <p class="group-note">A newer source took over the published copy and saved metadata of these tracks. Their source files and history are kept; scans no longer process their paths.</p>
+    <p class="group-note">A newer source took over the published copy and saved metadata of these songs. Their source files and history are kept; scans no longer process their paths.</p>
     {{- end}}
     {{- $hasSkip := false}}{{range .Jobs}}{{if .Skip}}{{$hasSkip = true}}{{end}}{{end}}
     {{- if $hasSkip}}<p class="group-note">Skip discards unapproved genre observations.</p>{{end}}
@@ -305,7 +305,7 @@
           {{- if .TimedLyrics}}
           <p class="item-message">Timed lyrics are possible: the approved text has time codes, but it was published as plain text. <a href="/lyrics?id={{.ID}}" id="job-{{.ID}}-timed-lyrics">Refresh lyrics<span class="visually-hidden"> of {{$t.Title}}</span></a></p>
           {{- end}}
-          {{with .OutputOverride}}<p class="item-meta">Output for this track: {{.}}</p>{{end}}
+          {{with .OutputOverride}}<p class="item-meta">Output for this song: {{.}}</p>{{end}}
           {{- if .ShowMessage}}
           <p class="item-message">{{lookupMessage .Message}}</p>
           {{template "lookup-record-note" .Message}}
@@ -316,7 +316,7 @@
         {{if eq .State "published"}}
         <div class="item-actions">{{template "job-history-link" .}}</div>
         <details class="job-tools" id="job-{{.ID}}-tools">
-          <summary id="job-{{.ID}}-manage">Track details and actions<span class="visually-hidden"> for {{$t.Title}}</span></summary>
+          <summary id="job-{{.ID}}-manage">Song details and actions<span class="visually-hidden"> for {{$t.Title}}</span></summary>
           {{template "job-metadata" .}}
         {{end}}
         <div class="item-actions">
@@ -348,7 +348,7 @@
           <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-outputs" href="/outputs?id={{.ID}}">Check outputs<span class="visually-hidden"> of {{$t.Title}}</span></a>
           {{- end}}
           {{- if .Rebuild}}
-          <p class="hint job-rebuild-hint">Rebuild uses the saved approval and current output profile.</p>
+          <p class="hint job-rebuild-hint">Rebuild uses the saved approval and current format for new copies.</p>
           <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="rebuild"><button id="job-{{.ID}}-rebuild" class="btn btn-sm btn-secondary">Rebuild<span class="visually-hidden"> {{$t.Title}} with saved approval</span></button></form>
           {{- end}}
           {{- if .InstrumentalAction}}
@@ -375,20 +375,21 @@
   </div>
   {{- else}}
   {{- if .FilterQuery}}
-  <p>No track matches{{if .JobCursor}} on this page{{end}}. <a href="/jobs">Show all tracks</a></p>
+  <p>No song matches{{if .JobCursor}} on this page{{end}}. <a href="/jobs">Show all songs</a></p>
   {{- else if .JobCursor}}
-  <p>No tracks on this page.</p>
+  <p>No songs on this page.</p>
   {{- else}}
   <div class="empty">
-    {{template "icon" "jobs"}}
-    <h3>No tracks yet</h3>
-    <p>Add audio to the input folder, then select Scan for review.</p>
+    {{template "icon" "songs"}}
+    <h3>No songs yet</h3>
+    <p>Put music into the source folder, then scan it.</p>
+    <a class="btn btn-secondary" href="/">Open Overview</a>
   </div>
   {{- end}}
   {{- end}}
-  {{if or .JobCursor .JobNext}}<nav aria-label="Track pages" class="form-actions">
-    {{if .JobCursor}}<a id="jobs-newest" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}{{.FilterQuery}}#jobs-title">Newest tracks</a>{{end}}
-    {{if .JobNext}}<a id="jobs-older" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}&amp;at={{.JobNext}}{{.FilterQuery}}#jobs-title">Older tracks</a>{{end}}
+  {{if or .JobCursor .JobNext}}<nav aria-label="Pages of songs" class="form-actions">
+    {{if .JobCursor}}<a id="jobs-newest" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}{{.FilterQuery}}#jobs-title">Newest songs</a>{{end}}
+    {{if .JobNext}}<a id="jobs-older" class="btn btn-sm btn-ghost" href="/jobs?reports={{.HintPage}}&amp;at={{.JobNext}}{{.FilterQuery}}#jobs-title">Older songs</a>{{end}}
   </nav>{{end}}
   {{if or .Lidarr.Hints .Lidarr.Receipt.Event .Lidarr.ReceiptProblem}}{{template "lidarr-reports" .}}{{end}}
 </section>{{end}}
@@ -416,8 +417,8 @@
 <div class="empty">
   {{template "icon" "review"}}
   <h3>{{if .JobCursor}}No reviews on this page{{else if .OnlyWarnings}}No track has a match warning{{else if .ReviewMatching}}Nothing to review yet{{else}}Nothing to review{{end}}</h3>
-  <p>Scanned tracks appear here. Skipped tracks stay in Jobs until you return them to review.</p>
-  <a class="btn btn-sm btn-secondary" href="/jobs">Open Jobs</a>
+  <p>Scanned tracks appear here. Skipped tracks stay in Songs until you return them to review.</p>
+  <a class="btn btn-sm btn-secondary" href="/jobs">Open Songs</a>
 </div>
 {{- end}}
 {{if or .JobCursor .JobNext}}<nav aria-label="Review pages" class="form-actions">
@@ -458,7 +459,7 @@
   {{- end}}
 </ul>{{end}}
 
-{{define "job-filter-fields"}}{{with .State}}<input type="hidden" name="state" value="{{.}}">{{end}}{{with .Text}}<input type="hidden" name="q" value="{{.}}">{{end}}{{if .Lyrics}}<input type="hidden" name="lyrics" value="timed">{{end}}{{end}}
+{{define "job-filter-fields"}}{{with .State}}<input type="hidden" name="state" value="{{.}}">{{end}}{{with .Reason}}<input type="hidden" name="reason" value="{{.}}">{{end}}{{with .Text}}<input type="hidden" name="q" value="{{.}}">{{end}}{{if .Lyrics}}<input type="hidden" name="lyrics" value="timed">{{end}}{{end}}
 
 {{define "source-cover"}}<figure class="source-cover">{{if .Proposed.ArtworkBytes}}<a href="/review/cover?id={{.ID}}"><img src="/review/cover?id={{.ID}}" alt="Cover in the source file" width="128" height="128" data-cover></a><p class="cover-missing" data-cover-missing hidden>The source file changed, or a browser cannot show this format.</p><figcaption>Cover in the file, {{fileSize .CoverBytes}}</figcaption>{{else}}<p class="cover-missing">No cover in the file</p>{{end}}</figure>{{end}}
 
@@ -673,7 +674,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
     <details class="panel-details">
       <summary>Details</summary>
       <p>Approval saves the selected profile. The copy mirrors the imported path. Rebuilds keep the saved filename.</p>
-      <p>It approves only this track.{{if and .Job.Release (not $different)}} This track is associated with <a href="/releases?release={{.Job.Release.ID}}#release-{{.Job.Release.ID}}">release {{.Job.Release.ID}}</a>: album, album artists, a distinct disc and track position, known totals and verified release identifiers must agree with its approved members.{{else}} Album and album artists must agree with approved tracks in the same source folder that are in no release.{{end}} To change the album or album artists of every member of a release, use Correct album and album artists on the Releases page.</p>
+      <p>It approves only this track.{{if and .Job.Release (not $different)}} This track is associated with <a href="/releases?release={{.Job.Release.ID}}#release-{{.Job.Release.ID}}">release {{.Job.Release.ID}}</a>: album, album artists, a distinct disc and track position, known totals and verified release identifiers must agree with its approved members.{{else}} Album and album artists must agree with approved tracks in the same source folder that are in no release.{{end}} To change the album or album artists of every member of a release, use Correct album and album artists on the Albums page.</p>
     </details>
   </section>
   {{- if .Job.CanLookup}}
@@ -723,7 +724,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 {{- end}}
 {{- else}}
 {{if .CanEditFieldPolicies}}{{template "approved-field-policies" .}}{{end}}
-<div class="callout callout-end">{{template "icon" "info"}}<p>This track is not waiting for review. <a href="{{jobURL .Job.ID}}">Open Jobs</a> for its available actions.</p></div>
+<div class="callout callout-end">{{template "icon" "info"}}<p>This track is not waiting for review. <a href="{{jobURL .Job.ID}}">Open Songs</a> for its available actions.</p></div>
 {{- end}}
 {{end}}
 
@@ -845,7 +846,7 @@ file changes on this page. */}}
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">Identifiers of {{$t.Title}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Songs</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{- if .Blocked}}
@@ -856,7 +857,7 @@ file changes on this page. */}}
 <form method="post" action="/identifiers" class="approve">
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   {{template "identifiers" .}}
-  <div class="form-actions"><button class="btn btn-primary" id="identifiers-button">Save identifier decisions</button><a class="btn btn-secondary" href="{{jobURL .Job.ID}}">Back to Jobs</a></div>
+  <div class="form-actions"><button class="btn btn-primary" id="identifiers-button">Save identifier decisions</button><a class="btn btn-secondary" href="{{jobURL .Job.ID}}">Back to Songs</a></div>
 </form>
 {{- end}}
 </div>
@@ -1209,7 +1210,7 @@ result lists recording identifiers as evidence; it proposes no value. */}}
   <section aria-labelledby="integrations-title">
     <h2 id="integrations-title">Integrations</h2>
     <ul class="panel facts integrations">
-      <li><div><span class="name">Input discovery</span><span class="hint">Runs at startup and every five minutes, or from Jobs. Discovery does not establish import completion or approve processing.</span></div><span class="tag tag-ok">Available</span></li>
+      <li><div><span class="name">Input discovery</span><span class="hint">Runs at startup and every five minutes, or from Songs. Discovery does not establish import completion or approve processing.</span></div><span class="tag tag-ok">Available</span></li>
       <li><div><span class="name">iTunes metadata lookup</span><span class="hint">Runs only when you request it in Review. A chosen candidate still needs your approval.</span></div><span class="tag tag-ok">Available</span></li>
       <li><div><span class="name">MusicBrainz recording discovery</span><span class="hint">Literal title and artist search on request in Review. Unapproved evidence only, with no selection or edition decision.</span></div><span class="tag tag-ok">Available on request</span></li>
       <li><div><span class="name">MusicBrainz identifier check</span><span class="hint">Runs only when you request it in Review, for imported identifiers. The check is evidence-only; a separate action reviews the release-track title.</span></div><span class="tag tag-ok">Available</span></li>
@@ -1332,7 +1333,7 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
   <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}</p>
   {{- end}}
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Jobs</a>{{if eq .Job.State "review"}}<a href="/review?id={{.Job.ID}}">Review</a>{{end}}</p>
+  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Songs</a>{{if eq .Job.State "review"}}<a href="/review?id={{.Job.ID}}">Review</a>{{end}}</p>
 </section>
 {{with .AppliedIntakeError}}<p role="alert">{{.}}</p>{{end}}
 {{with .AppliedIntake}}<section class="panel"><h2>Automatic approval</h2><p>Source revision {{.JobRevision}} · Policy revision {{.PolicyRevision}} · Rules version {{.RulesVersion}} · {{.At.UTC.Format "2006-01-02 15:04:05 UTC"}}</p><details><summary>Why this song qualified</summary><p class="path">Source hash {{.SourceHash}}</p><dl>{{range .Results}}<dt>{{.Rule}}</dt><dd>{{.Reason}}</dd>{{end}}</dl></details></section>{{end}}
@@ -1387,7 +1388,7 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
     {{- end}}
   </ol>
   {{- else}}
-  <div class="empty">{{template "icon" "jobs"}}<h3>No events recorded yet</h3></div>
+  <div class="empty">{{template "icon" "songs"}}<h3>No events recorded yet</h3></div>
   {{- end}}
 </section>
 {{end}}
@@ -1399,7 +1400,7 @@ state back, so a file that changes again before submission is not retained. */}}
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">{{$t.Title}}</h1>
   <p>Linked source <span class="path">{{.Job.Source}}</span></p>
-  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Songs</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{- if eq .Job.State "held"}}
@@ -1422,7 +1423,7 @@ state back, so a file that changes again before submission is not retained. */}}
     {{- end}}
   </dl>
   {{- else}}
-  <div class="empty">{{template "icon" "jobs"}}<h3>No owned files</h3><p>This track has no published files to check.</p></div>
+  <div class="empty">{{template "icon" "songs"}}<h3>No owned files</h3><p>This track has no published files to check.</p></div>
   {{- end}}
 </section>
 {{- if .UnlinkTarget}}
@@ -1484,7 +1485,7 @@ state back, so a file that changes again before submission is not retained. */}}
     <li>If a file changes again before you submit, nothing is saved. A change after you retain causes a new hold.</li>
     <li>A later Rebuild replaces the retained files with new copies from the approved source and creates missing files again. It keeps the replaced bytes in private staging and does not delete them.</li>
   </ul>
-  <div class="form-actions"><button class="btn btn-primary" id="retain-button">Retain current files</button><a class="btn btn-secondary" href="{{jobURL .Job.ID}}">Back to Jobs</a></div>
+  <div class="form-actions"><button class="btn btn-primary" id="retain-button">Retain current files</button><a class="btn btn-secondary" href="{{jobURL .Job.ID}}">Back to Songs</a></div>
 </form>
 {{- end}}
 {{- if and .Outputs (not .Job.Pending) (or (eq .Job.State "published") (eq .Job.State "held") (eq .Job.State "skipped"))}}
@@ -1540,7 +1541,7 @@ form sends both track versions, so a change after loading refuses the link. */}}
     {{- end}}
   </dl>
   {{- else}}
-  <div class="empty">{{template "icon" "jobs"}}<h3>No owned files</h3><p>The published track owns no files now.</p></div>
+  <div class="empty">{{template "icon" "songs"}}<h3>No owned files</h3><p>The published track owns no files now.</p></div>
   {{- end}}
 </section>
 {{- if .Blocked}}
@@ -1580,7 +1581,7 @@ a change after loading refuses the choice. */}}
   <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
   <h1 id="track-title">Lyric files for {{$t.Title}}</h1>
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links">{{if $fresh}}<a href="/review?id={{.Job.ID}}#lyrics">Back to review</a>{{else}}<a href="{{jobURL .Job.ID}}">Open in Jobs</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links">{{if $fresh}}<a href="/review?id={{.Job.ID}}#lyrics">Back to review</a>{{else}}<a href="{{jobURL .Job.ID}}">Open in Songs</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{- if and .Job.TimedLyricsPossible (not .Blocked) (not $fresh)}}
@@ -1593,7 +1594,7 @@ a change after loading refuses the choice. */}}
 <div class="callout callout-warn">{{template "icon" "warning"}}<div><p>A matching filename is not evidence that the text belongs to this recording. Read each text and check it against the recording before you choose it.</p><p class="callout-sub">Only a file with the source's exact filename stem and a .lrc or .txt extension, in any letter case, in the source's folder of the read-only input, is offered. Conflicting names or an incomplete directory read block both choices. Files are read only and never changed. Permission to use the text is not checked.</p></div></div>
 <p class="track-note">{{lyricsNote .Job}}</p>
 {{- if .Blocked}}
-<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} {{if $fresh}}<a href="/review?id={{.Job.ID}}">Back to review</a>{{else}}<a href="{{jobURL .Job.ID}}">Open in Jobs</a>{{end}}</p></div>
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} {{if $fresh}}<a href="/review?id={{.Job.ID}}">Back to review</a>{{else}}<a href="{{jobURL .Job.ID}}">Open in Songs</a>{{end}}</p></div>
 {{- else}}
 {{- if not $fresh}}
 <p class="hint">Lyric refresh of a published track: choosing a file only previews it beside the approved lyrics. A separate approval replaces the approved lyrics and queues publication; identity, other metadata and your corrections stay as approved.</p>
@@ -1684,7 +1685,7 @@ a change after loading refuses the choice. */}}
     {{- range $.Job.Owned}}{{if .External}}
     <p class="hint">Retained external file <span class="path">{{.Path}}</span> is replaced at publication, as at a rebuild; its bytes stay in private staging.</p>
     {{- end}}{{end}}
-    <div class="form-actions"><button class="btn btn-primary" id="apply-lyrics">Approve lyrics and queue</button><a class="btn btn-secondary" href="{{jobURL $.Job.ID}}">Back to Jobs</a></div>
+    <div class="form-actions"><button class="btn btn-primary" id="apply-lyrics">Approve lyrics and queue</button><a class="btn btn-secondary" href="{{jobURL $.Job.ID}}">Back to Songs</a></div>
   </section>
 </form>
 {{- end}}
@@ -1702,7 +1703,7 @@ requires that same provider, the track revision and the preview number. */}}
   <p class="track-sub">{{if $t.Artists}}<span>{{$t.Artists}}</span>{{end}}{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if $t.Position}}<span>{{$t.Position}}</span>{{end}}</p>
   {{- end}}
   <p class="path">{{.Job.Source}}</p>
-  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Jobs</a><a href="/history?id={{.Job.ID}}">History</a></p>
+  <p class="track-links"><a href="{{jobURL .Job.ID}}">Open in Songs</a><a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
 {{template "published-cover-art-refresh" .}}
@@ -1795,7 +1796,7 @@ requires that same provider, the track revision and the preview number. */}}
     {{- range $.Job.Owned}}{{if .External}}
     <p class="hint">Retained external file <span class="path">{{.Path}}</span> is replaced at publication, as at a rebuild; its bytes stay in private staging.</p>
     {{- end}}{{end}}
-    <div class="form-actions"><button class="btn btn-primary" id="apply-button">Apply chosen values and queue</button><a class="btn btn-secondary" href="{{jobURL $.Job.ID}}">Back to Jobs</a></div>
+    <div class="form-actions"><button class="btn btn-primary" id="apply-button">Apply chosen values and queue</button><a class="btn btn-secondary" href="{{jobURL $.Job.ID}}">Back to Songs</a></div>
   </section>
   {{- else}}
   <p class="hint">No title, role or work value is offered. The saved metadata and the published copy stay unchanged until a separate approval.</p>
@@ -1919,7 +1920,7 @@ releases. */}}
   <p class="hint">No track is outside a release.</p>
 </section>
 {{- end}}
-<div class="form-actions"><button class="btn btn-secondary" id="release-compare">Compare chosen tracks</button>{{with $l.Previous}}<button class="btn btn-secondary" formaction="/releases" name="page" value="{{.}}" id="releases-previous">Previous page</button>{{end}}{{with $l.Next}}<button class="btn btn-secondary" formaction="/releases" name="page" value="{{.}}" id="releases-next">Next page</button>{{end}}<a class="btn btn-secondary" href="/jobs">Back to Jobs</a></div>
+<div class="form-actions"><button class="btn btn-secondary" id="release-compare">Compare chosen tracks</button>{{with $l.Previous}}<button class="btn btn-secondary" formaction="/releases" name="page" value="{{.}}" id="releases-previous">Previous page</button>{{end}}{{with $l.Next}}<button class="btn btn-secondary" formaction="/releases" name="page" value="{{.}}" id="releases-next">Next page</button>{{end}}<a class="btn btn-secondary" href="/jobs">Back to Songs</a></div>
 <p class="hint">Comparing changes nothing.</p>
 </form>
 {{end}}
@@ -1958,7 +1959,7 @@ releases. */}}
     <li>Discard each joining track's unapproved manual release date separately before association.</li>
     <li>Later approvals and identifier decisions of members must agree with the release. Approving a member as a different recording or edition removes it from the release.</li>
     <li>A link moves a membership to the new source. A source change of a member without approval removes its membership.</li>
-    <li>Each joining track's history records the association. Remove from release on the Releases page ends a membership; the release number is never used again.</li>
+    <li>Each joining track's history records the association. Remove from release on the Albums page ends a membership; the release number is never used again.</li>
   </ul>
   <div>
     <label for="note" class="form-label">Release evidence</label>
@@ -2139,7 +2140,15 @@ changes nothing; approval applies exactly the previewed values. */}}
 {{define "icon"}}
 {{- if eq . "mark"}}<svg class="brand-mark" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><rect width="20" height="20" rx="5"/><path d="M6 8.5v3M8.7 6v8M11.3 7.5v5M14 9v2"/></svg>
 {{- else}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-{{- if eq . "jobs"}}<path d="M2.75 4h10.5M2.75 8h10.5M2.75 12h6.5"/>
+{{- if eq . "songs"}}<path d="M2.75 4h10.5M2.75 8h6M2.75 12h4"/><circle cx="10.25" cy="12" r="1.5"/><path d="M11.75 12V7l2 1"/>
+{{- else if eq . "overview"}}<circle cx="3.25" cy="8" r="1.75"/><circle cx="12.75" cy="4" r="1.75"/><circle cx="12.75" cy="12" r="1.75"/><path d="M5 8h2.5M11 4H9.5c-1.1 0-2 .9-2 2v4c0 1.1.9 2 2 2H11"/>
+{{- else if eq . "albums"}}<circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="8" r="2"/>
+{{- else if eq . "repair"}}<path d="M10.3 5.7a3.5 3.5 0 0 1 3.4-3.2l-1.9 1.9.2 1.6 1.6.2 1.2-1.2a3.5 3.5 0 0 1-4.7 3.5L5.2 13.4a1.45 1.45 0 0 1-2.1-2.1L8 6.5" transform="translate(-1 0)"/>
+{{- else if eq . "find"}}<path d="M1.75 12V4.25c0-.55.45-1 1-1h3l1.5 1.75h6c.55 0 1 .45 1 1V12c0 .55-.45 1-1 1H2.75c-.55 0-1-.45-1-1z"/>
+{{- else if eq . "match"}}<circle cx="6" cy="8" r="4.25"/><circle cx="10" cy="8" r="4.25"/>
+{{- else if eq . "convert"}}<path d="M1.75 7v2M4.25 4.5v7M6.75 6v4M9.5 8h4.75M12 5.5L14.5 8 12 10.5"/>
+{{- else if eq . "publish"}}<path d="M6 12V3.75l7-1.25v8"/><circle cx="4.25" cy="12" r="1.75"/><circle cx="11.25" cy="10.5" r="1.75"/>
+{{- else if eq . "search"}}<circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25l3 3"/>
 {{- else if eq . "review"}}<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.75"/><path d="M5.5 8.2l1.7 1.7 3.3-3.6"/>
 {{- else if eq . "settings"}}<path d="M2.75 4.75h6M12.25 4.75h1M2.75 11.25h1M7.25 11.25h6"/><circle cx="10.5" cy="4.75" r="1.75"/><circle cx="5.5" cy="11.25" r="1.75"/>
 {{- else if eq . "signout"}}<path d="M6.5 13.25H4.25c-.83 0-1.5-.67-1.5-1.5v-7.5c0-.83.67-1.5 1.5-1.5H6.5M10.25 11l3-3-3-3M13.25 8h-7"/>
@@ -2154,7 +2163,7 @@ changes nothing; approval applies exactly the previewed values. */}}
 
 {{define "status-icon"}}<svg class="icon status-icon status-{{.}}" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
 {{- if eq . "queued"}}<circle cx="8" cy="8" r="6" stroke-dasharray="2.36 2.36"/>
-{{- else if eq . "active"}}<circle cx="8" cy="8" r="6"/><path class="fill" d="M8 4.5a3.5 3.5 0 0 1 0 7z"/>
+{{- else if or (eq . "active") (eq . "searching")}}<circle cx="8" cy="8" r="6"/><path class="fill" d="M8 4.5a3.5 3.5 0 0 1 0 7z"/>
 {{- else if eq . "review"}}<circle cx="8" cy="8" r="6"/><circle class="fill" cx="8" cy="8" r="2.25"/>
 {{- else if eq . "published"}}<circle class="fill" cx="8" cy="8" r="6.75"/><path class="knock" d="M5.4 8.2l1.75 1.75 3.45-3.7"/>
 {{- else if eq . "failed"}}<circle cx="8" cy="8" r="6"/><path d="M6.25 6.25l3.5 3.5M9.75 6.25l-3.5 3.5"/>

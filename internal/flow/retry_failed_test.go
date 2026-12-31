@@ -100,7 +100,7 @@ func TestRetryFailedPublishesUnchangedTracks(t *testing.T) {
 			t.Fatal("the failure does not say what to do:", j.Message)
 		}
 	}
-	if n, err := s.FailedCount(); err != nil || n != 3 {
+	if n, err := s.SongCounts(); err != nil || n.States["failed"] != 3 {
 		t.Fatal(n, err)
 	}
 	if done, err := s.RetryFailed(t.Context()); err != nil || done != (RetriedJobs{Queued: 3}) {
@@ -230,7 +230,7 @@ func TestRetryFailedLeavesTheRestAfterTheTimeLimit(t *testing.T) {
 	if done, err := s.RetryFailed(t.Context()); err != nil || done != (RetriedJobs{Left: 2}) {
 		t.Fatal(done, err)
 	}
-	if n, err := s.FailedCount(); err != nil || n != 2 {
+	if n, err := s.SongCounts(); err != nil || n.States["failed"] != 2 {
 		t.Fatal(n, err)
 	}
 }
