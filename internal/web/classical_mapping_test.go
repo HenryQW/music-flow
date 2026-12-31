@@ -310,7 +310,7 @@ func TestClassicalMappingProposalProvenance(t *testing.T) {
 			}
 			// An actual submitted edit is not presented as mapped authority.
 			for _, f := range fields(j, map[string]string{"ARTIST": "Manual edit"}) {
-				if f.Key == "ARTIST" && f.Origin != "Your edit" {
+				if f.Key == "ARTIST" && f.Origin != "By hand" {
 					t.Fatal("submitted edit incorrectly labelled as mapping")
 				}
 			}

@@ -35,7 +35,7 @@ func TestAutoMatchSettingsAndReview(t *testing.T) {
 	if w := f.request("GET", "/review", "", ""); w.Code != 200 || strings.Contains(w.Body.String(), `href="/review?id=1"`) {
 		t.Fatal("asked for manual matching before a search", w.Code)
 	}
-	if w := f.request("GET", "/review?id=1", "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for automatic matching") {
+	if w := f.request("GET", "/review?id=1", "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "The search waits or runs now") {
 		t.Fatal("missing pending search status", w.Code)
 	}
 	form.Set("revision", "1")

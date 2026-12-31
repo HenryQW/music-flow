@@ -101,7 +101,7 @@ func TestApprovalProfileOrdinaryForm(t *testing.T) {
 	page = request("GET", "/review?id=1", nil).Body.String()
 	selector := regexp.MustCompile(`(?s)<select[^>]*id="approval-profile".*?</select>`)
 	choice := selector.FindString(page)
-	if !regexp.MustCompile(`<label[^>]*for="approval-profile"[^>]*>Output profile for this approval</label>`).MatchString(page) || !strings.Contains(choice, `name="profile"`) || !strings.Contains(choice, "required") || !strings.Contains(choice, `value="7" selected`) {
+	if !regexp.MustCompile(`<label[^>]*for="approval-profile"[^>]*>Format of the copy</label>`).MatchString(page) || !strings.Contains(choice, `name="profile"`) || !strings.Contains(choice, "required") || !strings.Contains(choice, `value="7" selected`) {
 		t.Fatal("first approval did not show the current default as an ordinary labelled selection", choice)
 	}
 	if !strings.Contains(page, "loses stereo separation") || !strings.Contains(page, "original channels, even with mono selected") {
@@ -172,7 +172,7 @@ func TestApprovalProfileOrdinaryForm(t *testing.T) {
 		t.Fatal(e)
 	}
 	page = request("GET", "/review?id=1", nil).Body.String()
-	if choice = selector.FindString(page); !strings.Contains(choice, `value="7" selected>`+flow.Profiles[7].Summary()+` (saved override)</option>`) || !strings.Contains(page, "Saved approval profile:") {
+	if choice = selector.FindString(page); !strings.Contains(choice, `value="7" selected>`+flow.Profiles[7].Summary()+` (saved override)</option>`) || !strings.Contains(page, "Format of the saved approval:") {
 		t.Fatal("changed-source review substituted Settings for the saved approval", choice)
 	}
 }

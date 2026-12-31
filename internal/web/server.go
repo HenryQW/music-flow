@@ -74,8 +74,8 @@ var fieldText = map[string][2]string{
 	"WORK":                {"Work", ""},
 	"CLASSICAL_HIERARCHY": {"Work and movement hierarchy", ""},
 	"ARTIST":              {"Artists", "One credit per line."},
-	"ALBUM":               {"Album", "Must match approved members of its release, or approved tracks in this folder that are in no release."},
-	"ALBUMARTIST":         {"Album artists", "One credit per line. Must match approved members of its release, or approved tracks in this folder that are in no release."},
+	"ALBUM":               {"Album", "Must match approved members of its release, or approved songs in this folder that are in no release."},
+	"ALBUMARTIST":         {"Album artists", "One credit per line. Must match approved members of its release, or approved songs in this folder that are in no release."},
 	"DISCNUMBER":          {"Disc", "Number or number/total, such as 1/2."},
 	"TRACKNUMBER":         {"Track", "Number or number/total, such as 3/12."},
 }
@@ -384,9 +384,6 @@ type Page struct {
 	PriorityError                                                                             string
 	// Automation is the saved automatic-intake policy. AutomationError says why
 	// it cannot be read or why a change was refused.
-	SavedInitialRows      []jobRow
-	MatchedRows           []jobRow
-	InterruptedRows       []jobRow
 	AutoMatch             flow.AutoMatchResult
 	AutoChoices           []flow.AutoMatchChoice // the candidates of AutoMatch, nearest length first
 	CandidateAction       bool
@@ -486,7 +483,8 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	if !noSignIn && len(password) < 16 {
 		return nil, fmt.Errorf("administrator password must have at least 16 characters")
 	}
-	t, e := template.New("pages").Funcs(choiceFuncs).Funcs(template.FuncMap{"searchTerm": flow.NormalizedSearchTerm, "lookupMessage": lookupMessage, "lookupRecord": lookupRecord, "optionalWarning": optionalWarning, "fieldError": func(message, key string) string {
+	var t *template.Template
+	t, e = template.New("pages").Funcs(choiceFuncs).Funcs(template.FuncMap{"searchTerm": flow.NormalizedSearchTerm, "lookupMessage": lookupMessage, "lookupRecord": lookupRecord, "optionalWarning": optionalWarning, "fieldError": func(message, key string) string {
 		if strings.HasPrefix(message, key+" ") ||
 			(key == "DISCNUMBER" && strings.HasPrefix(message, "Proposed disc ")) ||
 			(key == "TRACKNUMBER" && strings.HasPrefix(message, "Proposed track ")) {
@@ -499,7 +497,11 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			flow.LinkTarget
 		}{job, t}
 	}, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel, "pageName": pageName, "sum": func(a, b int) int { return a + b },
-		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
+		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "originSign": originSign, "earlierRecords": func(p Page) (template.HTML, error) {
+			var b strings.Builder
+			err := t.ExecuteTemplate(&b, "earlier-records", p)
+			return template.HTML(strings.TrimSpace(b.String())), err
+		}, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
 		"label":   func(k string) string { return fieldText[k][0] },
@@ -1324,9 +1326,9 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 		f.DefaultValue, f.DefaultOrigin = base[i].Proposed, base[i].Origin
 		// An explicitly cleared lookup title is saved as a manual correction.
 		if f.Key == "TITLE" && f.DefaultValue == "" && j.CanLookup() {
-			f.DefaultOrigin = "Your edit"
+			f.DefaultOrigin = originHand
 			if f.SavedValue != j.Shown(f.Key) {
-				f.SavedValue, f.SavedOrigin = j.Shown(f.Key), "Your edit"
+				f.SavedValue, f.SavedOrigin = j.Shown(f.Key), originHand
 			}
 		}
 		if _, ok := submitted[f.Key]; ok {
@@ -1336,7 +1338,7 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 			case f.DefaultValue:
 				f.Origin = f.DefaultOrigin
 			default:
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			}
 		}
 	}
@@ -1412,9 +1414,9 @@ func reviewFieldValues(j flow.Job, submitted map[string]string) []Field {
 		if j.Fresh() {
 			switch {
 			case filenameTitle:
-				f.Origin = "Source filename"
+				f.Origin = "From the file name"
 			case hasDraft && shown == drafted:
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			case mapping != nil && shown == strings.Join(mapping.Tags[k], "\n"):
 				f.Origin = "Classical mapping — unapproved"
 			case j.DraftRelease != nil && slices.Contains(j.DraftRelease.Keys, k) && shown == j.Default(k):
@@ -1442,22 +1444,22 @@ func reviewFieldValues(j flow.Job, submitted map[string]string) []Field {
 			case k == "ARTIST" && j.DraftArtistResolution != nil && j.Approved == nil && shown == j.Default(k):
 				f.Origin = j.DraftArtistResolution.Provider
 			case k == "ARTIST" && j.DraftArtistResolution != nil && j.Approved == nil:
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			case k == "ARTIST" && j.DraftITunesArtist != nil && shown == j.DraftITunesArtist.Selection.Artist:
 				f.Origin = "iTunes"
 			case k == "ARTIST" && j.DraftITunesArtist != nil:
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			case shown == "":
 			case shown == j.Proposed.Value(k):
-				f.Origin = "Imported"
+				f.Origin = originFile
 			default:
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			}
 		}
 		if !j.Fresh() {
 			switch j.FieldSources[k] {
 			case "manual":
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			case "":
 				f.Origin = "Saved approval, origin unknown"
 			default:
@@ -1465,7 +1467,7 @@ func reviewFieldValues(j flow.Job, submitted map[string]string) []Field {
 			}
 		}
 		if (!j.Fresh() && hasDraft && shown == drafted) || (ok && shown != j.Shown(k)) {
-			f.Origin = "Your edit"
+			f.Origin = originHand
 		}
 		if f.Origin == "" {
 			f.Origin = "Missing"
@@ -1500,7 +1502,7 @@ func (p *Page) sourceSummary() {
 		p.SourceOrigins = "Mixed proposal origins"
 	} else {
 		for origin := range origins {
-			if origin != "Imported" {
+			if origin != originFile {
 				p.SourceOrigins = origin
 			}
 		}
@@ -1750,22 +1752,13 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 				return
 			}
 			row := jobRow{
-				ID: item.ID, State: "review", Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
+				ID: item.ID, State: "review", Reason: item.Reason, Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
 				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album}, MatchDiffers: item.MatchDiffers,
 			}
 			if item.Message != nil {
 				row.Message = *item.Message
 			}
-			switch {
-			case row.SavedInitial:
-				p.SavedInitialRows = append(p.SavedInitialRows, row)
-			case row.MatchState == "matched", row.MatchState == "kept":
-				p.MatchedRows = append(p.MatchedRows, row)
-			case row.MatchState == "interrupted":
-				p.InterruptedRows = append(p.InterruptedRows, row)
-			default:
-				p.JobRows = append(p.JobRows, row)
-			}
+			p.JobRows = append(p.JobRows, row)
 		})
 		if err != nil {
 			http.Error(w, "Cannot read review jobs.", http.StatusInternalServerError)
@@ -1935,7 +1928,8 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	notice := fmt.Sprintf("Approved and queued track %d.", n)
 	if reviewNext {
-		s.redirectToNextReview(w, r, n, notice)
+		next, err := s.store.NextReviewID(r.Context(), n)
+		s.redirectToReview(w, r, n, next, err, notice)
 		return
 	}
 	http.Redirect(w, r, jobContextURL(n, notice), http.StatusSeeOther)
@@ -1948,11 +1942,16 @@ func (s *Server) nextReview(w http.ResponseWriter, r *http.Request, csrf string)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.redirectToNextReview(w, r, n, "")
+	find := s.store.NextReviewID
+	if r.URL.Query().Get("skip") == "1" {
+		find = s.store.SkipReviewID
+	}
+	next, err := find(r.Context(), n)
+	s.redirectToReview(w, r, n, next, err, "")
 }
 
-func (s *Server) redirectToNextReview(w http.ResponseWriter, r *http.Request, n int64, notice string) {
-	next, err := s.store.NextReviewID(r.Context(), n)
+// redirectToReview opens the next song after job n, or n in Songs without one.
+func (s *Server) redirectToReview(w http.ResponseWriter, r *http.Request, n, next int64, err error, notice string) {
 	if err != nil || next == 0 {
 		message := "No further track is available for ordinary review."
 		if err != nil {

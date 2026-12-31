@@ -122,6 +122,7 @@
 {{- else if eq . "status-failed"}}{{template "status-icon" "failed"}}
 {{- else if eq . "status-held"}}{{template "status-icon" "held"}}
 {{- else if eq . "status-queued"}}{{template "status-icon" "queued"}}
+{{- else if eq . "status-searching"}}{{template "status-icon" "searching"}}
 {{- else}}{{template "status-icon" "skipped"}}
 {{- end}}{{end}}
 

@@ -233,6 +233,22 @@ type ReviewListItem struct {
 	Refused                       []string `json:",omitempty"` // the recordings that a person refused as the match
 	Message                       *string  `json:",omitempty"`
 	Damaged                       bool     `json:"-"` // Only ID and Source are known. It is not in Review.
+	Reason                        string   `json:"-"` // one of ReviewReasons
+}
+
+// reason follows the rules of reviewFacts.reason for an entry of the Review list.
+func (item ReviewListItem) reason() string {
+	switch {
+	case item.MatchDiffers != "":
+		return ReasonDiffers
+	case item.SavedInitial:
+		return ReasonBatch
+	case item.MatchState == "matched", item.MatchState == "kept":
+		return ReasonReady
+	case item.MatchState == "interrupted":
+		return ReasonStopped
+	}
+	return ReasonManual
 }
 
 const importReviewMessage = "Import completion is not established. Confirm completed import, recording, edition, original credits and track position before approval."
@@ -242,7 +258,20 @@ const recordingChosenMessage = "MusicBrainz recording chosen. Check the recordin
 // ReviewMessage keeps scan notices and manual decisions on all three pages.
 // Omit the routine import reminder and unrelated diagnostics from compact rows.
 func (j Job) ReviewMessage(compact bool) string {
-	return j.ReviewSteps.withResult(j.reviewResult(compact))
+	result := j.reviewResult(compact)
+	if rest, ok := strings.CutPrefix(result, changedSource); ok {
+		result = changedSourceShown + rest
+	}
+	return j.ReviewSteps.withResult(result)
+}
+
+// changedSourceShown is the text on the pages for changedSource, which stays in the records.
+const changedSourceShown = "The source file changed after you approved this song. If it is still the same recording and edition, confirm that, and the saved values go with it. If it is a different recording or edition, record that, and choose which of your saved corrections to keep. The published copy stays unchanged until you approve a replacement and the app has checked it."
+
+// ReviewNotice is ReviewMessage without the routine import reminder. The
+// approval panel always lists the points of that reminder.
+func (j Job) ReviewNotice() string {
+	return strings.TrimSpace(strings.TrimPrefix(j.ReviewMessage(false), importReviewMessage))
 }
 
 func (j Job) reviewResult(compact bool) string {
@@ -332,9 +361,20 @@ const reviewListSchema = `
  INSERT INTO review_list(job) SELECT id FROM jobs;
  COMMIT;`
 
-// NextReviewID returns the newest waiting track outside capacity recovery. Read
-// uncached states from the same snapshot, without loading cached display data.
+// NextReviewID returns the newest waiting track outside capacity recovery.
 func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, error) {
+	return s.nextReviewID(ctx, afterApproval, math.MaxInt64)
+}
+
+// SkipReviewID returns the next older waiting track after the skipped one. After
+// the oldest it starts again from the newest.
+func (s *Store) SkipReviewID(ctx context.Context, skipped int64) (int64, error) {
+	return s.nextReviewID(ctx, skipped, skipped)
+}
+
+// nextReviewID takes the tracks below before first. Read uncached states from the
+// same snapshot, without loading cached display data.
+func (s *Store) nextReviewID(ctx context.Context, except, before int64) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.refreshReviewList(); err != nil {
@@ -347,7 +387,7 @@ func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, e
 	rows, err := s.db.QueryContext(ctx, `SELECT r.job, r.waiting, CASE WHEN r.waiting IS NULL THEN j.body END, a.token, a.status, a.stopped, p.eligible, p.token
  FROM (SELECT job,waiting FROM review_list WHERE waiting IN (1,2) UNION ALL SELECT job,waiting FROM review_list WHERE waiting IS NULL) r
  JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_results a ON a.job=r.job LEFT JOIN auto_match_projection p ON p.job=r.job WHERE r.job<>? AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job)
- ORDER BY r.job DESC`, afterApproval)
+ ORDER BY r.job<? DESC, r.job DESC`, except, before)
 	if err != nil {
 		return 0, err
 	}
@@ -481,6 +521,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 				item.MatchState = "refused"
 			}
 		}
+		item.Reason = item.reason()
 	}
 	type entry struct {
 		id   int64

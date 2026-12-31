@@ -2,6 +2,7 @@ package flow
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -34,7 +35,9 @@ func TestReviewJobsPreservesListBehavior(t *testing.T) {
 	var expected []ReviewListItem
 	for _, j := range all {
 		if j.State == "review" {
-			expected = append(expected, reviewListItem(&j))
+			item := reviewListItem(&j)
+			item.Reason = ReasonManual
+			expected = append(expected, item)
 		}
 	}
 	var got []ReviewListItem
@@ -376,5 +379,74 @@ func TestReviewListInstallYieldsToHeldWriterLock(t *testing.T) {
 	var installed int
 	if err := s.db.QueryRow(`SELECT count(*) FROM review_list WHERE waiting IS NOT NULL OR item IS NOT NULL`).Scan(&installed); err != nil || installed != 0 {
 		t.Fatalf("installed entries=%d error=%v", installed, err)
+	}
+}
+
+// The order for a person who skips songs: the older ones, then the newest again.
+func TestSkipReviewOrder(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	if err := s.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
+	var id []int64
+	for i := range 4 {
+		id = append(id, autoQueueJob(t, s, fmt.Sprintf("%d.flac", i)).ID)
+	}
+	published := getJob(t, s, id[2])
+	published.State = "published"
+	if err := s.save(&published); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ from, skip, next int64 }{
+		{id[3], id[1], id[1]}, {id[1], id[0], id[3]}, {id[0], id[3], id[3]}, {id[2], id[1], id[3]},
+	} {
+		if got, err := s.SkipReviewID(t.Context(), c.from); err != nil || got != c.skip {
+			t.Errorf("skip %d: %d, want %d, %v", c.from, got, c.skip, err)
+		}
+		if got, err := s.NextReviewID(t.Context(), c.from); err != nil || got != c.next {
+			t.Errorf("next after %d: %d, want %d, %v", c.from, got, c.next, err)
+		}
+	}
+	for _, n := range []int64{id[0], id[1]} {
+		j := getJob(t, s, n)
+		j.State = "published"
+		if err := s.save(&j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.SkipReviewID(t.Context(), id[3]); err != nil || got != 0 {
+		t.Errorf("no other song waits: %d, %v", got, err)
+	}
+}
+
+// Old and new records keep the saved text. The pages show another one.
+func TestChangedSourceMessageOnThePages(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	m := metadata()
+	j := Job{Source: "a.flac", SourceHash: "new", State: "review", Proposed: m, Approved: &m, Message: changedSource + " Reported by a scan."}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	var before, after string
+	read := func(body *string) {
+		t.Helper()
+		if err := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", j.ID).Scan(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(&before)
+	shown := getJob(t, s, j.ID)
+	for _, compact := range []bool{false, true} {
+		if got := shown.ReviewMessage(compact); got != changedSourceShown+" Reported by a scan." {
+			t.Errorf("compact %t: %s", compact, got)
+		}
+	}
+	if _, _, err := s.VisitReviewPage(0, func(ReviewListItem) {}); err != nil {
+		t.Fatal(err)
+	}
+	if read(&after); after != before || !strings.Contains(after, changedSource) || shown.Message != changedSource+" Reported by a scan." {
+		t.Error("the display changed the record")
 	}
 }

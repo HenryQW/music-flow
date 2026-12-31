@@ -6,8 +6,11 @@
 {{if not .AcceptedAt.IsZero}}<p>Conversion consent: {{.AcceptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{end}}
 {{end}}
 
-{{define "first-chinese-genre-evidence"}}
+{{define "first-chinese-genre-evidence"}}{{template "first-chinese-genre-draft" .}}{{template "first-chinese-genre-records" .}}{{end}}
+{{define "first-chinese-genre-draft"}}
 {{with .FirstChineseGenre}}{{if or (eq .Phase "accepted") (eq .Phase "initial")}}<section class="panel"><h2>Saved genre conversion, unapproved</h2>{{template "first-chinese-genre-details" .}}<p>Completed import and processing require separate consent.</p></section>{{end}}{{end}}
+{{end}}
+{{define "first-chinese-genre-records"}}
 {{with .ChineseGenreHistory}}<section class="panel"><h2>Earlier approved genre conversions and reviewed originals</h2><p>These records do not authorize a different source or establish its current genre.</p>{{range .}}<section>{{if .ReviewOnly}}<p>Retired genre review, not approved: {{.Original}}. {{with .ImportedReview}}Written review: {{.Note}}.{{end}}{{with .ManualReview}}Manual review: {{.Correction.Note}}.{{end}} Language evidence: {{.LanguageInput}}.</p>{{else}}{{template "first-chinese-genre-details" .}}{{end}}</section>{{end}}</section>{{end}}
 {{end}}
 

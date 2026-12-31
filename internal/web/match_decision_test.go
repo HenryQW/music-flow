@@ -32,16 +32,12 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	body := page("/review?id=1")
 	has(body, "Approve publishes the values in the fields, not those of the match.", "They come from the file and from your edits, not from this match.",
 		"Add Beta &lt;b&gt; to the artist field", "Refuse this match", "The checked release has the title Chanson &lt;x&gt;",
-		`<a href="#review-date">Save primary fields and review date</a> under Secondary fields`, `id="review-date"`)
+		"The release date 2999-01-01 is in the future. Approval publishes this date.", `<a href="#review-date">Enter the right date</a>`, `id="review-date"`)
 	tools := body[strings.Index(body, `<details class="review-tools"`):]
-	if summary := tools[:strings.Index(tools, "</summary>")]; !strings.Contains(summary, "Secondary fields") || !strings.Contains(summary[:strings.Index(summary, ">")], "open") {
+	if summary := tools[:strings.Index(tools, "</summary>")]; !strings.Contains(summary, "Lyrics, date, genre and credits") || !strings.Contains(summary[:strings.Index(summary, ">")], "open") {
 		t.Fatalf("the date control is in a closed part: %s", summary)
 	}
-	// The first submit button of the form saves a draft: Enter must not decide.
-	if strings.Index(body, `form="review-form" name="save_primary"`) > strings.Index(body, `name="match_decision"`) {
-		t.Fatal("Enter in a field decides about the match")
-	}
-	has(page("/review"), `href="/review?warnings=1"`, `Match warnings <span class="count">1</span>`)
+	has(page("/review"), `href="/review?warnings=1"`, `Match differs <span class="count">1</span>`)
 	has(page("/review?warnings=1"), "The match has another list of singers than the file.")
 
 	decide := func(action string) {
@@ -58,14 +54,14 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	}
 	decide("refuse")
 	body = page("/review?id=1")
-	has(body, "Catalogue match refused", "Take the refusal back", `id="manual-match"`,
+	has(body, "You refused this match", "Take the refusal back", `id="manual-match"`,
 		"The tags of the file already had these identifiers: MusicBrainz recording, MusicBrainz release.", "The recording identifier names the recording that you refused.",
 		`<a href="#identifiers">Verify and embed</a>`, `id="identifiers"`)
 	if strings.Contains(body, "The match has another") {
 		t.Fatal("a refused match still warns")
 	}
-	has(page("/review?warnings=1"), "No track has a match warning")
-	if list := page("/review"); !strings.Contains(list, "You refused the match.") || strings.Contains(list, "Matched recordings awaiting") {
+	has(page("/review?warnings=1"), "No song has a match that differs")
+	if list := page("/review"); !strings.Contains(list, "You refused the match.") || strings.Contains(list, "Ready to approve") {
 		t.Fatal("a refused match waits for approval in the list")
 	}
 	// Another match does not hide the refusal, because it stops automatic intake.
@@ -105,7 +101,7 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	result.Status, result.Failed, result.Changed = "kept", "provider <unavailable>", true
 	f.saveAutoMatch(t, result)
 	body = page("/review?id=1")
-	has(body, "Match of the earlier file content", "The match is no proof for the present file.", "provider &lt;unavailable&gt;", "It is no proof for the present file.")
+	has(body, "The match belongs to earlier content of this file", "provider &lt;unavailable&gt;", "It is no proof for the present file.")
 	if strings.Contains(body, "Add Beta") {
 		t.Fatal("the page takes a singer from a match of other content")
 	}
@@ -122,10 +118,10 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	if _, err := f.db.Exec("UPDATE auto_match_results SET attempts=3,stopped=1"); err != nil {
 		t.Fatal(err)
 	}
-	has(page("/review"), "Interrupted catalogue searches", "open a track and choose <strong>Search again</strong>")
+	has(page("/review"), "Search stopped", "open a song and choose <strong>Search again</strong>")
 	has(page("/review?id=1"), "made three attempts and stopped", "scan the source folder in Overview", `value="again:"`, "Search again</button>")
 	decide("again")
-	if body = page("/review?id=1"); !strings.Contains(body, "A search for this track waits or runs now.") || strings.Contains(body, "The last search failed.") || strings.Contains(body, "Search again</button>") {
+	if body = page("/review?id=1"); !strings.Contains(body, "A search for this song waits or runs now.") || strings.Contains(body, "The last search failed.") || strings.Contains(body, "Search again</button>") {
 		t.Fatal("the page does not say that a search waits")
 	}
 	var attempts, stopped int
@@ -134,14 +130,14 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	}
 }
 
-// Without a date in the file, the control is outside Secondary fields.
+// Without a date in the file, the control stands with the six values.
 func TestFutureDateLinksToTheRightControl(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
 	delete(f.job.Proposed.Tags, "DATE")
 	f.job.RecordingSearch = &flow.RecordingSearch{Selected: &flow.RecordingObservation{DateChoice: &flow.ReleaseDateChoice{Date: "2999-01-01"}}}
 	saveArrivalWebJob(t, f, f.job, false)
 	body := f.request("GET", "/review?id=1", "", "").Body.String()
-	if !strings.Contains(body, `<p class="optional-date" id="review-date">`) || strings.Count(body, `id="review-date"`) != 1 || !strings.Contains(body, `<a href="#review-date">Save primary fields and review date</a>, and enter`) {
+	if !strings.Contains(body, `<p class="optional-date" id="review-date">`) || strings.Count(body, `id="review-date"`) != 1 || !strings.Contains(body, `<a href="#review-date">Enter the right date</a>`) {
 		t.Fatal("the warning does not lead to the date control")
 	}
 }
@@ -204,17 +200,17 @@ func TestReviewSearchRetryAndStop(t *testing.T) {
 	if strings.Contains(body, ".; MusicBrainz") {
 		t.Error("the saved failure has two separators")
 	}
-	if !strings.Contains(body, "Catalogue search will try again") || !strings.Contains(body, "The search runs again by itself.") {
+	if !strings.Contains(body, "The search will run again by itself") {
 		t.Error("the heading does not explain the retry")
 	}
 	if _, err := f.db.Exec("UPDATE auto_match_results SET attempts=3,stopped=1"); err != nil {
 		t.Fatal(err)
 	}
 	body = f.request("GET", "/review?id=1", "", "").Body.String()
-	if !strings.Contains(body, "Catalogue search interrupted") || strings.Contains(body, "The search runs again by itself.") {
+	if !strings.Contains(body, "The search stopped after three attempts") || strings.Contains(body, "again by itself") {
 		t.Error("the stopped search promises another attempt")
 	}
-	if body = f.request("GET", "/review", "", "").Body.String(); !strings.Contains(body, "Interrupted catalogue searches on this page") {
-		t.Error("the list does not say which tracks it includes")
+	if body = f.request("GET", "/review", "", "").Body.String(); !strings.Contains(body, "<h2 id=\"interrupted-matches\">Search stopped</h2>") {
+		t.Error("the list does not say that the search stopped")
 	}
 }

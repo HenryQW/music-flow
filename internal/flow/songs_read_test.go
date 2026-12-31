@@ -74,6 +74,14 @@ func songLibrary(t *testing.T, s *Store) {
 		change(func(j *Job) { j.setRefusal("plain", true) })(j)
 		result("matched", false, AutoMatchResult{Song: plain})(j)
 	})
+	batch := change(func(j *Job) {
+		j.InitialReview = &InitialReview{Revision: j.Revision + 1, Source: j.Source, SourceHash: j.SourceHash, At: time.Now().UTC()}
+	})
+	make(1, "batch", batch)
+	make(1, "batch-differs", func(j *Job) {
+		batch(j)
+		result("matched", false, AutoMatchResult{Song: other})(j)
+	})
 	make(1, "approved-before", change(func(j *Job) { m := metadata(); j.Approved = &m }))
 	// The tags changed after this match. It stays readable while matching is off.
 	make(1, "edited", func(j *Job) {
@@ -134,11 +142,11 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 	defer func() { s.Close() }()
 	songLibrary(t, s)
 	want := map[bool]SongCounts{
-		true: {Total: 52, States: map[string]int{"held": 5, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, StateSearching: 4, "review": 16},
-			Reasons: map[string]int{ReasonReady: 4, ReasonDiffers: 2, ReasonManual: 6, ReasonStopped: 4}},
+		true: {Total: 54, States: map[string]int{"held": 5, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, StateSearching: 4, "review": 18},
+			Reasons: map[string]int{ReasonReady: 4, ReasonDiffers: 3, ReasonManual: 6, ReasonStopped: 4, ReasonBatch: 1}},
 		// Nothing searches now, and a search that did not finish has no result.
-		false: {Total: 52, States: map[string]int{"held": 5, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, "review": 20},
-			Reasons: map[string]int{ReasonReady: 6, ReasonDiffers: 2, ReasonManual: 12}},
+		false: {Total: 54, States: map[string]int{"held": 5, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, "review": 22},
+			Reasons: map[string]int{ReasonReady: 6, ReasonDiffers: 3, ReasonManual: 12, ReasonBatch: 1}},
 	}
 	check := func(enabled bool) {
 		t.Helper()
@@ -177,16 +185,8 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 		// The Review page counts by its own rules.
 		groups := map[string]int{}
 		_, total, matching, warned, err := s.VisitReviewWarnings(0, false, func(item ReviewListItem) {
-			switch {
-			case item.Damaged: // No number counts it.
-			case item.MatchDiffers != "":
-				groups[ReasonDiffers]++
-			case item.MatchState == "matched", item.MatchState == "kept":
-				groups[ReasonReady]++
-			case item.MatchState == "interrupted":
-				groups[ReasonStopped]++
-			default:
-				groups[ReasonManual]++
+			if !item.Damaged { // No number counts it.
+				groups[item.Reason]++
 			}
 		})
 		if err != nil || total != counts.Review || warned != counts.Reasons[ReasonDiffers] || matching != counts.States[StateSearching] {

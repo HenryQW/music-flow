@@ -357,7 +357,7 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	expect(page, "Chosen</span>", "selection not shown")
 	for _, key := range []string{"ALBUM", "ALBUMARTIST", "DISCNUMBER", "TRACKNUMBER"} {
 		label := regexp.MustCompile(`(?s)id="origin-` + key + `"[^>]*>(.*?)</p>`).FindStringSubmatch(page)
-		if len(label) != 2 || (key != "ALBUM" && !strings.Contains(label[1], ">Imported</span>")) || strings.Contains(label[1], ">iTunes</span>") {
+		if len(label) != 2 || (key != "ALBUM" && !strings.Contains(label[1], ">From the file</span>")) || strings.Contains(label[1], ">iTunes</span>") {
 			t.Fatal("candidate claimed edition provenance or hid evidence", key, label)
 		}
 	}
@@ -375,7 +375,7 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	}
 	page = review()
 	label := regexp.MustCompile(`(?s)id="origin-ALBUM"[^>]*>(.*?)</p>`).FindStringSubmatch(page)
-	if len(label) != 2 || !strings.Contains(label[1], ">Your edit</span>") {
+	if len(label) != 2 || !strings.Contains(label[1], ">By hand</span>") {
 		t.Fatal("equal candidate correction not shown as manual")
 	}
 	// A failed attempt in another storefront and mode keeps those controls and
@@ -995,7 +995,7 @@ func TestDifferentIdentityNeedsConsent(t *testing.T) {
 		t.Fatal("sign-in failed")
 	}
 	page = request("GET", "/review?id=1", nil).Body.String()
-	if !strings.Contains(page, "Same or different identity?") || !strings.Contains(page, `id="carry-TITLE" name="carry" value="TITLE" type="checkbox" >`) || !strings.Contains(page, "Other song") {
+	if !strings.Contains(page, "The source file changed after you approved this song") || !strings.Contains(page, `id="carry-TITLE" name="carry" value="TITLE" type="checkbox" >`) || !strings.Contains(page, "Other song") {
 		t.Fatal("identity decision not shown with both identities and an unselected correction")
 	}
 	credits := func(page, basis string) {

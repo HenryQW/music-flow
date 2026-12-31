@@ -25,7 +25,7 @@ func TestRejectedApprovalRetainsSourceAndEditedTitle(t *testing.T) {
 		t.Fatalf("invalid position accepted: %d", response.Code)
 	}
 	page = response.Body.String()
-	for _, want := range []string{`data-saved-value="Imported"`, `data-saved-origin="Imported"`, `data-default-value="Imported"`, `data-default-origin="Imported"`, `>Edited title</textarea>`} {
+	for _, want := range []string{`data-saved-value="Imported"`, `data-saved-origin="From the file"`, `data-default-value="Imported"`, `data-default-origin="From the file"`, `>Edited title</textarea>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("rerender missing %q", want)
 		}

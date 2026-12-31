@@ -441,6 +441,8 @@ if (policyEditor) {
         if (saved.revision !== Number(params.get('revision')) + 1) throw new Error('Unexpected revision. Copy unsaved edits before reloading.');
         policyEditor.dataset.revision = String(saved.revision);
         if (revision && revision.value === params.get('revision')) revision.value = String(saved.revision);
+        const locked = flag === 'lock' && document.querySelector('[data-locked="' + key + '"]');
+        if (locked) locked.hidden = !enabled;
         if (flag === 'exclude') {
           const term = document.querySelectorAll('[data-match-field]');
           for (const input of term) {
@@ -464,15 +466,22 @@ if (policyEditor) {
 
 // Keep the displayed proposal origin and details aligned with unsaved edits.
 const reviewFields = document.querySelectorAll('[data-review-field]');
+// The same rule as originSign in review_page.go.
+function originSign(origin) {
+  if (origin.includes('MusicBrainz')) return 'musicbrainz';
+  if (origin.includes('iTunes')) return 'itunes';
+  if (origin === 'By hand') return 'hand';
+  return origin.includes('file') ? 'file' : 'saved';
+}
 function updateReviewOrigins(row, initialValue, initialOrigin) {
   const input = row.querySelector('textarea');
   const origin = input.value === initialValue ? initialOrigin :
     input.value === row.dataset.savedValue ? row.dataset.savedOrigin :
-    input.value === row.dataset.defaultValue ? row.dataset.defaultOrigin : 'Your edit';
+    input.value === row.dataset.defaultValue ? row.dataset.defaultOrigin : 'By hand';
   const label = row.querySelector('.origin');
   label.textContent = origin;
   row.querySelector('.source-changed').hidden = input.value === row.dataset.fileValue;
-  label.className = 'origin origin-' + (origin === 'Imported' ? 'imported' : 'other');
+  row.querySelector('.source use').setAttribute('href', '#source-' + originSign(origin));
   const review = row.querySelector('[data-itunes-review]');
   if (review) review.hidden = input.value === review.dataset.catalogueValue;
   const detailOrigin = document.querySelector('[data-source-origin="' + row.dataset.key + '"]');
@@ -485,7 +494,7 @@ function updateReviewOrigins(row, initialValue, initialOrigin) {
   const summary = document.querySelector('[data-source-origins]');
   if (summary) {
     const origin = origins.size > 1 ? 'Mixed proposal origins' : Array.from(origins)[0];
-    summary.textContent = origin && origin !== 'Imported' ? ' · ' + origin : '';
+    summary.textContent = origin && origin !== 'From the file' ? ' · ' + origin : '';
   }
 }
 reviewFields.forEach(function (row) {

@@ -20,7 +20,7 @@ Plain lyrics available: {{.HasPlainLyrics}}. Timed lyrics available: {{.HasSynce
 {{define "lrclib-lyrics-review"}}{{if not .Job.Approved}}{{with .Job.LRCLIBSearch}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) (eq .Status "results")}}
 <section class="panel" id="lrclib-lyrics" aria-labelledby="lrclib-lyrics-title">
 <h2 id="lrclib-lyrics-title">Review LRCLIB lyrics</h2>
-<p>Save primary fields before you retrieve a record. Each request uses the saved review and needs rights for that record.</p>
+<p>Save these values before you retrieve a record. Each request uses the saved review and needs rights for that record.</p>
 {{range .Results}}<details><summary>{{.Title}} by {{.Artist}}: record {{.ID}}</summary>
 <p>{{.Album}}. {{.Duration}} seconds. Plain: {{.HasPlainLyrics}}. Timed: {{.HasSyncedLyrics}}.</p>
 <form method="post" action="/review/lrclib/lyrics" aria-label="Retrieve LRCLIB record {{.ID}}">
