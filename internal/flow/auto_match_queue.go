@@ -268,7 +268,13 @@ func (s *Store) recheckAutoMatchJob(ctx context.Context, id int64) error {
 			_, err = s.db.Exec("UPDATE auto_match_results SET body=CAST(json_set(CAST(body AS TEXT),'$.Changed',json('true')) AS BLOB) WHERE job=? AND token=? AND witness=? AND status='kept'", id, token, witness)
 		}
 		return err
-	case hashErr != nil && status == "matched": // The search names the problem.
+	case hashErr != nil && status == "matched":
+		// The search names the problem. While matching is off there is none, so the
+		// match waits for the next check of a readable file.
+		enabled, err := autoMatchEnabledQuery(s.db)
+		if err != nil || !enabled {
+			return err
+		}
 		return s.retireAutoMatch(id, token, witness)
 	case hashErr != nil && !errors.Is(hashErr, fs.ErrPermission):
 		return nil // The next visit or scan reads it again.
@@ -513,6 +519,9 @@ func (s *Store) runAutoMatch(ctx context.Context) {
 	}
 }
 
+// newBeforeKept is the number of new tracks after which one saved match has its turn.
+const newBeforeKept = 10
+
 // One lane bounds concurrent provider work. No job body changes for attempts.
 func (s *Store) autoMatchOne(ctx context.Context) error {
 	if err := s.recheckAutoMatch(ctx); err != nil {
@@ -565,14 +574,17 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	var old []byte
 	var oldToken sql.NullString
 	// A match that only needs a new comparison comes after the tracks without a
-	// result. compareMatchAgain sets due=0 for a person who waits for one.
-	err = s.db.QueryRow(`SELECT p.job,j.body,j.source,p.token,a.body,a.token,COALESCE(CASE WHEN a.token=p.token THEN a.attempts END,0),policy.revision
+	// result, but a steady stream of these must not stop it. compareMatchAgain sets
+	// due=0 for a person who waits for one.
+	var again bool
+	const comparedAgain = `COALESCE(a.status='kept' AND a.token=p.token AND a.due>0,0)`
+	err = s.db.QueryRow(`SELECT `+comparedAgain+`,p.job,j.body,j.source,p.token,a.body,a.token,COALESCE(CASE WHEN a.token=p.token THEN a.attempts END,0),policy.revision
  FROM auto_match_projection p JOIN review_list r ON r.job=p.job JOIN jobs j ON j.id=p.job
  JOIN auto_match_policy policy ON policy.id=1 AND policy.enabled=1
  LEFT JOIN auto_match_results a ON a.job=p.job
  WHERE p.eligible=1 AND r.waiting IN (1,2) AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=p.job)
  AND (a.job IS NULL OR a.token<>p.token OR (a.status IN ('retry','kept') AND a.stopped=0 AND a.due<=?))
- ORDER BY COALESCE(a.status='kept' AND a.token=p.token AND a.due>0,0),CASE WHEN a.token=p.token THEN a.due ELSE p.queued END,p.job LIMIT 1`, time.Now().Unix()).Scan(&id, &raw, &source, &token, &old, &oldToken, &tries, &revision)
+ ORDER BY `+comparedAgain+`<>?,CASE WHEN a.token=p.token THEN a.due ELSE p.queued END,p.job LIMIT 1`, time.Now().Unix(), s.autoMatchNew >= newBeforeKept).Scan(&again, &id, &raw, &source, &token, &old, &oldToken, &tries, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		s.mu.Unlock()
 		return nil
@@ -580,6 +592,9 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	if err != nil {
 		s.mu.Unlock()
 		return err
+	}
+	if s.autoMatchNew++; again {
+		s.autoMatchNew = 0
 	}
 	var j Job
 	if err = unmarshalJob(raw, &j); err != nil {

@@ -92,6 +92,10 @@ func TestAutoMatchSongKeepsTheWarningAboutAnotherPart(t *testing.T) {
 		{"Song (Part 2)", "Song", "title"},
 		{"Song, Part 2", "Song, Vol. 2", "title"},
 		// The same part, or no part to compare.
+		{"星期三", "星期五", "title"},
+		{"张三", "Someone 5", "title"}, // too many, but "故事二" looks the same
+		{"星期三", "Wednesday 5AM", ""},
+		{"黑色周五", "Black Friday 13", ""},
 		{"故事 二", "Story 2", ""},
 		{"第一章", "Chapter 1", ""},
 		{"第二号", "No. 2", ""},
@@ -284,6 +288,62 @@ func TestReviewListChecksRestoredFiles(t *testing.T) {
 	runQueue(t, s, 1)
 	if got := listedReview(t, s); !reflect.DeepEqual(got, want) || *searches != 2 {
 		t.Fatalf("%d searches, %+v", *searches, got)
+	}
+}
+
+// A file without read permission keeps its match, also while matching is off.
+func TestAutoMatchIsCurrentWhenTheFileIsReadableAgain(t *testing.T) {
+	s, j, _, searches := matchedQueue(t)
+	if err := s.SetAutoMatchEnabled(false, 1); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.InputPath, j.Source)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.Open(path); err == nil {
+		f.Close()
+		t.Skip("this user can read each file")
+	}
+	requireKept(t, s, j, false, "", "kept")
+	runQueue(t, s, 1)
+	requireKept(t, s, j, false, "", "kept")
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	listedReview(t, s)
+	runQueue(t, s, 1)
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "matched" || got.Kept+got.Failed != "" || *searches != 1 {
+		t.Fatalf("%d searches, %+v", *searches, got)
+	}
+}
+
+// Many new tracks delay the comparison of saved matches, but do not stop it.
+func TestAutoMatchTakesASavedMatchBetweenNewTracks(t *testing.T) {
+	s, saved, _, _ := matchedQueue(t)
+	if err := s.setSavedMatch(saved.ID, "$.Song.Rules", songRules-1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(staleSongs); err != nil {
+		t.Fatal(err)
+	}
+	for i := range newBeforeKept + 3 {
+		autoQueueJob(t, s, fmt.Sprintf("new %d.flac", i))
+	}
+	var order []int64
+	answer := s.autoMatchSearch
+	s.autoMatchSearch = func(ctx context.Context, j Job) (AutoMatchResult, error) {
+		order = append(order, j.ID)
+		return answer(ctx, j)
+	}
+	s.autoMatchNew = 0
+	for range newBeforeKept + 8 {
+		if err := s.autoMatchOne(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(order) != newBeforeKept+4 || slices.Index(order, saved.ID) != newBeforeKept {
+		t.Fatalf("order %v, the saved match is track %d", order, saved.ID)
 	}
 }
 

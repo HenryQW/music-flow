@@ -532,6 +532,7 @@ type Store struct {
 	autoMatchWake         chan struct{}
 	autoMatchSearch       func(context.Context, Job) (AutoMatchResult, error)
 	autoMatchCursor       int64
+	autoMatchNew          int     // tracks that the matcher took since the last saved match
 	autoMatchChanged      bool    // a list saw a file with another state than at its search
 	autoMatchRechecks     []int64 // tracks whose content the matcher compares with their saved search
 	scanMu                sync.Mutex

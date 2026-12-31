@@ -26,7 +26,9 @@ const (
 )
 
 var (
-	firmPart, loosePart = regexp.MustCompile(firmParts), regexp.MustCompile(looseParts)
+	// The number of a weekday, such as "星期三", is no part beside another language.
+	firmPart  = regexp.MustCompile(`(?m)(?:星期|礼拜|周)[一二三四五六]$|` + firmParts)
+	loosePart = regexp.MustCompile(looseParts)
 	// partWord is a word that only names the number beside it.
 	partWord = regexp.MustCompile(`\b(?:parts?|pts?|side|vol|volume|chapter|act|book|episode|number|no|nos|op|opus)\b|部分|乐章|部曲|半部|[第之其号部集篇编章首番卷]`)
 	opusWord = regexp.MustCompile(`\b(?:op|opus|bwv|kv?|hob|woo)\b\.? ?\p{Nd}|作品`)
@@ -44,15 +46,18 @@ var (
 const lastPart = "last" // 下: the second of two parts, or the third of three
 
 // partTexts returns a title without its guests, once with and once without the
-// words of a version.
-func partTexts(text string) (whole, name string) {
+// words of a version, and these words.
+func partTexts(text string) (whole, name, versions string) {
 	version := func(part string) bool { return versionWords.MatchString(part) || len(kindsIn(versionOf(part))) > 0 }
 	text = openGuests.ReplaceAllString(thousands.ReplaceAllString(text, "$1$2"), "")
 	brackets := func(keep bool) string {
 		return bracketText.ReplaceAllStringFunc(text, func(bracket string) string {
 			inside := bracketText.FindStringSubmatch(bracket)[1]
 			switch {
-			case guestText.MatchString(inside), !keep && version(inside):
+			case guestText.MatchString(inside):
+				return ""
+			case !keep && version(inside):
+				versions += " " + inside
 				return ""
 			case version(inside):
 				return versionYear.ReplaceAllString(bracket, "")
@@ -61,14 +66,25 @@ func partTexts(text string) (whole, name string) {
 		})
 	}
 	whole, name = brackets(true), brackets(false)
-	if before, after, ok := strings.Cut(whole, " - "); ok && version(after) {
-		whole = before + " - " + versionYear.ReplaceAllString(after, "")
+	// Each text after a dash counts alone: "Song 2 - Finale - Live" is "Song 2 - Finale".
+	dashes := func(text string, keep bool) string {
+		list := strings.Split(text, " - ")
+		out := list[0]
+		for _, part := range list[1:] {
+			switch {
+			case !version(part):
+				out += " - " + part
+			case keep:
+				out += " - " + versionYear.ReplaceAllString(part, "")
+			default:
+				versions += " " + part
+			}
+		}
+		return out
 	}
-	if before, after, ok := strings.Cut(name, " - "); ok && version(after) {
-		name = before
-	}
+	whole, name = dashes(whole, true), dashes(name, false)
 	ends := func(text string) string { return strings.TrimSpace(nameEnd.ReplaceAllString(text, "\n$1")) }
-	return ends(whole), ends(name)
+	return ends(whole), ends(name), versions
 }
 
 // partName is the word beside a number in one spelling: a volume is no part, and
@@ -196,8 +212,17 @@ func sameWords(nameA, nameB, a, b string) (same, differ bool) {
 // "Song (Part 2)" and "Song". Versions do not count here.
 func (m matchText) otherPart(a, b string) bool {
 	a, b = m.partPair(a, b)
-	_, a = partTexts(partBracket.ReplaceAllString(a, "$1"))
-	_, b = partTexts(partBracket.ReplaceAllString(b, "$1"))
+	_, a, _ = partTexts(partBracket.ReplaceAllString(a, "$1"))
+	_, b, _ = partTexts(partBracket.ReplaceAllString(b, "$1"))
+	if _, differ := sameWords(a, b, a, b); differ {
+		return true
+	}
+	// "Song - Finale" and "Song (Part 2)": the name after the dash hides no part.
+	short := func(text string) string {
+		list := strings.Split(text, "\n - ")
+		return strings.Join(append(list[:1:1], slices.DeleteFunc(list[1:], func(v string) bool { return !firmPart.MatchString(v) })...), "\n - ")
+	}
+	a, b = short(a), short(b)
 	_, differ := sameWords(a, b, a, b)
 	return differ
 }
@@ -206,27 +231,26 @@ func (m matchText) otherPart(a, b string) bool {
 // II" and "Song (Part 2)". Their versions must agree as in other titles.
 func (m matchText) samePart(a, b string) bool {
 	a, b = m.partPair(a, b)
-	left, one := partTexts(a)
-	right, two := partTexts(b)
+	_, one, left := partTexts(a)
+	_, two, right := partTexts(b)
 	same, differ := sameWords(one, two, one, two)
 	// "Only One" is not "Only I": a loose word does not prove the same part.
 	parts := partsIn(firmPart, one)
 	if !same || differ || len(parts) == 0 || !slices.Equal(parts, partsIn(firmPart, two)) {
 		return false
 	}
-	version := func(whole, name string) string {
-		text := "("
-		for _, m := range bracketText.FindAllStringSubmatch(whole, -1) {
-			if !strings.Contains(name, m[0]) {
-				text += m[1] + " "
-			}
-		}
-		if _, after, ok := strings.Cut(whole, "\n - "); ok && !strings.Contains(name, after) {
-			text += after
-		}
-		return text + ")"
+	// One title can leave its version out, and one version its year. Two versions
+	// must agree: "Song 2 - Live" is not "Song 2 - Reprise - Live".
+	words := func(text string) []string {
+		list := bracketWord.FindAllString(versionYear.ReplaceAllString(text, ""), -1)
+		slices.Sort(list)
+		return slices.Compact(list)
 	}
-	return !bracketsDiffer(version(left, one), version(right, two))
+	years, others := versionYear.FindAllString(left, -1), versionYear.FindAllString(right, -1)
+	if len(years) > 0 && len(others) > 0 && !slices.Equal(years, others) {
+		return false
+	}
+	return left == "" || right == "" || slices.Equal(words(left), words(right))
 }
 
 // partsDiffer reports two titles of one song that name another number or part. In
@@ -234,8 +258,8 @@ func (m matchText) samePart(a, b string) bool {
 // language, both must name a number that the other one does not have.
 func (m matchText) partsDiffer(a, b string) bool {
 	a, b = m.partPair(a, b)
-	left, one := partTexts(a)
-	right, two := partTexts(b)
+	left, one, _ := partTexts(a)
+	right, two, _ := partTexts(b)
 	if same, differ := sameWords(one, two, left, right); same {
 		return differ
 	}
