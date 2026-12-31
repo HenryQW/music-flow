@@ -378,6 +378,10 @@ func (s *Store) lookup(ctx context.Context, id int64, rev int, draft map[string]
 // Select confirms a listed candidate with its release lookup as evidence.
 // Imported edition fields and drafted manual corrections stay in place.
 func (s *Store) Select(ctx context.Context, id int64, rev int, draft map[string]string, track int64) error {
+	return s.selectCandidate(ctx, id, rev, draft, track, false)
+}
+
+func (s *Store) selectCandidate(ctx context.Context, id int64, rev int, draft map[string]string, track int64, reportFailure bool) error {
 	var picked Candidate
 	j, e := s.beginSelectionReview(id, rev, draft, func(j *Job) error {
 		if j.Lookup == nil || j.Lookup.SourceHash != j.SourceHash {
@@ -515,7 +519,15 @@ func (s *Store) Select(ctx context.Context, id int64, rev int, draft map[string]
 			return e
 		}
 	}
-	return s.save(&j)
+	if e = s.save(&j); e != nil {
+		return e
+	}
+	// The automatic list needs the failure at the button. The lookup
+	// page already reports it from the saved record.
+	if reportFailure && err != nil {
+		return errors.New(j.Lookup.Failure)
+	}
+	return nil
 }
 
 var fieldName = map[string]string{"ARTIST": "Artist", "ALBUM": "Album"}

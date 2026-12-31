@@ -480,3 +480,17 @@ func TestAutoMatchSharesTheListOfSongsThatAreNotOffered(t *testing.T) {
 		t.Fatalf("free places are not used: %q, %v", got.NotOffered, err)
 	}
 }
+
+func TestAutoMatchTwoProviderFailures(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	refuse := dispatchTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+	})
+	s.Catalogue.client.Transport, s.MusicBrainz.client.Transport = refuse, refuse
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Synthetic"}, "ARTIST": {"Artist"}}}}
+	got, err := s.searchAutoMatch(t.Context(), j)
+	if err != nil || !strings.Contains(got.Summary, "MusicBrainz") || !strings.Contains(got.Summary, "iTunes") || strings.Contains(got.Summary, ".;") {
+		t.Fatalf("%s: %v", got.Summary, err)
+	}
+}

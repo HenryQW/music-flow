@@ -144,3 +144,49 @@ func TestFutureDateLinksToTheRightControl(t *testing.T) {
 		t.Fatal("the warning does not lead to the date control")
 	}
 }
+
+func TestReviewSearchAgainInTwoTabs(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "retry", Summary: "The provider refused the request."})
+	if _, err := f.db.Exec("UPDATE auto_match_results SET attempts=3,stopped=1"); err != nil {
+		t.Fatal(err)
+	}
+	form := f.matchForm(t, "match_decision", "again:")
+	for _, title := range []string{"First edit", "Stale edit"} {
+		form.Set("TITLE", title)
+		w := f.browse("POST", "/review/match", form, "http://localhost:8080/review?id=1")
+		target, err := url.Parse(w.Header().Get("Location"))
+		if err != nil || w.Code != 303 || target.Fragment != "auto-match-outcome" {
+			t.Fatalf("%s: %d %v", title, w.Code, target)
+		}
+		page := f.request("GET", target.RequestURI(), "", "")
+		if page.Code != 200 || !strings.Contains(page.Body.String(), "A search for this track waits or runs now.") {
+			t.Fatal("cannot reload the running search")
+		}
+	}
+	if j, err := f.store.Get(1); err != nil || j.Draft["TITLE"] != "First edit" || j.Revision != f.job.Revision+1 {
+		t.Fatal("duplicate request wrote the stale draft", err)
+	}
+}
+
+func TestReviewSearchRetryAndStop(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "retry", Summary: "iTunes refused the request.; MusicBrainz refused the request."})
+	body := f.request("GET", "/review?id=1", "", "").Body.String()
+	if strings.Contains(body, ".; MusicBrainz") {
+		t.Error("the saved failure has two separators")
+	}
+	if !strings.Contains(body, "Catalogue search will try again") || !strings.Contains(body, "The search runs again by itself.") {
+		t.Error("the heading does not explain the retry")
+	}
+	if _, err := f.db.Exec("UPDATE auto_match_results SET attempts=3,stopped=1"); err != nil {
+		t.Fatal(err)
+	}
+	body = f.request("GET", "/review?id=1", "", "").Body.String()
+	if !strings.Contains(body, "Catalogue search interrupted") || strings.Contains(body, "The search runs again by itself.") {
+		t.Error("the stopped search promises another attempt")
+	}
+	if body = f.request("GET", "/review", "", "").Body.String(); !strings.Contains(body, "Interrupted catalogue searches on this page") {
+		t.Error("the list does not say which tracks it includes")
+	}
+}

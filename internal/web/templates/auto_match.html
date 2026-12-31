@@ -15,13 +15,16 @@
 </section>{{end}}
 
 {{define "auto-match-result"}}
-{{if .AutoMatchUnavailable}}<p role="alert">Cannot read automatic matching results for this track.</p>{{else}}{{with .AutoMatch}}{{if .Status}}
+{{if .AutoMatchUnavailable}}<p role="alert">Cannot read automatic matching results for this track.</p>{{else}}{{with .AutoMatch}}
+{{if .EarlierContent}}<p role="status">Automatic matching is off. The earlier search is saved for the earlier file content.</p>{{end}}
+{{if .Status}}
 <section class="panel" aria-labelledby="auto-match-outcome">
   {{$song := .Song}}{{$decide := and $song $.Job.CanLookup}}
-  <h2 id="auto-match-outcome">{{if $.MatchRefused}}Catalogue match refused{{else if .Changed}}Match of the earlier file content{{else if eq .Status "kept"}}Earlier catalogue match{{else if eq .Status "matched"}}{{if $.MatchWarning}}Catalogue match differs from the file{{else}}Catalogue match found{{end}}{{else if eq .Status "exhausted"}}Manual matching needed{{else if eq .Status "retry"}}Catalogue search interrupted{{else}}Waiting for automatic matching{{end}}</h2>
+  <h2 id="auto-match-outcome">{{if $.MatchRefused}}Catalogue match refused{{else if .Changed}}Match of the earlier file content{{else if eq .Status "kept"}}Earlier catalogue match{{else if eq .Status "matched"}}{{if $.MatchWarning}}Catalogue match differs from the file{{else}}Catalogue match found{{end}}{{else if eq .Status "exhausted"}}Manual matching needed{{else if eq .Status "retry"}}{{if or .Stopped $.AutoMatchOff}}Catalogue search interrupted{{else}}Catalogue search will try again{{end}}{{else}}Waiting for automatic matching{{end}}</h2>
   {{if .Changed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The file has other content than this match knew.</strong> The match is no proof for the present file. It stays here only until a new search succeeds.</span></p>{{end}}
   {{if .Failed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The last search failed.</strong> {{.Failed}} {{if not .Changed}}The earlier match and its warnings stay until a new search succeeds.{{end}}{{if not (or .Stopped $.AutoMatchOff)}} The search runs again by itself.{{end}}</span></p>
   {{else if and .Kept (not .Changed)}}<p>{{.Kept}} The earlier match and its warnings stay until a new search succeeds.</p>{{end}}
+  {{if $.SearchAlreadyStarted}}<p role="status">Another request already started this search. Edits from this tab were not saved.</p>{{end}}
   {{if .Waiting}}<p role="status">A search for this track waits or runs now. <a href="/review?id={{$.Job.ID}}">Load this page again</a> to see its result.</p>{{end}}
   {{$again := and .Stopped $.Job.CanLookup}}
   {{if or $decide $.OtherRefusals $again}}
@@ -70,17 +73,18 @@
   {{/* Enter in a field must save a draft, not take the first candidate. */}}
   <button hidden type="submit" form="review-form" name="save_primary" value="{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save draft</button>
   <ol class="candidates" role="list">{{range $first}}{{template "auto-choice" (autoChoice $ .)}}{{end}}</ol>
-  {{if $more}}<details class="more"><summary>Show {{len $more}} more</summary><ol class="candidates" role="list">{{range $more}}{{template "auto-choice" (autoChoice $ .)}}{{end}}</ol></details>{{end}}
+  {{if $more}}<details class="more"{{if .FailedCandidate}} open{{end}}><summary>Show {{len $more}} more</summary><ol class="candidates" role="list">{{range $more}}{{template "auto-choice" (autoChoice $ .)}}{{end}}</ol></details>{{end}}
 </div>{{end}}
 
 {{define "auto-choice"}}{{$c := .Choice}}{{$seconds := .Page.Job.Duration}}<li class="candidate{{if $c.Chosen}} is-chosen{{end}}">
   <div class="candidate-main">
+    {{if eq .Page.FailedCandidate $c.Key}}<p class="match-warning" id="candidate-error" role="alert">{{template "icon" "warning"}}<span><strong>Could not choose this candidate.</strong> {{.Page.Error}}</span></p>{{end}}
     <p class="item-title"><span class="title">{{or $c.Title "Title unavailable"}}</span>{{if $c.Artist}}<span class="artist">{{$c.Artist}}</span>{{end}}</p>
     <p class="item-meta"><span>{{if $c.Millis}}{{clock $c.Millis}}{{else}}Length unknown{{end}}</span><span>{{if $c.Album}}{{$c.Album}}{{if $c.MoreAlbums}} and {{$c.MoreAlbums}} more{{end}}{{else}}Album not listed{{end}}</span></p>
     <p class="evidence">{{template "choice-tags" (choiceTags $c $seconds)}}</p>
     <p class="candidate-links"><span>{{$c.Provider}}</span>{{if $c.Link}}<a href="{{$c.Link}}" rel="noreferrer">Open the page<span class="visually-hidden"> of {{$c.Title}}, {{$c.Key}}</span></a>{{end}}<span class="path">{{$c.Key}}</span></p>
   </div>
-  <div class="candidate-action">{{if $c.Chosen}}<span class="tag tag-ok">Chosen from {{if eq $c.Provider "MusicBrainz"}}MusicBrainz{{else}}iTunes{{end}}</span>{{else if $c.Usable}}<button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="auto_candidate" value="{{$c.Key}}" formaction="/review/candidate#{{if eq $c.Provider "MusicBrainz"}}recording-observation{{else}}metadata{{end}}" formnovalidate aria-describedby="auto-choice-help" data-busy="Checking the candidate…">Use this<span class="visually-hidden">: {{$c.Title}}, {{$c.Key}}</span></button>{{else}}<p class="hint">Search again to use this candidate.</p>{{end}}</div>
+  <div class="candidate-action">{{if $c.Chosen}}<span class="tag tag-ok">Chosen from {{if eq $c.Provider "MusicBrainz"}}MusicBrainz{{else}}iTunes{{end}}</span>{{else if $c.Usable}}<button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="auto_candidate" value="{{$c.Key}}" formaction="/review/candidate#{{if eq $c.Provider "MusicBrainz"}}recording-observation{{else}}candidate-error{{end}}" formnovalidate aria-describedby="auto-choice-help" data-busy="Checking the candidate…">Use this<span class="visually-hidden">: {{$c.Title}}, {{$c.Key}}</span></button>{{else}}<p class="hint">Search again to use this candidate.</p>{{end}}</div>
 </li>{{end}}
 
 {{define "choice-tags"}}{{template "choice-state" (printf "Title %s" .TitleState)}}{{template "choice-state" (printf "Artist %s" .ArtistState)}}{{with lengthNote .Millis .Seconds}}<span class="tag{{if .Close}} tag-ok{{end}}">{{.Text}}</span>{{end}}{{with .Remark}}<span class="tag tag-remark">{{.}}</span>{{end}}{{with .Kind}}<span class="tag tag-remark tag-warn">{{.}}</span>{{end}}{{with .Singers}}<span class="tag tag-remark tag-warn">{{.}}</span>{{end}}{{end}}

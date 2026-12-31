@@ -387,6 +387,8 @@ type Page struct {
 	InterruptedRows       []jobRow
 	AutoMatch             flow.AutoMatchResult
 	AutoChoices           []flow.AutoMatchChoice // the candidates of AutoMatch, nearest length first
+	FailedCandidate       string
+	SearchAlreadyStarted  bool
 	AutoMatchOff          bool
 	AutoMatchEnabled      bool
 	AutoMatchRevision     int64
@@ -1125,12 +1127,21 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 	acted := aroundID
 	if acted == 0 && filter == (flow.JobFilter{}) {
 		acted = at
+	} else if filter != (flow.JobFilter{}) {
+		if id, err := strconv.ParseInt(query.Get("acted"), 10, 64); err == nil && id > 0 && len(query["acted"]) == 1 {
+			acted = id
+		}
 	}
 	if acted != 0 && p.Notice != "" {
 		for i := range p.JobRows {
 			if p.JobRows[i].ID == acted {
 				p.JobRows[i].Notice, p.Notice = p.Notice, ""
 				break
+			}
+		}
+		if p.Notice != "" && filter != (flow.JobFilter{}) {
+			if j, err := s.store.Get(acted); err == nil {
+				p.Notice = fmt.Sprintf("%s (track %d). %s", track(j).Title, acted, p.Notice)
 			}
 		}
 	}
@@ -1761,6 +1772,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			previewDraft = p.Job.SearchVariantPreview.Draft
 		}
 		p.SingersAdded = r.URL.Query().Get("added") == "singers"
+		p.SearchAlreadyStarted = r.URL.Query().Get("search") == "started"
 		p = s.reviewPage(p, previewDraft)
 		if p.Job.CanLookup() && previewDraft == nil {
 			prefillReviewEvidence(&p)
@@ -2316,6 +2328,10 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	} else if e = recordingTitleReviewFields(r, before); e == nil {
 		resultRevision, e = step(n, rev, draft)
 	}
+	if errors.Is(e, flow.ErrSearchRunning) {
+		http.Redirect(w, r, fmt.Sprintf("/review?id=%d&search=started#auto-match-outcome", n), http.StatusSeeOther)
+		return
+	}
 	var qqReadErr *qqMusicReviewReadError
 	if errors.As(e, &qqReadErr) {
 		if !s.qqMusicBoundedReadRefusal(w, r, qqReadErr) {
@@ -2393,6 +2409,9 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	status := http.StatusBadRequest
 	if e != nil {
 		p.Error = e.Error()
+		if r.URL.Path == "/review/candidate" {
+			p.FailedCandidate = r.PostForm.Get("auto_candidate")
+		}
 	} else {
 		status = http.StatusOK
 		p.Notice = "Relationship action saved. Tag decisions remain unapproved; review the inputs below before final approval."
@@ -2601,20 +2620,20 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	notice := ""
 	j, err := s.store.Get(n)
-	if action := r.FormValue("action"); err == nil && (action == "cancel" || filter == (flow.JobFilter{})) {
-		notice = actionNotice(action, j.State)
+	if err == nil {
+		notice = actionNotice(r.FormValue("action"), j.State)
 	}
 	if filter != (flow.JobFilter{}) {
 		// The filtered list stays. A track that left it needs a word.
-		if err == nil && notice == "" && !filter.Shows(j) {
-			notice = fmt.Sprintf("Track %d is now in the state %s, so it is no longer in this list.", n, stateLabel(j.State))
+		if err == nil && !filter.Shows(j) {
+			notice += " The track is no longer in this list."
 		}
 		target := "/jobs?" + strings.TrimPrefix(string(Page{JobFilter: filter}.FilterQuery()), "&")
 		if at != 0 {
 			target += "&at=" + strconv.FormatInt(at, 10)
 		}
 		if notice != "" {
-			target += "&notice=" + url.QueryEscape(notice)
+			target += "&acted=" + strconv.FormatInt(n, 10) + "&notice=" + url.QueryEscape(notice)
 		}
 		http.Redirect(w, r, target+fmt.Sprintf("#job-%d", n), http.StatusSeeOther)
 		return

@@ -40,6 +40,8 @@ type AutoMatchResult struct {
 	// Waiting says that a search waits or runs, and Earlier that the candidates are
 	// those of an earlier search. AutoMatchStatus sets both.
 	Waiting, Earlier bool `json:"-"`
+	// EarlierContent explains a hidden search when automatic matching is off.
+	EarlierContent bool `json:"-"`
 }
 
 // shortened limits the number and the length of all texts. The searches stay.
@@ -296,7 +298,7 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 			return err
 		}
 		failed[service] = true
-		failures = append(failures, service+": "+clip(provider.Message))
+		failures = append(failures, service+": "+strings.TrimSuffix(clip(provider.Message), "."))
 		return nil
 	}
 	folded := scriptFold{}
@@ -495,7 +497,7 @@ func (s *Store) searchAutoMatch(ctx context.Context, j Job) (AutoMatchResult, er
 	result.Summary = "Search alternatives exhausted; review the candidate evidence."
 	if len(failures) > 0 {
 		result.Status = "retry"
-		result.Summary = "Search incomplete: " + strings.Join(failures, "; ")
+		result.Summary = "Search incomplete: " + strings.Join(failures, ". ") + "."
 	}
 	if limited {
 		result.Summary += fmt.Sprintf(" Search limited to the first %d distinct artists; remaining artists require review.", autoMatchArtistLimit)

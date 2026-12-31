@@ -484,3 +484,36 @@ func TestJobActionKeepsTheFilter(t *testing.T) {
 		t.Fatal("unknown filter", w.Code)
 	}
 }
+
+func TestJobsFilteredActionReceipt(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	csrf := f.form(t).Get("csrf")
+	for _, step := range []struct{ action, state, q, want string }{
+		{"skip", "", "Imported", "Track skipped."},
+		{"review", "", "Imported", "Track returned to Review."},
+		{"cancel", "queued", "", "Queued work cancelled."},
+	} {
+		j, err := f.store.Get(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step.action == "cancel" {
+			j.State, j.Approved, j.ApprovedSourceHash = "queued", &j.Proposed, j.SourceHash
+			saveArrivalWebJob(t, f, j, false)
+		}
+		form := url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {step.action}, "state": {step.state}, "q": {step.q}}
+		w := f.request("POST", "/action", form.Encode(), "")
+		target, err := url.Parse(w.Header().Get("Location"))
+		if w.Code != 303 || err != nil || target.Query().Get("q") != step.q || target.Query().Get("state") != step.state {
+			t.Fatal(step.action, w.Code, target)
+		}
+		body := f.request("GET", target.RequestURI(), "", "").Body.String()
+		if step.action == "cancel" {
+			if !strings.Contains(body, "Imported") || !strings.Contains(body, step.want) || strings.Contains(body, `id="job-1"`) {
+				t.Error("cancel does not name the track that left the list")
+			}
+		} else if i := strings.Index(body, `id="job-1"`); i < 0 || strings.Index(body, step.want) < i {
+			t.Error("no receipt at the search result after", step.action)
+		}
+	}
+}

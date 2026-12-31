@@ -124,3 +124,46 @@ func (f *recordingIdentityWeb) saveAutoMatch(t *testing.T, result flow.AutoMatch
 		t.Fatal(err)
 	}
 }
+
+func (f *recordingIdentityWeb) matchForm(t *testing.T, name, value string) url.Values {
+	t.Helper()
+	form := f.form(t)
+	values := url.Values{name: {value}}
+	for _, key := range append([]string{"csrf", "id", "revision"}, flow.Core...) {
+		values.Set(key, form.Get(key))
+	}
+	return values
+}
+
+func TestCandidateFailureAtChoice(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	c := flow.Candidate{Store: "US", CollectionID: 7, TrackID: 42, Title: "Invented", Artist: "Artist", Album: "Album", Disc: 1, Discs: 1, Track: 1, Tracks: 1, Millis: 1000}
+	const key = "iTunes:US:7:42"
+	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "exhausted", Candidates: []string{key}, Searches: []flow.AutoMatchSearch{{Provider: "iTunes", Store: "US", ITunes: []flow.Candidate{c}}}})
+	form := f.matchForm(t, "auto_candidate", key)
+	w := f.browse("POST", "/review/candidate", form, "http://localhost:8080/review?id=1")
+	j, err := f.store.Get(1)
+	if err != nil || j.Selected != nil || j.Lookup == nil || j.Lookup.Failure == "" || j.Draft["TITLE"] != form.Get("TITLE") {
+		t.Fatalf("failed choice changed the selection or lost the draft: %v, %d", err, w.Code)
+	}
+	_, result, found := strings.Cut(w.Body.String(), `id="candidate-error"`)
+	row, _, _ := strings.Cut(result, "</li>")
+	if !found || !strings.Contains(row, j.Lookup.Failure) || !strings.Contains(row, `value="`+key+`"`) || !strings.Contains(row, `formaction="/review/candidate#candidate-error"`) {
+		t.Errorf("no reason beside the candidate after provider failure: %d %s", w.Code, w.Header().Get("Location"))
+	}
+}
+
+func TestReviewKeepsEarlierSearchWithMatchingOff(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "retry", Changed: true, Saved: []flow.AutoMatchResult{{Status: "exhausted", SourceHash: "other", Candidates: []string{"iTunes:US:7:42"}}}})
+	if _, err := f.db.Exec("UPDATE auto_match_results SET attempts=0,token='earlier'"); err != nil {
+		t.Fatal(err)
+	}
+	body := f.request("GET", "/review?id=1", "", "").Body.String()
+	if !strings.Contains(body, "Automatic matching is off. The earlier search is saved for the earlier file content.") || strings.Contains(body, "iTunes:US:7:42") {
+		t.Error("the page must explain the hidden search without offering its candidates")
+	}
+}

@@ -405,7 +405,7 @@
 {{if .SavedInitialRows}}<section><h2>Saved for batch selection</h2>{{template "review-items" .SavedInitialRows}}</section>{{end}}
 {{if .MatchedRows}}<section aria-labelledby="matched-title"><h2 id="matched-title">Matched recordings awaiting processing approval</h2>
 {{template "review-items" .MatchedRows}}</section>{{end}}
-{{if .InterruptedRows}}<section aria-labelledby="interrupted-matches"><h2 id="interrupted-matches">Interrupted catalogue searches</h2>
+{{if .InterruptedRows}}<section aria-labelledby="interrupted-matches"><h2 id="interrupted-matches">Interrupted catalogue searches on this page</h2>
 <p>Check the source or provider first. Then open a track and choose <strong>Search again</strong>. To start all interrupted searches again, stop and start automatic matching in <a href="/settings">Settings</a>. An earlier match stays on the page of its track until a new search succeeds.</p>
 {{template "review-items" .InterruptedRows}}</section>{{end}}
 {{- if .JobRows}}

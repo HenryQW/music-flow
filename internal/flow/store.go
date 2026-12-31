@@ -797,6 +797,7 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
  CREATE INDEX IF NOT EXISTS release_album_artist_previews_release ON release_album_artist_previews(release);
  CREATE TABLE IF NOT EXISTS release_album_artist_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS release_album_artist_applications_release ON release_album_artist_applications(release);
+ CREATE TABLE IF NOT EXISTS saved_manual_reviews(lifetime INTEGER NOT NULL, source_hash TEXT NOT NULL, revision INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY(lifetime,source_hash));
  CREATE TABLE IF NOT EXISTS file_witness(root TEXT NOT NULL, path TEXT NOT NULL, dev INTEGER NOT NULL, ino INTEGER NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(root, path));`)
 	if e != nil {
 		return fail(e)
