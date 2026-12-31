@@ -399,13 +399,29 @@ func (m matchText) singers(file []singer, title string, match []singer, matchTit
 	}
 	// A name that one side splits and the other does not is on both sides.
 	missing := only(left, slices.Concat(right, match, namesIn(withName, matchTitle), confirm))
-	absent = only(right, slices.Concat(left, file, namesIn(withName, title)))
+	inFile := slices.Concat(left, file, namesIn(withName, title))
+	absent = only(right, inFile)
 	switch {
 	case len(missing) == 0 && len(absent) == 0:
 		return matchFieldSame, "", nil
 	case len(missing) == len(left), len(absent) == len(right), len(missing) > 0 && len(absent) > 0:
 		return matchFieldDiffers, "", nil
 	case len(absent) > 0:
+		// A credited name such as "A, B & C" can be one artist. When the file has no
+		// part of it, the whole name is absent and not its parts.
+		absent = nil
+		for _, s := range match {
+			parts := m.split([]singer{s}, withParts(file))
+			gone := only(parts, inFile)
+			if len(gone) == len(parts) && len(gone) > 0 {
+				gone = []string{s[0]}
+			}
+			for _, name := range gone {
+				if !slices.ContainsFunc(absent, func(v string) bool { return m.known(singer{name}, withParts([]singer{{v}})) }) {
+					absent = append(absent, name)
+				}
+			}
+		}
 		return matchFieldSimilar, "Not in the file: " + strings.Join(absent, ", "), absent
 	}
 	return matchFieldSimilar, "Only in the file: " + strings.Join(missing, ", "), nil

@@ -69,7 +69,7 @@
       {{- if eq .Title "Jobs"}}
       <a class="topbar-meta" href="/settings" id="worker-status">{{if .Settings.Paused}}<span class="dot dot-paused"></span>Worker paused{{else}}<span class="dot dot-on"></span>Worker running{{end}}</a>
       {{- else if and (eq .Title "Review") (not .Job.ID)}}
-      <span class="topbar-meta">{{.ReviewTotal}} waiting</span>
+      <span class="topbar-meta">{{if .OnlyWarnings}}{{.ReviewWarned}} with a match warning{{else}}{{.ReviewTotal}} waiting{{end}}</span>
       {{- end}}
     </div>
     <div class="content">
@@ -431,7 +431,9 @@
       <p class="item-title"><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
       <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}<span class="path">{{.Source}}</span></p>
       {{- if eq .MatchState "kept"}}
-      <p class="item-message">Earlier match. The track waits for a new search.</p>
+      <p class="item-message">Earlier match. No new search has replaced it yet.</p>
+      {{- else if eq .MatchState "refused"}}
+      <p class="item-message">You refused the match.</p>
       {{- end}}
       {{- with .MatchDiffers}}
       <p class="match-warning">{{template "icon" "warning"}}<span>The match has another {{.}} than the file.</span></p>
@@ -569,11 +571,11 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
     <span class="hint">Saves these fields and the individual identity note.</span></div>{{end}}
   </section>
   {{$missingDate := and .Job.CanReviewFirstDate (not .Job.DraftDate) (not .Job.FirstDateTags)}}
-  {{if $missingDate}}<p class="optional-date"><span>Release date missing</span> <button class="btn btn-sm btn-ghost" type="submit" name="save_primary" value="date:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review date</button></p>{{end}}
+  {{if $missingDate}}<p class="optional-date" id="review-date"><span>Release date missing</span> <button class="btn btn-sm btn-ghost" type="submit" name="save_primary" value="date:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review date</button></p>{{end}}
   {{$identifierBlocking := false}}
   {{range .Job.IdentifierTags}}{{if and (not .Designated) .Conflict (not (index $.Decisions .Key))}}{{$identifierBlocking = true}}{{end}}{{end}}
   {{range .Job.OptionalTags}}{{if and (not .Blocked) .Conflict (not (index $.Designations .Key))}}{{$identifierBlocking = true}}{{end}}{{end}}
-  <details class="review-tools" {{if or $identifierBlocking .Error .Job.ChosenLyrics .Job.DraftRecordingGenre .Job.DraftRelease .Job.DraftClassical .Job.DraftRelationships .Job.RelationshipPreview .Job.DraftClassification .Job.DraftDate .Job.DraftGenre .FutureDate}}open{{end}}>
+  <details class="review-tools" {{if or $identifierBlocking .Error .Job.ChosenLyrics .Job.DraftRecordingGenre .Job.DraftRelease .Job.DraftClassical .Job.DraftRelationships .Job.RelationshipPreview .Job.DraftClassification .Job.DraftDate .Job.DraftGenre (and .FutureDate (not $missingDate))}}open{{end}}>
     <summary>Secondary fields {{if $identifierBlocking}}<span class="warn">Review conflicting identifiers</span>{{end}}</summary>
     {{if $identifierBlocking}}{{template "identifiers" .}}{{end}}
     {{if .CanEditFieldPolicies}}{{template "other-field-policies" .}}{{end}}
@@ -603,7 +605,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
     {{with .MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span>The match has another {{.}} than the file. Approve publishes the values in the fields, not those of the match. <a href="#auto-match-outcome">Compare them{{if $.MissingSingers}}, add the missing singer{{end}} or refuse the match</a> before you approve.</span></p>{{end}}
     {{if and .AutoMatch.Changed (not .MatchRefused)}}<p class="match-warning">{{template "icon" "warning"}}<span>The match on this page belongs to earlier content of the file. It is no proof for the present file.</span></p>{{end}}
     {{if .Job.CanLookup}}{{template "chosen-candidates" .Job}}{{end}}
-    {{with .FutureDate}}<p class="match-warning">{{template "icon" "warning"}}<span>The release date <span class="value">{{.}}</span> is in the future. Approval publishes this date. {{if $.Job.CanReviewFirstDate}}When it is wrong, use <a href="#review-date">Save primary fields and review date</a> under Secondary fields, and enter the right date there.{{else}}Correct it first when it is wrong.{{end}}</span></p>{{end}}
+    {{with .FutureDate}}<p class="match-warning">{{template "icon" "warning"}}<span>The release date <span class="value">{{.}}</span> is in the future. Approval publishes this date. {{if $.Job.DateFromITunes}}It comes from the iTunes collection that you chose. When it is wrong, <a href="/review/itunes-date?id={{$.Job.ID}}">discard that choice or resolve the date sources again</a>.{{else if $.Job.CanReviewFirstDate}}When it is wrong, use <a href="#review-date">Save primary fields and review date</a>{{if not $missingDate}} under Secondary fields{{end}}, and enter the right date there.{{else}}Correct it first when it is wrong.{{end}}</span></p>{{end}}
     {{with .Job.DraftCoverArt}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) $.Job.Fresh (eq .Status "staged")}}<div class="cover-choice">{{if $.Job.Proposed.ArtworkBytes}}<figure class="source-cover"><img src="/review/cover?id={{$.Job.ID}}" alt="Cover in the source file" width="128" height="128" data-cover><p class="cover-missing" data-cover-missing hidden>The source file changed, or a browser cannot show this format.</p><figcaption>In the file</figcaption></figure>{{end}}<figure class="source-cover"><img src="/review/recordings/cover-art/image?id={{$.Job.ID}}" alt="Selected Cover Art Archive image" width="128" height="128"><figcaption>Selected image</figcaption></figure></div>{{end}}{{end}}
     {{with .Job.DraftCoverArt}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) $.Job.Fresh}}<p>Selected Cover Art Archive image {{.ImageID}} for release {{.Release}}: {{.Status}}. <a href="/review/recordings/cover-art?id={{$.Job.ID}}">Review image and evidence</a>.</p>{{if eq .Status "staged"}}<p>{{if eq .EmbedSHA256 .SHA256}}Approval uses this image. Embedding rights basis: {{.EmbedBasis}}.{{else}}Authorize embedding this exact image before approval.{{end}} Edition evidence: {{.EditionEvidence}}. Retention rights basis: {{.RightsBasis}}.</p>{{else}}<p>Discard or finish the image request before approval.</p>{{end}}{{end}}{{end}}
     {{with .Job.RecordingObservation}}{{if .GenreObservation}}<p>Approval retires the observation. Only a separately reviewed genre choice can use its evidence.</p>{{end}}{{end}}

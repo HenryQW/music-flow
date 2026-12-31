@@ -33,6 +33,9 @@ type AutoMatchField struct {
 	// Other is the title that the recording or the checked release has beside the
 	// shown one, when the two are different.
 	Other string `json:",omitempty"`
+	// Values are the titles of the match, or its singers one by one. A review field
+	// that holds them answers the warning.
+	Values []string `json:",omitempty"`
 	// Missing are the singers of the match that the file does not name.
 	Missing []string `json:",omitempty"`
 }
@@ -50,9 +53,9 @@ func keepMatch(why string) string {
 }
 
 const (
-	keptForRules = "This version of the app compares a match in another way. The track waits for a new search."
+	keptForRules = "This version of the app compares a match in another way."
 	keptForFile  = "The state of the file changed after this search. Its content is not compared yet."
-	keptForInput = "The evidence of this track changed after this search. The track waits for a new search."
+	keptForInput = "The evidence, the tags or the matching rules of this track changed after this search."
 )
 
 // staleSongs keeps the matches that an earlier comparison made until the matcher
@@ -297,6 +300,7 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	song := &AutoMatchSong{ID: id, Rules: songRules}
 	songTitle := AutoMatchField{Name: "Title", File: title, Match: r.Title, State: compare.title(title, r.Title)}
 	if len(titles) > 1 {
+		songTitle.Values = titles
 		songTitle.Other = "The checked release has the title " + e.TrackTitle
 		rank := []string{matchFieldSame, matchFieldSimilar, matchFieldDiffers, matchFieldUnknown}
 		if state := compare.title(title, e.TrackTitle); slices.Index(rank, state) < slices.Index(rank, songTitle.State) {
@@ -305,6 +309,9 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 		}
 	}
 	artist := AutoMatchField{Name: "Artist", File: strings.Join(artists, " / "), Match: credit.String(), State: matchFieldUnknown}
+	for _, spellings := range credited {
+		artist.Values = append(artist.Values, spellings[0])
+	}
 	if len(file) > 0 {
 		// A guest in the title of the release confirms a singer of the file. It can
 		// be written in another way than in the credit, so it gives no warning.

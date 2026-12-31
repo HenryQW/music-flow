@@ -376,9 +376,9 @@ A saved match and its warnings stay until a new search succeeds. A search succee
 | Line | Cause |
 | --- | --- |
 | The state of the file changed | The time, inode or device is new, for example after a copy or a restore. Matching reads the content again. The same bytes make the saved match current again, without a search. |
-| The evidence of this track changed | You checked MusicBrainz or the fingerprint again. |
+| The evidence, the tags or the matching rules of this track changed | You checked MusicBrainz or the fingerprint again, a scan read other tags, or an app version has other matching rules. |
 | This version of the app compares a match in another way | The track gets its new comparison after the update. |
-| The last search failed | The line gives the failure. After three attempts the track is under **Interrupted catalogue searches**. |
+| The last search failed | The line gives the failure, and the track is under **Interrupted catalogue searches**. Matching makes three attempts. When the state of the file is new after that, open the track: matching starts again. |
 | The file has other content than this match knew | The bytes are different. The match is no proof for the present file, also when the names agree. The approval panel says so too. |
 
 A match goes away at once only when you change the fields that matching must ignore. An earlier match approves nothing, as any match.
@@ -392,11 +392,11 @@ A match shows the title, artist, album and duration of the MusicBrainz recording
 Approve publishes the values in the fields. They come from the file and from your edits, never from the match. A warning has two answers beside the match:
 
 - **Add ... to the artist field** adds the singers of the match that the file does not name, each as its own value. It saves the draft and approves nothing. Listen first: the match is no proof that the singer is on this recording. The button is not there for a locked artist field or for a match of other file content.
-- **Refuse this match** says that the match is another recording. The warning goes away in Review and in the list. No field, identifier or file changes, and **Take the refusal back** undoes it. The refusal belongs to this content of the file. Identifiers in the tags of the file stay: change them under Secondary fields when they are wrong too.
+- **Refuse this match** says that the match is another recording. The warning goes away in Review and in the list. No field, identifier or file changes, and **Take the refusal back** undoes it. The track is then under **Tracks needing manual review**, and automatic intake does not approve it. The refusal belongs to this content of the file. Identifiers in the tags of the file stay: change them under Secondary fields when they are wrong too.
 
-A field that you change to the value of the match also answers its warning, after you save the draft. The page and the Review list then no longer count it. **Match warnings** above the Review list shows only the tracks that still have a match warning, with their number, on all pages of the list.
+A field that you change to the value of the match also answers its warning, after you save the draft. For the title, each of the two titles counts. For the artist, enter each singer of the match on its own line. The page and the Review list then no longer count it. **Match warnings** above the Review list shows only the tracks that still have a match warning, with their number, on all pages of the list.
 
-Review also warns when the year of the release date is in the future. The approval would publish that date. For a first approval the warning links to **Save primary fields and review date**, and the part **Secondary fields** that holds this control is open. A saved choice of a date from MusicBrainz, iTunes or your own review counts instead of the date in the file. Automatic approval refuses such a track in the Core metadata rule. This is rules version 6: a dry run or active mode from an earlier version stops until you confirm it again in Settings.
+Review also warns when the year of the release date is in the future. The approval would publish that date. For a first approval the warning links to **Save primary fields and review date**, and the part **Secondary fields** is open when it holds this control. When the date is that of a chosen iTunes collection, the warning links to that choice, because it counts until you discard it or resolve the date sources again. A saved choice of a date from MusicBrainz, iTunes or your own review counts instead of the date in the file. Automatic approval refuses such a track in the Core metadata rule. This is rules version 6: a dry run or active mode from an earlier version stops until you confirm it again in Settings.
 
 When an app version changes the matching rules, waiting tracks are checked again, also those with a finished result. They leave Review until then, and Review shows how many are left. A change of only the comparison, see above, keeps them in Review. The provider request limits apply: 150 tracks need about 8 to 30 minutes. A list that was saved under earlier rules stays readable in **Match history**, but cannot be opened in Review; use the new list.
 

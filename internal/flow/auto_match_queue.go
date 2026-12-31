@@ -166,13 +166,17 @@ func (s *Store) retireAutoMatch(id int64, token, witness string) error {
 			return err
 		}
 	}
+	s.wakeAutoMatch()
+	return nil
+}
+
+func (s *Store) wakeAutoMatch() {
 	if s.autoMatchWake != nil {
 		select {
 		case s.autoMatchWake <- struct{}{}:
 		default:
 		}
 	}
-	return nil
 }
 
 // savedMatchInputs reads the inputs of a search without a match for the lists. A
@@ -247,12 +251,7 @@ func (s *Store) SetAutoMatchEnabled(enabled bool, revision int64) error {
 	if !enabled && s.autoMatchCancel != nil {
 		s.autoMatchCancel()
 	}
-	if s.autoMatchWake != nil {
-		select {
-		case s.autoMatchWake <- struct{}{}:
-		default:
-		}
-	}
+	s.wakeAutoMatch()
 	return nil
 }
 
@@ -290,7 +289,8 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	}
 	var token, witness string
 	var raw []byte
-	err = s.db.QueryRow("SELECT token,body,witness FROM auto_match_results WHERE job=?", id).Scan(&token, &raw, &witness)
+	var stopped bool
+	err = s.db.QueryRow("SELECT token,body,witness,stopped FROM auto_match_results WHERE job=?", id).Scan(&token, &raw, &witness, &stopped)
 	s.mu.Unlock()
 	none := AutoMatchResult{}
 	if enabled {
@@ -307,6 +307,18 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 		return AutoMatchResult{}, err
 	}
 	current := token == autoMatchToken(j)
+	if enabled && stopped {
+		// The attempts ended for another state of the file, such as a missing one.
+		if now, err := s.automationFileWitness(j.Source); err == nil && now != witness {
+			s.mu.Lock()
+			_, err = s.db.Exec("UPDATE auto_match_results SET attempts=0,due=0,stopped=0 WHERE job=? AND token=? AND witness=? AND stopped=1", id, token, witness)
+			s.mu.Unlock()
+			if err != nil {
+				return AutoMatchResult{}, err
+			}
+			s.wakeAutoMatch()
+		}
+	}
 	why := keptForInput
 	if (result.Status == "matched" || result.Status == "exhausted") && (current || !enabled) {
 		if now, err := s.automationFileWitness(j.Source); err != nil || now != witness {

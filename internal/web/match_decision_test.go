@@ -61,6 +61,9 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 		t.Fatal("a refused match still warns")
 	}
 	has(page("/review?warnings=1"), "No track has a match warning")
+	if list := page("/review"); !strings.Contains(list, "You refused the match.") || strings.Contains(list, "Matched recordings awaiting") {
+		t.Fatal("a refused match waits for approval in the list")
+	}
 	decide("accept")
 	decide("singers")
 	j, err := f.store.Get(1)
@@ -78,5 +81,17 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	has(body, "Match of the earlier file content", "The match is no proof for the present file.", "provider &lt;unavailable&gt;", "It is no proof for the present file.")
 	if strings.Contains(body, "Add Beta") {
 		t.Fatal("the page takes a singer from a match of other content")
+	}
+}
+
+// Without a date in the file, the control is outside Secondary fields.
+func TestFutureDateLinksToTheRightControl(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	delete(f.job.Proposed.Tags, "DATE")
+	f.job.RecordingSearch = &flow.RecordingSearch{Selected: &flow.RecordingObservation{DateChoice: &flow.ReleaseDateChoice{Date: "2999-01-01"}}}
+	saveArrivalWebJob(t, f, f.job, false)
+	body := f.request("GET", "/review?id=1", "", "").Body.String()
+	if !strings.Contains(body, `<p class="optional-date" id="review-date">`) || strings.Count(body, `id="review-date"`) != 1 || !strings.Contains(body, `<a href="#review-date">Save primary fields and review date</a>, and enter`) {
+		t.Fatal("the warning does not lead to the date control")
 	}
 }

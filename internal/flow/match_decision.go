@@ -50,7 +50,7 @@ func (j Job) MatchWarnings(song *AutoMatchSong) []string {
 		if f.Name == "Title" || f.Name == "Artist" {
 			draft, edited = j.Draft[strings.ToUpper(f.Name)]
 		}
-		if edited && same(strings.ReplaceAll(draft, "\n", " / "), f.Match) {
+		if edited && f.answeredBy(draft) {
 			continue
 		}
 		if len(f.Missing) > 0 && len(j.MissingSingers(song)) == 0 {
@@ -61,11 +61,26 @@ func (j Job) MatchWarnings(song *AutoMatchSong) []string {
 	return open.Warnings()
 }
 
+// answeredBy reports a saved review field that holds the value of the match: one
+// of its titles, or all its singers in any order.
+func (f AutoMatchField) answeredBy(draft string) bool {
+	holds := func(list []string, v string) bool {
+		return slices.ContainsFunc(list, func(w string) bool { return same(v, w) })
+	}
+	lines := strings.Split(draft, "\n")
+	if same(strings.Join(lines, " / "), f.Match) || f.Name == "Title" && holds(f.Values, draft) {
+		return true
+	}
+	return f.Name == "Artist" && len(f.Values) > 0 && len(lines) == len(f.Values) &&
+		!slices.ContainsFunc(f.Values, func(v string) bool { return !holds(lines, v) })
+}
+
 // MatchWarning is MatchWarnings as one text for "another ... than the file".
 func (j Job) MatchWarning(song *AutoMatchSong) string { return warningText(j.MatchWarnings(song)) }
 
-// currentMatch returns the match that Review shows for the track. Hold s.mu.
-func (s *Store) currentMatch(j Job, recording string) (*AutoMatchSong, error) {
+// currentMatch returns the match that Review shows for the track, or only one of
+// the present file content when the match must give a value. Hold s.mu.
+func (s *Store) currentMatch(j Job, recording string, present bool) (*AutoMatchSong, error) {
 	var token string
 	var raw []byte
 	changed := errors.New("the match changed; reload the review")
@@ -77,7 +92,7 @@ func (s *Store) currentMatch(j Job, recording string) (*AutoMatchSong, error) {
 		return nil, err
 	}
 	result, ok := result.earlier(j, token, "")
-	if !ok || result.Song.ID != recording {
+	if !ok || present && result.Changed || result.Song.ID != recording {
 		return nil, changed
 	}
 	return result.Song, nil
@@ -87,7 +102,7 @@ func (s *Store) currentMatch(j Job, recording string) (*AutoMatchSong, error) {
 // if the administrator typed them. It approves nothing.
 func (s *Store) UseMatchSingers(id int64, rev int, draft map[string]string, recording string) error {
 	_, e := s.beginReview(id, rev, draft, func(j *Job) error {
-		song, e := s.currentMatch(*j, recording)
+		song, e := s.currentMatch(*j, recording, true)
 		if e != nil {
 			return e
 		}
@@ -126,7 +141,7 @@ func (s *Store) RefuseMatch(id int64, rev int, draft map[string]string, recordin
 			j.decision = "Match with recording " + recording + " is no longer refused."
 			return nil
 		}
-		if _, e := s.currentMatch(*j, recording); e != nil {
+		if _, e := s.currentMatch(*j, recording, false); e != nil {
 			return e
 		}
 		j.RefusedMatch = &RefusedMatch{Recording: recording, SourceHash: j.SourceHash, At: time.Now().UTC()}

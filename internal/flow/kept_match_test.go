@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,6 +70,11 @@ func matchedQueue(t *testing.T) (*Store, Job, *AutoMatchResult, *int) {
 		t.Fatalf("%+v", got)
 	}
 	return s, j, next, searches
+}
+
+func (s *Store) setSavedMatch(id int64, path string, value any) error {
+	_, err := s.db.Exec("UPDATE auto_match_results SET body=CAST(json_set(CAST(body AS TEXT),?,json(?)) AS BLOB) WHERE job=?", path, fmt.Sprint(value), id)
+	return err
 }
 
 func runQueue(t *testing.T, s *Store, times int) {
@@ -169,6 +175,76 @@ func TestAutoMatchOfOtherContentIsNoProof(t *testing.T) {
 	}
 }
 
+// The attempts end while the file is away. When its bytes are back, the match is
+// current again without a change in Settings.
+func TestAutoMatchStartsAgainWhenTheFileIsBack(t *testing.T) {
+	s, j, next, searches := matchedQueue(t)
+	path := filepath.Join(s.InputPath, j.Source)
+	if err := os.Rename(path, path+".away"); err != nil {
+		t.Fatal(err)
+	}
+	*next = AutoMatchResult{}
+	requireKept(t, s, j, false, "", "kept")
+	runQueue(t, s, 4)
+	requireKept(t, s, j, false, "three attempts", "interrupted")
+	if err := os.Rename(path+".away", path); err != nil {
+		t.Fatal(err)
+	}
+	requireKept(t, s, j, false, "three attempts", "interrupted")
+	runQueue(t, s, 1)
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "matched" || got.Failed != "" || *searches != 1 {
+		t.Fatalf("%d searches, %+v", *searches, got)
+	}
+}
+
+// With matching off, the list must show the same match as the page.
+func TestReviewListShowsAnEarlierMatchWhileMatchingIsOff(t *testing.T) {
+	s, j, _, _ := matchedQueue(t)
+	if err := s.SetAutoMatchEnabled(false, 1); err != nil {
+		t.Fatal(err)
+	}
+	j.MusicBrainz = &Evidence{SourceHash: j.SourceHash, At: time.Now(), ReleaseID: "release"}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	requireKept(t, s, j, false, "", "kept")
+	requireKept(t, s, j, false, "", "kept") // now from the saved list
+}
+
+// The fields can hold the singers one by one, or the other title of the match.
+func TestReviewFieldsAnswerAMatchWarning(t *testing.T) {
+	song := &AutoMatchSong{ID: mbRecording, Fields: []AutoMatchField{
+		{Name: "Title", File: "File", Match: "Own title", State: matchFieldDiffers, Values: []string{"Own title", "Release title"}},
+		{Name: "Artist", File: "Gamma", Match: "Alpha & Beta", State: matchFieldDiffers, Values: []string{"Alpha", "Beta"}}}}
+	for _, tc := range []struct{ title, artist, want string }{
+		{"Release title", "Beta\nAlpha", ""}, {"own title", "Alpha & Beta", ""},
+		{"Release title", "Alpha", "artist"}, {"Another", "Alpha\nBeta", "title"}, {"Release title", "Alpha\nBeta\nGamma", "artist"},
+	} {
+		if got := (Job{Draft: map[string]string{"TITLE": tc.title, "ARTIST": tc.artist}}).MatchWarning(song); got != tc.want {
+			t.Errorf("%q, %q: %q, want %q", tc.title, tc.artist, got, tc.want)
+		}
+	}
+}
+
+// A credited name with a sign in it is one artist, so the button must add it whole.
+func TestAutoMatchSongNamesWholeMissingSingers(t *testing.T) {
+	const answer = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"Alpha","joinphrase":" feat. "},{"name":"Red, Green & Blue","joinphrase":""},{"name":"X/Y","joinphrase":""}]}`
+	for _, tc := range []struct{ artists, want []string }{
+		{[]string{"Alpha"}, []string{"Red, Green & Blue", "X/Y"}},
+		{[]string{"Alpha", "Red, Green & Blue"}, []string{"X/Y"}},
+		{[]string{"Alpha", "Red", "Green"}, []string{"Blue", "X/Y"}},
+	} {
+		j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Song"}, "ARTIST": tc.artists}}}
+		song, err := compareSong(t.Context(), j, mbRecording, songAnswer(t, answer), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := song.Fields[1].Missing; !slices.Equal(got, tc.want) {
+			t.Errorf("%q: %q, want %q", tc.artists, got, tc.want)
+		}
+	}
+}
+
 // New evidence starts a new search. A failure of that search loses no match.
 func TestAutoMatchStaysWhenTheNextSearchFails(t *testing.T) {
 	s, j, next, _ := matchedQueue(t)
@@ -244,6 +320,9 @@ func TestReviewAnswersAMatchWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	warned(0)
+	if list := listedReview(t, s); list[0].MatchState != "refused" {
+		t.Fatalf("a refused match waits for approval: %+v", list)
+	}
 	j = current()
 	if len(j.Draft) != 0 || autoQueueStatus(t, s, j.ID).Status != "matched" {
 		t.Fatalf("a refusal changed the fields: %v", j.Draft)
@@ -263,6 +342,13 @@ func TestReviewAnswersAMatchWarning(t *testing.T) {
 	warned(0)
 	if err := s.UseMatchSingers(j.ID, j.Revision, nil, mbRecording); err == nil {
 		t.Fatal("the singer was added again")
+	}
+	// A page that was open before the content changed cannot add a singer.
+	if err := s.setSavedMatch(j.ID, "$.Changed", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UseMatchSingers(j.ID, j.Revision, map[string]string{"ARTIST": "Alpha"}, mbRecording); err == nil || !strings.Contains(err.Error(), "reload") {
+		t.Fatalf("a singer came from a match of other content: %v", err)
 	}
 	// The refusal belongs to one content of the file.
 	j.RefusedMatch = &RefusedMatch{Recording: mbRecording, SourceHash: "other"}
