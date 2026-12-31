@@ -493,7 +493,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "fileSize": fileSize, "lyricFileName": lyricFileName, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel, "pageName": pageName, "sum": func(a, b int) int { return a + b },
+	}, "humanize": humanize, "fileSize": fileSize, "lyricFileName": lyricFileName, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "songView": newSongView, "approvalMode": approvalMode, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel, "pageName": pageName, "sum": func(a, b int) int { return a + b },
 		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
@@ -1076,8 +1076,14 @@ func (s *Server) jobsStatus(w http.ResponseWriter, r *http.Request, csrf string)
 	}
 	page, _ := strconv.Atoi(query.Get("reports"))
 	progress := s.store.JobsProgress()
-	s.render(w, Page{CSRF: csrf, HintPage: max(1, page), JobCursor: at, JobFilter: filter, JobsProgress: progress, JobsGeneration: generation,
-		RefreshJobs: progress.Generation != generation}, http.StatusOK, "jobs-status")
+	p := Page{CSRF: csrf, HintPage: max(1, page), JobCursor: at, JobFilter: filter, JobsProgress: progress, JobsGeneration: generation,
+		RefreshJobs: progress.Generation != generation}
+	if progress.Discovery.Problem != "" && filter.State == "" && !filter.Lyrics {
+		if p.Refusals, _, err = s.store.ScanRefusals(500); err != nil {
+			log.Printf("list of refused files failed: %v", err) // The status then says the problem.
+		}
+	}
+	s.render(w, p, http.StatusOK, "jobs-status")
 }
 
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
@@ -2555,6 +2561,10 @@ func pageName(title string) string {
 		return "Songs"
 	case "Releases":
 		return "Albums"
+	case "Automatic-intake dry-run":
+		return "Automatic approval: test results"
+	case "Active intake results":
+		return "Automatic approval: results"
 	}
 	return title
 }
@@ -2864,7 +2874,7 @@ func (s *Server) savePriority(w http.ResponseWriter, r *http.Request, csrf strin
 	}
 	p, status, fragment := s.settingsPage(csrf), 200, ""
 	if partial(r) {
-		fragment = "priority"
+		fragment = "priority-saved"
 	}
 	if e != nil {
 		status = 400

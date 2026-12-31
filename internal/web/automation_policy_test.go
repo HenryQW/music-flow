@@ -64,7 +64,7 @@ func TestAutomationPolicyForm(t *testing.T) {
 	page := request("GET", "/settings", nil, cookies)
 	body := page.Body.String()
 	csrf = field(body, "csrf")
-	if !strings.Contains(body, "Start dry-run") || !strings.Contains(body, flow.AutomationDryRunConsent) {
+	if !strings.Contains(body, "Start the test") || !strings.Contains(body, flow.AutomationDryRunConsent) {
 		t.Fatal("settings page lacks the dry-run form and its consent text")
 	}
 	revision := field(body, "automation_revision")
@@ -97,13 +97,13 @@ func TestAutomationPolicyForm(t *testing.T) {
 	if p, _ := store.AutomationPolicy(); !p.DryRun() {
 		t.Fatal("dry-run not saved")
 	}
-	if body := request("GET", "/settings", nil, cookies).Body.String(); !strings.Contains(body, "Turn dry-run off") {
+	if body := request("GET", "/settings", nil, cookies).Body.String(); !strings.Contains(body, "Turn the test off") {
 		t.Fatal("settings page does not show the running dry-run")
 	}
 	if w := request("GET", "/automation", nil, nil); w.Code == 200 {
 		t.Fatal("unauthenticated dry-run results shown")
 	}
-	if body := request("GET", "/automation", nil, cookies).Body.String(); !strings.Contains(body, "No dry-run result is recorded.") {
+	if body := request("GET", "/automation", nil, cookies).Body.String(); !strings.Contains(body, "No test result is recorded.") {
 		t.Fatal("dry-run results page", body)
 	}
 	// A recorded result shows each rule with its reason; the file name is
@@ -146,7 +146,7 @@ func TestAutomationPolicyForm(t *testing.T) {
 		t.Fatal("last dry-run page lost a result or shows a repeated result or wrong navigation")
 	}
 	body = request("GET", "/settings", nil, cookies).Body.String()
-	if !strings.Contains(body, "Enable automatic approval") || !strings.Contains(body, flow.AutomationActiveConsent) {
+	if !strings.Contains(body, "Let the app approve songs") || !strings.Contains(body, flow.AutomationActiveConsent) {
 		t.Fatal("settings page lacks active consent")
 	}
 	if w := post(url.Values{"mode": {"active"}, "automation_revision": {"1"}, "consent": {"yes", "yes"}}); w.Code != 400 {
@@ -158,7 +158,7 @@ func TestAutomationPolicyForm(t *testing.T) {
 	if p, err := store.AutomationPolicy(); err != nil || !p.Active() {
 		t.Fatal("active mode not saved", p, err)
 	}
-	if body := request("GET", "/automation", nil, cookies).Body.String(); !strings.Contains(body, "Mode: <strong>Active</strong>") {
+	if body := request("GET", "/automation", nil, cookies).Body.String(); !strings.Contains(body, "Mode: <strong>On</strong>") {
 		t.Fatal("active mode is not shown on the dry-run report")
 	}
 	for _, query := range []string{"after=", "after=1&after=2", "after=9223372036854775808"} {

@@ -180,7 +180,7 @@ func (o *Overview) firstUse(p Page) {
 	if o.PolicyUnread {
 		approval = "The app cannot read the setting for automatic approval."
 	}
-	format := flowStep{Icon: "convert", Name: "Convert and check", Text: "New copies:", Last: true, Strong: profileSummary(p.Settings.Profile), Stops: []flowStop{{"map-format", "icon-settings", "Change the format", "/settings"}}}
+	format := flowStep{Icon: "convert", Name: "Convert and check", Text: "New copies:", Last: true, Strong: profileSummary(p.Settings.Profile), Stops: []flowStop{{"map-format", "icon-settings", "Change the format", "/settings#format"}}}
 	o.Steps = []flowStep{
 		{Icon: "find", Name: "Find", Class: "turn", Text: "Source folder, read only:", Last: true, Strong: p.Input},
 		match,
@@ -190,7 +190,7 @@ func (o *Overview) firstUse(p Page) {
 	}
 	if p.Settings.Paused {
 		o.Steps[3].Class, o.Steps[3].Cut = "stop", true
-		o.Steps[3].Stops = append([]flowStop{{"map-paused", "status-held", "Paused: approved songs wait", "/settings"}}, o.Steps[3].Stops...)
+		o.Steps[3].Stops = append([]flowStop{{"map-paused", "status-held", "Paused: approved songs wait", "/settings#worker"}}, o.Steps[3].Stops...)
 	}
 }
 

@@ -17,7 +17,7 @@
       <p>Each song goes through these steps in order. Select a number to see its songs.</p>
       {{- end}}
     </div>
-    <a class="topbar-meta" href="/settings" id="worker-status">{{if .Settings.Paused}}{{template "status-icon" "held"}}Worker paused{{else}}{{template "status-icon" "active"}}Worker running{{end}}</a>
+    <a class="topbar-meta" href="/settings#worker" id="worker-status">{{if .Settings.Paused}}{{template "status-icon" "held"}}Worker paused{{else}}{{template "status-icon" "active"}}Worker running{{end}}</a>
   </div>
   <ol class="flow">
     {{- range $i, $s := $o.Steps}}
@@ -60,7 +60,7 @@
     <p>Scanning and Lidarr reports find songs. Confirm that the import has finished before approval.</p>
     <p>Scans run at startup and every five minutes, even when the worker is paused. Each pass stops at 500 supported paths, 2,000 entries or two minutes.</p>
     <p>The independent output check visits up to 100 saved songs per pass. It checks owned files when published or skipped songs have missing or unreadable sources. Both checks resume after restart.</p>
-    <p>New copies: {{profileSummary .Settings.Profile}}. <a href="/settings">Change the format</a></p>
+    <p>New copies: {{profileSummary .Settings.Profile}}. <a href="/settings#format">Change the format</a></p>
   </details>
 </section>
 {{end}}

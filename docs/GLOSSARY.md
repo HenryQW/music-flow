@@ -188,5 +188,12 @@ The pages use a plain word where the exact term above does not help the reader. 
 | Published copy | Song in the library |
 | Pending publication journal | New publications wait, with the reason |
 | Private staging | Private work files |
+| Automatic intake, the policy | Automatic approval |
+| Dry run | Test only |
+| Active approval | On, in automatic approval |
+| Automatic catalogue matching | Automatic matching |
+| AcoustID fingerprint | Audio fingerprint |
+| Metadata source priority | Which source wins |
+| Integration, provider | Service, in Settings |
 
-Review and Settings still use some of the exact terms.
+Review still uses some of the exact terms. The consent texts of automatic approval also do, because the policy record saves them word for word.

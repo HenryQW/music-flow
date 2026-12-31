@@ -1,15 +1,16 @@
 {{define "auto-match-action"}}{{if eq . "interrupted"}}Check interrupted search{{else if eq . "exhausted"}}Match manually{{else if or (eq . "pending") (eq . "retry")}}View matching progress{{else}}Review{{end}}{{end}}
 
 {{define "auto-match-settings"}}
-<section aria-labelledby="auto-match-title">
-  <h2 id="auto-match-title">Automatic catalogue matching</h2>
+<section class="set" aria-labelledby="auto-match-title">
+  <h3 id="auto-match-title">Automatic matching</h3>
   {{if .AutoMatchUnavailable}}<p role="alert">Cannot read the catalogue matching setting.</p>{{else}}
-  <p>Automatic matching is on by default. Check recording identifiers with MusicBrainz. Search MusicBrainz and iTunes with track titles and artist names. When AcoustID is configured, send the audio fingerprint and duration to check the recording. Processing still requires approval.</p>
+  <p class="set-now"><b>{{if .AutoMatchEnabled}}On{{else}}Off{{end}}</b>{{template "effect" "sends"}}</p>
+  <p id="auto-match-text">While matching is on, the app checks recording identifiers with MusicBrainz, and searches MusicBrainz and iTunes with song titles and artist names. When AcoustID is set up, it also sends the audio fingerprint and the length to check the recording. Matching approves nothing. It is on by default.</p>
   <form action="/settings/auto-match" method="post">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <input type="hidden" name="revision" value="{{.AutoMatchRevision}}">
-    {{if .AutoMatchEnabled}}<button class="btn btn-secondary" name="mode" value="stop">Stop automatic matching</button>
-    {{else}}<button class="btn btn-primary" name="mode" value="start">Start automatic matching</button>{{end}}
+    {{if .AutoMatchEnabled}}<button class="btn btn-secondary" name="mode" value="stop" aria-describedby="auto-match-text">Stop automatic matching</button>
+    {{else}}<button class="btn btn-primary" name="mode" value="start" aria-describedby="auto-match-text">Start automatic matching</button>{{end}}
   </form>
   {{end}}
 </section>{{end}}
