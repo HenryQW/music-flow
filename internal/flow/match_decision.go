@@ -18,8 +18,42 @@ type RefusedMatch struct {
 
 // MatchRefused reports a match that a person refused for this source version.
 func (j Job) MatchRefused(song *AutoMatchSong) bool {
-	r := j.RefusedMatch
-	return r != nil && song != nil && r.Recording == song.ID && r.SourceHash == j.SourceHash
+	return song != nil && slices.Contains(j.RefusedRecordings(), song.ID)
+}
+
+// RefusedRecordings are the recordings that a person refused as the match of this
+// source version, oldest first.
+func (j Job) RefusedRecordings() (ids []string) {
+	for _, r := range j.refusals() {
+		if r.SourceHash == j.SourceHash {
+			ids = append(ids, r.Recording)
+		}
+	}
+	return ids
+}
+
+// refusals returns each saved refusal. The first version saved only the last one.
+func (j Job) refusals() []RefusedMatch {
+	if j.RefusedMatch == nil {
+		return j.RefusedMatches
+	}
+	return append([]RefusedMatch{*j.RefusedMatch}, j.RefusedMatches...)
+}
+
+// FileIdentifiers names the MusicBrainz identifiers in the tags of the file. A
+// match never adds one. named reports that one of them is the given recording.
+func (j Job) FileIdentifiers(recording string) (names []string, named bool) {
+	for _, name := range []string{"MusicBrainz recording", "MusicBrainz release", "MusicBrainz release track"} {
+		for key, values := range j.Proposed.Tags {
+			if f, ok := identifierFamily(key); ok && f.group == name && len(values) > 0 {
+				if !slices.Contains(names, name) {
+					names = append(names, name)
+				}
+				named = named || name == "MusicBrainz recording" && f.same(values, []string{recording})
+			}
+		}
+	}
+	return names, named
 }
 
 // MissingSingers returns the singers of the match that neither the file nor the
@@ -164,22 +198,32 @@ func (s *Store) UseMatchSingers(id int64, rev int, draft map[string]string, reco
 	return e
 }
 
+// dropRefusal forgets the refusal of one recording for this source version.
+func (j *Job) dropRefusal(recording string) {
+	j.RefusedMatches = slices.DeleteFunc(slices.Clone(j.refusals()), func(r RefusedMatch) bool {
+		return r.Recording == recording && r.SourceHash == j.SourceHash
+	})
+	j.RefusedMatch = nil
+}
+
 // RefuseMatch records that the match is another recording, or takes that back.
+// Other refusals stay: the matcher can find an earlier recording again.
 // It changes no field, identifier or file.
 func (s *Store) RefuseMatch(id int64, rev int, draft map[string]string, recording string, refuse bool) error {
 	_, e := s.beginReview(id, rev, draft, func(j *Job) error {
 		if !refuse {
-			if j.RefusedMatch == nil || j.RefusedMatch.Recording != recording {
+			if !slices.Contains(j.RefusedRecordings(), recording) {
 				return errors.New("this match is not refused; reload the review")
 			}
-			j.RefusedMatch = nil
+			j.dropRefusal(recording)
 			j.decision = "Match with recording " + recording + " is no longer refused."
 			return nil
 		}
 		if _, e := s.currentMatch(*j, recording, false); e != nil {
 			return e
 		}
-		j.RefusedMatch = &RefusedMatch{Recording: recording, SourceHash: j.SourceHash, At: time.Now().UTC()}
+		j.dropRefusal(recording)
+		j.RefusedMatches = append(j.RefusedMatches, RefusedMatch{Recording: recording, SourceHash: j.SourceHash, At: time.Now().UTC()})
 		j.decision = "Match with recording " + recording + " refused in Review. No field, identifier or file changed."
 		return nil
 	})

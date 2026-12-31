@@ -44,7 +44,7 @@ type AutoMatchField struct {
 
 // songRules is the version of the comparison. A saved match with an earlier one
 // is compared again, see staleSongs.
-const songRules = 4
+const songRules = 5
 
 // keepMatch makes a saved match an earlier one, so that the matcher searches
 // again and a person can still read it. The row counts as new work.
@@ -315,8 +315,16 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	song := &AutoMatchSong{ID: id, Rules: songRules}
 	songTitle := AutoMatchField{Name: "Title", File: title, Match: r.Title, State: compare.title(title, r.Title)}
 	if len(titles) > 1 {
-		songTitle.Values = titles
 		songTitle.Other = "The checked release has the title " + e.TrackTitle
+	}
+	// Two titles can name one song in two languages. "No. 1" and "No. 2" are two
+	// songs, so the title of the release then says nothing for the recording.
+	if len(titles) > 1 && compare.partsDiffer(r.Title, e.TrackTitle) {
+		if songTitle.State != matchFieldUnknown && compare.partsDiffer(title, r.Title) {
+			songTitle.State = matchFieldDiffers
+		}
+	} else if len(titles) > 1 {
+		songTitle.Values = titles
 		rank := []string{matchFieldSame, matchFieldSimilar, matchFieldDiffers, matchFieldUnknown}
 		if state := compare.title(title, e.TrackTitle); slices.Index(rank, state) < slices.Index(rank, songTitle.State) {
 			songTitle.Match, songTitle.State = e.TrackTitle, state

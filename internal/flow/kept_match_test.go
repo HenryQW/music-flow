@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -47,6 +48,50 @@ func TestAutoMatchSongComparesTheReleaseTitle(t *testing.T) {
 				t.Fatalf("%+v, warnings %v", f, song.Warnings())
 			}
 		})
+	}
+}
+
+// The release and the recording can name two numbers or parts. That is another
+// song, so a file that agrees with the release still warns. A title in another
+// language is no contradiction.
+func TestAutoMatchSongKeepsTheWarningAboutAnotherPart(t *testing.T) {
+	for _, tc := range []struct{ release, recording, warn string }{
+		{"Nocturne No. 1", "Nocturne No. 2", "title"},
+		{"Nocturne Op. 9 No. 1", "Nocturne Op. 1 No. 9", "title"},
+		{"Song II", "Song III", "title"},
+		{"Song II", "Song", "title"},
+		{"Song Ⅱ", "Song I", "title"},
+		{"Song, Part 2", "Song", "title"},
+		{"Song, Part One", "Song, Part Two", "title"},
+		{"Song (Side A)", "Song (Side B)", "title"},
+		{"合成曲（下）", "合成曲", "title"},
+		{"合成曲（下）", "合成曲（上）", "title"},
+		{"合成曲 上集", "合成曲 下集", "title"},
+		{"夜曲第一号", "Nocturne No. 2", "title"},
+		// The same part, or no part to compare.
+		{"夜曲 第2号", "Nocturne No. 2", ""},
+		{"合成曲（二）", "Song II", ""},
+		{"合成曲（下）", "Song (Part 2)", ""},
+		{"交响曲 作品9 第2号", "Symphony Op. 9 No. 2", ""},
+		{"夜曲", "Nocturne", ""},
+		{"七年", "7 Years", ""},
+		{"你和我", "You and I", ""},
+		{"合成曲", "Song (2009 Remaster)", ""},
+		{"合成曲", "Song 2 (feat. Crew 7)", "list of singers"},
+	} {
+		j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {tc.release}, "ARTIST": {"Alpha"}}}}
+		var r mbSong
+		r.Title = tc.recording
+		r.Credit = append(r.Credit, mbSongCredit{Name: "Alpha"})
+		song, err := compareSong(t.Context(), j, mbRecording, r, &Evidence{RecordingID: mbRecording, TrackTitle: tc.release})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The title of the release in the field answers nothing here.
+		j.Draft = map[string]string{"TITLE": tc.release}
+		if got := strings.Join(song.Warnings(), " and "); got != tc.warn || j.MatchWarning(song) != tc.warn {
+			t.Errorf("release %q, recording %q: %q and %q, want %q, %+v", tc.release, tc.recording, got, j.MatchWarning(song), tc.warn, song.Fields[0])
+		}
 	}
 }
 
@@ -487,9 +532,148 @@ func TestReviewAnswersAMatchWarning(t *testing.T) {
 		t.Fatalf("a singer came from a match of other content: %v", err)
 	}
 	// The refusal belongs to one content of the file.
-	j.RefusedMatch = &RefusedMatch{Recording: mbRecording, SourceHash: "other"}
+	j.RefusedMatches = []RefusedMatch{{Recording: mbRecording, SourceHash: "other"}}
 	if j.MatchRefused(next.Song) {
 		t.Fatal("a refusal of other content counts")
+	}
+}
+
+// A person can refuse one match after the other. Each refusal stays for this
+// content, until the person takes that one back.
+func TestReviewKeepsEachRefusal(t *testing.T) {
+	s, j, next, _ := matchedQueue(t)
+	first, second := *next, *next
+	second.Song = &AutoMatchSong{ID: mbOther, Rules: songRules, Fields: next.Song.Fields}
+	show := func(result AutoMatchResult) {
+		t.Helper()
+		body, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec("UPDATE auto_match_results SET body=? WHERE job=?", body, j.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decide := func(recording string, refuse bool) {
+		t.Helper()
+		if err := s.RefuseMatch(j.ID, j.Revision, nil, recording, refuse); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if j, err = s.Get(j.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	warned := func() string {
+		t.Helper()
+		_, _, _, count, err := s.VisitReviewWarnings(0, false, func(ReviewListItem) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(count)
+	}
+	stops := func() bool {
+		t.Helper()
+		return strings.Contains(s.exclusionsRule(t.Context(), j, nil, nil).Reason, "refusal of the match")
+	}
+	show(first)
+	decide(mbRecording, true)
+	show(second)
+	if warned() != "1" {
+		t.Fatal("the refusal of one match counts for another one")
+	}
+	decide(mbOther, true)
+	show(first)
+	if warned() != "0" || !j.MatchRefused(first.Song) || !j.MatchRefused(second.Song) {
+		t.Fatalf("the second refusal removed the first one: %v", j.RefusedRecordings())
+	}
+	decide(mbOther, false)
+	if !j.MatchRefused(first.Song) || j.MatchRefused(second.Song) || !stops() {
+		t.Fatalf("automatic intake can approve a track with a refused match: %v", j.RefusedRecordings())
+	}
+	// The first version of the app saved one refusal in another field.
+	j.RefusedMatch, j.RefusedMatches = &j.RefusedMatches[0], nil
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	show(second)
+	decide(mbOther, true)
+	if !j.MatchRefused(first.Song) || !j.MatchRefused(second.Song) {
+		t.Fatalf("a refusal of the earlier version is lost: %v", j.RefusedRecordings())
+	}
+	decide(mbRecording, false)
+	decide(mbOther, false)
+	if stops() || j.RefusedMatch != nil {
+		t.Fatalf("a refusal stays: %+v", j.RefusedMatches)
+	}
+}
+
+// Only the tags of the file give identifiers to a track. A match adds none, and
+// an approval after a refusal publishes none without a verification.
+func TestRefusedMatchGivesNoIdentifiers(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		s, j, next, _ := matchedQueue(t)
+		if own {
+			for key, id := range map[string]string{"MUSICBRAINZ_TRACKID": mbRecording, "MUSICBRAINZ_ALBUMID": mbOther, "MUSICBRAINZ_RELEASETRACKID": mbOther} {
+				j.Proposed.Tags[key] = []string{id}
+			}
+			if err := s.save(&j); err != nil {
+				t.Fatal(err)
+			}
+			runQueue(t, s, 1)
+		}
+		if err := s.RefuseMatch(j.ID, j.Revision, nil, next.Song.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		j, err := s.Get(j.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names, named := j.FileIdentifiers(next.Song.ID)
+		if named != own || own != (len(names) == 3) || !own && len(names) != 0 {
+			t.Fatalf("own %v: %v %v", own, names, named)
+		}
+		if err := s.Approve(j.ID, j.Revision, j.Proposed, "", false, false, false, true, 0); err != nil {
+			t.Fatal(err)
+		}
+		if j, err = s.Get(j.ID); err != nil {
+			t.Fatal(err)
+		}
+		for key := range j.Approved.Tags {
+			if f, ok := identifierFamily(key); ok && !own {
+				t.Fatalf("the refused match gave %s", f.name)
+			}
+		}
+		for key := range j.Approved.Published() {
+			if f, ok := identifierFamily(key); ok {
+				t.Fatalf("%s goes into the listening copy without a verification", f.name)
+			}
+		}
+	}
+}
+
+// Another process can hold the database. The page then compares the matches
+// itself, with the same result.
+func TestMatchWarningsWithoutTheirCache(t *testing.T) {
+	s, j, _, _ := matchedQueue(t)
+	visit := func() string {
+		t.Helper()
+		var row ReviewListItem
+		_, total, _, warned, err := s.VisitReviewWarnings(0, true, func(item ReviewListItem) { row = item })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(total, warned, row.ID, row.MatchDiffers)
+	}
+	want := fmt.Sprint(1, 1, j.ID, "title")
+	if got := visit(); got != want {
+		t.Fatal(got)
+	}
+	if _, err := s.db.Exec(`CREATE TRIGGER keep_empty BEFORE UPDATE OF warning ON review_list WHEN NEW.warning IS NOT NULL BEGIN SELECT RAISE(IGNORE); END; UPDATE review_list SET warning=NULL,song=NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if got := visit(); got != want {
+		t.Fatal(got)
 	}
 }
 

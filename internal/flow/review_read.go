@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 
 	"modernc.org/sqlite"
@@ -118,63 +119,102 @@ func (s *Store) matchState(j *Job, enabled bool, source string, m listedMatch) s
 	return ""
 }
 
-// reviewWarnings returns the match warning of each track in the Review list that
-// has one, and the recording of each saved match. Only the tracks with a warning
-// are decoded.
-func reviewWarnings(tx *sql.Tx, enabled bool) (warnings, songs map[int64]string, err error) {
-	warnings, songs = map[int64]string{}, map[int64]string{}
-	rows, err := tx.Query(`SELECT a.job,a.token,a.body FROM review_list r JOIN auto_match_results a ON a.job=r.job
- WHERE (r.waiting IS NULL OR r.waiting IN (1,2)) AND a.status IN ('matched','kept')`)
+// listedWarning is the match warning of a track in the Review list, or nothing,
+// and the recording of its saved match. review_list keeps both until the track or
+// its match changes, so a visit reads no saved match for its count.
+type listedWarning struct{ warning, song string }
+
+// matchWarning compares a saved match with its track. job gives the track, and is
+// called only for a match that has a warning.
+func matchWarning(token string, body []byte, job func() (Job, bool)) (w listedWarning) {
+	var result AutoMatchResult
+	if len(body) == 0 || json.Unmarshal(body, &result) != nil || result.Song == nil {
+		return w
+	}
+	w.song = result.Song.ID
+	if len(result.Song.Warnings()) == 0 {
+		return w
+	}
+	j, ok := job()
+	if !ok || !autoMatchEligible(j) {
+		return w
+	}
+	if _, ok = result.earlier(j, token, ""); ok {
+		w.warning = j.MatchWarning(result.Song)
+	}
+	return w
+}
+
+// unreadMatch is a saved match whose warning review_list does not have yet.
+type unreadMatch struct {
+	id            int64
+	token, source string
+	body, job     []byte
+	listedWarning
+}
+
+// readUnreadMatches compares at most limit matches from the newest one before the
+// cursor. No limit is -1. The plus sign keeps the order of the row keys: with the
+// index on waiting, each batch would sort the whole list.
+func readUnreadMatches(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, before int64, limit int) (list []unreadMatch, err error) {
+	rows, err := q.Query(`SELECT r.job,a.token,a.body,j.source,j.body FROM review_list r JOIN auto_match_results a ON a.job=r.job JOIN jobs j ON j.id=r.job
+ WHERE +r.waiting IN (1,2) AND r.warning IS NULL AND a.status IN ('matched','kept') AND r.job<? ORDER BY r.job DESC LIMIT ?`, before, limit)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer rows.Close()
-	type match struct {
-		id     int64
-		token  string
-		result AutoMatchResult
-	}
-	var matches []match
 	for rows.Next() {
-		var m match
-		var body []byte
-		if err = rows.Scan(&m.id, &m.token, &body); err != nil {
-			return nil, nil, err
+		var m unreadMatch
+		if err := rows.Scan(&m.id, &m.token, &m.body, &m.source, &m.job); err != nil {
+			return nil, err
 		}
-		if json.Unmarshal(body, &m.result) != nil || m.result.Song == nil {
-			continue
+		m.listedWarning = matchWarning(m.token, m.body, func() (Job, bool) {
+			var j Job
+			err := unmarshalJob(m.job, &j) // The list itself reports a damaged record.
+			return j, err == nil && j.ID == m.id && j.Source == m.source
+		})
+		if limit < 0 {
+			m.body, m.job = nil, nil // Nobody installs these.
 		}
-		songs[m.id] = m.result.Song.ID
-		if len(m.result.Song.Warnings()) > 0 {
-			matches = append(matches, m)
-		}
+		list = append(list, m)
 	}
-	if err = rows.Err(); err != nil {
-		return nil, nil, err
-	}
-	for _, m := range matches {
-		var body []byte
-		var source string
-		if err = tx.QueryRow("SELECT body,source FROM jobs WHERE id=?", m.id).Scan(&body, &source); errors.Is(err, sql.ErrNoRows) {
-			continue
+	return list, rows.Err()
+}
+
+// refreshReviewWarnings installs the warnings that review_list does not have, in
+// bounded batches, by the rules of refreshReviewList. Hold s.mu.
+func (s *Store) refreshReviewWarnings() error {
+	before := int64(math.MaxInt64)
+	for {
+		batch, err := readUnreadMatches(s.db, before, reviewRefreshRows)
+		if err != nil || len(batch) == 0 {
+			return err
+		}
+		before = batch[len(batch)-1].id
+		if err := s.installReviewWarnings(batch); isSQLiteBusy(err) {
+			return nil // The page snapshot compares the others.
 		} else if err != nil {
-			return nil, nil, err
-		}
-		var j Job
-		if unmarshalJob(body, &j) != nil || j.ID != m.id || j.Source != source || !autoMatchEligible(j) {
-			continue // The list itself reports a damaged record.
-		}
-		if enabled && m.token != autoMatchToken(j) && !j.HasSavedInitialReview() {
-			continue // The new search hides the track.
-		}
-		if _, ok := m.result.earlier(j, m.token, ""); !ok {
-			continue
-		}
-		if text := warningText(j.MatchWarnings(m.result.Song)); text != "" {
-			warnings[m.id] = text
+			return err
 		}
 	}
-	return warnings, songs, nil
+}
+
+func (s *Store) installReviewWarnings(batch []unreadMatch) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, m := range batch {
+		if _, err := tx.Exec(`UPDATE review_list SET warning=?, song=? WHERE job=? AND waiting IS NOT NULL AND warning IS NULL
+ AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND source=? AND CAST(body AS BLOB)=?)
+ AND EXISTS(SELECT 1 FROM auto_match_results WHERE job=? AND token=? AND CAST(body AS BLOB)=?)`, m.warning, m.song, m.id, m.id, m.source, m.job, m.id, m.token, m.body); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ReviewListItem contains the fields the Review list displays. A nil Message
@@ -182,11 +222,11 @@ func reviewWarnings(tx *sql.Tx, enabled bool) (warnings, songs map[int64]string,
 type ReviewListItem struct {
 	ID                            int64
 	Source, Title, Artists, Album string
-	MatchState                    string  `json:"-"`
-	MatchDiffers                  string  `json:"-"` // what the match has other than the file, see AutoMatchSong.Warnings
-	SavedInitial                  bool    `json:",omitempty"`
-	Refused                       string  `json:",omitempty"` // the recording that a person refused as the match
-	Message                       *string `json:",omitempty"`
+	MatchState                    string   `json:"-"`
+	MatchDiffers                  string   `json:"-"` // what the match has other than the file, see AutoMatchSong.Warnings
+	SavedInitial                  bool     `json:",omitempty"`
+	Refused                       []string `json:",omitempty"` // the recordings that a person refused as the match
+	Message                       *string  `json:",omitempty"`
 }
 
 func reviewListItem(j *Job) ReviewListItem {
@@ -198,9 +238,7 @@ func reviewListItem(j *Job) ReviewListItem {
 		ID: j.ID, SavedInitial: j.HasSavedInitialReview(), Source: j.Source, Title: strings.Join(m.Tags["TITLE"], " / "),
 		Artists: strings.Join(m.Tags["ARTIST"], ", "), Album: strings.Join(m.Tags["ALBUM"], " / "),
 	}
-	if r := j.RefusedMatch; r != nil && r.SourceHash == j.SourceHash {
-		item.Refused = r.Recording
-	}
+	item.Refused = j.RefusedRecordings()
 	if j.Approved != nil || j.Lookup != nil {
 		message := j.Message
 		item.Message = &message
@@ -227,10 +265,12 @@ func (item ReviewListItem) cacheBytes() ([]byte, error) {
 }
 
 // waiting is NULL before validation, 0 outside review, 1 in review, or 2 for a saved batch review.
+// warning and song are a listedWarning, or NULL before the comparison.
 // Rebuilt at each open, so entries follow the current unmarshalJob validation.
 const reviewListSchema = `
  BEGIN IMMEDIATE;
- CREATE TABLE IF NOT EXISTS review_list(job INTEGER PRIMARY KEY, waiting INTEGER, item BLOB);
+ DROP TABLE IF EXISTS review_list;
+ CREATE TABLE review_list(job INTEGER PRIMARY KEY, waiting INTEGER, item BLOB, warning TEXT, song TEXT);
  CREATE INDEX IF NOT EXISTS review_list_waiting ON review_list(waiting, job);
  CREATE TRIGGER IF NOT EXISTS review_list_insert AFTER INSERT ON jobs BEGIN
   INSERT INTO review_list(job) VALUES(NEW.id) ON CONFLICT(job) DO UPDATE SET waiting=NULL,item=NULL;
@@ -242,7 +282,6 @@ const reviewListSchema = `
  CREATE TRIGGER IF NOT EXISTS review_list_delete AFTER DELETE ON jobs BEGIN
   DELETE FROM review_list WHERE job=OLD.id;
  END;
- DELETE FROM review_list;
  INSERT INTO review_list(job) SELECT id FROM jobs;
  COMMIT;`
 
@@ -330,6 +369,9 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 	if err := s.refreshReviewList(); err != nil {
 		return 0, 0, 0, 0, err
 	}
+	if err := s.refreshReviewWarnings(); err != nil {
+		return 0, 0, 0, 0, err
+	}
 	// One read snapshot supplies the page. It decodes entries that changed after
 	// the refresh, so a corrupt job without a hold still fails the list as List does.
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
@@ -341,15 +383,23 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
-	warnings, songs, err := reviewWarnings(tx, enabled)
+	list, err := readUnreadMatches(tx, math.MaxInt64, -1)
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
-	// refused moves a track whose shown match a person refused to the manual ones.
-	refused := func(item *ReviewListItem) {
+	unread, unreadWarned := map[int64]listedWarning{}, []int64{} // "[]" and not "null" as JSON
+	for _, m := range list {
+		if unread[m.id] = m.listedWarning; m.warning != "" {
+			unreadWarned = append(unreadWarned, m.id)
+		}
+	}
+	// compared adds what the match says. A track whose shown match a person refused
+	// moves to the manual ones.
+	compared := func(item *ReviewListItem, w listedWarning) {
+		item.MatchDiffers = w.warning
 		switch item.MatchState {
 		case "matched", "kept", "interrupted":
-			if item.Refused != "" && item.Refused == songs[item.ID] {
+			if slices.Contains(item.Refused, w.song) {
 				item.MatchState = "refused"
 			}
 		}
@@ -395,7 +445,10 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 			}
 			continue
 		}
-		if _, ok := warnings[id]; only && !ok {
+		w := matchWarning(m.token.String, m.body, func() (Job, bool) { return j, j.ID == id && j.Source == source })
+		if w.warning != "" {
+			warned++
+		} else if only {
 			continue
 		}
 		total++
@@ -404,8 +457,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 			if autoMatchEligible(j) && j.ID == id && j.Source == source {
 				item.MatchState = s.matchState(&j, enabled, source, m)
 			}
-			item.MatchDiffers = warnings[id]
-			refused(&item)
+			compared(&item, w)
 			changed = append(changed, entry{id, &item})
 		}
 	}
@@ -421,22 +473,20 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 	if enabled {
 		waiting += ` AND (r.waiting=2 OR COALESCE(p.eligible,0)=0 OR (a.token=p.token AND (a.status IN ('matched','exhausted','kept') OR a.stopped=1)))`
 	}
+	const warns = `(COALESCE(r.warning,'')<>'' OR r.job IN (SELECT value FROM json_each(?)))`
+	ids, err := json.Marshal(unreadWarned)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	var validated, differs int
+	if err := tx.QueryRow(`SELECT count(*), COALESCE(sum(`+warns+`),0)`+waiting, string(ids)).Scan(&validated, &differs); err != nil {
+		return 0, 0, 0, 0, err
+	}
+	warned += differs
 	var filter []any
 	if only {
-		ids := []int64{} // "[]" and not "null" as JSON
-		for id := range warnings {
-			ids = append(ids, id)
-		}
-		list, err := json.Marshal(ids)
-		if err != nil {
-			return 0, 0, 0, 0, err
-		}
-		waiting += ` AND r.job IN (SELECT value FROM json_each(?))`
-		filter = append(filter, string(list))
-	}
-	var validated int
-	if err := tx.QueryRow(`SELECT count(*)`+waiting, filter...).Scan(&validated); err != nil {
-		return 0, 0, 0, 0, err
+		waiting += ` AND ` + warns
+		filter, validated = append(filter, string(ids)), differs
 	}
 	total += validated
 	if enabled {
@@ -483,7 +533,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 		// Validated entries between the oldest displayed key and the cursor are
 		// exactly the validated entries on this page.
 		args = append(args, page[len(page)-1].id)
-		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL OR (p.eligible=1 AND p.token<>a.token AND a.status IN ('exhausted','matched','kept')) THEN j.body END, `+listedMatchStatus+`, a.token, a.stopped, j.source, a.witness, `+listedMatchBody+`, CASE WHEN p.token<>a.token THEN `+savedMatchInputs+` END`+query+
+		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL OR (p.eligible=1 AND p.token<>a.token AND a.status IN ('exhausted','matched','kept')) THEN j.body END, `+listedMatchStatus+`, a.token, a.stopped, j.source, a.witness, `+listedMatchBody+`, CASE WHEN p.token<>a.token THEN `+savedMatchInputs+` END, COALESCE(r.warning,''), COALESCE(r.song,'')`+query+
 			` AND r.job>=? ORDER BY r.job DESC`, args...); err != nil {
 			return 0, 0, 0, 0, err
 		}
@@ -502,7 +552,8 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 		}
 		var m listedMatch
 		var source string
-		if err := rows.Scan(&summary, &body, &m.status, &m.token, &m.stopped, &source, &m.witness, &m.body, &m.inputs); err != nil {
+		var w listedWarning
+		if err := rows.Scan(&summary, &body, &m.status, &m.token, &m.stopped, &source, &m.witness, &m.body, &m.inputs, &w.warning, &w.song); err != nil {
 			return 0, 0, 0, 0, err
 		}
 		var item ReviewListItem
@@ -520,14 +571,16 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 			}
 		}
 		item.MatchState = s.matchState(j, enabled, source, m)
-		item.MatchDiffers = warnings[e.id]
-		refused(&item)
+		if found, ok := unread[e.id]; ok {
+			w = found
+		}
+		compared(&item, w)
 		visit(item)
 	}
 	if err := rows.Close(); err != nil {
 		return 0, 0, 0, 0, err
 	}
-	return next, total, matching, len(warnings), tx.Commit()
+	return next, total, matching, warned, tx.Commit()
 }
 
 // A refresh batch holds at most this many bodies before installing them.
@@ -624,7 +677,7 @@ func (s *Store) installReviewBatch(batch []reviewProjection) error {
 	}
 	defer tx.Rollback()
 	for _, p := range batch {
-		if _, err := tx.Exec(`UPDATE review_list SET waiting=?, item=? WHERE job=? AND waiting IS NULL
+		if _, err := tx.Exec(`UPDATE review_list SET waiting=?, item=?, warning=NULL, song=NULL WHERE job=? AND waiting IS NULL
  AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND source=? AND CAST(body AS BLOB)=?)`, p.waiting, p.item, p.id, p.id, p.source, p.body); err != nil {
 			return err
 		}

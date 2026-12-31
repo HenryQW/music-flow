@@ -362,6 +362,9 @@ type Page struct {
 	MatchWarning, FutureDate                                                                  string
 	MatchRefused                                                                              bool
 	MissingSingers                                                                            []string // of the match, not in the artist field
+	OtherRefusals                                                                             []string // refused recordings that are not the shown match
+	FileIdentifiers                                                                           []string // MusicBrainz identifiers in the tags of the file
+	NamesRefused                                                                              bool     // the file has the identifier of the refused recording
 	ReviewWarned                                                                              int      // tracks with a match warning
 	OnlyWarnings                                                                              bool
 	ITunesFieldLabels                                                                         []string
@@ -1515,6 +1518,14 @@ func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 		p.MatchWarning, p.MatchRefused = j.MatchWarning(song), j.MatchRefused(song)
 		if !p.AutoMatch.Changed && !j.FieldPolicies["ARTIST"].Locked {
 			p.MissingSingers = j.MissingSingers(song)
+		}
+	}
+	if j.CanLookup() {
+		p.OtherRefusals = j.RefusedRecordings()
+		if p.MatchRefused {
+			id := p.AutoMatch.Song.ID
+			p.OtherRefusals = slices.DeleteFunc(p.OtherRefusals, func(v string) bool { return v == id })
+			p.FileIdentifiers, p.NamesRefused = j.FileIdentifiers(id)
 		}
 	}
 	if j.State == "review" {

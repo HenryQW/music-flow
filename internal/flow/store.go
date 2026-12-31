@@ -64,10 +64,13 @@ type Job struct {
 	// version clears them.
 	// Draft holds unapproved manual corrections of core fields; imported tags
 	// stay in Proposed and the chosen catalogue evidence in Selected.
-	Lookup       *Lookup           `json:",omitempty"`
-	Selected     *Selection        `json:",omitempty"`
-	Draft        map[string]string `json:",omitempty"`
-	RefusedMatch *RefusedMatch     `json:",omitempty"`
+	Lookup   *Lookup           `json:",omitempty"`
+	Selected *Selection        `json:",omitempty"`
+	Draft    map[string]string `json:",omitempty"`
+	// RefusedMatches are the refused matches of each source version. RefusedMatch is
+	// the only one that an earlier version of the app saved, see refusals.
+	RefusedMatches []RefusedMatch `json:",omitempty"`
+	RefusedMatch   *RefusedMatch  `json:",omitempty"`
 	// CollectionObservation is unapproved wire evidence, never field authority.
 	// It stays on this source job across linking and becomes stale if selection changes.
 	CollectionObservation    *ITunesCollectionObservation `json:",omitempty"`
