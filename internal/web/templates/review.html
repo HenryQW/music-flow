@@ -379,7 +379,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 
 {{define "other-search"}}{{if or .Job.CanLookup .CanEditFieldPolicies}}
 <details class="review-tools" {{if or .Error .MatchResult .Job.Lookup .Job.Selection .Job.SearchAttempt .Job.CollectionObservation .Job.RecordingSearch .Job.FingerprintRecordingIDs .Job.LRCLIBSearch .Job.QQMusicSearch (and .Job.CanLookup (not .SearchFirst) (not .HasMatch))}}open{{end}}>
-  <summary>{{if .Job.CanLookup}}Search for another recording <span class="hint">iTunes, MusicBrainz, LRCLIB, QQ Music</span>{{else}}Lock or exclude a value <span class="hint">for this song</span>{{end}}</summary>
+  <summary>{{if .Job.CanLookup}}Search for another recording <span class="hint">iTunes, MusicBrainz{{if not .Job.Approved}}, LRCLIB, QQ Music{{end}}</span>{{else}}Lock or exclude a value <span class="hint">for this song</span>{{end}}</summary>
   {{if .Job.CanLookup}}
   {{if not .SearchFirst}}{{template "manual-match" .}}{{end}}
   {{if or .Job.Lookup .Job.Selection .Job.SearchAttempt .Job.CollectionObservation .Missing}}{{template "lookup" .}}{{else}}<details class="panel"><summary>iTunes candidates</summary>{{template "lookup" .}}</details>{{end}}

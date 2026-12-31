@@ -62,7 +62,7 @@
 
 {{define "match-decision"}}{{$song := .AutoMatch.Song}}<div class="limb">
   {{if .MatchRefused}}<h3>Is it the right recording after all?</h3>
-  <p>No field changed. <a href="#manual-match">Search with other words</a>, <a href="#metadata">enter the values by hand</a>, or take the refusal back.</p>
+  <p>No value changed. <a href="#manual-match">Search with other words</a>, <a href="#metadata">enter the values by hand</a>, or take the refusal back.</p>
   <div class="form-actions"><button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="match_decision" value="accept:{{$song.ID}}" formaction="/review/match" formnovalidate>Take the refusal back</button>{{template "skip-song" .Job}}</div>
   {{else}}<h3>Listen to the file. What do you hear?</h3>
   <p id="match-decision-help">Approve publishes the <a href="#metadata">values below</a>. They come from the file and from your edits, not from this match.</p>
