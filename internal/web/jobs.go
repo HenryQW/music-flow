@@ -29,7 +29,7 @@ type jobRow struct {
 	ShowMessage, Instrumental      bool
 	Unverified, MissingOptional    []string
 	Owned                          []string
-	Pending, CapacityHold          bool
+	Pending, CapacityHold, Damaged bool
 	Retry                          *flow.PublicationRetry
 	Review, Skip, ReturnToReview   bool
 	Cancel, CanRetry, Archive      bool
@@ -45,7 +45,7 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 	r := jobRow{
 		ID: j.ID, SavedInitial: j.HasSavedInitialReview(), Revision: j.Revision, Source: j.Source, State: j.State, Message: j.Message, Track: track(j),
 		ShowMessage:  j.State == "failed" || j.State == "held" || j.State == "active" || j.State == "replaced",
-		Instrumental: j.Instrumental != nil, Pending: j.Pending != nil, CapacityHold: j.CapacityHold,
+		Instrumental: j.Instrumental != nil, Pending: j.Pending != nil, CapacityHold: j.CapacityHold, Damaged: j.Damaged,
 		Review: j.State == "review", Skip: (j.State == "review" || j.State == "failed") && j.Pending == nil,
 		ReturnToReview: j.State == "skipped", Cancel: j.State == "queued" && j.Pending == nil,
 		CanRetry: (j.Approved != nil || j.SkippedSourceHash != "") && (j.State == "failed" || j.State == "held"),
@@ -60,10 +60,10 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 		r.Message = j.ReviewMessage(true)
 		r.ShowMessage = r.Message != ""
 	}
-	if j.CapacityHold && j.Source == "" {
+	if (j.CapacityHold || j.Damaged) && j.Source == "" {
 		r.Track.Title = fmt.Sprintf("Saved job %d", j.ID)
 	}
-	if j.CapacityHold {
+	if j.CapacityHold || j.Damaged {
 		// The saved job can still be active or queued. Do not offer ordinary
 		// held-job actions against this display-only state.
 		r.Review, r.Skip, r.ReturnToReview, r.Cancel = false, false, false, false
@@ -133,7 +133,7 @@ func (r jobRow) actions() (list []string) {
 		{"capacity-hold", r.CapacityHold}, {"lyric-policy", r.LyricPolicy}, {"outputs", r.CheckOutputs}, {"retry", r.CanRetry}, {"archive", r.Archive},
 		{"select-batch", r.Review && r.SavedInitial}, {"review", r.Review}, {"return", r.ReturnToReview}, {"cancel", r.Cancel},
 		{"timed-lyrics", r.TimedLyrics}, {"lyrics", r.Lyrics && !r.TimedLyrics}, {"metadata", r.EditFieldPolicies}, {"correct", r.CorrectTrack},
-		{"refresh", r.Refreshable}, {"identifiers", r.Verifiable}, {"instrumental", r.InstrumentalAction}, {"history", true}, {"rebuild", r.Rebuild}, {"skip", r.Skip},
+		{"refresh", r.Refreshable}, {"identifiers", r.Verifiable}, {"instrumental", r.InstrumentalAction}, {"history", !r.Damaged}, {"rebuild", r.Rebuild}, {"skip", r.Skip},
 	} {
 		if a.ok {
 			list = append(list, a.name)

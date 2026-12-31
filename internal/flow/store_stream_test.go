@@ -15,21 +15,21 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
 	for i, body := range []string{
-		`{"ID":50,"Source":"approved.flac","State":"published","Proposed":{"Tags":{"TITLE":["ignored"]}},"Approved":{"Tags":{"TITLE":["Saved","Title"]},"ArtworkSHA256":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb","ArtworkBytes":1},"ApprovalNote":"evidence"}`,
-		`{"ID":2,"Source":"approved-second.flac","State":"held","state":"published","Approved":{"Tags":{"TITLE":["Saved","Second"]}},"Unknown":"accepted"}`,
-		`{"ID":3,"State":"published","Approved":{},"Pending":{}}`,
-		`{"ID":4,"State":"review"}`,
+		`{"ID":10,"Source":"approved.flac","State":"published","Proposed":{"Tags":{"TITLE":["ignored"]}},"Approved":{"Tags":{"TITLE":["Saved","Title"]},"ArtworkSHA256":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb","ArtworkBytes":1},"ApprovalNote":"evidence"}`,
+		`{"ID":20,"Source":"approved-second.flac","State":"published","Approved":{"Tags":{"TITLE":["Saved","Second"]}},"Unknown":"accepted"}`,
+		`{"ID":30,"State":"published","Approved":{},"Pending":{}}`,
+		`{"ID":40,"State":"review"}`,
 		`{}`,
-		`{"ID":6,"Source":"empty.flac","State":"published","Proposed":{"Tags":{"TITLE":["not the approved title"]}},"Approved":{}}`,
-		`{"ID":7,"Source":"unapproved.flac","State":"published","Proposed":{"Tags":{"TITLE":["Imported"]}}}`,
-		`{"ID":8,"Source":"null-approval.flac","State":"published","Approved":null}`,
+		`{"ID":60,"Source":"empty.flac","State":"published","Proposed":{"Tags":{"TITLE":["not the approved title"]}},"Approved":{}}`,
+		`{"ID":70,"Source":"unapproved.flac","State":"published","Proposed":{"Tags":{"TITLE":["Imported"]}}}`,
+		`{"ID":80,"Source":"null-approval.flac","State":"published","Approved":null}`,
 	} {
 		if _, e := s.db.Exec("INSERT INTO jobs(id, source, body) VALUES(?, ?, ?)", (i+1)*10, fmt.Sprint(i), body); e != nil {
 			t.Fatal(e)
 		}
 	}
-	want := []LinkTarget{{ID: 6, Source: "empty.flac"}, {ID: 2, Source: "approved-second.flac", Title: "Saved / Second"}, {ID: 50, Source: "approved.flac", Title: "Saved / Title"}}
-	got, e := s.LinkTargets()
+	want := LinkTargetPage{Found: []LinkTarget{{ID: 60, Source: "empty.flac"}, {ID: 20, Source: "approved-second.flac", Title: "Saved / Second"}, {ID: 10, Source: "approved.flac", Title: "Saved / Title"}}}
+	got, e := s.LinkTargets(t.Context(), Job{ID: 40}, "", 0)
 	if e != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("target summaries: got %+v, want %+v: %v", got, want, e)
 	}
@@ -46,8 +46,8 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 	}); e != nil || !reflect.DeepEqual(visited, listed) {
 		t.Fatalf("visited jobs differ from List: %v", e)
 	}
-	// Malformed unrelated fields must fail even when the row cannot be a
-	// target. If both ends are invalid, the newest row's error still wins.
+	// Malformed unrelated fields must fail a complete read. If both ends are
+	// invalid, the newest row's error still wins. No target needs such a row.
 	for _, corrupt := range []string{"null", "{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`} {
 		for _, key := range []int{5, 90} {
 			body := corrupt
@@ -57,10 +57,12 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 			if _, e := s.db.Exec("INSERT INTO jobs(id, source, body) VALUES(?, ?, ?)", key, fmt.Sprint("invalid-", key), body); e != nil {
 				t.Fatal(e)
 			}
+			if got, e := s.LinkTargets(t.Context(), Job{ID: 40}, "", 0); e != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("targets beside damaged row %d: got %+v, want %+v: %v", key, got, want, e)
+			}
 			_, want := s.List()
-			got, e := s.LinkTargets()
-			if want == nil || e == nil || e.Error() != want.Error() || got != nil {
-				t.Fatalf("decode error at row %d: got %v, want %v", key, e, want)
+			if want == nil {
+				t.Fatalf("List hides damaged row %d", key)
 			}
 			if e := s.VisitJobs(func(Job, string) {}); e == nil || e.Error() != want.Error() {
 				t.Fatalf("visitor decode error at row %d: got %v, want %v", key, e, want)
@@ -69,6 +71,70 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 		if _, e := s.db.Exec("DELETE FROM jobs WHERE id IN (5,90)"); e != nil {
 			t.Fatal(e)
 		}
+	}
+}
+
+// Each page of targets names the songs with the same bytes and the damaged
+// records, so that a text or a cursor hides neither.
+func TestLinkTargetsPages(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	source := Job{Source: "new.flac", SourceHash: strings.Repeat("a", 64), State: "review", Proposed: metadata()}
+	if e := s.save(&source); e != nil {
+		t.Fatal(e)
+	}
+	var all, same []int64
+	for i := range 230 {
+		m := metadata()
+		m.Tags["TITLE"], m.Tags["ALBUM"] = []string{fmt.Sprintf("Song %d", i)}, []string{"Plain"}
+		j := Job{Source: fmt.Sprintf("folder/%d.flac", i), SourceHash: source.SourceHash, State: "published", Proposed: m, Approved: &m, ApprovedSourceHash: strings.Repeat("b", 64)}
+		switch i {
+		case 3, 200:
+			j.ApprovedSourceHash = source.SourceHash
+		case 7:
+			m.Tags["ALBUM"] = []string{"虛構專輯"}
+		case 9:
+			j.Pending = &Journal{}
+		}
+		if e := s.save(&j); e != nil {
+			t.Fatal(e)
+		}
+		if j.ApprovedSourceHash == source.SourceHash {
+			same = append([]int64{j.ID}, same...)
+		}
+		if j.Pending == nil {
+			all = append([]int64{j.ID}, all...)
+		}
+	}
+	damaged := autoQueueJob(t, s, "damaged.flac")
+	damage(t, s, damaged, `{"ID":%d,"State":"published","Attempt":"invalid"}`)
+	ids := func(targets []LinkTarget) (list []int64) {
+		for _, one := range targets {
+			list = append(list, one.ID)
+		}
+		return list
+	}
+	read := func(text string) (found []int64, pages int) {
+		for at := int64(0); ; {
+			page, e := s.LinkTargets(t.Context(), source, text, at)
+			if e != nil || len(page.Found) > 100 || !reflect.DeepEqual(ids(page.Same), same) || !reflect.DeepEqual(page.Damaged, []LinkTarget{{ID: damaged.ID, Source: damaged.Source}}) {
+				t.Fatalf("text %q from %d: %d found, same %v, damaged %v, %v", text, at, len(page.Found), ids(page.Same), page.Damaged, e)
+			}
+			found, pages = append(found, ids(page.Found)...), pages+1
+			if at = page.Next; at == 0 {
+				return found, pages
+			}
+		}
+	}
+	for text, want := range map[string][]int64{"": all, "FOLDER/": all, "虚构专辑": {source.ID + 8}, "none": nil} {
+		if found, pages := read(text); !reflect.DeepEqual(found, want) || pages != max(1, (len(want)+99)/100) {
+			t.Errorf("text %q: %d songs on %d pages, want %d", text, len(found), pages, len(want))
+		}
+	}
+	// A source without a complete digest has no song with the same bytes.
+	source.SourceHash = ""
+	if page, e := s.LinkTargets(t.Context(), source, "", 0); e != nil || page.Same != nil {
+		t.Errorf("no digest: %v, %v", ids(page.Same), e)
 	}
 }
 

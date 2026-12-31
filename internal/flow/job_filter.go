@@ -68,7 +68,7 @@ func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, er
 	}
 	query, args := "SELECT id, source, "+tags+", "+lyrics+" FROM jobs", []any(nil)
 	if filter.State != "" {
-		// Both terms use an index. A song on hold keeps its saved state.
+		// All terms use an index. A song on hold keeps its saved state.
 		first, second := filter.State, filter.State
 		switch filter.State {
 		case StateSearching:
@@ -78,6 +78,9 @@ func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, er
 		}
 		query += " WHERE " + savedState + " IN (?, ?) OR id IN (SELECT job FROM edition_capacity_holds)"
 		args = []any{first, second}
+		if filter.State == "held" {
+			query += " OR id IN (SELECT job FROM review_list WHERE waiting IS NULL)" // the damaged records
+		}
 	}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -96,8 +99,10 @@ func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, er
 			return nil, err
 		}
 		if filter.Lyrics {
-			var j Job
-			if timed == nil || unmarshalJob(timed, &j) != nil || !j.TimedLyricsPossible() {
+			if timed == nil {
+				continue
+			}
+			if j, err := decodeJob(id, string(timed)); err != nil || !j.TimedLyricsPossible() {
 				continue
 			}
 		}

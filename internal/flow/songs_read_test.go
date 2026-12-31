@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -88,6 +89,24 @@ func songLibrary(t *testing.T, s *Store) {
 			t.Fatal(err)
 		}
 	})
+	for i, body := range damagedRecords {
+		damage(t, s, autoQueueJob(t, s, fmt.Sprintf("damaged-%d.flac", i)), body)
+	}
+}
+
+// damagedRecords are saved records that the app cannot read: one in review, one
+// published with the identifier of another song, and one without any state.
+var damagedRecords = []string{`{"ID":%d,"State":"review","Attempt":"invalid"}`, `{"ID":9%d,"State":"published"}`, `{`}
+
+// damage saves the record as another program would, without a hold.
+func damage(t *testing.T, s *Store, j Job, body string) {
+	t.Helper()
+	if strings.Contains(body, "%d") {
+		body = fmt.Sprintf(body, j.ID)
+	}
+	if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=?", body, j.ID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // songList reads all pages of a list.
@@ -115,10 +134,10 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 	defer func() { s.Close() }()
 	songLibrary(t, s)
 	want := map[bool]SongCounts{
-		true: {Total: 49, States: map[string]int{"held": 2, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, StateSearching: 4, "review": 16},
+		true: {Total: 52, States: map[string]int{"held": 5, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, StateSearching: 4, "review": 16},
 			Reasons: map[string]int{ReasonReady: 4, ReasonDiffers: 2, ReasonManual: 6, ReasonStopped: 4}},
 		// Nothing searches now, and a search that did not finish has no result.
-		false: {Total: 49, States: map[string]int{"held": 2, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, "review": 20},
+		false: {Total: 52, States: map[string]int{"held": 5, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, "review": 20},
 			Reasons: map[string]int{ReasonReady: 6, ReasonDiffers: 2, ReasonManual: 12}},
 	}
 	check := func(enabled bool) {
@@ -159,6 +178,7 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 		groups := map[string]int{}
 		_, total, matching, warned, err := s.VisitReviewWarnings(0, false, func(item ReviewListItem) {
 			switch {
+			case item.Damaged: // No number counts it.
 			case item.MatchDiffers != "":
 				groups[ReasonDiffers]++
 			case item.MatchState == "matched", item.MatchState == "kept":
@@ -209,6 +229,56 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 	want[false].States["queued"] += want[false].States["active"]
 	delete(want[false].States, "active")
 	check(false)
+}
+
+// A damaged record is a song on hold for the pages. The readers that decide
+// about more than a list still refuse it.
+func TestDamagedRecordIsOnHoldForThePages(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	waiting := autoQueueJob(t, s, "waiting.flac")
+	want := map[int64]string{}
+	for i, body := range damagedRecords {
+		j := autoQueueJob(t, s, fmt.Sprintf("damaged-%d.flac", i))
+		damage(t, s, j, body)
+		want[j.ID] = j.Source
+	}
+	if err := s.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"", "damaged"} {
+		got := map[int64]string{}
+		if _, _, _, err := s.VisitSongs(t.Context(), 0, JobFilter{State: "held", Text: text}, func(j Job, _, _, state, reason string) {
+			got[j.ID] = j.Source
+			if !j.Damaged || j.State != "held" || state != "held" || reason != "" || j.Message != DamagedMessage {
+				t.Errorf("text %q: %+v in state %s, reason %s", text, j, state, reason)
+			}
+		}); err != nil || !maps.Equal(got, want) {
+			t.Errorf("text %q: %v, %v", text, got, err)
+		}
+	}
+	for at, damaged := range map[int64]map[int64]string{0: want, waiting.ID: {}} {
+		got, listed := map[int64]string{}, []int64{}
+		_, total, matching, warned, err := s.VisitReviewWarnings(at, false, func(item ReviewListItem) {
+			if item.Damaged {
+				got[item.ID] = item.Source
+			} else {
+				listed = append(listed, item.ID)
+			}
+		})
+		if err != nil || !maps.Equal(got, damaged) || !slices.Equal(listed, []int64{waiting.ID}) || total != 1 || matching != 0 || warned != 0 {
+			t.Errorf("Review from %d: damaged %v, songs %v, numbers %d, %d, %d, %v", at, got, listed, total, matching, warned, err)
+		}
+	}
+	if id, err := s.NextReviewID(t.Context(), 0); err != nil || id != waiting.ID {
+		t.Errorf("next review %d, %v", id, err)
+	}
+	if err := s.VisitJobs(func(Job, string) {}); err == nil {
+		t.Error("VisitJobs hides a damaged record")
+	}
+	if _, err := s.VisitJobsPage(0, func(Job, string, string) {}); err == nil {
+		t.Error("VisitJobsPage hides a damaged record")
+	}
 }
 
 // A list and its number stay equal while other work changes the songs.

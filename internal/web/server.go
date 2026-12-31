@@ -407,11 +407,11 @@ type Page struct {
 	Blocked      string
 	RecoveryTags []string
 	LyricPolicy  flow.LyricPolicyPreview
-	// Targets are the published tracks a reviewed track can be linked to;
+	// LinkTargets are the published songs that a reviewed song can be linked to;
 	// Target is the one compared on the link page.
-	Targets   []flow.LinkTarget
-	LinkError string
-	Target    flow.Job
+	LinkTargets flow.LinkTargetPage
+	Target      flow.Job
+	DamagedRows []jobRow // saved records that the app cannot read
 	// Identity compares the saved approval with a changed source; Corrections
 	// are the saved manual corrections that can carry to a different identity,
 	// and Carry the ones selected in a rejected request.
@@ -493,7 +493,12 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "fileSize": fileSize, "lyricFileName": lyricFileName, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "songView": newSongView, "approvalMode": approvalMode, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel, "pageName": pageName, "sum": func(a, b int) int { return a + b },
+	}, "humanize": humanize, "fileSize": fileSize, "lyricFileName": lyricFileName, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "songView": newSongView, "approvalMode": approvalMode, "jobURL": jobURL, "slug": slug, "linkTarget": func(job int64, t flow.LinkTarget) any {
+		return struct {
+			Job int64
+			flow.LinkTarget
+		}{job, t}
+	}, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel, "pageName": pageName, "sum": func(a, b int) int { return a + b },
 		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
@@ -559,6 +564,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("GET /scan-recovery", s.auth(s.scanRecovery))
 	mux.HandleFunc("POST /scan-recovery", s.auth(s.acknowledgeScanRecovery))
 	mux.HandleFunc("GET /link", s.auth(s.linkPage))
+	mux.HandleFunc("GET /link/choose", s.auth(s.linkChoosePage))
 	mux.HandleFunc("POST /link", s.auth(s.link))
 	mux.HandleFunc("GET /link/cancel", s.auth(s.cancelLinkPage))
 	mux.HandleFunc("POST /link/cancel", s.auth(s.cancelLink))
@@ -1739,6 +1745,10 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 		p.OnlyWarnings = query.Get("warnings") == "1"
 		p.JobNext, p.ReviewTotal, p.ReviewMatching, p.ReviewWarned, err = s.store.VisitReviewWarnings(p.JobCursor, p.OnlyWarnings, func(item flow.ReviewListItem) {
+			if item.Damaged {
+				p.DamagedRows = append(p.DamagedRows, jobRow{ID: item.ID, Source: item.Source})
+				return
+			}
 			row := jobRow{
 				ID: item.ID, State: "review", Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
 				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album}, MatchDiffers: item.MatchDiffers,
@@ -1792,18 +1802,6 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		if previewDraft != nil {
 			p.Note = previewDraft[flow.NoteField]
 			p.Store, p.By = p.Job.SearchVariantPreview.Store, p.Job.SearchVariantPreview.By
-		}
-		if p.Job.CanLinkSource() == nil {
-			targets, err := s.store.LinkTargets()
-			if err != nil {
-				p.LinkError = "Cannot read published tracks for linking. Other review actions are still available."
-			} else {
-				for _, target := range targets {
-					if target.ID != p.Job.ID {
-						p.Targets = append(p.Targets, target)
-					}
-				}
-			}
 		}
 	}
 	s.render(w, p, 200, "")
@@ -3058,6 +3056,33 @@ func (s *Server) releaseOutputs(w http.ResponseWriter, r *http.Request, csrf str
 		return
 	}
 	http.Redirect(w, r, jobURLWithNotice(n, "Ownership released. The files remain in place."), http.StatusSeeOther)
+}
+
+// CanLink reports that this song can take over a published song.
+func (p Page) CanLink() bool { return p.Job.CanLinkSource() == nil }
+
+// linkChoosePage lists the published songs that a reviewed song can take over.
+func (s *Server) linkChoosePage(w http.ResponseWriter, r *http.Request, csrf string) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	n, idErr := id(r)
+	at, atErr := jobsCursor(query)
+	filter, textErr := jobFilter(url.Values{"q": query["q"]})
+	if err = cmp.Or(err, idErr, atErr, textErr); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	p := Page{Title: "Find a published song", CSRF: csrf, JobCursor: at, JobFilter: filter}
+	if p.Job, err = s.store.Get(n); err != nil {
+		jobReadError(w, r, err)
+		return
+	}
+	if err = p.Job.CanLinkSource(); err != nil {
+		p.Blocked = humanize(err.Error())
+	} else if p.LinkTargets, err = s.store.LinkTargets(r.Context(), p.Job, filter.Text, at); err != nil {
+		http.Error(w, "Cannot read the published songs.", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, p, http.StatusOK, "")
 }
 
 // linkView compares a reviewed track with a published track and observes the

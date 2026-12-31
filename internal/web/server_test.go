@@ -600,12 +600,12 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 		`{"ID":1,"Source":"new.flac","State":"review","SourceHash":"new","Proposed":{"Tags":{"TITLE":["New review"]}}}`,
 		`{"ID":2,"Source":"old/<approved>.flac","State":"published","Approved":{"Tags":{"TITLE":["<Saved>","A & B"]}},"Proposed":{"Tags":{"TITLE":["Not approved"]}}}`,
 		`{"ID":3,"Source":"old/<fallback>.part.flac","State":"published","Approved":{}}`,
-		`{"ID":40,"Source":"old/proposed.flac","State":"published","Proposed":{"Tags":{"TITLE":["<Imported>","Second"]}},"Draft":{"TITLE":"Do not use draft"}}`,
+		`{"ID":4,"Source":"old/proposed.flac","State":"published","Proposed":{"Tags":{"TITLE":["<Imported>","Second"]}},"Draft":{"TITLE":"Do not use draft"}}`,
 		`{"ID":5,"Source":"old/empty-approved.flac","State":"published","Approved":{},"Proposed":{"Tags":{"TITLE":["Do not use proposed"]}}}`,
 		`{"ID":6,"Source":"pending.flac","State":"published","Approved":{},"Pending":{}}`,
 		`{"ID":7,"Source":"skipped.flac","State":"skipped"}`,
-		// List accepts body identifiers that differ from row keys. Self
-		// exclusion must still use the decoded identifier, not the row key.
+		// A record with the identifier of another song is damaged. A link to it
+		// would open the other song.
 		`{"ID":1,"Source":"self.flac","State":"published","Approved":{}}`,
 		`{"ID":9,"Source":"other.flac","State":"review","Proposed":{"Tags":{"TITLE":["Other review"]}}}`,
 	}
@@ -641,15 +641,27 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 	if w := request("POST", "/login", url.Values{"password": {"synthetic-password-for-tests"}, "csrf": {token[1]}}); w.Code != 303 {
 		t.Fatal("sign-in failed", w.Code)
 	}
-	selectPattern := regexp.MustCompile(`<select[^>]* id="target"[^>]*>(.*?)</select>`)
-	w := request("GET", "/review?id=1", nil)
-	options := selectPattern.FindStringSubmatch(w.Body.String())
-	want := `<option value="">Choose a published track</option>` +
-		`<option value="5">empty-approved · old/empty-approved.flac</option>` +
-		`<option value="3">&lt;fallback&gt;.part · old/&lt;fallback&gt;.part.flac</option>` +
-		`<option value="2">&lt;Saved&gt; / A &amp; B · old/&lt;approved&gt;.flac</option>`
-	if w.Code != 200 || len(options) != 2 || options[1] != want {
-		t.Fatalf("target options: status %d, got %q, want %q", w.Code, options, want)
+	targetPattern := regexp.MustCompile(`href="/link\?id=1&amp;target=(\d+)"`)
+	const choose = `href="/link/choose?id=1"`
+	targets := func() (status int, page string, list []string) {
+		w := request("GET", "/link/choose?id=1", nil)
+		for _, m := range targetPattern.FindAllStringSubmatch(w.Body.String(), -1) {
+			list = append(list, m[1])
+		}
+		return w.Code, w.Body.String(), list
+	}
+	want := []string{"5", "3", "2"}
+	status, page, list := targets()
+	if status != 200 || !slices.Equal(list, want) || strings.Contains(page, "Do not use") || strings.Contains(page, "Imported") {
+		t.Fatalf("targets: status %d, got %q, want %q", status, list, want)
+	}
+	for _, text := range []string{">empty-approved<", ">old/empty-approved.flac<", ">&lt;fallback&gt;.part<", ">old/&lt;fallback&gt;.part.flac<", ">&lt;Saved&gt; / A &amp; B<", ">old/&lt;approved&gt;.flac<", "They may have changed since then. Review the recording and edition before linking."} {
+		if !strings.Contains(page, text) {
+			t.Errorf("the list of targets lost %q", text)
+		}
+	}
+	if !strings.Contains(request("GET", "/review?id=1", nil).Body.String(), choose) {
+		t.Fatal("Review does not lead to the targets")
 	}
 	validHash := strings.Repeat("a", 64)
 	for _, tc := range []struct {
@@ -669,17 +681,12 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 			setBody(1, bodies[0][:len(bodies[0])-1]+`,"SourceHash":`+strconv.Quote(tc.sourceHash)+`}`)
 			setBody(5, bodies[4][:len(bodies[4])-1]+`,"SourceHash":"different current source","ApprovedSourceHash":`+strconv.Quote(tc.approvedHash)+`}`)
 			setBody(2, bodies[1][:len(bodies[1])-1]+`,"SourceHash":`+strconv.Quote(tc.sourceHash)+`,"ApprovedSourceHash":"different approved source"}`)
-			w := request("GET", "/review?id=1", nil)
-			options := selectPattern.FindStringSubmatch(w.Body.String())
 			expected := want
-			if tc.match {
-				expected = strings.Replace(expected, `old/empty-approved.flac</option>`, `old/empty-approved.flac · Saved bytes match</option>`, 1)
+			if tc.match { // The song also stands above the list.
+				expected = append([]string{"5"}, want...)
 			}
-			if w.Code != 200 || len(options) != 2 || options[1] != expected {
-				t.Fatalf("target options: status %d, got %q, want %q", w.Code, options, expected)
-			}
-			if !strings.Contains(w.Body.String(), "They may have changed since then. Review the recording and edition before linking.") {
-				t.Fatal("missing saved digest limitation")
+			if status, page, list := targets(); status != 200 || !slices.Equal(list, expected) || strings.Contains(page, "Same saved bytes") != tc.match {
+				t.Fatalf("targets: status %d, got %q, want %q", status, list, expected)
 			}
 		})
 	}
@@ -688,10 +695,8 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 	setBody(5, bodies[4])
 	for _, state := range []string{"held", "queued", "active", "review", "replaced", "unknown"} {
 		setBody(7, strings.Replace(bodies[6], "skipped", state, -1))
-		w := request("GET", "/review?id=1", nil)
-		options := selectPattern.FindStringSubmatch(w.Body.String())
-		if w.Code != 200 || len(options) != 2 || options[1] != want {
-			t.Fatal("ineligible target changed the options", state, w.Code)
+		if status, _, list := targets(); status != 200 || !slices.Equal(list, want) {
+			t.Fatal("ineligible target changed the list", state, status, list)
 		}
 	}
 	setBody(7, bodies[6])
@@ -699,31 +704,37 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			setBody(1, bodies[0][:len(bodies[0])-1]+","+change+"}")
 			w := request("GET", "/review?id=1", nil)
-			if w.Code != 200 || selectPattern.MatchString(w.Body.String()) {
-				t.Fatal("ineligible source offered link targets", w.Code)
+			if status, _, list := targets(); w.Code != 200 || strings.Contains(w.Body.String(), choose) || status != 200 || list != nil {
+				t.Fatal("ineligible source offered link targets", w.Code, status, list)
 			}
 		})
 	}
 	// An incomplete journal is protected evidence; the detail read refuses it.
 	setBody(1, bodies[0][:len(bodies[0])-1]+`,"Pending":{}}`)
-	if w := request("GET", "/review?id=1", nil); w.Code != http.StatusInternalServerError || selectPattern.MatchString(w.Body.String()) {
+	if w := request("GET", "/review?id=1", nil); w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), choose) {
 		t.Fatal("unsupported journal was exposed to link review", w.Code)
 	}
+	if status, _, list := targets(); status != http.StatusInternalServerError || list != nil {
+		t.Fatal("unsupported journal was exposed to the targets", status)
+	}
 	setBody(1, bodies[0])
-	w = request("GET", "/review", nil)
+	w := request("GET", "/review", nil)
 	page = w.Body.String()
 	newer, older := strings.Index(page, "Other review"), strings.Index(page, "New review")
-	if w.Code != 200 || newer < 0 || older < newer || strings.Contains(page, "&lt;Saved&gt;") || selectPattern.MatchString(page) {
+	if w.Code != 200 || newer < 0 || older < newer || strings.Contains(page, "&lt;Saved&gt;") || strings.Contains(page, choose) {
 		t.Fatal("Review list changed its rows or order", w.Code)
 	}
 	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"review","Retry":{"Due":"invalid"}}`} {
 		setBody(9, corrupt)
 		w := request("GET", "/review?id=1", nil)
 		page := w.Body.String()
-		if w.Code != 200 || !strings.Contains(page, "Cannot read published tracks for linking") || !strings.Contains(page, "New review") || selectPattern.MatchString(page) {
-			t.Fatalf("link read error did not stay local to the selector: %d %s", w.Code, page)
+		if w.Code != 200 || !strings.Contains(page, "New review") || !strings.Contains(page, choose) {
+			t.Fatalf("a damaged record changed another review: %d %s", w.Code, page)
 		}
-		for path, status := range map[string]int{"/review?id=invalid": 400, "/review?id=0": 400, "/review?id=9999": 404, "/review": 500} {
+		if status, _, list := targets(); status != 200 || !slices.Equal(list, want) {
+			t.Fatal("a damaged record changed the targets", status, list)
+		}
+		for path, status := range map[string]int{"/review?id=invalid": 400, "/review?id=0": 400, "/review?id=9999": 404, "/review": 200} {
 			if w := request("GET", path, nil); w.Code != status {
 				t.Fatalf("unrelated saved row changed status at %s: %d", path, w.Code)
 			}
@@ -820,7 +831,7 @@ func TestRetainOutputsNeedsConsent(t *testing.T) {
 	if _, e = store.Scan(t.Context()); e != nil {
 		t.Fatal(e)
 	}
-	if page = request("GET", "/review?id=2", nil).Body.String(); !strings.Contains(page, `<option value="1">`) {
+	if page = request("GET", "/link/choose?id=2", nil).Body.String(); !strings.Contains(page, `href="/link?id=2&amp;target=1"`) {
 		t.Fatal("published track not offered for linking")
 	}
 	page = request("GET", "/link?id=2&target=1", nil).Body.String()

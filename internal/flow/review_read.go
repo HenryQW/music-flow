@@ -232,6 +232,7 @@ type ReviewListItem struct {
 	SavedInitial                  bool     `json:",omitempty"`
 	Refused                       []string `json:",omitempty"` // the recordings that a person refused as the match
 	Message                       *string  `json:",omitempty"`
+	Damaged                       bool     `json:"-"` // Only ID and Source are known. It is not in Review.
 }
 
 const importReviewMessage = "Import completion is not established. Confirm completed import, recording, edition, original credits and track position before approval."
@@ -362,11 +363,8 @@ func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, e
 			return 0, err
 		}
 		if !waiting.Valid {
-			var j Job
-			if err := unmarshalJob(body, &j); err != nil {
-				return 0, err
-			}
-			if j.State != "review" {
+			j, err := decodeJob(id, string(body))
+			if err != nil || j.State != "review" { // Songs shows a damaged record.
 				continue
 			}
 			if enabled && autoMatchHidden(j, token.String, status.String, stopped.Bool) {
@@ -438,7 +436,8 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 }
 
 // VisitReviewWarnings is VisitReviewList that also counts the tracks with a match
-// warning, and shows only these on request.
+// warning, and shows only these on request. Before the tracks of the first page
+// it visits up to 100 damaged records without a hold. No number counts them.
 func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListItem)) (next int64, total, matching, warned int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -452,7 +451,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 		}
 	}
 	// One read snapshot supplies the page. It decodes entries that changed after
-	// the refresh, so a corrupt job without a hold still fails the list as List does.
+	// the refresh, and the damaged records.
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, 0, 0, 0, err
@@ -488,6 +487,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 		item *ReviewListItem // nil for a validated entry
 	}
 	var changed []entry
+	damaged := 0
 	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job), CASE WHEN a.status IN ('matched','kept') THEN a.body END, ` + savedMatchInputs + ` FROM jobs j JOIN review_list r ON r.job=j.id
  LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IS NULL ORDER BY r.job DESC`)
 	if err != nil {
@@ -507,13 +507,13 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 		if err := rows.Scan(&id, &body, &m.token, &m.status, &m.stopped, &source, &m.witness, &held, &m.body, &m.inputs); err != nil {
 			return 0, 0, 0, 0, err
 		}
-		var j Job
-		err := unmarshalJob(body, &j)
-		if held && (err != nil || j.ID != id) {
-			continue // Jobs shows it. A wrong saved ID would open another job here.
-		}
-		if err != nil {
-			return 0, 0, 0, 0, err
+		j, err := decodeJob(id, string(body))
+		if err != nil { // Songs shows it. A wrong saved ID would open another job here.
+			if !held && at == 0 && damaged < 100 {
+				damaged++
+				visit(ReviewListItem{ID: id, Source: source, Damaged: true})
+			}
+			continue
 		}
 		if j.State != "review" {
 			continue
@@ -524,7 +524,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 			}
 			continue
 		}
-		w := matchWarning(m.token.String, m.body, func() (Job, bool) { return j, j.ID == id && j.Source == source })
+		w := matchWarning(m.token.String, m.body, func() (Job, bool) { return j, j.Source == source })
 		if w.warning != "" {
 			warned++
 		} else if only {
@@ -533,7 +533,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 		total++
 		if (at == 0 || id <= at) && len(changed) <= 100 {
 			item := reviewListItem(&j)
-			if autoMatchEligible(j) && j.ID == id && j.Source == source {
+			if autoMatchEligible(j) && j.Source == source {
 				item.MatchState = s.matchState(&j, enabled, source, m)
 			}
 			compared(&item, w)

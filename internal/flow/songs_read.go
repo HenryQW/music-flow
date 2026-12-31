@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"math"
 	"slices"
 )
@@ -16,6 +17,10 @@ const (
 	StateSearching = "searching"
 	StateWork      = "work"
 )
+
+// DamagedMessage stands at a song whose saved record the app cannot read. Without
+// a capacity hold, no other message names the damage.
+const DamagedMessage = "The app cannot read the saved record of this song. It changed nothing in the record. Keep a copy of the database before you repair or replace the record."
 
 // ReviewReasons says why a song waits for a person, in the order of the pages.
 var ReviewReasons = []string{ReasonReady, ReasonDiffers, ReasonManual, ReasonStopped, ReasonBatch}
@@ -136,7 +141,7 @@ func (s *Store) VisitSongs(ctx context.Context, at int64, filter JobFilter, visi
 		return 0, 0, counts, err
 	}
 	i := 0
-	_, err = s.visitJobsUsing(tx, 0, 0, string(only), func(j Job, stage, matchState string) {
+	_, err = s.visitJobsUsing(tx, 0, 0, string(only), true, func(j Job, stage, matchState string) {
 		p := shown[page[i]] // Both lists start at the newest row key.
 		i++
 		visit(j, stage, matchState, p.state, p.reason)
@@ -145,6 +150,14 @@ func (s *Store) VisitSongs(ctx context.Context, at int64, filter JobFilter, visi
 		return 0, 0, counts, err
 	}
 	return next, matching, counts, tx.Commit()
+}
+
+// ListedSong reads one song as VisitSongs shows it.
+func (s *Store) ListedSong(id int64) (j Job, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err = s.visitJobsUsing(s.db, 0, 0, fmt.Sprintf("[%d]", id), true, func(found Job, _, _ string) { j = found })
+	return j, err
 }
 
 // refreshSongPlaces fills the derived Review cache in the same bounded batches as
@@ -218,14 +231,14 @@ func readSongPlaces(q songQuery) ([]songPlace, error) {
 			return nil, err
 		}
 		p.state = state
+		f, known := reviews[p.id]
 		if state == "review" {
-			f, known := reviews[p.id]
 			if p.reason = f.reason(enabled); p.reason == "" {
 				p.state = StateSearching
 			}
-			p.onReview = p.reason != "" && (known || !held[p.id])
+			p.onReview = p.reason != "" && !f.damaged && (known || !held[p.id])
 		}
-		if held[p.id] {
+		if held[p.id] || f.damaged {
 			p.state, p.reason = "held", ""
 		}
 		places = append(places, p)
@@ -242,6 +255,7 @@ type reviewFacts struct {
 	differs, refused bool
 	failed, changed  bool // The last search failed; the file has other content.
 	lost             bool // An earlier match does not fit the track any more.
+	damaged          bool // The app cannot read the record. It has no other fact.
 }
 
 // reason follows the groups of the Review page. It is empty while automatic
@@ -305,9 +319,10 @@ func readReviewPlaces(q songQuery, enabled bool) (map[int64]reviewFacts, error) 
 			f.readKept(result)
 		}
 		if body != nil {
-			var j Job
-			if unmarshalJob(body, &j) != nil || j.ID != id {
-				continue // The lists name the damaged record. It waits for a person.
+			j, err := decodeJob(id, string(body))
+			if err != nil {
+				places[id] = reviewFacts{damaged: true}
+				continue
 			}
 			f = decodedFacts(j, enabled, source.String, token.String, match, f)
 		}

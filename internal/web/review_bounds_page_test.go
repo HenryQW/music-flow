@@ -95,8 +95,9 @@ func TestReviewPagesKeepOlderTracksReachable(t *testing.T) {
 		t.Fatal(err)
 	}
 	page = f.request("GET", "/review", "", "")
-	if page.Code != 500 || page.Body.String() != "Cannot read review jobs.\n" {
-		t.Fatalf("corrupt older row returned a partial Review list, status %d", page.Code)
+	body = page.Body.String()
+	if page.Code != 200 || !strings.Contains(body, ">101 waiting<") || strings.Count(body, `href="/review?id=`) != 100 || !strings.Contains(body, ">2.flac<") || !strings.Contains(body, `href="/review?at=1"`) {
+		t.Fatalf("corrupt older row removed other tracks from Review, status %d", page.Code)
 	}
 }
 
@@ -106,8 +107,8 @@ func TestReviewOversizedPublishedLinkTargetRemainsAvailable(t *testing.T) {
 	if _, err := f.db.Exec(`INSERT INTO jobs(id,source,body) VALUES(2,?,?)`, "other", body); err != nil {
 		t.Fatal(err)
 	}
-	w := f.request("GET", "/review?id=1", "", "")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="link-compare"`) || !strings.Contains(w.Body.String(), `<option value="2">Saved target · other</option>`) {
+	w := f.request("GET", "/link/choose?id=1", "", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Saved target") || !strings.Contains(w.Body.String(), `href="/link?id=1&amp;target=2"`) {
 		t.Fatalf("oversized published target missing: status=%d", w.Code)
 	}
 	var saved string
@@ -145,14 +146,14 @@ func TestReviewOversizedStoredSourceRemainsAccessible(t *testing.T) {
 	}
 }
 
-func TestReviewOversizedJobDoesNotMaskOlderDecodeError(t *testing.T) {
+func TestReviewOversizedJobDoesNotMaskOlderDamagedRecord(t *testing.T) {
 	f := recordingIdentityWebFixtureWithTransport(t, false)
 	if _, err := f.db.Exec("INSERT INTO jobs(source,body) VALUES('invalid','{'),('large',?)", `{"State":"skipped","Message":"`+strings.Repeat("x", flow.MaxInitialRecordBytes+1)+`"}`); err != nil {
 		t.Fatal(err)
 	}
 	list := f.request("GET", "/review", "", "")
-	if list.Code != http.StatusInternalServerError || list.Body.String() != "Cannot read review jobs.\n" {
-		t.Fatalf("review list masked an older decode error: status=%d", list.Code)
+	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), ">invalid<") {
+		t.Fatalf("review list masked an older damaged record: status=%d", list.Code)
 	}
 	detail := f.request("GET", "/review?id=1", "", "")
 	if detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), "Synthetic.flac") {

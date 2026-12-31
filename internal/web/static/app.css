@@ -1115,7 +1115,7 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .fill-fields { padding: 12px var(--panel-inset); border-block-end: 1px solid var(--hairline); }
 .fill-fields > * + * { margin-block-start: 8px; }
 #review-matching { margin-block-end: var(--section-gap); }
-.content > .items-cards + h2, .content > section + h2, .content > section + section:not(.panel) > h2:first-child, .content > .track-links + .history { margin-block-start: var(--section-gap); }
+.content > .items-cards + h2, .content > section + h2, .content > section + section:not(.panel) > h2:first-child, .content > .track-links + .history, #link-same, #link-found { margin-block-start: var(--section-gap); }
 
 /* Find a song. */
 .job-search { margin-block-end: var(--section-gap); }

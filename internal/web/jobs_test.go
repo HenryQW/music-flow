@@ -71,7 +71,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 		`"State":"published","Proposed":{}`,
 	}
 	for i, body := range bodies {
-		body = fmt.Sprintf(`{"ID":%d,"Revision":7,"Source":"folder/<track-%d>.flac","Message":"message <%d>","Proposed":{"Tags":{"TITLE":["Imported"],"ARTIST":["Imported artist"],"ALBUM":["Imported album"]}},%s}`, 100-i, i, i, body)
+		body = fmt.Sprintf(`{"ID":%d,"Revision":7,"Source":"folder/<track-%d>.flac","Message":"message <%d>","Proposed":{"Tags":{"TITLE":["Imported"],"ARTIST":["Imported artist"],"ALBUM":["Imported album"]}},%s}`, i+1, i, i, body)
 		if _, e := db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", i+1, strconv.Itoa(i), body); e != nil {
 			t.Fatal(e)
 		}
@@ -235,26 +235,45 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 	if _, e := db.Exec("UPDATE edition_capacity_holds SET body_hash=? WHERE job=101", fmt.Sprintf("%x", digest)); e != nil {
 		t.Fatal(e)
 	}
-	// Corrupt the oldest record: all newer rows are decoded first, but none
-	// may escape in a partial successful response. Non-display fields count.
+	// Corrupt the oldest record. The page names it without an action and keeps
+	// all other rows. Non-display fields count.
 	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"replaced","Retry":{"Due":"invalid"}}`} {
 		if _, e := db.Exec("UPDATE jobs SET body=? WHERE id=1", corrupt); e != nil {
 			t.Fatal(e)
 		}
-		_, want := store.List()
-		p, got := (&Server{store: store}).jobPage("unused", 0)
-		if want == nil || got == nil || got.Error() != want.Error() || len(p.JobRows) != 0 || len(p.Jobs) != 0 {
-			t.Fatalf("full-record error changed or retained partial results: got %v, want %v", got, want)
+		if _, e := store.List(); e == nil {
+			t.Fatal("the complete read hides a damaged record")
 		}
 		for _, partial := range []bool{false, true} {
 			w := request("GET", "/jobs?reports=2", nil, partial)
-			body := w.Body.String()
-			if w.Code != 500 || !strings.Contains(body, "Cannot read jobs.") || !strings.Contains(body, "ownership is unknown") || len(rowPattern.FindAllStringSubmatch(body, -1)) != 0 {
-				t.Fatalf("malformed unrelated job: status %d, body %q", w.Code, body)
+			rows := rowPattern.FindAllStringSubmatch(w.Body.String(), -1)
+			if w.Code != 200 || len(rows) != len(jobs)+1 {
+				t.Fatalf("damaged record: status %d, %d rows, want %d", w.Code, len(rows), len(jobs)+1)
 			}
-			if partial && !strings.Contains(body, `hx-get="/jobs?reports=2"`) {
-				t.Fatalf("error retry lost report page: %s", body)
+			for _, row := range rows {
+				if damaged := strings.Contains(row[2], "cannot read the saved record"); damaged != (row[1] == "1") || damaged && regexp.MustCompile(`id="job-1-(?:history|outputs|retry|archive|skip|review)"`).MatchString(row[2]) {
+					t.Fatalf("job %s: damaged %t, or it has an action", row[1], damaged)
+				}
 			}
+		}
+	}
+	// A failed read of the oldest row: all newer rows are read first, but none
+	// may escape in a partial successful response.
+	if _, e := db.Exec(`ALTER TABLE jobs RENAME TO saved_jobs;
+CREATE VIEW jobs AS SELECT id, source, CASE WHEN id=1 THEN NULL ELSE body END AS body FROM saved_jobs`); e != nil {
+		t.Fatal(e)
+	}
+	if p, e := (&Server{store: store}).jobPage("unused", 0); e == nil || len(p.JobRows) != 0 || len(p.Jobs) != 0 {
+		t.Fatalf("a failed read retained partial results: %v", e)
+	}
+	for _, partial := range []bool{false, true} {
+		w := request("GET", "/jobs?reports=2", nil, partial)
+		body := w.Body.String()
+		if w.Code != 500 || !strings.Contains(body, "Cannot read jobs.") || !strings.Contains(body, "ownership is unknown") || len(rowPattern.FindAllStringSubmatch(body, -1)) != 0 {
+			t.Fatalf("failed read: status %d, body %q", w.Code, body)
+		}
+		if partial && !strings.Contains(body, `hx-get="/jobs?reports=2"`) {
+			t.Fatalf("error retry lost report page: %s", body)
 		}
 	}
 }
@@ -381,15 +400,16 @@ INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Re
 		t.Fatal(err)
 	}
 	check("/jobs", 100, 206)
-	bad := request("GET", "/jobs?reports=2&at=6", nil, true)
-	if bad.Code != http.StatusInternalServerError || !strings.Contains(bad.Body.String(), `hx-get="/jobs?reports=2&amp;at=6"`) {
-		t.Fatal("failed refresh lost a page cursor", bad.Code)
-	}
+	check("/jobs?reports=2&at=6", 3, 6) // The page names a damaged record.
 
-	// A malformed body catches decoding. A NULL projection catches reading it into a string.
+	// A NULL projection catches reading the body into a string.
 	if _, err = db.Exec(`ALTER TABLE jobs RENAME TO saved_jobs;
 CREATE VIEW jobs AS SELECT id, source, CASE WHEN id=6 THEN NULL ELSE body END AS body FROM saved_jobs`); err != nil {
 		t.Fatal(err)
+	}
+	bad := request("GET", "/jobs?reports=2&at=6", nil, true)
+	if bad.Code != http.StatusInternalServerError || !strings.Contains(bad.Body.String(), `hx-get="/jobs?reports=2&amp;at=6"`) {
+		t.Fatal("failed refresh lost a page cursor", bad.Code)
 	}
 	if first = check("/jobs", 100, 206); !strings.Contains(first, `href="/jobs?reports=1&amp;at=6#jobs-title"`) {
 		t.Fatal("first page lost the lookahead key")
