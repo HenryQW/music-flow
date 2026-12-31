@@ -406,7 +406,7 @@
 {{if .MatchedRows}}<section aria-labelledby="matched-title"><h2 id="matched-title">Matched recordings awaiting processing approval</h2>
 {{template "review-items" .MatchedRows}}</section>{{end}}
 {{if .InterruptedRows}}<section aria-labelledby="interrupted-matches"><h2 id="interrupted-matches">Interrupted catalogue searches</h2>
-<p>Check the source or provider. Restart automatic matching in Settings to retry interrupted searches. An earlier match stays on the page of its track until a new search succeeds.</p>
+<p>Check the source or provider first. Then open a track and choose <strong>Search again</strong>. To start all interrupted searches again, stop and start automatic matching in <a href="/settings">Settings</a>. An earlier match stays on the page of its track until a new search succeeds.</p>
 {{template "review-items" .InterruptedRows}}</section>{{end}}
 {{- if .JobRows}}
 {{if or .SavedInitialRows .MatchedRows .InterruptedRows}}<h2>Tracks needing manual review</h2>{{end}}
@@ -1579,6 +1579,13 @@ a change after loading refuses the choice. */}}
   <p class="track-links">{{if $fresh}}<a href="/review?id={{.Job.ID}}#lyrics">Back to review</a>{{else}}<a href="{{jobURL .Job.ID}}">Open in Jobs</a>{{end}}<a href="/history?id={{.Job.ID}}">History</a></p>
 </section>
 <div class="approve">
+{{- if and .Job.TimedLyricsPossible (not .Blocked) (not $fresh)}}
+<section class="callout" id="timed-lyrics">{{template "icon" "info"}}<div><p><strong>Timed lyrics are possible.</strong> The approved text has time codes, but an earlier version read it as plain text. {{$timed := false}}{{range .Lyrics}}{{if and (eq .Ext ".lrc") (or .Hash .Problem)}}{{$timed = true}}{{end}}{{end}}{{if $timed}}See the .lrc file below.</p>
+{{- else}}No .lrc file is beside the source. Download the text, put the file <span class="path">{{lyricFileName .Job.Source}}</span> in the folder of the source, then <a href="/lyrics?id={{.Job.ID}}">load this page again</a>.</p>
+<div class="form-actions"><a class="btn btn-sm btn-secondary" id="timed-lyrics-download" href="/lyrics/timed?id={{.Job.ID}}" download="{{lyricFileName .Job.Source}}">Download the .lrc file</a></div>
+{{- end}}
+<details><summary>Approved text with time codes</summary><pre class="lyric-text" tabindex="0">{{.Job.Approved.Value "LYRICS"}}</pre></details></div></section>
+{{- end}}
 <div class="callout callout-warn">{{template "icon" "warning"}}<div><p>A matching filename is not evidence that the text belongs to this recording. Read each text and check it against the recording before you choose it.</p><p class="callout-sub">Only a file with the source's exact filename stem and a .lrc or .txt extension, in any letter case, in the source's folder of the read-only input, is offered. Conflicting names or an incomplete directory read block both choices. Files are read only and never changed. Permission to use the text is not checked.</p></div></div>
 <p class="track-note">{{lyricsNote .Job}}</p>
 {{- if .Blocked}}
@@ -1586,13 +1593,6 @@ a change after loading refuses the choice. */}}
 {{- else}}
 {{- if not $fresh}}
 <p class="hint">Lyric refresh of a published track: choosing a file only previews it beside the approved lyrics. A separate approval replaces the approved lyrics and queues publication; identity, other metadata and your corrections stay as approved.</p>
-{{- if .Job.TimedLyricsPossible}}
-<section class="callout" id="timed-lyrics">{{template "icon" "info"}}<div><p><strong>Timed lyrics are possible.</strong> The approved text has time codes, but an earlier version read it as plain text. {{$timed := false}}{{range .Lyrics}}{{if and (eq .Ext ".lrc") (or .Hash .Problem)}}{{$timed = true}}{{end}}{{end}}{{if $timed}}See the .lrc file below.</p>
-{{- else}}No .lrc file is beside the source. Download the text, put the file <span class="path">{{lyricFileName .Job.Source}}</span> in the folder of the source, then <a href="/lyrics?id={{.Job.ID}}">load this page again</a>.</p>
-<div class="form-actions"><a class="btn btn-sm btn-secondary" id="timed-lyrics-download" href="/lyrics/timed?id={{.Job.ID}}" download="{{lyricFileName .Job.Source}}">Download the .lrc file</a></div>
-{{- end}}
-<details><summary>Approved text with time codes</summary><pre class="lyric-text" tabindex="0">{{.Job.Approved.Value "LYRICS"}}</pre></details></div></section>
-{{- end}}
 {{if .Job.LRCLIBLyricsRefreshable}}
 <section class="panel" id="lrclib-refresh" aria-labelledby="lrclib-refresh-title">
   <h2 id="lrclib-refresh-title">Refresh approved LRCLIB lyrics</h2>
@@ -1927,6 +1927,9 @@ releases. */}}
   <p class="track-links"><a href="{{.ReleasesBack}}">Back to releases</a></p>
 </section>
 <div class="approve">
+{{- if .Blocked}}
+<div class="callout" role="status">{{template "icon" "info"}}<p>{{.Blocked}} <a href="{{.ReleasesBack}}">Back to releases</a></p></div>
+{{- end}}
 <div class="callout callout-warn">{{template "icon" "warning"}}<div><p>Associate only tracks that you confirmed are on the same exact edition, each at its listed disc and track position. One local track is enough; this does not establish a complete tracklist.</p><p class="callout-sub">A shared folder or filename, similar audio, a release group or an iTunes release is not proof. The same recording at two positions stays two tracks.</p></div></div>
 <section class="panel" aria-labelledby="compare-release-title">
   <div class="panel-head"><h2 id="compare-release-title">Comparison</h2><p>If you save this association, the compared tracks would have this coverage: {{completeness $a.Tracks}} Approved values are shown. A track without approval shows its imported tags; its first approval is checked against the release.</p></div>
@@ -1940,9 +1943,7 @@ releases. */}}
   </table></div>
 </section>
 {{template "release-arrivals" $a}}
-{{- if .Blocked}}
-<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}} <a href="{{.ReleasesBack}}">Back to releases</a></p></div>
-{{- else}}
+{{- if not .Blocked}}
 <form method="post" action="/release" class="panel approve-panel" aria-labelledby="release-form-title">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{- range .Chosen}}<input type="hidden" name="track" value="{{.}}">{{end}}

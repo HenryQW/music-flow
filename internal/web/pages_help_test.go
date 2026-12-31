@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -131,8 +132,8 @@ func TestJobsLeadToTimedLyrics(t *testing.T) {
 	if disposition := file.Header().Get("Content-Disposition"); file.Code != 200 || file.Body.String() != "[ver:v1.0]\n[00:01.00]one <b>\n[00:02.00]two\n" || !strings.HasPrefix(disposition, "attachment") || !strings.Contains(disposition, ".lrc") {
 		t.Errorf("download: %d %q %q", file.Code, disposition, file.Body.String())
 	}
-	if body := page("/lyrics?id=1"); !strings.Contains(body, `href="/lyrics/timed?id=1"`) {
-		t.Error("the page has no download")
+	if body := page("/lyrics?id=1"); !strings.Contains(body, `href="/lyrics/timed?id=1"`) || strings.Index(body, `id="timed-lyrics-download"`) > strings.Index(body, "A matching filename is not evidence") {
+		t.Error("the page has no download at its start")
 	}
 	if w := f.request("GET", "/lyrics/timed?id=99", "", ""); w.Code != http.StatusNotFound {
 		t.Error("download of a missing track", w.Code)
@@ -174,5 +175,48 @@ func TestStoppedIntakeModeIsTheSameOnBothPages(t *testing.T) {
 		if body := f.request("GET", path, "", "").Body.String(); !strings.Contains(body, "Dry-run stopped: the rules changed") {
 			t.Errorf("%s hides that the dry-run stopped", path)
 		}
+	}
+}
+
+// Without a filter, the page goes to the row of an action. The row must say what
+// the action did, because it is in another group then.
+func TestJobsSayWhatAnActionDid(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	csrf := f.form(t).Get("csrf")
+	act := func(action, want string) {
+		t.Helper()
+		j, err := f.store.Get(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := f.request("POST", "/action", url.Values{"csrf": {csrf}, "id": {"1"}, "revision": {strconv.Itoa(j.Revision)}, "action": {action}}.Encode(), "")
+		target, err := url.Parse(w.Header().Get("Location"))
+		if err != nil || w.Code != http.StatusSeeOther || target.Fragment != "job-1" {
+			t.Fatal(action, w.Code, target, err, w.Body.String())
+		}
+		body := f.request("GET", target.RequestURI(), "", "").Body.String()
+		if strings.Count(body, want) != 1 || strings.Index(body, want) < strings.Index(body, `id="job-1"`) {
+			t.Errorf("%s: the row does not say %q", action, want)
+		}
+	}
+	act("skip", "Track skipped.")
+	act("review", "Track returned to Review.")
+	for action, state := range map[string]string{"skip": "review", "rebuild": "published", "retry": "failed", "cancel": "queued"} {
+		if actionNotice(action, state) == "" {
+			t.Errorf("no message after %s", action)
+		}
+	}
+	// The check of a skipped source queues nothing.
+	if got := actionNotice("retry", "skipped"); strings.Contains(got, "queued again") {
+		t.Error(got)
+	}
+}
+
+// The answer to a choice without a track stands before the long explanations.
+func TestReleaseAnswerStandsFirst(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	body := f.request("GET", "/release", "", "").Body.String()
+	if i, k := strings.Index(body, `<div class="callout" role="status">`), strings.Index(body, "Associate only tracks that you confirmed"); i < 0 || k < i {
+		t.Errorf("the answer is at %d, the explanation at %d", i, k)
 	}
 }

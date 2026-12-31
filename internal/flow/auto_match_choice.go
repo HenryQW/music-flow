@@ -38,7 +38,7 @@ func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchRes
 		return nil, nil
 	}
 	s.mu.Lock()
-	searches, _, err := s.savedAutoMatchSearches(j)
+	searches, err := s.savedAutoMatchSearches(j)
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -48,8 +48,8 @@ func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchRes
 		c := AutoMatchChoice{Key: key, Title: result.Names[key]}
 		c.Provider, _, _ = strings.Cut(key, ":")
 		if i := savedCandidate(searches, key); i >= 0 {
-			c.describe(searches[i])
-			c.Usable = j.canUseAutoMatch(searches[i], key)
+			c.describe(searches[i].AutoMatchSearch)
+			c.Usable = j.canUseAutoMatch(searches[i].AutoMatchSearch, key)
 		}
 		if id, ok := strings.CutPrefix(key, "MusicBrainz:"); ok && mbid.MatchString(id) {
 			c.Link = RecordingSearchResult{ID: id}.Link()
@@ -164,8 +164,8 @@ func (c *AutoMatchChoice) ofRecording(r RecordingSearchResult) {
 }
 
 // savedCandidate returns the first saved list that holds the candidate one time.
-func savedCandidate(searches []AutoMatchSearch, key string) int {
-	return slices.IndexFunc(searches, func(search AutoMatchSearch) bool {
+func savedCandidate(searches []savedSearch, key string) int {
+	return slices.IndexFunc(searches, func(search savedSearch) bool {
 		if search.Failure != "" {
 			return false
 		}
@@ -200,27 +200,44 @@ func (j Job) canUseAutoMatch(search AutoMatchSearch, key string) bool {
 	return false
 }
 
-// savedAutoMatchSearches returns the provider lists of the latest search of this
-// source version with the present matching inputs. Hold s.mu.
-func (s *Store) savedAutoMatchSearches(j Job) ([]AutoMatchSearch, time.Time, error) {
-	var raw []byte
-	var at int64
-	err := s.db.QueryRow(`SELECT at,CASE WHEN octet_length(body)<=? THEN body END FROM auto_match_history
- WHERE lifetime=(SELECT id FROM job_lifetimes WHERE job=?) AND source_hash=? ORDER BY id DESC LIMIT 1`, autoMatchHistoryBytes, j.ID, j.SourceHash).Scan(&at, &raw)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && raw == nil {
-		return nil, time.Time{}, nil
+// savedSearch is one provider list and the time of its search.
+type savedSearch struct {
+	AutoMatchSearch
+	at time.Time
+}
+
+// savedAutoMatchSearches returns the provider lists of this source version with
+// the present matching inputs. Review shows the candidates of the last search or
+// those that stayed, see replaces: of the last search that finished, or else of
+// the one with the most candidates. Hold s.mu.
+func (s *Store) savedAutoMatchSearches(j Job) (searches []savedSearch, err error) {
+	if j.SourceHash == "" {
+		return nil, nil
 	}
-	if err != nil {
-		return nil, time.Time{}, err
+	var last int64
+	for _, order := range []string{"", "json_extract(text,'$.Status')<>'retry' DESC,CASE WHEN json_extract(text,'$.Status')='retry' THEN json_array_length(text,'$.Candidates') END DESC,"} {
+		var id, at int64
+		var raw []byte
+		err := s.db.QueryRow(`SELECT id,at,text FROM (SELECT id,at,CASE WHEN json_valid(CAST(body AS TEXT)) THEN CAST(body AS TEXT) ELSE '{}' END AS text FROM auto_match_history
+ WHERE lifetime=(SELECT id FROM job_lifetimes WHERE job=?) AND source_hash=? AND octet_length(body)<=?)
+ WHERE json_array_length(text,'$.Candidates')>0 AND (json_extract(text,'$.MatchingToken')=? OR json_extract(text,'$.Status')<>'matched' AND json_extract(text,'$.Inputs')=?)
+ ORDER BY `+order+`id DESC LIMIT 1`, j.ID, j.SourceHash, autoMatchHistoryBytes, autoMatchToken(j), autoMatchInputs(j)).Scan(&id, &at, &raw)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && id == last {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		var result AutoMatchResult
+		if err = json.Unmarshal(raw, &result); err != nil {
+			return nil, err
+		}
+		last = id
+		for _, search := range result.Searches {
+			searches = append(searches, savedSearch{search, time.Unix(0, at).UTC()})
+		}
 	}
-	var result AutoMatchResult
-	if err = json.Unmarshal(raw, &result); err != nil {
-		return nil, time.Time{}, err
-	}
-	if j.SourceHash == "" || result.MatchingToken == "" || result.MatchingToken != autoMatchToken(j) && !result.sameInputs(j) {
-		return nil, time.Time{}, nil
-	}
-	return result.Searches, time.Unix(0, at).UTC(), nil
+	return searches, nil
 }
 
 // UseAutoMatchCandidate chooses one candidate of the automatic search, as the
@@ -231,18 +248,18 @@ func (s *Store) UseAutoMatchCandidate(ctx context.Context, id int64, rev int, ke
 	var track int64
 	var pick string
 	j, err := s.beginReview(id, rev, draft, func(j *Job) error {
-		searches, at, err := s.savedAutoMatchSearches(*j)
+		searches, err := s.savedAutoMatchSearches(*j)
 		if err != nil {
 			return err
 		}
 		i := savedCandidate(searches, key)
-		if i < 0 || !j.canUseAutoMatch(searches[i], key) {
+		if i < 0 || !j.canUseAutoMatch(searches[i].AutoMatchSearch, key) {
 			return unavailable
 		}
 		if err = s.checkTitleSource(*j); err != nil {
 			return err
 		}
-		search := searches[i]
+		search, at := searches[i].AutoMatchSearch, searches[i].at
 		if search.Provider == "MusicBrainz" {
 			recording := strings.TrimPrefix(key, "MusicBrainz:")
 			if j.RecordingSearch == nil || !j.RecordingPickCurrent(j.RecordingSearch.ResultToken()+":"+recording) {
