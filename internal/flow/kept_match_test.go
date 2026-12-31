@@ -93,6 +93,8 @@ func TestAutoMatchSongKeepsTheWarningAboutAnotherPart(t *testing.T) {
 		{"Song, Part 2", "Song, Vol. 2", "title"},
 		// The same part, or no part to compare.
 		{"故事 二", "Story 2", ""},
+		{"第一章", "Chapter 1", ""},
+		{"第二号", "No. 2", ""},
 		{"故事二", "Story, Part II", ""},
 		{"故事 二", "Story", ""},
 		{"夏天一九九二", "Summer 1992", ""},
@@ -374,6 +376,22 @@ func TestAutoMatchStaysWhenOnlyTheFileStateChanged(t *testing.T) {
 		if got := autoQueueStatus(t, s, j.ID); got.Status != "matched" || got.Kept+got.Failed != "" || *searches != 1 {
 			t.Fatalf("%d searches, %+v", *searches, got)
 		}
+	}
+}
+
+// While matching is off, the check still says what it found.
+func TestAutoMatchNamesOtherContentWhileMatchingIsOff(t *testing.T) {
+	s, j, _, _ := matchedQueue(t)
+	if err := s.SetAutoMatchEnabled(false, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.InputPath, j.Source), []byte("other content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.autoMatchChanged = true // as after a scan, without a visit
+	runQueue(t, s, 1)
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "kept" || !got.Changed {
+		t.Fatalf("%+v", got)
 	}
 }
 

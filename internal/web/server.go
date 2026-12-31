@@ -1121,7 +1121,12 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	p.Notice = query.Get("notice")
 	// The link goes to the track of the action, so its message stands there too.
-	if acted := cmp.Or(aroundID, at); acted != 0 && p.Notice != "" {
+	// In a filtered list, at is only the first track of the page.
+	acted := aroundID
+	if acted == 0 && filter == (flow.JobFilter{}) {
+		acted = at
+	}
+	if acted != 0 && p.Notice != "" {
 		for i := range p.JobRows {
 			if p.JobRows[i].ID == acted {
 				p.JobRows[i].Notice, p.Notice = p.Notice, ""

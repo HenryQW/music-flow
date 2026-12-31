@@ -121,7 +121,7 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	if _, err := f.db.Exec("UPDATE auto_match_results SET attempts=3,stopped=1"); err != nil {
 		t.Fatal(err)
 	}
-	has(page("/review?id=1"), "does not start again by itself", "scan the input folder in Jobs", `value="again:"`, "Search again</button>")
+	has(page("/review?id=1"), "made three attempts and stopped", "scan the input folder in Jobs", `value="again:"`, "Search again</button>")
 	decide("again")
 	var attempts, stopped int
 	if err := f.db.QueryRow("SELECT attempts,stopped FROM auto_match_results WHERE job=1").Scan(&attempts, &stopped); err != nil || attempts+stopped != 0 {

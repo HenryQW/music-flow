@@ -141,6 +141,9 @@ func TestJobsLeadToTimedLyrics(t *testing.T) {
 	if body := page("/jobs?at=1&notice=Synthetic+message"); strings.Count(body, "Synthetic message") != 1 || strings.Index(body, "Synthetic message") < strings.Index(body, `id="job-1"`) {
 		t.Error("the message is not at the track")
 	}
+	if body := page("/jobs?at=1&state=published&notice=Synthetic+message"); strings.Index(body, "Synthetic message") > strings.Index(body, `id="job-1"`) {
+		t.Error("a filtered page gives the message to its first track")
+	}
 	// A search keeps the filter, and so does the link that clears the search.
 	if body := page("/jobs?lyrics=timed&q=synthetic"); strings.Count(body, `name="lyrics" value="timed"`) < 2 || !strings.Contains(body, `href="/jobs?reports=1&amp;lyrics=timed#jobs-title">Clear the search`) {
 		t.Error("the search loses the lyrics filter")

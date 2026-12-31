@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"math"
 	"slices"
@@ -179,7 +180,7 @@ func (s *Store) retireAutoMatch(id int64, token, witness string) error {
 // matching is off. A pass is short, so that a long list delays no search.
 func (s *Store) recheckAutoMatch(ctx context.Context) error {
 	s.mu.Lock()
-	if s.autoMatchChanged {
+	if s.autoMatchChanged && len(s.autoMatchRechecks) == 0 {
 		s.autoMatchChanged = false
 		rows, err := s.db.Query("SELECT job FROM auto_match_results WHERE status IN ('matched','exhausted') ORDER BY job DESC")
 		if err != nil {
@@ -261,11 +262,18 @@ func (s *Store) recheckAutoMatchJob(ctx context.Context, id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.jobsGeneration++
-	// Answers for an unreadable file stay until its state changes again. A match
-	// goes back to the search, which names the problem.
-	if hashErr == nil && known != hash || hashErr != nil && status == "matched" {
+	switch {
+	case hashErr == nil && known != hash:
+		if err = s.retireAutoMatch(id, token, witness); err == nil {
+			_, err = s.db.Exec("UPDATE auto_match_results SET body=CAST(json_set(CAST(body AS TEXT),'$.Changed',json('true')) AS BLOB) WHERE job=? AND token=? AND witness=? AND status='kept'", id, token, witness)
+		}
+		return err
+	case hashErr != nil && status == "matched": // The search names the problem.
 		return s.retireAutoMatch(id, token, witness)
+	case hashErr != nil && !errors.Is(hashErr, fs.ErrPermission):
+		return nil // The next visit or scan reads it again.
 	}
+	// New rights give a file another state, so its content is still read then.
 	_, err = s.db.Exec("UPDATE auto_match_results SET witness=? WHERE job=? AND token=? AND witness=?", current, id, token, witness)
 	return err
 }
@@ -473,20 +481,19 @@ func (s *Store) SearchMatchAgain(id int64, rev int, draft map[string]string) err
 		if !enabled {
 			return errors.New("automatic matching is off; start it in Settings first")
 		}
-		result, err := s.db.Exec("UPDATE auto_match_results SET attempts=0,due=0,stopped=0 WHERE job=? AND token=? AND stopped=1", id, autoMatchToken(*j))
-		if err != nil {
-			return err
+		var stopped bool
+		if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM auto_match_results WHERE job=? AND token=? AND stopped=1)", id, autoMatchToken(*j)).Scan(&stopped); err == nil && !stopped {
+			err = errors.New("automatic matching already searches again; reload the review")
 		}
-		if n, err := result.RowsAffected(); err != nil {
-			return err
-		} else if n == 0 {
-			return errors.New("automatic matching already searches again; reload the review")
-		}
-		return nil
+		return err
 	})
-	if err == nil {
-		s.wakeAutoMatch()
+	if err != nil {
+		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err = s.db.Exec("UPDATE auto_match_results SET attempts=0,due=0,stopped=0 WHERE job=? AND stopped=1", id)
+	s.wakeAutoMatch()
 	return err
 }
 

@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	partNames = `(?:(?:parts?|pt|side|vol|volume|chapter|act|book|episode|number)\b\.? ?|\bno\. ?)`
+	partNames = `(?:(?:parts?|pts?|side|vol|volume|chapter|act|book|episode|number)\b\.? ?|\bno\. ?)`
 	hanDigits = `一二两三四五六七八九十百零〇壹贰叁`
 	smallHan  = `[` + hanDigits + `]+`
 	smallWord = `one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve`
@@ -17,10 +17,10 @@ const (
 	// of one letter counts only at the end of a name, before a dot or after a word
 	// such as "Part". A name ends before a bracket and " - " too, see partTexts.
 	firmParts = `(?m)(?P<digits>\p{Nd}+)` +
-		`|\b` + partNames + `(?:(?P<named>[ivx]+)\b|(?P<word>` + smallWord + `|[a-h])\b)` +
+		`|\b(?P<label>` + partNames + `)(?:(?P<named>[ivx]+)\b|(?P<word>` + smallWord + `|[a-h])\b)` +
 		`|\b(?P<roman>[ivx]{2,}\b|[ivx](?:[ .!?)\]]*$|\. | ?[()\[\]:,/]| - ))` +
 		`|第(?P<ordinal>` + smallHan + `)|[之其](?P<last>` + smallHan + `)(?:$|[ )\]-])|[(\[](?P<bracket>` + smallHan + `|[上中下])[)\]]` +
-		`|(?P<volume>[上中下前后])[集篇编部卷]|\s(?P<end>` + smallHan + `|[上中下])$|(?P<keep>[^\s` + hanDigits + `])(?P<count>[二两三四五六七八九十贰叁]` + `[` + hanDigits + `]*)$`
+		`|(?P<volume>[上中下前后])(?:半部|[集篇编部卷])|\s(?P<end>` + smallHan + `|[上中下])$|(?P<keep>[^\s` + hanDigits + `])(?P<count>[二两三四五六七八九十贰叁]` + `[` + hanDigits + `]*)$`
 	// looseParts can also be a word of the name: "Only One", "唯一", "天下".
 	looseParts = firmParts + `|\b(?P<small>` + smallWord + `)\b|(?P<tail>` + smallHan + `|[上中下])$`
 )
@@ -28,14 +28,15 @@ const (
 var (
 	firmPart, loosePart = regexp.MustCompile(firmParts), regexp.MustCompile(looseParts)
 	// partWord is a word that only names the number beside it.
-	partWord = regexp.MustCompile(`\b(?:parts?|pt|side|vol|volume|chapter|act|book|episode|number|no|nos|op|opus)\b|[第之其号部集篇编章首番卷]`)
+	partWord = regexp.MustCompile(`\b(?:parts?|pts?|side|vol|volume|chapter|act|book|episode|number|no|nos|op|opus)\b|部分|乐章|部曲|半部|[第之其号部集篇编章首番卷]`)
 	opusWord = regexp.MustCompile(`\b(?:op|opus|bwv|kv?|hob|woo)\b\.? ?\p{Nd}|作品`)
 	// A version, such as "(2009 Remaster)", names no part with its year.
 	versionWords = regexp.MustCompile(`remaster|version|\bver\b|\bmix\b|\bedit\b|recorded|\bmono\b|\bstereo\b|版`)
 	versionYear  = regexp.MustCompile(`\b(?:19|20)\p{Nd}{2}\b`)
-	onlyYear     = regexp.MustCompile(`[(\[](?:19|20)\p{Nd}{2}[)\]]`)
+	onlyYear     = regexp.MustCompile(`[(\[](?:19|20)\p{Nd}{2}(?: ?[-/~.] ?\p{Nd}{1,4}){0,2}[)\]]`) // a range or a date too
+	onlyOpus     = regexp.MustCompile(`[(\[](?:op|opus|bwv|kv?|hob|woo)\b\.? ?\p{Nd}+[)\]]`)
 	// partBracket is a bracket that begins with a part: "(Part 2: The Return)".
-	partBracket = regexp.MustCompile(`([(\[]` + partNames + `(?:\p{Nd}+|[ivx]+\b|(?:` + smallWord + `|[a-h])\b))[^()\[\]]*`)
+	partBracket = regexp.MustCompile(`([(\[]` + partNames + `(?:\p{Nd}+|[ivx]+\b|(?:` + smallWord + `|[a-h])\b))(?:(?: ?[:,;]| -) ?(?:the\b|\p{L}{4,}|\p{Han})| in [a-h]\b)[^()\[\]]*`)
 	nameEnd     = regexp.MustCompile(` *([(\[]| - )`)
 	thousands   = regexp.MustCompile(`(\p{Nd}),(\p{Nd}{3})\b`)
 )
@@ -74,11 +75,11 @@ func partTexts(text string) (whole, name string) {
 // the number of an opus is not that of a piece in it.
 func partName(word string) string {
 	switch word {
-	case "parts", "pt":
+	case "parts", "pt", "pts":
 		return "part"
 	case "vol":
 		return "volume"
-	case "no", "nos", "号":
+	case "no", "nos":
 		return "number"
 	case "opus":
 		return "op"
@@ -88,7 +89,7 @@ func partName(word string) string {
 
 // restOf returns the words of a title without its parts, and the names of these.
 func restOf(text string) (rest string, names []string) {
-	text = loosePart.ReplaceAllString(text, "${keep} ")
+	text = loosePart.ReplaceAllString(text, "${keep}${label} ")
 	for _, word := range partWord.FindAllString(text, -1) {
 		if !strings.Contains("第之其", word) {
 			names = append(names, partName(word))
@@ -101,7 +102,7 @@ func restOf(text string) (rest string, names []string) {
 func partsIn(pattern *regexp.Regexp, text string) (parts []string) {
 	for _, found := range pattern.FindAllStringSubmatch(text, -1) {
 		for i, name := range pattern.SubexpNames() {
-			if name != "" && name != "keep" && found[i] != "" {
+			if name != "" && name != "keep" && name != "label" && found[i] != "" {
 				parts = append(parts, partNumber(name, found[i]))
 			}
 		}
@@ -169,8 +170,11 @@ func (m matchText) partPair(a, b string) (string, string) {
 	}
 	a, b = folded(a), folded(b)
 	// A year that only one title has in brackets is the year of the recording.
-	if onlyYear.MatchString(a) != onlyYear.MatchString(b) {
-		a, b = onlyYear.ReplaceAllString(a, ""), onlyYear.ReplaceAllString(b, "")
+	// The number of the work, such as "(Op. 66)", is no part either.
+	for _, extra := range []*regexp.Regexp{onlyYear, onlyOpus} {
+		if extra.MatchString(a) != extra.MatchString(b) {
+			a, b = extra.ReplaceAllString(a, ""), extra.ReplaceAllString(b, "")
+		}
 	}
 	return a, b
 }
@@ -180,10 +184,12 @@ func (m matchText) partPair(a, b string) (string, string) {
 func sameWords(nameA, nameB, a, b string) (same, differ bool) {
 	one, names := restOf(nameA)
 	two, others := restOf(nameB)
-	if one != two || one == "" {
+	if one != two {
 		return false, false
 	}
-	return true, !slices.Equal(partsIn(loosePart, a), partsIn(loosePart, b)) || len(names) > 0 && len(others) > 0 && !slices.Equal(names, others)
+	// "第一章" and "Chapter 1" name one part in two languages.
+	named := len(names) > 0 && len(others) > 0 && han(names[0]) == han(others[0])
+	return true, !slices.Equal(partsIn(loosePart, a), partsIn(loosePart, b)) || named && !slices.Equal(names, others)
 }
 
 // otherPart reports two titles of the same words with another number or part:
@@ -203,7 +209,9 @@ func (m matchText) samePart(a, b string) bool {
 	left, one := partTexts(a)
 	right, two := partTexts(b)
 	same, differ := sameWords(one, two, one, two)
-	if !same || differ || len(partsIn(loosePart, one)) == 0 {
+	// "Only One" is not "Only I": a loose word does not prove the same part.
+	parts := partsIn(firmPart, one)
+	if !same || differ || len(parts) == 0 || !slices.Equal(parts, partsIn(firmPart, two)) {
 		return false
 	}
 	version := func(whole, name string) string {
