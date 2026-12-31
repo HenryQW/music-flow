@@ -304,6 +304,22 @@ func TestReviewFieldsAnswerAMatchWarning(t *testing.T) {
 	}
 }
 
+// The same plain title does not say that the match is a live version.
+func TestReviewKeepsTheWarningAboutTheKind(t *testing.T) {
+	const live = `{"id":"` + mbRecording + `","title":"Song","disambiguation":"live, 2001","artist-credit":[{"name":"Alpha","joinphrase":""}]}`
+	j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"song"}, "ARTIST": {"Alpha"}}}}
+	song, err := compareSong(t.Context(), j, mbRecording, songAnswer(t, live), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for title, want := range map[string]string{"Song": "kind of recording", "Song (Live)": "", "Another (Live)": "kind of recording"} {
+		j.Draft = map[string]string{"TITLE": title}
+		if got := j.MatchWarning(song); got != want {
+			t.Errorf("%q: %q, want %q", title, got, want)
+		}
+	}
+}
+
 // A credited name with a sign in it is one artist, so the button must add it whole.
 func TestAutoMatchSongNamesWholeMissingSingers(t *testing.T) {
 	const answer = `{"id":"` + mbRecording + `","title":"Song","artist-credit":[{"name":"Alpha","joinphrase":" feat. "},{"name":"Red, Green & Blue","joinphrase":""},{"name":"X/Y","joinphrase":""}]}`

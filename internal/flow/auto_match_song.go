@@ -36,6 +36,8 @@ type AutoMatchField struct {
 	// Values are the titles of the match, or its singers one by one. A review field
 	// that holds them answers the warning.
 	Values []string `json:",omitempty"`
+	// Unsaid are the kinds of recording that only the match names.
+	Unsaid []string `json:",omitempty"`
 	// Missing are the singers of the match that the file does not name.
 	Missing []string `json:",omitempty"`
 }
@@ -338,6 +340,11 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	note := func(f *AutoMatchField, file, match []string) {
 		if f.State == matchFieldUnknown {
 			return
+		}
+		for _, kind := range match {
+			if !slices.Contains(file, kind) && !slices.Contains(fileSaid, kind) && !slices.Contains(f.Unsaid, kind) {
+				f.Unsaid = append(f.Unsaid, kind)
+			}
 		}
 		if f.Kind = kindNote(file, fileSaid, match, matchSaid); f.Kind != "" && f.State == matchFieldSame {
 			f.State = matchFieldSimilar

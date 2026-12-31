@@ -50,11 +50,17 @@ func (j Job) MatchWarnings(song *AutoMatchSong) []string {
 		if f.Name == "Title" || f.Name == "Artist" {
 			draft, edited = j.Draft[strings.ToUpper(f.Name)]
 		}
-		if edited && f.answeredBy(draft) {
-			continue
-		}
 		// The field must keep the singers of the file beside the added ones.
 		lines := strings.Split(draft, "\n")
+		if edited && f.answeredBy(draft) {
+			kinds := titleKinds(lines...)
+			if !slices.ContainsFunc(f.Unsaid, func(kind string) bool { return !slices.Contains(kinds, kind) }) {
+				continue
+			}
+			// The match can be a live version with a plain title. The same title in the
+			// field says nothing about that, so this part of the warning stays.
+			f.State, f.Note, f.Missing = matchFieldSimilar, "", nil
+		}
 		lost := slices.ContainsFunc(j.Proposed.Tags["ARTIST"], func(name string) bool {
 			return !slices.ContainsFunc(lines, func(v string) bool { return same(v, name) })
 		})
@@ -75,6 +81,11 @@ func (f AutoMatchField) answeredBy(draft string) bool {
 	lines := strings.Split(draft, "\n")
 	if same(strings.Join(lines, " / "), f.Match) || f.Name == "Title" && holds(f.Values, draft) {
 		return true
+	}
+	// "Song (Live)" names the kind that the catalogue has only in its remark.
+	if f.Name == "Title" && len(f.Unsaid) > 0 {
+		plain := func(v string) string { return bracketText.ReplaceAllString(plainText(v), "") }
+		return slices.ContainsFunc(append([]string{f.Match}, f.Values...), func(v string) bool { return same(plain(v), plain(draft)) })
 	}
 	return f.Name == "Artist" && len(f.Values) > 0 && len(lines) == len(f.Values) &&
 		!slices.ContainsFunc(f.Values, func(v string) bool { return !holds(lines, v) })
