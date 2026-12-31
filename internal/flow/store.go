@@ -798,6 +798,7 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
  CREATE TABLE IF NOT EXISTS release_album_artist_applications(id INTEGER PRIMARY KEY AUTOINCREMENT, release INTEGER NOT NULL, body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS release_album_artist_applications_release ON release_album_artist_applications(release);
  CREATE TABLE IF NOT EXISTS saved_manual_reviews(lifetime INTEGER NOT NULL, source_hash TEXT NOT NULL, revision INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY(lifetime,source_hash));
+ CREATE TABLE IF NOT EXISTS damaged_manual_reviews(lifetime INTEGER NOT NULL, source_hash TEXT NOT NULL, revision INTEGER NOT NULL, body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS file_witness(root TEXT NOT NULL, path TEXT NOT NULL, dev INTEGER NOT NULL, ino INTEGER NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(root, path));`)
 	if e != nil {
 		return fail(e)
@@ -1321,6 +1322,13 @@ func saveJobs(tx *sql.Tx, jobs ...*Job) error {
 		}
 		if e = recordTrackVersion(tx, *j, isNew); e != nil {
 			return e
+		}
+		// A source link can be cancelled. Only an approval of the current
+		// source ends its first review. Keep cleanup in the approval transaction.
+		if j.State == "queued" && j.Approved != nil && j.ApprovedSourceHash != "" && j.ApprovedSourceHash == j.SourceHash {
+			if _, e = tx.Exec("DELETE FROM saved_manual_reviews WHERE lifetime=(SELECT id FROM job_lifetimes WHERE job=?)", j.ID); e != nil {
+				return e
+			}
 		}
 		if _, e = tx.Exec("UPDATE jobs SET body=? WHERE id=?", string(b), j.ID); e != nil {
 			return e

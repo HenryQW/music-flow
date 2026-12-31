@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"reflect"
+	"slices"
 )
 
 // Keep primary edits and ordinary catalogue choices outside the job. Older
@@ -16,6 +18,8 @@ type manualReview struct {
 	Lookup             *Lookup
 	Selected           *Selection
 	Recordings         *RecordingSearch
+	// These flags explain missing decisions. They hold no evidence or consent.
+	ClearedITunes, ClearedInspection bool `json:",omitempty"`
 }
 
 func manualReviewOf(j Job) manualReview {
@@ -36,7 +40,55 @@ func manualReviewOf(j Job) manualReview {
 		list.Selected = &RecordingObservation{Source: c.Source, SourceHash: c.SourceHash, ListToken: c.ListToken, Result: c.Result, Revision: c.Revision, At: c.At}
 		r.Recordings = &list
 	}
+	r.ClearedITunes = j.Selected != nil && r.Selected == nil
+	r.ClearedInspection = r.Recordings != nil && j.RecordingSearch.Selected.Inspection.Number > 0
 	return r
+}
+
+// Validate on a copy. A damaged row must leave the newly scanned job intact.
+func restoreManualReview(j Job, raw []byte) (Job, error) {
+	var saved manualReview
+	if json.Unmarshal(raw, &saved) != nil || saved.Source != j.Source || saved.SourceHash != j.SourceHash || j.SourceHash == "" {
+		return j, errors.New("invalid data or file binding")
+	}
+	for key := range saved.Draft {
+		if !slices.Contains(Core, key) {
+			return j, errors.New("invalid draft field")
+		}
+	}
+	if c := saved.Selected; c != nil && (saved.ClearedITunes || c.TrackID <= 0 || c.CollectionID <= 0 || c.Store == "") {
+		return j, errors.New("invalid iTunes choice")
+	}
+	if len(saved.Note) > 2000 || j.setDraft(saved.Draft) != nil {
+		return j, errors.New("invalid primary draft")
+	}
+	j.Draft, j.DraftNote, j.Lookup, j.Selected, j.RecordingSearch = saved.Draft, saved.Note, saved.Lookup, saved.Selected, saved.Recordings
+	// Reject stale bindings or any extra decisions in the saved lists.
+	check := manualReviewOf(j)
+	check.ClearedITunes, check.ClearedInspection = saved.ClearedITunes, saved.ClearedInspection
+	if !reflect.DeepEqual(check, saved) {
+		return j, errors.New("invalid candidate or source binding")
+	}
+	j.Message += " The earlier file content is back."
+	if len(j.Draft) > 0 {
+		j.Message += " Restored the primary draft."
+	}
+	if j.DraftNote != "" {
+		j.Message += " Restored the identity note."
+	}
+	if j.Selected != nil {
+		j.Message += " Restored the iTunes choice."
+	}
+	if j.RecordingSearch != nil {
+		j.Message += " Restored the MusicBrainz choice."
+	}
+	if saved.ClearedITunes {
+		j.Message += " The iTunes choice was cleared. Choose the iTunes candidate again."
+	}
+	if saved.ClearedInspection {
+		j.Message += " The release inspection was cleared. Inspect the release again."
+	}
+	return j, checkRecordingObservationSize(j)
 }
 
 // swapManualReview runs in the scan transaction, before the job and History
@@ -47,7 +99,8 @@ func swapManualReview(tx *sql.Tx, before Job, j *Job) error {
 		return err
 	}
 	r := manualReviewOf(before)
-	if len(r.Draft) > 0 || r.Note != "" || r.Selected != nil || r.Recordings != nil {
+	hasReview := len(r.Draft) > 0 || r.Note != "" || r.Selected != nil || r.Recordings != nil
+	if hasReview || r.ClearedITunes {
 		body, err := json.Marshal(r)
 		if err != nil {
 			return err
@@ -58,27 +111,34 @@ func swapManualReview(tx *sql.Tx, before Job, j *Job) error {
 		if _, err = tx.Exec("INSERT OR REPLACE INTO saved_manual_reviews(lifetime,source_hash,revision,body) VALUES(?,?,?,?)", lifetime, before.SourceHash, before.Revision, body); err != nil {
 			return err
 		}
-		j.Message += " The file changed. The earlier primary draft or candidate choice stays with the earlier content."
-	}
-	if before.Selected != nil && r.Selected == nil {
-		j.Message += " The file changed, so the earlier iTunes choice was cleared."
+		j.Message += " The file changed."
+		if hasReview {
+			j.Message += " The saved review stays with the earlier content."
+		}
+		if r.ClearedITunes {
+			j.Message += " The earlier iTunes choice was cleared."
+		}
+		if r.ClearedInspection {
+			j.Message += " The earlier release inspection was cleared."
+		}
 	}
 	var raw []byte
-	err = tx.QueryRow("DELETE FROM saved_manual_reviews WHERE lifetime=? AND source_hash=? RETURNING CASE WHEN octet_length(body)<=? THEN body END", lifetime, j.SourceHash, MaxInitialRecordBytes).Scan(&raw)
+	err = tx.QueryRow("SELECT CASE WHEN octet_length(body)<=? THEN body END FROM saved_manual_reviews WHERE lifetime=? AND source_hash=?", MaxInitialRecordBytes, lifetime, j.SourceHash).Scan(&raw)
 	if err == nil {
-		var saved manualReview
-		if json.Unmarshal(raw, &saved) != nil || saved.Source != j.Source || saved.SourceHash != j.SourceHash || j.SourceHash == "" {
-			return errors.New("cannot verify the saved manual review for this file")
+		if restored, problem := restoreManualReview(*j, raw); problem == nil {
+			*j = restored
+		} else {
+			// Keep the original bytes, including an oversized row, out of the active list.
+			if _, err = tx.Exec(`INSERT INTO damaged_manual_reviews(lifetime,source_hash,revision,body)
+ SELECT lifetime,source_hash,revision,body FROM saved_manual_reviews WHERE lifetime=? AND source_hash=?`, lifetime, j.SourceHash); err != nil {
+				return err
+			}
+			log.Printf("job %d: cannot restore saved manual review: %v", j.ID, problem)
+			j.Message += " The scan could not restore the saved manual review. It kept the damaged record separately. Review this file again."
 		}
-		j.Draft, j.DraftNote, j.Lookup, j.Selected, j.RecordingSearch = saved.Draft, saved.Note, saved.Lookup, saved.Selected, saved.Recordings
-		// Reject stale bindings or any extra decisions in the saved lists.
-		if !reflect.DeepEqual(manualReviewOf(*j), saved) {
-			return errors.New("the saved candidate does not belong to this file")
-		}
-		if err = checkRecordingObservationSize(*j); err != nil {
+		if _, err = tx.Exec("DELETE FROM saved_manual_reviews WHERE lifetime=? AND source_hash=?", lifetime, j.SourceHash); err != nil {
 			return err
 		}
-		j.Message += " The earlier file content is back. Its primary draft and candidate choices are available again. Check them before approval."
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

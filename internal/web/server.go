@@ -387,6 +387,7 @@ type Page struct {
 	InterruptedRows       []jobRow
 	AutoMatch             flow.AutoMatchResult
 	AutoChoices           []flow.AutoMatchChoice // the candidates of AutoMatch, nearest length first
+	CandidateAction       bool
 	FailedCandidate       string
 	SearchAlreadyStarted  bool
 	AutoMatchOff          bool
@@ -2399,6 +2400,10 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	if e == nil && (release || artistDiscard || recordingSearch || queryLookup) {
 		draft = map[string]string{}
 	}
+	if r.URL.Path == "/review/candidate" && e != nil && (rev != before.Revision || before.SourceHash != j.SourceHash) {
+		// Do not put edits from a stale tab into a new review.
+		draft = nil
+	}
 	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: j, Note: r.PostForm.Get("note"), TitleNote: r.PostForm.Get("title_note"), ITunesTitleNote: r.PostForm.Get("itunes_title_note"), ITunesArtistNote: r.PostForm.Get("itunes_artist_note"), RelationshipNote: r.PostForm.Get("relationship_note")}, draft)
 	if matchResult != "" {
 		p.MatchTerms, p.MatchResult = matchTerms(r), matchResult
@@ -2406,11 +2411,15 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note")
 	p.RecordingRelease = r.PostForm.Get("recording_release")
 	s.recordingIdentityInputs(r, before, &p, resultRevision)
+	p.CandidateAction = r.URL.Path == "/review/candidate"
 	status := http.StatusBadRequest
 	if e != nil {
 		p.Error = e.Error()
-		if r.URL.Path == "/review/candidate" {
-			p.FailedCandidate = r.PostForm.Get("auto_candidate")
+		if p.CandidateAction && !p.AutoMatchUnavailable && p.AutoMatch.Status != "" {
+			key := r.PostForm.Get("auto_candidate")
+			if slices.ContainsFunc(p.AutoChoices, func(c flow.AutoMatchChoice) bool { return c.Key == key }) {
+				p.FailedCandidate = key
+			}
 		}
 	} else {
 		status = http.StatusOK

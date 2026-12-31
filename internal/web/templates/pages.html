@@ -74,7 +74,7 @@
     </div>
     <div class="content">
       {{- if .Error}}
-      <div class="alert alert-danger" role="alert">{{template "icon" "warning"}}<div><h2>Action not completed</h2><p>{{humanize .Error}}</p>
+      <div class="alert alert-danger" role="alert"{{if and .CandidateAction (not .FailedCandidate)}} id="candidate-result"{{end}}>{{template "icon" "warning"}}<div><h2>Action not completed</h2><p>{{humanize .Error}}</p>
         {{if eq .Title "Classical mapping"}}<p><a href="#mapping-rejected">Check rejected fields</a>{{if and (not .ClassicalMapping.Problem) (not .ClassicalMapping.Job.Classical)}} · <a href="#mapping-principals">Check principal credits</a>{{end}}</p>{{end}}
         {{if eq .Title "Reviewed initial library"}}<p><a href="#initial-selection">Check selected reviews</a></p>{{end}}
         {{if .InitialInputs}}<p><a href="#initial-submitted">Check submitted review fields</a>{{if .Job.CanPrepareInitial}} · <a href="#initial-note">Check batch review evidence</a> · <a href="#initial-complete">Check completed-import confirmation</a>{{end}}</p>{{end}}

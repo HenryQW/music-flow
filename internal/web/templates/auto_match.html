@@ -78,13 +78,13 @@
 
 {{define "auto-choice"}}{{$c := .Choice}}{{$seconds := .Page.Job.Duration}}<li class="candidate{{if $c.Chosen}} is-chosen{{end}}">
   <div class="candidate-main">
-    {{if eq .Page.FailedCandidate $c.Key}}<p class="match-warning" id="candidate-error" role="alert">{{template "icon" "warning"}}<span><strong>Could not choose this candidate.</strong> {{.Page.Error}}</span></p>{{end}}
+    {{if and .Page.FailedCandidate (eq .Page.FailedCandidate $c.Key)}}<p class="match-warning" id="candidate-result" role="alert">{{template "icon" "warning"}}<span><strong>Could not choose this candidate.</strong> {{humanize .Page.Error}}</span></p>{{end}}
     <p class="item-title"><span class="title">{{or $c.Title "Title unavailable"}}</span>{{if $c.Artist}}<span class="artist">{{$c.Artist}}</span>{{end}}</p>
     <p class="item-meta"><span>{{if $c.Millis}}{{clock $c.Millis}}{{else}}Length unknown{{end}}</span><span>{{if $c.Album}}{{$c.Album}}{{if $c.MoreAlbums}} and {{$c.MoreAlbums}} more{{end}}{{else}}Album not listed{{end}}</span></p>
     <p class="evidence">{{template "choice-tags" (choiceTags $c $seconds)}}</p>
     <p class="candidate-links"><span>{{$c.Provider}}</span>{{if $c.Link}}<a href="{{$c.Link}}" rel="noreferrer">Open the page<span class="visually-hidden"> of {{$c.Title}}, {{$c.Key}}</span></a>{{end}}<span class="path">{{$c.Key}}</span></p>
   </div>
-  <div class="candidate-action">{{if $c.Chosen}}<span class="tag tag-ok">Chosen from {{if eq $c.Provider "MusicBrainz"}}MusicBrainz{{else}}iTunes{{end}}</span>{{else if $c.Usable}}<button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="auto_candidate" value="{{$c.Key}}" formaction="/review/candidate#{{if eq $c.Provider "MusicBrainz"}}recording-observation{{else}}candidate-error{{end}}" formnovalidate aria-describedby="auto-choice-help" data-busy="Checking the candidate…">Use this<span class="visually-hidden">: {{$c.Title}}, {{$c.Key}}</span></button>{{else}}<p class="hint">Search again to use this candidate.</p>{{end}}</div>
+  <div class="candidate-action">{{if $c.Chosen}}<span class="tag tag-ok">Chosen from {{if eq $c.Provider "MusicBrainz"}}MusicBrainz{{else}}iTunes{{end}}</span>{{else if $c.Usable}}<button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="auto_candidate" value="{{$c.Key}}" formaction="/review/candidate#candidate-result" formnovalidate aria-describedby="auto-choice-help" data-busy="Checking the candidate…">Use this<span class="visually-hidden">: {{$c.Title}}, {{$c.Key}}</span></button>{{else}}<p class="hint">Search again to use this candidate.</p>{{end}}</div>
 </li>{{end}}
 
 {{define "choice-tags"}}{{template "choice-state" (printf "Title %s" .TitleState)}}{{template "choice-state" (printf "Artist %s" .ArtistState)}}{{with lengthNote .Millis .Seconds}}<span class="tag{{if .Close}} tag-ok{{end}}">{{.Text}}</span>{{end}}{{with .Remark}}<span class="tag tag-remark">{{.}}</span>{{end}}{{with .Kind}}<span class="tag tag-remark tag-warn">{{.}}</span>{{end}}{{with .Singers}}<span class="tag tag-remark tag-warn">{{.}}</span>{{end}}{{end}}

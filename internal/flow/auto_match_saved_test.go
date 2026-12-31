@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -368,6 +369,9 @@ func TestScanRestoresManualReview(t *testing.T) {
 	}
 	got := scan()
 	o := got.RecordingObservation()
+	if !strings.Contains(k.Message, "release inspection was cleared") || !strings.Contains(got.Message, "Inspect the release again") || !strings.Contains(got.Message, "Restored the MusicBrainz choice") || !strings.Contains(got.Message, "Restored the iTunes choice") {
+		t.Errorf("missing review details: %q, %q", k.Message, got.Message)
+	}
 	if got.Draft["TITLE"] != "My edit" || got.DraftNote != "My note" || got.Selection() == nil || !got.Selected.Is(c) || o == nil || o.Result.ID != r.ID || o.Inspection.Number != 0 || got.Approved != nil || got.State != "review" {
 		t.Fatal("the restored file lost its draft or choices, or regained an inspection or approval")
 	}
