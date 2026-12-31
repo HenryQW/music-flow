@@ -456,7 +456,14 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	if err = json.Unmarshal(raw, &result); err != nil {
 		return AutoMatchResult{}, err
 	}
+	// Older saved failures put a semicolon after the provider's full stop.
+	result.Summary = strings.ReplaceAll(result.Summary, ".; ", ". ")
+	result.Failed = strings.ReplaceAll(result.Failed, ".; ", ". ")
 	current := token == autoMatchToken(j)
+	if !enabled {
+		none.EarlierContent = result.SourceHash != "" && result.SourceHash != j.SourceHash ||
+			len(result.Saved) != 0 && result.Changed
+	}
 	if enabled && stopped {
 		// The attempts ended for another state of the file, such as a missing one.
 		if now, err := s.automationFileWitness(j.Source); err == nil && now != witness {
@@ -502,6 +509,7 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 			return result, nil
 		}
 		result.Status, result.Summary, result.Waiting = none.Status, "", none.Waiting
+		result.EarlierContent = none.EarlierContent && len(result.Candidates) == 0
 		if !enabled && len(result.Candidates) > 0 {
 			result.Status, result.Summary = "retry", "The last search did not finish."
 		}
@@ -524,30 +532,59 @@ func (s *Store) recheckFirst(id int64) {
 	s.wakeAutoMatch()
 }
 
-// SearchMatchAgain saves the draft and gives a search that ended after three
-// attempts new ones.
+var ErrSearchRunning = errors.New("a catalogue search is already in progress")
+
+// SearchMatchAgain saves the draft and restarts the search in one transaction.
+// A second tab can follow a running search without saving its stale edits.
 func (s *Store) SearchMatchAgain(id int64, rev int, draft map[string]string) error {
-	_, err := s.beginReview(id, rev, draft, func(j *Job) error {
-		enabled, err := autoMatchEnabledQuery(s.db)
-		if err != nil {
-			return err
-		}
-		if !enabled {
-			return errors.New("automatic matching is off; start it in Settings first")
-		}
-		var stopped bool
-		if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM auto_match_results WHERE job=? AND token=? AND stopped=1)", id, autoMatchToken(*j)).Scan(&stopped); err == nil && !stopped {
-			err = errors.New("automatic matching already searches again; reload the review")
-		}
-		return err
-	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, err := s.get(id)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err = s.db.Exec(searchAgain+" AND job=?", id)
-	s.wakeAutoMatch()
+	if !autoMatchEligible(j) {
+		return errors.New("this track is no longer waiting for automatic matching")
+	}
+	enabled, err := autoMatchEnabledQuery(s.db)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return errors.New("automatic matching is off. Start it in Settings first")
+	}
+	token := autoMatchToken(j)
+	var stopped bool
+	err = s.db.QueryRow("SELECT stopped FROM auto_match_results WHERE job=? AND token=? AND status IN ('retry','kept')", id, token).Scan(&stopped)
+	if err == nil && !stopped {
+		return ErrSearchRunning
+	}
+	if errors.Is(err, sql.ErrNoRows) || rev != j.Revision {
+		return errors.New("review changed. Reload before trying again")
+	}
+	if err != nil {
+		return err
+	}
+	if err = j.setDraft(draft); err != nil {
+		return err
+	}
+	if err = checkNumericReviewSize(j); err != nil {
+		return err
+	}
+	err = s.update(func(tx *sql.Tx) error {
+		result, err := tx.Exec(searchAgain+" AND job=? AND token=?", id, token)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err == nil && n == 0 {
+			return ErrSearchRunning
+		}
+		return err
+	}, &j)
+	if err == nil {
+		s.wakeAutoMatch()
+	}
 	return err
 }
 

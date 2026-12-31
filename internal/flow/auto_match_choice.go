@@ -285,7 +285,7 @@ func (s *Store) UseAutoMatchCandidate(ctx context.Context, id int64, rev int, ke
 	if pick != "" {
 		return s.SelectRecordingResult(id, j.Revision, pick, nil)
 	}
-	return j.Revision, s.Select(ctx, id, j.Revision, nil, track)
+	return j.Revision, s.selectCandidate(ctx, id, j.Revision, nil, track, true)
 }
 
 // uniqueCandidate reports whether an open list can choose exactly this candidate.

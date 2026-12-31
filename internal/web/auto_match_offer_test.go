@@ -18,7 +18,7 @@ func TestSongsAreOfferedByNameAndRefusedWithAReason(t *testing.T) {
 		Searches: []flow.AutoMatchSearch{{Provider: "iTunes", Store: "HK", ITunes: []flow.Candidate{offered, refused},
 			Reasons: map[string]string{"iTunes:HK:2:2": "the artist differs from the source"}}}}
 	job := flow.Job{ID: 1, Revision: 2, State: "review", Source: "synthetic.flac"}
-	templates, err := template.New("").Funcs(choiceFuncs).Funcs(template.FuncMap{"track": track, "jobURL": jobURL}).ParseFiles("templates/auto_match.html", "templates/match_history.html", "templates/navigation.html")
+	templates, err := template.New("").Funcs(choiceFuncs).Funcs(template.FuncMap{"track": track, "jobURL": jobURL, "humanize": humanize}).ParseFiles("templates/auto_match.html", "templates/match_history.html", "templates/navigation.html")
 	if err == nil {
 		_, err = templates.Parse(`{{define "icon"}}{{end}}`)
 	}

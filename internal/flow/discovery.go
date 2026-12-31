@@ -1101,11 +1101,15 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		scan.files[rel] = renameFile{hash: sourceHash, info: now}
 	}
 	save := func(jobs ...*Job) error {
+		var review func(*sql.Tx) error
+		if changed && current.ID != 0 && current.Approved == nil && j.State == "review" {
+			review = func(tx *sql.Tx) error { return swapManualReview(tx, current, &j) }
+		}
 		if hint == nil {
 			if len(jobs) == 0 {
 				return nil
 			}
-			return s.save(jobs...)
+			return s.update(review, jobs...)
 		}
 		h := *hint
 		h.Revision++
@@ -1114,7 +1118,14 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		h.SourceChangeProblem = ""
 		h.MissingRetries, h.MissingRetryDue, h.MissingExhausted = 0, time.Time{}, false
 		h.Attempted, h.Observed = time.Now().UTC(), time.Now().UTC()
-		e := s.update(func(tx *sql.Tx) error { return putLidarrHint(tx, h) }, jobs...)
+		e := s.update(func(tx *sql.Tx) error {
+			if review != nil {
+				if err := review(tx); err != nil {
+					return err
+				}
+			}
+			return putLidarrHint(tx, h)
+		}, jobs...)
 		if e == nil {
 			*hint = h
 		}

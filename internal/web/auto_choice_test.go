@@ -124,3 +124,95 @@ func (f *recordingIdentityWeb) saveAutoMatch(t *testing.T, result flow.AutoMatch
 		t.Fatal(err)
 	}
 }
+
+func (f *recordingIdentityWeb) matchForm(t *testing.T, name, value string) url.Values {
+	t.Helper()
+	form := f.form(t)
+	values := url.Values{name: {value}}
+	for _, key := range append([]string{"csrf", "id", "revision"}, flow.Core...) {
+		values.Set(key, form.Get(key))
+	}
+	return values
+}
+
+func TestCandidateFailureAtChoice(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	c := flow.Candidate{Store: "US", CollectionID: 7, TrackID: 42, Title: "Invented", Artist: "Artist", Album: "Album", Disc: 1, Discs: 1, Track: 1, Tracks: 1, Millis: 1000}
+	const key = "iTunes:US:7:42"
+	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "exhausted", Candidates: []string{key}, Searches: []flow.AutoMatchSearch{{Provider: "iTunes", Store: "US", ITunes: []flow.Candidate{c}}}})
+	form := f.matchForm(t, "auto_candidate", key)
+	w := f.browse("POST", "/review/candidate", form, "http://localhost:8080/review?id=1")
+	j, err := f.store.Get(1)
+	if err != nil || j.Selected != nil || j.Lookup == nil || j.Lookup.Failure == "" || j.Draft["TITLE"] != form.Get("TITLE") {
+		t.Fatalf("failed choice changed the selection or lost the draft: %v, %d", err, w.Code)
+	}
+	_, result, found := strings.Cut(w.Body.String(), `id="candidate-result"`)
+	row, _, _ := strings.Cut(result, "</li>")
+	if !found || !strings.Contains(row, j.Lookup.Failure) || !strings.Contains(row, `value="`+key+`"`) || !strings.Contains(row, `formaction="/review/candidate#candidate-result"`) {
+		t.Errorf("no reason beside the candidate after provider failure: %d %s", w.Code, w.Header().Get("Location"))
+	}
+}
+
+func TestReviewKeepsEarlierSearchWithMatchingOff(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "retry", Changed: true, Saved: []flow.AutoMatchResult{{Status: "exhausted", SourceHash: "other", Candidates: []string{"iTunes:US:7:42"}}}})
+	if _, err := f.db.Exec("UPDATE auto_match_results SET attempts=0,token='earlier'"); err != nil {
+		t.Fatal(err)
+	}
+	body := f.request("GET", "/review?id=1", "", "").Body.String()
+	if !strings.Contains(body, "Automatic matching is off. The earlier search is saved for the earlier file content.") || strings.Contains(body, "iTunes:US:7:42") {
+		t.Error("the page must explain the hidden search without offering its candidates")
+	}
+}
+
+func TestStaleCandidateErrorTarget(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	const first = "88888888-8888-4888-8888-888888888888"
+	const second = "99999999-9999-4999-8999-999999999999"
+	keys := []string{"MusicBrainz:" + first, "MusicBrainz:" + second, "iTunes:US:7:42"}
+	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "exhausted", Candidates: keys, Searches: []flow.AutoMatchSearch{
+		{Provider: "MusicBrainz", Title: "Synthetic", Artist: "Artist", Recordings: []flow.RecordingSearchResult{{ID: first, Title: "First"}, {ID: second, Title: "Second"}}},
+		{Provider: "iTunes", Store: "US", ITunes: []flow.Candidate{{Store: "US", CollectionID: 7, TrackID: 42, Title: "Third"}}},
+	}})
+	body := f.request("GET", "/review?id=1", "", "").Body.String()
+	form := f.matchForm(t, "auto_candidate", keys[0])
+	choose := func(key string) string {
+		t.Helper()
+		form.Set("auto_candidate", key)
+		return f.browse("POST", "/review/candidate", form, "http://localhost:8080/review?id=1").Body.String()
+	}
+	if got := choose(keys[0]); !strings.Contains(got, "Chosen from MusicBrainz") {
+		t.Fatal("the first tab did not select the recording")
+	}
+	form.Set("TITLE", "Stale edit")
+	for _, changed := range []bool{false, true} {
+		if changed {
+			j, err := f.store.Get(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			j.SourceHash, j.RecordingSearch, j.Revision = "other", nil, j.Revision+1
+			saveArrivalWebJob(t, f, j, false)
+		}
+		for _, key := range keys[1:] {
+			_, button, _ := strings.Cut(body, `name="auto_candidate" value="`+key+`" formaction="/review/candidate#`)
+			anchor, _, ok := strings.Cut(button, `"`)
+			answer := choose(key)
+			target := `id="` + anchor + `"`
+			_, panel, _ := strings.Cut(answer, target)
+			reason, _, _ := strings.Cut(panel, "</p>")
+			if !ok || strings.Count(answer, target) != 1 || !strings.Contains(strings.ToLower(reason), "review changed") {
+				t.Errorf("%s, changed file %t: the failure is not at #%s", key, changed, anchor)
+			}
+			// The read-only record of the old submission can still show this value.
+			_, title, found := strings.Cut(answer, `id="field-TITLE"`)
+			field, _, _ := strings.Cut(title, "</textarea>")
+			if !found || strings.Contains(field, "Stale edit") {
+				t.Errorf("%s, changed file %t: stale edit in current review", key, changed)
+			}
+		}
+	}
+}

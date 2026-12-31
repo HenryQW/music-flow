@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -296,5 +297,101 @@ func TestSearchMatchAgainSaysThatASearchWaits(t *testing.T) {
 	requireKept(t, s, j, false, "", "kept")
 	if got := autoQueueStatus(t, s, j.ID); !got.Waiting {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// Only the primary draft and the two candidate choices can return. An inspection
+// or a consent from the earlier review must not return with them.
+func TestScanRestoresManualReview(t *testing.T) {
+	s, reopen := testStore(t)
+	defer func() { s.Close() }()
+	path := source(t, s, "flac")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func() Job {
+		t.Helper()
+		if _, err := s.Scan(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return mustJob(t, s)
+	}
+	j := scan()
+	c := Candidate{Store: "US", TrackID: 3, CollectionID: 9, Title: "Synthetic", Artist: "Artist"}
+	j.Lookup = &Lookup{SourceHash: j.SourceHash, Store: c.Store, Candidates: []Candidate{c}}
+	j.Selected = &Selection{Candidate: c, SourceHash: j.SourceHash, UniqueTrack: true, At: time.Now().UTC()}
+	r := choiceRecording(1, "Synthetic", "", 1)
+	j.openSavedRecordings(AutoMatchSearch{Title: r.Title, Artist: r.Artist, Recordings: []RecordingSearchResult{r}}, time.Now().UTC())
+	if err = s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SelectRecordingResult(j.ID, j.Revision, j.RecordingSearch.ResultToken()+":"+r.ID, map[string]string{"TITLE": "My edit", NoteField: "My note"}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	j.RecordingSearch.Selected.Inspection = RecordingInspection{Number: 1, Status: "failed"}
+	if err = s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	other := append(slices.Clone(original), 0)
+	if err = os.WriteFile(path, other, 0600); err != nil {
+		t.Fatal(err)
+	}
+	k := scan()
+	if k.SourceHash == j.SourceHash || k.Draft != nil || k.DraftNote != "" || k.Selected != nil || k.RecordingSearch != nil {
+		t.Fatal("the new content used the old review")
+	}
+	if err = s.SavePrimaryDraft(k.ID, k.Revision, k.SourceHash, map[string]string{"TITLE": "Second edit"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = reopen()
+	if err = os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Fail the last write. Both drafts and all History must survive.
+	before, err := s.History(j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("CREATE TRIGGER refuse_event BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT, 'stop'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.scanFile(t.Context(), j.Source, ".flac"); err == nil {
+		t.Fatal("history write did not fail")
+	}
+	if _, err = s.db.Exec("DROP TRIGGER refuse_event"); err != nil {
+		t.Fatal(err)
+	}
+	if events, err := s.History(j.ID); err != nil || len(events) != len(before) || mustJob(t, s).Draft["TITLE"] != "Second edit" {
+		t.Fatal("a failed scan changed the review", err)
+	}
+	got := scan()
+	o := got.RecordingObservation()
+	if !strings.Contains(k.Message, "release inspection was cleared") || !strings.Contains(got.Message, "Inspect the release again") || !strings.Contains(got.Message, "Restored the MusicBrainz choice") || !strings.Contains(got.Message, "Restored the iTunes choice") {
+		t.Errorf("missing review details: %q, %q", k.Message, got.Message)
+	}
+	if got.Draft["TITLE"] != "My edit" || got.DraftNote != "My note" || got.Selection() == nil || !got.Selected.Is(c) || o == nil || o.Result.ID != r.ID || o.Inspection.Number != 0 || got.Approved != nil || got.State != "review" {
+		t.Fatal("the restored file lost its draft or choices, or regained an inspection or approval")
+	}
+	if err = os.WriteFile(path, other, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got = scan(); got.Draft["TITLE"] != "Second edit" || got.Selected != nil || got.RecordingSearch != nil {
+		t.Fatal("the second file lost its own review")
+	}
+}
+
+func TestSearchMatchAgainRollsBackDraftOnFailure(t *testing.T) {
+	s, j, _, _ := candidateQueue(t, true)
+	if _, err := s.db.Exec("CREATE TRIGGER refuse_restart BEFORE UPDATE ON auto_match_results BEGIN SELECT RAISE(ABORT, 'stop'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SearchMatchAgain(j.ID, j.Revision, map[string]string{"TITLE": "Unsaved"}); err == nil {
+		t.Fatal("restart did not fail")
+	}
+	if got := mustJob(t, s); got.Revision != j.Revision || got.Draft != nil || !autoQueueStatus(t, s, j.ID).Stopped {
+		t.Fatal("failed restart changed the draft or the search")
 	}
 }
