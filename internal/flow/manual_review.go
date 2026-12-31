@@ -11,6 +11,7 @@ import (
 
 // Retain only the newest damaged records for each track, outside the usable reviews.
 const damagedManualReviewLimit = 3
+const manualReviewFailure = "The scan could not restore the saved manual review. It kept the damaged record separately. Review this file again."
 
 // Keep primary edits and ordinary catalogue choices outside the job. Older
 // versions can still read and save the active job without erasing these rows.
@@ -141,7 +142,7 @@ func swapManualReview(tx *sql.Tx, before Job, j *Job) error {
 				return err
 			}
 			log.Printf("job %d: cannot restore saved manual review: %v", j.ID, problem)
-			j.Message += " The scan could not restore the saved manual review. It kept the damaged record separately. Review this file again."
+			j.Message += " " + manualReviewFailure
 		}
 		if _, err = tx.Exec("DELETE FROM saved_manual_reviews WHERE lifetime=? AND source_hash=?", lifetime, j.SourceHash); err != nil {
 			return err

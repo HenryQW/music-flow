@@ -483,7 +483,7 @@
 {{template "instrumental-draft" .}}
 {{template "lidarr-review" .}}
 {{$changed := and .Job.Approved (eq .Job.State "review")}}
-<div class="callout{{if $changed}} callout-warn{{end}}">{{template "icon" (or (and $changed "warning") "info")}}<div><p>{{lookupMessage (.Job.ReviewMessage false)}}</p>{{template "lookup-record-note" .Job.Message}}<p class="callout-sub">{{if $sel}}The iTunes candidate and imported tags alone do not confirm identity.{{else}}Imported file tags and filenames alone do not confirm identity.{{end}}</p></div></div>
+<div class="callout{{if $changed}} callout-warn{{end}}">{{template "icon" (or (and $changed "warning") "info")}}<div>{{$message := .Job.ReviewMessage false}}<p>{{lookupMessage $message}}</p>{{template "lookup-record-note" $message}}<p class="callout-sub">{{if $sel}}The iTunes candidate and imported tags alone do not confirm identity.{{else}}Imported file tags and filenames alone do not confirm identity.{{end}}</p></div></div>
 {{- if .Job.Warning}}
 <p class="track-note">{{optionalWarning .Job.Warning}}</p>
 {{- end}}

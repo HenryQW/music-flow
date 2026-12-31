@@ -1781,6 +1781,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 		p.SingersAdded = r.URL.Query().Get("added") == "singers"
 		p = s.reviewPage(p, previewDraft)
+		p.FailedCandidate = p.Job.FailedITunesChoice()
 		p.SearchAlreadyStarted = p.AutoMatch.Waiting && r.URL.Query().Get("search") == "started"
 		if p.Job.CanLookup() && previewDraft == nil {
 			prefillReviewEvidence(&p)
@@ -2172,7 +2173,7 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request, csrf string) {
 		if e != nil || track < 1 {
 			return errors.New("choose one of the listed candidates")
 		}
-		return s.store.SelectForReview(r.Context(), n, rev, draft, track)
+		return s.store.Select(r.Context(), n, rev, draft, track)
 	})
 }
 
@@ -2363,7 +2364,7 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	}
 	recordingSearch := r.URL.Path == "/review/recordings" || r.URL.Path == "/review/lrclib" || r.URL.Path == "/review/qqmusic" || r.URL.Path == "/review/qqmusic/select" || recordingObservationRequest(r.URL.Path) || recordingCandidate(r)
 	retainIdentity := recordingIdentityPending(r, before)
-	if e == nil && !relationship && !release && !classification && !artistDiscard && !recordingSearch && !queryLookup && !retainIdentity {
+	if e == nil && r.URL.Path != "/review/select" && !relationship && !release && !classification && !artistDiscard && !recordingSearch && !queryLookup && !retainIdentity {
 		http.Redirect(w, r, fmt.Sprintf(next, n), 303)
 		return
 	}
@@ -2398,6 +2399,13 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 		jobReadError(w, r, err)
 		return
 	}
+	if r.URL.Path == "/review/select" && e == nil && !retainIdentity {
+		if j.FailedITunesChoice() != "" {
+			next = "/review?id=%d#candidate-result"
+		}
+		http.Redirect(w, r, fmt.Sprintf(next, n), http.StatusSeeOther)
+		return
+	}
 	if searchVariantPreviewRequest(r.URL.Path) && j.InitialReview != nil {
 		http.Error(w, searchVariantSavedReviewRefusal, http.StatusBadRequest)
 		return
@@ -2420,17 +2428,11 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note")
 	p.RecordingRelease = r.PostForm.Get("recording_release")
 	s.recordingIdentityInputs(r, before, &p, resultRevision)
-	p.CandidateAction = candidate
+	p.CandidateAction = r.URL.Path == "/review/candidate" || candidate && e != nil
 	p.UnsavedEdits = stale
 	status := http.StatusBadRequest
 	if e != nil {
 		p.Error = e.Error()
-		if r.URL.Path == "/review/select" && !stale && j.CanLookup() && j.Lookup != nil && !j.Lookup.At.IsZero() {
-			key := r.PostForm.Get("candidate")
-			if slices.ContainsFunc(j.Lookup.Candidates, func(c flow.Candidate) bool { return strconv.FormatInt(c.TrackID, 10) == key }) {
-				p.FailedCandidate = key
-			}
-		}
 		if r.URL.Path == "/review/candidate" && !p.AutoMatchUnavailable && p.AutoMatch.Status != "" {
 			key := r.PostForm.Get("auto_candidate")
 			if slices.ContainsFunc(p.AutoChoices, func(c flow.AutoMatchChoice) bool { return c.Key == key }) {
@@ -2439,6 +2441,9 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 		}
 	} else {
 		status = http.StatusOK
+		if r.URL.Path == "/review/select" {
+			p.FailedCandidate = j.FailedITunesChoice()
+		}
 		p.Notice = "Relationship action saved. Tag decisions remain unapproved; review the inputs below before final approval."
 		if retainIdentity && !relationship && !release && !classification && !artistDiscard && !recordingSearch {
 			p.Notice = "Review action saved unapproved. Submitted identity draft choices remain unsaved and read-only below. Continuing can lose unsaved fields."

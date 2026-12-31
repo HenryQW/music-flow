@@ -239,7 +239,7 @@ func TestManualReviewMessagesFollowEdits(t *testing.T) {
 		t.Error(j.Message)
 	}
 	j.Message = "iTunes failed."
-	j.Lookup = &Lookup{SourceHash: j.SourceHash, Failure: j.Message}
+	j.Lookup = &Lookup{SourceHash: j.SourceHash, Failure: j.Message, FailedAt: time.Now().UTC()}
 	r := choiceRecording(1, "Synthetic", "", 1)
 	j.openSavedRecordings(AutoMatchSearch{Title: r.Title, Artist: r.Artist, Recordings: []RecordingSearchResult{r}}, time.Now().UTC())
 	if err := s.save(&j); err != nil {
@@ -248,7 +248,7 @@ func TestManualReviewMessagesFollowEdits(t *testing.T) {
 	if _, err := s.SelectRecordingResult(j.ID, j.Revision, j.RecordingSearch.ResultToken()+":"+r.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustJob(t, s); !strings.Contains(got.Message, "MusicBrainz") || got.Lookup.Failure != j.Lookup.Failure {
+	if got := mustJob(t, s); !strings.Contains(got.ReviewMessage(true), "MusicBrainz") || got.Lookup.Failure != j.Lookup.Failure {
 		t.Error(got.Message)
 	}
 }

@@ -241,6 +241,11 @@ func TestSavedCandidateFailureAtChoice(t *testing.T) {
 	if err != nil || j.Lookup.Failure == "" || j.Selected != nil {
 		t.Fatal("missing saved provider failure", err)
 	}
+	target, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || w.Code != 303 || target.Fragment != "candidate-result" {
+		t.Fatal("missing link to the failed candidate", w.Code, target)
+	}
+	w = f.request("GET", target.RequestURI(), "", "")
 	before, result, ok := strings.Cut(w.Body.String(), `id="candidate-result"`)
 	row, _, _ := strings.Cut(result, "</li>")
 	details := before[max(0, strings.LastIndex(before, "<details")):]

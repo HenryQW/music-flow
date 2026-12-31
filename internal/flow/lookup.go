@@ -381,9 +381,23 @@ func (s *Store) Select(ctx context.Context, id int64, rev int, draft map[string]
 	return s.selectCandidate(ctx, id, rev, draft, track, false)
 }
 
-// SelectForReview also returns a saved provider failure for display at the button.
-func (s *Store) SelectForReview(ctx context.Context, id int64, rev int, draft map[string]string, track int64) error {
-	return s.selectCandidate(ctx, id, rev, draft, track, true)
+func selectionAction(c Candidate) string {
+	return fmt.Sprintf("Choosing iTunes track %d in release %d (%s storefront)", c.TrackID, c.CollectionID, c.Store)
+}
+
+// FailedITunesChoice locates a saved failure only in the current list. An
+// older failure stays in the lookup record after another action succeeds.
+func (j Job) FailedITunesChoice() string {
+	l := j.Lookup
+	if !j.CanLookup() || l == nil || l.SourceHash != j.SourceHash || l.At.IsZero() || l.Failure == "" || !strings.HasPrefix(j.ReviewMessage(false), l.Failure) {
+		return ""
+	}
+	for _, c := range l.Candidates {
+		if strings.HasPrefix(l.Failure, selectionAction(c)+" failed: ") {
+			return fmt.Sprint(c.TrackID)
+		}
+	}
+	return ""
 }
 
 func (s *Store) selectCandidate(ctx context.Context, id int64, rev int, draft map[string]string, track int64, reportFailure bool) error {
@@ -486,7 +500,7 @@ func (s *Store) selectCandidate(ctx context.Context, id int64, rev int, draft ma
 	if collectionRequest && j.CollectionDiscoveryToken() != before {
 		return errors.New("saved numeric collection evidence changed; candidate result discarded")
 	}
-	how := fmt.Sprintf("Choosing iTunes track %d in release %d (%s storefront)", picked.TrackID, picked.CollectionID, picked.Store)
+	how := selectionAction(picked)
 	if e = failed(&j, j.Lookup.Number, how, err); e != nil {
 		return e
 	}
@@ -527,6 +541,8 @@ func (s *Store) selectCandidate(ctx context.Context, id int64, rev int, draft ma
 	if e = s.save(&j); e != nil {
 		return e
 	}
+	// The automatic list needs the failure at the button. The lookup
+	// page already reports it from the saved record.
 	if reportFailure && err != nil {
 		return errors.New(j.Lookup.Failure)
 	}

@@ -78,7 +78,7 @@
   {{if $more}}<details class="more"{{if .FailedCandidate}} open{{end}}><summary>Show {{len $more}} more</summary><ol class="candidates" role="list">{{range $more}}{{template "auto-choice" (autoChoice $ .)}}{{end}}</ol></details>{{end}}
 </div>{{end}}
 
-{{define "candidate-failure"}}<p class="match-warning" id="candidate-result" role="alert">{{template "icon" "warning"}}<span><strong>Could not choose this candidate.</strong> {{humanize .Error}}</span></p>{{end}}
+{{define "candidate-failure"}}<p class="match-warning" id="candidate-result" role="alert">{{template "icon" "warning"}}<span><strong>Could not choose this candidate.</strong> {{humanize (or .Error .Job.Lookup.Failure)}}</span></p>{{end}}
 
 {{define "auto-choice"}}{{$c := .Choice}}{{$seconds := .Page.Job.Duration}}<li class="candidate{{if $c.Chosen}} is-chosen{{end}}">
   <div class="candidate-main">
