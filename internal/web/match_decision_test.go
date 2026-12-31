@@ -1,0 +1,82 @@
+package web
+
+import (
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/HenryQW/music-flow/internal/flow"
+)
+
+// A match warning must lead to an answer: take the missing singer, or refuse the
+// match. A date in the future must lead to the control that repairs it.
+func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	result := flow.AutoMatchResult{Status: "matched", Song: &flow.AutoMatchSong{ID: mbRecording, Rules: 4, Fields: []flow.AutoMatchField{
+		{Name: "Title", File: "Imported", Match: "Imported", Other: "The checked release has the title Chanson <x>", State: "same"},
+		{Name: "Artist", File: "Artist", Match: "Artist feat. Beta <b>", State: "similar", Note: "Not in the file: Beta <b>", Missing: []string{"Beta <b>"}}}}}
+	f.job.Proposed.Tags["DATE"] = []string{"2999-01-01"}
+	saveArrivalWebJob(t, f, f.job, false)
+	f.saveAutoMatch(t, result)
+	page := func(path string) string { return f.request("GET", path, "", "").Body.String() }
+	has := func(body string, texts ...string) {
+		t.Helper()
+		for _, text := range texts {
+			if !strings.Contains(body, text) {
+				t.Fatalf("the page has no %q", text)
+			}
+		}
+	}
+	body := page("/review?id=1")
+	has(body, "Approve publishes the values in the fields, not those of the match.", "They come from the file and from your edits, not from this match.",
+		"Add Beta &lt;b&gt; to the artist field", "Refuse this match", "The checked release has the title Chanson &lt;x&gt;",
+		`<a href="#review-date">Save primary fields and review date</a> under Secondary fields`, `id="review-date"`)
+	tools := body[strings.Index(body, `<details class="review-tools"`):]
+	if summary := tools[:strings.Index(tools, "</summary>")]; !strings.Contains(summary, "Secondary fields") || !strings.Contains(summary[:strings.Index(summary, ">")], "open") {
+		t.Fatalf("the date control is in a closed part: %s", summary)
+	}
+	// The first submit button of the form saves a draft: Enter must not decide.
+	if strings.Index(body, `form="review-form" name="save_primary"`) > strings.Index(body, `name="match_decision"`) {
+		t.Fatal("Enter in a field decides about the match")
+	}
+	has(page("/review"), `href="/review?warnings=1"`, `Match warnings <span class="count">1</span>`)
+	has(page("/review?warnings=1"), "The match has another list of singers than the file.")
+
+	decide := func(action string) {
+		t.Helper()
+		form := f.form(t)
+		values := url.Values{"csrf": {form.Get("csrf")}, "id": {"1"}, "revision": {form.Get("revision")}, "match_decision": {action + ":" + mbRecording}, "recording_title_note": {""}}
+		for _, k := range flow.Core {
+			values.Set(k, form.Get(k))
+		}
+		values.Set("TITLE", "Typed by hand")
+		if w := f.browse("POST", "/review/match", values, "http://localhost:8080/review?id=1"); w.Code != 303 {
+			t.Fatalf("%s: %d %.600s", action, w.Code, w.Body.String())
+		}
+	}
+	decide("refuse")
+	body = page("/review?id=1")
+	has(body, "Catalogue match refused", "Take the refusal back", `id="manual-match"`)
+	if strings.Contains(body, "The match has another") {
+		t.Fatal("a refused match still warns")
+	}
+	has(page("/review?warnings=1"), "No track has a match warning")
+	decide("accept")
+	decide("singers")
+	j, err := f.store.Get(1)
+	if err != nil || j.Draft["ARTIST"] != "Artist\nBeta <b>" || j.Draft["TITLE"] != "Typed by hand" || j.State != "review" || j.Approved != nil {
+		t.Fatalf("%+v %v", j.Draft, err)
+	}
+	if body = page("/review?id=1"); strings.Contains(body, "The match has another") || strings.Contains(body, "to the artist field") {
+		t.Fatal("the answered warning stays")
+	}
+
+	// An earlier match says why it is still here, and what it proves.
+	result.Status, result.Failed, result.Changed = "kept", "provider <unavailable>", true
+	f.saveAutoMatch(t, result)
+	body = page("/review?id=1")
+	has(body, "Match of the earlier file content", "The match is no proof for the present file.", "provider &lt;unavailable&gt;", "It is no proof for the present file.")
+	if strings.Contains(body, "Add Beta") {
+		t.Fatal("the page takes a singer from a match of other content")
+	}
+}

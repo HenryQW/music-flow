@@ -50,21 +50,92 @@ func (s *Store) ReviewJob(id int64) (Job, error) {
 
 // A stopped retry needs attention even though the provider never completed the search.
 func autoMatchActionState(status string, stopped bool) string {
-	if status == "retry" && stopped {
+	if (status == "retry" || status == "kept") && stopped {
 		return "interrupted"
 	}
 	return status
 }
 
 // autoMatchFinished reports a result that stays useful while matching is off.
-func autoMatchFinished(status string) bool { return status == "matched" || status == "exhausted" }
+func autoMatchFinished(status string) bool {
+	return status == "matched" || status == "exhausted" || status == "kept"
+}
 
-func matchDiffers(result []byte) string {
-	var saved AutoMatchResult
-	if len(result) == 0 || json.Unmarshal(result, &saved) != nil {
-		return ""
+// listedMatchState is the state of a saved result in the Review list. A match
+// whose file has another state now stays, but it waits for a new check.
+func (s *Store) listedMatchState(source, witness, status string, stopped bool, kept []byte) string {
+	switch {
+	case status == "kept":
+		return keptMatchState(kept)
+	case s.autoMatchWitnessCurrent(source, witness, status):
+		return autoMatchActionState(status, stopped)
+	case status == "matched":
+		return "kept"
 	}
-	return saved.Song.Warning()
+	return ""
+}
+
+// keptMatchState tells an earlier match that waits for its new search from one
+// that a person must look at: the search failed, or the file has other content.
+func keptMatchState(result []byte) string {
+	var saved AutoMatchResult
+	if json.Unmarshal(result, &saved) != nil || saved.Failed != "" || saved.Changed {
+		return "interrupted"
+	}
+	return "kept"
+}
+
+// reviewWarnings returns the match warning of each track in the Review list that
+// has one. Only these tracks are decoded.
+func reviewWarnings(tx *sql.Tx, enabled bool) (map[int64]string, error) {
+	rows, err := tx.Query("SELECT job,token,body FROM auto_match_results WHERE status IN ('matched','kept')")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type match struct {
+		id     int64
+		token  string
+		result AutoMatchResult
+	}
+	var matches []match
+	for rows.Next() {
+		var m match
+		var body []byte
+		if err = rows.Scan(&m.id, &m.token, &body); err != nil {
+			return nil, err
+		}
+		if json.Unmarshal(body, &m.result) == nil && len(m.result.Song.Warnings()) > 0 {
+			matches = append(matches, m)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	warnings := map[int64]string{}
+	for _, m := range matches {
+		var body []byte
+		var source string
+		if err = tx.QueryRow("SELECT body,source FROM jobs WHERE id=?", m.id).Scan(&body, &source); errors.Is(err, sql.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		var j Job
+		if unmarshalJob(body, &j) != nil || j.ID != m.id || j.Source != source || !autoMatchEligible(j) {
+			continue // The list itself reports a damaged record.
+		}
+		if enabled && m.token != autoMatchToken(j) && !j.HasSavedInitialReview() {
+			continue // The new search hides the track.
+		}
+		if _, ok := m.result.earlier(j, m.token, ""); !ok {
+			continue
+		}
+		if text := warningText(j.MatchWarnings(m.result.Song)); text != "" {
+			warnings[m.id] = text
+		}
+	}
+	return warnings, nil
 }
 
 // ReviewListItem contains the fields the Review list displays. A nil Message
@@ -73,7 +144,7 @@ type ReviewListItem struct {
 	ID                            int64
 	Source, Title, Artists, Album string
 	MatchState                    string  `json:"-"`
-	MatchDiffers                  string  `json:"-"` // "title", "artist" or both, when the match is another song than the tags say
+	MatchDiffers                  string  `json:"-"` // what the match has other than the file, see AutoMatchSong.Warnings
 	SavedInitial                  bool    `json:",omitempty"`
 	Message                       *string `json:",omitempty"`
 }
@@ -184,14 +255,8 @@ func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, e
 			if err := rows.Close(); err != nil {
 				return 0, err
 			}
-			if _, err := s.db.Exec("DELETE FROM auto_match_results WHERE job=? AND token=? AND witness=?", id, token.String, witness.String); err != nil {
+			if err := s.retireAutoMatch(id, token.String, witness.String); err != nil {
 				return 0, err
-			}
-			if s.autoMatchWake != nil {
-				select {
-				case s.autoMatchWake <- struct{}{}:
-				default:
-				}
 			}
 		}
 		return id, nil
@@ -210,31 +275,42 @@ func (s *Store) VisitReviewPage(at int64, visit func(ReviewListItem)) (next int6
 // VisitReviewList is VisitReviewPage that also counts the tracks that are not in
 // Review yet, because automatic matching did not finish them.
 func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int64, total, matching int, err error) {
+	next, total, matching, _, err = s.VisitReviewWarnings(at, false, visit)
+	return next, total, matching, err
+}
+
+// VisitReviewWarnings is VisitReviewList that also counts the tracks with a match
+// warning, and shows only these on request.
+func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListItem)) (next int64, total, matching, warned int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.refreshReviewList(); err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	// One read snapshot supplies the page. It decodes entries that changed after
 	// the refresh, so a corrupt job without a hold still fails the list as List does.
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	defer tx.Rollback()
 	enabled, err := autoMatchEnabledQuery(tx)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
+	}
+	warnings, err := reviewWarnings(tx, enabled)
+	if err != nil {
+		return 0, 0, 0, 0, err
 	}
 	type entry struct {
 		id   int64
 		item *ReviewListItem // nil for a validated entry
 	}
 	var changed []entry
-	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job), CASE WHEN a.status='matched' THEN a.body END, ` + savedMatchInputs + ` FROM jobs j JOIN review_list r ON r.job=j.id
+	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job), CASE WHEN a.status='kept' THEN a.body END, ` + savedMatchInputs + ` FROM jobs j JOIN review_list r ON r.job=j.id
  LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IS NULL ORDER BY r.job DESC`)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	defer func() {
 		if rows != nil {
@@ -249,7 +325,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		var stopped sql.NullBool
 		var held bool
 		if err := rows.Scan(&id, &body, &token, &status, &stopped, &source, &witness, &held, &match, &inputs); err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, 0, err
 		}
 		var j Job
 		err := unmarshalJob(body, &j)
@@ -257,7 +333,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 			continue // Jobs shows it. A wrong saved ID would open another job here.
 		}
 		if err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, 0, err
 		}
 		if j.State != "review" {
 			continue
@@ -268,55 +344,71 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 			}
 			continue
 		}
+		if _, ok := warnings[id]; only && !ok {
+			continue
+		}
 		total++
 		if (at == 0 || id <= at) && len(changed) <= 100 {
 			item := reviewListItem(&j)
-			if (enabled || autoMatchFinished(status.String)) && autoMatchEligible(j) && savedMatchFits(j, enabled, token.String, status.String, inputs.String) && j.ID == id && j.Source == source && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
-				item.MatchState = autoMatchActionState(status.String, stopped.Bool)
-				item.MatchDiffers = matchDiffers(match)
+			if (enabled || autoMatchFinished(status.String)) && autoMatchEligible(j) && savedMatchFits(j, enabled, token.String, status.String, inputs.String) && j.ID == id && j.Source == source {
+				item.MatchState = s.listedMatchState(source, witness.String, status.String, stopped.Bool, match)
 			}
+			item.MatchDiffers = warnings[id]
 			changed = append(changed, entry{id, &item})
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	if err := rows.Close(); err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	// REPLACE can implicitly delete a different source-conflicting job without
 	// firing its delete trigger. Only current job keys count or appear on a page.
 	waiting := ` FROM review_list r JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_projection p ON p.job=r.job LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IN (1,2)`
 	if enabled {
-		waiting += ` AND (r.waiting=2 OR COALESCE(p.eligible,0)=0 OR (a.token=p.token AND (a.status IN ('matched','exhausted') OR a.stopped=1)))`
+		waiting += ` AND (r.waiting=2 OR COALESCE(p.eligible,0)=0 OR (a.token=p.token AND (a.status IN ('matched','exhausted','kept') OR a.stopped=1)))`
+	}
+	var filter []any
+	if only {
+		ids := []int64{} // "[]" and not "null" as JSON
+		for id := range warnings {
+			ids = append(ids, id)
+		}
+		list, err := json.Marshal(ids)
+		if err != nil {
+			return 0, 0, 0, 0, err
+		}
+		waiting += ` AND r.job IN (SELECT value FROM json_each(?))`
+		filter = append(filter, string(list))
 	}
 	var validated int
-	if err := tx.QueryRow(`SELECT count(*)` + waiting).Scan(&validated); err != nil {
-		return 0, 0, 0, err
+	if err := tx.QueryRow(`SELECT count(*)`+waiting, filter...).Scan(&validated); err != nil {
+		return 0, 0, 0, 0, err
 	}
 	total += validated
 	if enabled {
 		var unfinished int
 		if err := tx.QueryRow(`SELECT count(*) FROM review_list r JOIN jobs j ON j.id=r.job JOIN auto_match_projection p ON p.job=r.job LEFT JOIN auto_match_results a ON a.job=r.job
- WHERE r.waiting=1 AND p.eligible=1 AND NOT COALESCE(a.token=p.token AND (a.status IN ('matched','exhausted') OR a.stopped=1),0)
+ WHERE r.waiting=1 AND p.eligible=1 AND NOT COALESCE(a.token=p.token AND (a.status IN ('matched','exhausted','kept') OR a.stopped=1),0)
  AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job)`).Scan(&unfinished); err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, 0, err
 		}
 		matching += unfinished
 	}
-	query, args := waiting, []any{}
+	query, args := waiting, filter
 	if at != 0 {
 		query += ` AND r.job<=?`
 		args = append(args, at)
 	}
 	var page []entry
 	if rows, err = tx.Query(`SELECT r.job`+query+` ORDER BY r.job DESC LIMIT 101`, args...); err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	for len(page) <= 100 && rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, 0, err
 		}
 		for len(changed) > 0 && changed[0].id > id && len(page) <= 100 {
 			page, changed = append(page, changed[0]), changed[1:]
@@ -324,10 +416,10 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		page = append(page, entry{id: id})
 	}
 	if err := rows.Err(); err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	if err := rows.Close(); err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	for len(changed) > 0 && len(page) <= 100 {
 		page, changed = append(page, changed[0]), changed[1:]
@@ -339,9 +431,9 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		// Validated entries between the oldest displayed key and the cursor are
 		// exactly the validated entries on this page.
 		args = append(args, page[len(page)-1].id)
-		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL OR (p.eligible=1 AND p.token<>a.token AND a.status='exhausted') THEN j.body END, CASE WHEN p.eligible=1 AND (p.token=a.token OR a.status='exhausted') THEN a.status END, a.token, a.stopped, j.source, a.witness, CASE WHEN a.status='matched' THEN a.body END, CASE WHEN p.token<>a.token THEN `+savedMatchInputs+` END`+query+
+		if rows, err = tx.Query(`SELECT r.item, CASE WHEN r.item IS NULL OR (p.eligible=1 AND p.token<>a.token AND a.status='exhausted') THEN j.body END, CASE WHEN p.eligible=1 AND (p.token=a.token OR a.status='exhausted') THEN a.status END, a.token, a.stopped, j.source, a.witness, CASE WHEN a.status='kept' THEN a.body END, CASE WHEN p.token<>a.token THEN `+savedMatchInputs+` END`+query+
 			` AND r.job>=? ORDER BY r.job DESC`, args...); err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, 0, err
 		}
 	}
 	for _, e := range page {
@@ -352,41 +444,41 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 		var summary, body []byte
 		if !rows.Next() {
 			if err := rows.Err(); err != nil {
-				return 0, 0, 0, err
+				return 0, 0, 0, 0, err
 			}
-			return 0, 0, 0, sql.ErrNoRows
+			return 0, 0, 0, 0, sql.ErrNoRows
 		}
 		var status, token, witness, inputs sql.NullString
 		var source string
 		var stopped sql.NullBool
 		var match []byte
 		if err := rows.Scan(&summary, &body, &status, &token, &stopped, &source, &witness, &match, &inputs); err != nil {
-			return 0, 0, 0, err
+			return 0, 0, 0, 0, err
 		}
 		var item ReviewListItem
 		if body != nil { // no summary, or a result of other inputs
 			var j Job
 			if err := unmarshalJob(body, &j); err != nil {
-				return 0, 0, 0, err
+				return 0, 0, 0, 0, err
 			}
 			item = reviewListItem(&j)
 			status.Valid = status.Valid && savedMatchFits(j, enabled, token.String, status.String, inputs.String)
 		}
 		if summary != nil {
 			if err := json.Unmarshal(summary, &item); err != nil {
-				return 0, 0, 0, err
+				return 0, 0, 0, 0, err
 			}
 		}
-		if (enabled || autoMatchFinished(status.String)) && status.Valid && s.autoMatchWitnessCurrent(source, witness.String, status.String) {
-			item.MatchState = autoMatchActionState(status.String, stopped.Bool)
-			item.MatchDiffers = matchDiffers(match)
+		if (enabled || autoMatchFinished(status.String)) && status.Valid {
+			item.MatchState = s.listedMatchState(source, witness.String, status.String, stopped.Bool, match)
 		}
+		item.MatchDiffers = warnings[e.id]
 		visit(item)
 	}
 	if err := rows.Close(); err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
-	return next, total, matching, tx.Commit()
+	return next, total, matching, len(warnings), tx.Commit()
 }
 
 // A refresh batch holds at most this many bodies before installing them.

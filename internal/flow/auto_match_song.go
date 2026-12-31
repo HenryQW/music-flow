@@ -30,15 +30,34 @@ type AutoMatchField struct {
 	// Kind names a kind of recording that only one side has, such as a live version.
 	// Note names the singers that only one side has.
 	Kind, Note string `json:",omitempty"`
+	// Other is the title that the recording or the checked release has beside the
+	// shown one, when the two are different.
+	Other string `json:",omitempty"`
+	// Missing are the singers of the match that the file does not name.
+	Missing []string `json:",omitempty"`
 }
 
 // songRules is the version of the comparison. A saved match with an earlier one
 // is compared again, see staleSongs.
-const songRules = 3
+const songRules = 4
 
-// staleSongs removes the matches that an earlier comparison made, so that the
-// matcher makes them again. While matching is off they stay as they are.
-var staleSongs = fmt.Sprintf(`DELETE FROM auto_match_results WHERE status='matched' AND json_valid(CAST(body AS TEXT))
+// keepMatch makes a saved match an earlier one, so that the matcher searches
+// again and a person can still read it. The row counts as new work.
+func keepMatch(why string) string {
+	return `UPDATE auto_match_results SET status='kept',attempts=0,due=unixepoch(),stopped=0,
+ body=CAST(json_set(CAST(body AS TEXT),'$.Status','kept','$.Kept','` + why + `') AS BLOB)
+ WHERE status='matched' AND json_valid(CAST(body AS TEXT)) AND json_extract(CAST(body AS TEXT),'$.Song') IS NOT NULL`
+}
+
+const (
+	keptForRules = "This version of the app compares a match in another way. The track waits for a new search."
+	keptForFile  = "The state of the file changed after this search. Its content is not compared yet."
+	keptForInput = "The evidence of this track changed after this search. The track waits for a new search."
+)
+
+// staleSongs keeps the matches that an earlier comparison made until the matcher
+// makes them again. While matching is off they stay as they are.
+var staleSongs = keepMatch(keptForRules) + fmt.Sprintf(`
  AND json_extract(CAST(body AS TEXT),'$.Song.Rules') IS NOT %d AND (SELECT enabled FROM auto_match_policy WHERE id=1)=1;`, songRules)
 
 const (
@@ -71,9 +90,8 @@ func (m *AutoMatchSong) Warnings() []string {
 	return names
 }
 
-// Warning joins the warnings into one text for "another ... than the file".
-func (m *AutoMatchSong) Warning() string {
-	names := m.Warnings()
+// warningText joins the warnings into one text for "another ... than the file".
+func warningText(names []string) string {
 	if n := len(names); n > 2 {
 		names = []string{strings.Join(names[:n-1], ", "), names[n-1]}
 	}
@@ -211,6 +229,9 @@ func bracketsDiffer(a, b string) bool {
 func (s *Store) matchedSong(ctx context.Context, j Job, id string, e *Evidence) (*AutoMatchSong, error) {
 	r, err := s.MusicBrainz.song(ctx, id)
 	partial := ""
+	if e != nil && e.RecordingID != id {
+		e = nil // The names of another recording say nothing about this one.
+	}
 	if err != nil {
 		var provider *ProviderError
 		if !errors.As(err, &provider) || e == nil || e.RecordingTitle == "" || e.RecordingArtist == "" {
@@ -253,8 +274,16 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	title, album := strings.Join(j.Proposed.Tags["TITLE"], " / "), strings.Join(j.Proposed.Tags["ALBUM"], " / ")
 	artists := j.Proposed.Tags["ARTIST"]
 	file := fileSingers(artists)
-	texts := append([]string{title, r.Title, album}, albums...)
-	for _, list := range [][]singer{withParts(file), withParts(credited), guests(title), guests(r.Title), namesIn(withName, title), namesIn(withName, r.Title)} {
+	// One recording can have another title on each release, such as one in another
+	// language. The title of the checked release is as good as its own title.
+	titles := []string{r.Title}
+	var trackGuests []singer
+	if e != nil && words(e.TrackTitle) != "" && e.TrackTitle != r.Title {
+		titles = append(titles, e.TrackTitle)
+		trackGuests = append(guests(e.TrackTitle), namesIn(withName, e.TrackTitle)...)
+	}
+	texts := slices.Concat([]string{title, album}, titles, albums)
+	for _, list := range [][]singer{withParts(file), withParts(credited), guests(title), guests(r.Title), namesIn(withName, title), namesIn(withName, r.Title), trackGuests} {
 		for _, spellings := range list {
 			texts = append(texts, spellings...)
 		}
@@ -267,15 +296,25 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	}
 	song := &AutoMatchSong{ID: id, Rules: songRules}
 	songTitle := AutoMatchField{Name: "Title", File: title, Match: r.Title, State: compare.title(title, r.Title)}
+	if len(titles) > 1 {
+		songTitle.Other = "The checked release has the title " + e.TrackTitle
+		rank := []string{matchFieldSame, matchFieldSimilar, matchFieldDiffers, matchFieldUnknown}
+		if state := compare.title(title, e.TrackTitle); slices.Index(rank, state) < slices.Index(rank, songTitle.State) {
+			songTitle.Match, songTitle.State = e.TrackTitle, state
+			songTitle.Other = "This is the title on the checked release. The recording has the title " + r.Title
+		}
+	}
 	artist := AutoMatchField{Name: "Artist", File: strings.Join(artists, " / "), Match: credit.String(), State: matchFieldUnknown}
 	if len(file) > 0 {
-		artist.State, artist.Note = compare.singers(file, title, credited, r.Title)
+		// A guest in the title of the release confirms a singer of the file. It can
+		// be written in another way than in the credit, so it gives no warning.
+		artist.State, artist.Note, artist.Missing = compare.singers(file, title, credited, r.Title, trackGuests...)
 	}
 	// A kind in the title of one side can stand in the singer or the album of the other.
 	inTitles, inArtists := titleKinds(title), titleKinds(artists...)
-	matchTitles, matchArtists := append(titleKinds(r.Title), kindsIn(r.Disambiguation)...), titleKinds(artist.Match)
+	matchTitles, matchArtists := append(titleKinds(titles...), kindsIn(r.Disambiguation)...), titleKinds(artist.Match)
 	fileSaid := append(saidKinds(title, album), inArtists...)
-	matchSaid := slices.Concat(saidKinds(append([]string{r.Title}, albums...)...), matchTitles, matchArtists)
+	matchSaid := slices.Concat(saidKinds(append(slices.Clone(titles), albums...)...), matchTitles, matchArtists)
 	note := func(f *AutoMatchField, file, match []string) {
 		if f.State == matchFieldUnknown {
 			return

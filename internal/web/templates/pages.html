@@ -391,11 +391,15 @@
 <p><a href="/initial">Reviewed initial library</a></p>
 <p class="lede">Open a track to check its evidence and approve processing. When automatic catalogue matching is enabled, eligible tracks appear here after the search finishes or needs attention.</p>
 {{with .ReviewMatching}}<div class="callout" id="review-matching" role="status">{{template "icon" "info"}}<div><p><strong>Tracks that automatic matching still checks: {{.}}.</strong> They are not in Review until their check ends. After an update of the app, waiting tracks can be checked again. The provider limits make this slow: 150 tracks need about 8 to 30 minutes. Reload the page to see the number that is left.</p></div></div>{{end}}
+{{if or .ReviewWarned .OnlyWarnings}}<nav class="state-filter" aria-label="Tracks by warning">
+  <a class="state-link" href="/review"{{if not .OnlyWarnings}} aria-current="true"{{end}}>All{{if not .OnlyWarnings}} <span class="count">{{.ReviewTotal}}</span>{{end}}</a>
+  <a class="state-link" href="/review?warnings=1"{{if .OnlyWarnings}} aria-current="true"{{end}}>{{template "icon" "warning"}}Match warnings <span class="count">{{.ReviewWarned}}</span></a>
+</nav>{{end}}
 {{if .SavedInitialRows}}<section><h2>Saved for batch selection</h2>{{template "review-items" .SavedInitialRows}}</section>{{end}}
 {{if .MatchedRows}}<section aria-labelledby="matched-title"><h2 id="matched-title">Matched recordings awaiting processing approval</h2>
 {{template "review-items" .MatchedRows}}</section>{{end}}
 {{if .InterruptedRows}}<section aria-labelledby="interrupted-matches"><h2 id="interrupted-matches">Interrupted catalogue searches</h2>
-<p>Check the source or provider. Restart automatic matching in Settings to retry interrupted searches.</p>
+<p>Check the source or provider. Restart automatic matching in Settings to retry interrupted searches. An earlier match stays on the page of its track until a new search succeeds.</p>
 {{template "review-items" .InterruptedRows}}</section>{{end}}
 {{- if .JobRows}}
 {{if or .SavedInitialRows .MatchedRows .InterruptedRows}}<h2>Tracks needing manual review</h2>{{end}}
@@ -403,20 +407,20 @@
 {{- else if not (or .SavedInitialRows .MatchedRows .InterruptedRows)}}
 <div class="empty">
   {{template "icon" "review"}}
-  <h3>{{if .JobCursor}}No reviews on this page{{else if .ReviewMatching}}Nothing to review yet{{else}}Nothing to review{{end}}</h3>
+  <h3>{{if .JobCursor}}No reviews on this page{{else if .OnlyWarnings}}No track has a match warning{{else if .ReviewMatching}}Nothing to review yet{{else}}Nothing to review{{end}}</h3>
   <p>Scanned tracks appear here. Skipped tracks stay in Jobs until you return them to review.</p>
   <a class="btn btn-sm btn-secondary" href="/jobs">Open Jobs</a>
 </div>
 {{- end}}
 {{if or .JobCursor .JobNext}}<nav aria-label="Review pages" class="form-actions">
-  {{if .JobCursor}}<a class="btn btn-sm btn-ghost" href="/review">Newest reviews</a>{{end}}
-  {{if .JobNext}}<a class="btn btn-sm btn-ghost" href="/review?at={{.JobNext}}">Older reviews</a>{{end}}
+  {{if .JobCursor}}<a class="btn btn-sm btn-ghost" href="/review{{if .OnlyWarnings}}?warnings=1{{end}}">Newest reviews</a>{{end}}
+  {{if .JobNext}}<a class="btn btn-sm btn-ghost" href="/review?at={{.JobNext}}{{if .OnlyWarnings}}&amp;warnings=1{{end}}">Older reviews</a>{{end}}
 </nav>{{end}}
 {{end}}{{end}}
 
 {{define "review-row-action"}}
 {{if .SavedInitial}}<a class="btn btn-sm btn-secondary" href="/initial#initial-member-{{.ID}}">Select for batch<span class="visually-hidden"> {{.Track.Title}}</span></a>{{end}}
-<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if eq .MatchState "matched"}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{.Track.Title}}</span></a>
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if or (eq .MatchState "matched") (eq .MatchState "kept") (eq .MatchState "interrupted")}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{.Track.Title}}</span></a>
 {{end}}
 
 {{define "review-items"}}<ul class="items items-cards">
@@ -426,6 +430,9 @@
     <div class="item-main">
       <p class="item-title"><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
       <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}<span class="path">{{.Source}}</span></p>
+      {{- if eq .MatchState "kept"}}
+      <p class="item-message">Earlier match. The track waits for a new search.</p>
+      {{- end}}
       {{- with .MatchDiffers}}
       <p class="match-warning">{{template "icon" "warning"}}<span>The match has another {{.}} than the file.</span></p>
       {{- end}}
@@ -523,7 +530,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 {{if or (not .Job.WrongMatch) .Job.Fresh}}
 <form method="post" action="/approve" class="approve" id="review-form" {{if .CanEditFieldPolicies}}data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}"{{end}}>
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
-  {{$earlyMatch := and .Job.CanLookup (not $sel) (ne .AutoMatch.Status "matched")}}
+  {{$earlyMatch := and .Job.CanLookup (not $sel) (not .HasMatch)}}
   {{if $earlyMatch}}
   {{/* Keep implicit submission on a local draft save when the search buttons precede the editor. */}}
   <button hidden type="submit" name="save_primary" value="{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save draft</button>
@@ -566,7 +573,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   {{$identifierBlocking := false}}
   {{range .Job.IdentifierTags}}{{if and (not .Designated) .Conflict (not (index $.Decisions .Key))}}{{$identifierBlocking = true}}{{end}}{{end}}
   {{range .Job.OptionalTags}}{{if and (not .Blocked) .Conflict (not (index $.Designations .Key))}}{{$identifierBlocking = true}}{{end}}{{end}}
-  <details class="review-tools" {{if or $identifierBlocking .Error .Job.ChosenLyrics .Job.DraftRecordingGenre .Job.DraftRelease .Job.DraftClassical .Job.DraftRelationships .Job.RelationshipPreview .Job.DraftClassification .Job.DraftDate .Job.DraftGenre}}open{{end}}>
+  <details class="review-tools" {{if or $identifierBlocking .Error .Job.ChosenLyrics .Job.DraftRecordingGenre .Job.DraftRelease .Job.DraftClassical .Job.DraftRelationships .Job.RelationshipPreview .Job.DraftClassification .Job.DraftDate .Job.DraftGenre .FutureDate}}open{{end}}>
     <summary>Secondary fields {{if $identifierBlocking}}<span class="warn">Review conflicting identifiers</span>{{end}}</summary>
     {{if $identifierBlocking}}{{template "identifiers" .}}{{end}}
     {{if .CanEditFieldPolicies}}{{template "other-field-policies" .}}{{end}}
@@ -588,14 +595,15 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   {{if and (not .Job.Approved) .Job.Release}}<p><a href="/review/edition?id={{.Job.ID}}">Review separate edition-only reuse</a>. This uses saved review values; unsaved edits are not carried. It grants no recording or field authority.</p>{{end}}
   {{if .Job.Release}}<section class="panel"><h2>Classical mapping</h2><p>If this release has accepted Classical composer authority, every first approval needs its own mapping. Composer acceptance does not approve this source. First save the separate mapping review. Then save the complete first-approval review unapproved, select it in Reviewed initial library and give separate processing consent. Accepted mappings remain outside initial-library processing.</p><a href="/review/classical?id={{.Job.ID}}">Review individual classical mapping</a>{{with .Job.DraftClassical}}<details><summary>Saved mapping — not processing approval</summary>{{template "classical-snapshot" .}}</details>{{end}}{{with .Job.Classical}}<details><summary>Accepted mapping — protected through same-identity rebuilds and source links</summary>{{template "classical-snapshot" .}}</details>{{end}}</section>{{end}}
   {{if .Job.CanLookup}}{{template "relationship-draft" .}}{{template "classification-draft" .}}{{end}}
-  {{if and .Job.CanReviewFirstDate (not $missingDate)}}<section class="panel"><h2>Manual release date review</h2><p><button class="btn btn-secondary" type="submit" name="save_primary" value="date:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review date</button> {{if .Job.DraftDate}}A date decision is saved unapproved.{{end}}</p></section>{{end}}
+  {{if and .Job.CanReviewFirstDate (not $missingDate)}}<section class="panel" id="review-date"><h2>Manual release date review</h2><p><button class="btn btn-secondary" type="submit" name="save_primary" value="date:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review date</button> {{if .Job.DraftDate}}A date decision is saved unapproved.{{end}}</p></section>{{end}}
   {{if .Job.CanReviewFirstGenre}}<section class="panel"><h2>Manual genre review</h2><p><button class="btn btn-secondary" type="submit" name="save_primary" value="convert-genre:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review Chinese genre conversion</button></p><p><button class="btn btn-secondary" type="submit" name="save_primary" value="genre:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review genre</button> {{if .Job.DraftGenre}}A genre decision is saved unapproved.{{end}} {{if .Job.DraftRecordingGenre}}<button class="btn btn-secondary" type="submit" name="save_primary" value="recording-genres:{{.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save primary fields and review MusicBrainz genre choice</button>{{end}}</p></section>{{end}}
   {{if not $identifierBlocking}}{{if or .Job.IdentifierTags .Job.OptionalTags .EvidenceNote}}{{template "identifiers" .}}{{else}}<input type="hidden" name="identifier_note" value="">{{end}}{{end}}
   </details>
   <section class="panel approve-panel" id="approval" aria-label="Approval" tabindex="-1">
-    {{with .MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span>The match has another {{.}} than the file. <a href="#auto-match-outcome">Compare them</a> before you approve.</span></p>{{end}}
+    {{with .MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span>The match has another {{.}} than the file. Approve publishes the values in the fields, not those of the match. <a href="#auto-match-outcome">Compare them{{if $.MissingSingers}}, add the missing singer{{end}} or refuse the match</a> before you approve.</span></p>{{end}}
+    {{if and .AutoMatch.Changed (not .MatchRefused)}}<p class="match-warning">{{template "icon" "warning"}}<span>The match on this page belongs to earlier content of the file. It is no proof for the present file.</span></p>{{end}}
     {{if .Job.CanLookup}}{{template "chosen-candidates" .Job}}{{end}}
-    {{with .FutureDate}}<p class="match-warning">{{template "icon" "warning"}}<span>The release date <span class="value">{{.}}</span> is in the future. Approval publishes this date. Correct it first when it is wrong.</span></p>{{end}}
+    {{with .FutureDate}}<p class="match-warning">{{template "icon" "warning"}}<span>The release date <span class="value">{{.}}</span> is in the future. Approval publishes this date. {{if $.Job.CanReviewFirstDate}}When it is wrong, use <a href="#review-date">Save primary fields and review date</a> under Secondary fields, and enter the right date there.{{else}}Correct it first when it is wrong.{{end}}</span></p>{{end}}
     {{with .Job.DraftCoverArt}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) $.Job.Fresh (eq .Status "staged")}}<div class="cover-choice">{{if $.Job.Proposed.ArtworkBytes}}<figure class="source-cover"><img src="/review/cover?id={{$.Job.ID}}" alt="Cover in the source file" width="128" height="128" data-cover><p class="cover-missing" data-cover-missing hidden>The source file changed, or a browser cannot show this format.</p><figcaption>In the file</figcaption></figure>{{end}}<figure class="source-cover"><img src="/review/recordings/cover-art/image?id={{$.Job.ID}}" alt="Selected Cover Art Archive image" width="128" height="128"><figcaption>Selected image</figcaption></figure></div>{{end}}{{end}}
     {{with .Job.DraftCoverArt}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) $.Job.Fresh}}<p>Selected Cover Art Archive image {{.ImageID}} for release {{.Release}}: {{.Status}}. <a href="/review/recordings/cover-art?id={{$.Job.ID}}">Review image and evidence</a>.</p>{{if eq .Status "staged"}}<p>{{if eq .EmbedSHA256 .SHA256}}Approval uses this image. Embedding rights basis: {{.EmbedBasis}}.{{else}}Authorize embedding this exact image before approval.{{end}} Edition evidence: {{.EditionEvidence}}. Retention rights basis: {{.RightsBasis}}.</p>{{else}}<p>Discard or finish the image request before approval.</p>{{end}}{{end}}{{end}}
     {{with .Job.RecordingObservation}}{{if .GenreObservation}}<p>Approval retires the observation. Only a separately reviewed genre choice can use its evidence.</p>{{end}}{{end}}
@@ -655,7 +663,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   </section>
   {{- if .Job.CanLookup}}
   <input type="hidden" name="title_order" value="{{join .Settings.Priority "|"}}">
-  {{if not $earlyMatch}}{{if eq .AutoMatch.Status "matched"}}<details class="panel"><summary>Search for a different recording</summary>{{template "manual-match" .}}</details>{{else}}{{template "manual-match" .}}{{end}}{{end}}
+  {{if not $earlyMatch}}{{if .HasMatch}}<details class="panel"><summary>Search for a different recording</summary>{{template "manual-match" .}}</details>{{else}}{{template "manual-match" .}}{{end}}{{end}}
   <details class="review-tools" {{if or .Error .MatchResult .Job.Lookup .Job.Selection .Job.SearchAttempt .Job.CollectionObservation .Job.RecordingSearch .Job.ImportedRecordingID .Job.FingerprintRecordingIDs .Job.LRCLIBSearch .Job.QQMusicSearch}}open{{end}}>
     <summary>Catalogue results and search options</summary>
   {{if or .Job.Lookup .Job.Selection .Job.SearchAttempt .Job.CollectionObservation .Missing}}{{template "lookup" .}}{{else}}<details class="panel"><summary>iTunes candidates</summary>{{template "lookup" .}}</details>{{end}}
@@ -842,7 +850,9 @@ file changes on this page. */}}
 {{/* Lookup is the first step while fields are missing. Results are candidates
 in one storefront, ranked by matching text and duration, never chosen
 automatically. A failure keeps earlier results beside its message. */}}
-{{define "lookup"}}{{$l := .Job.Lookup}}{{$sel := .Job.Selection}}
+{{define "choice-order"}}The nearest length to the file comes first. For a live file, live versions come before the others.{{end}}
+
+{{define "lookup"}}{{$l := .Job.Lookup}}{{$open := .OpenITunes}}{{$sel := .Job.Selection}}
 <section class="panel lookup" id="lookup" aria-labelledby="lookup-title">
   <div class="panel-head">
     <h2 id="lookup-title">iTunes candidates</h2>
@@ -898,11 +908,17 @@ automatically. A failure keeps earlier results beside its message. */}}
     <p class="lookup-status">{{len .Candidates}} candidate{{if ne (len .Candidates) 1}}s{{end}} · iTunes {{.Store}} storefront · {{if .CollectionID}}numeric collection {{.CollectionID}}; not title search{{else}}title and {{.By}}{{end}} · {{.At.UTC.Format "2006-01-02 15:04"}} UTC{{if .Fresh}} · cache bypassed{{end}}{{if .Skipped}} · {{.Skipped}} unreadable results skipped{{end}}{{if .HistoryOmitted}} · {{.HistoryOmitted}} results omitted from saved history{{end}}</p>
     {{- if .Candidates}}
     {{- if eq .Origin "numeric collection"}}<p class="hint">Saved collection observation: <span class="value">{{.CollectionTitle}}</span> · album artist <span class="value">{{.CollectionArtist}}</span> · {{.CollectionTracks}} reported songs. This observation does not establish identity or completeness.</p>{{end}}
-    <p class="hint">{{if .CollectionID}}Numeric collection candidates retain provider order. Observed counts do not prove edition completeness.{{else}}Ranked by matching title, artist{{if eq .By "album"}}, album{{end}} and duration.{{end}} Search order and rank do not prove identity.{{with releases .Candidates}}{{if gt . 1}} {{.}} releases have a matching title and artist: choose the edition that matches your import.{{end}}{{end}}</p>
-    <ol class="candidates" role="list">{{range first 8 .Candidates}}{{template "candidate" (dict $ .)}}{{end}}</ol>
-    {{- with rest 8 .Candidates}}
+    <p class="hint">{{if .CollectionID}}Numeric collection candidates retain provider order. Observed counts do not prove edition completeness.{{else}}{{template "choice-order"}}{{end}} The order proves no identity.{{with $open.Releases}}{{if gt . 1}} {{.}} releases have a matching title and artist: choose the edition that matches your import.{{end}}{{end}}</p>
+    <ol class="candidates" role="list">{{range firstOpen $open.Near}}{{template "candidate" (dict $ .)}}{{end}}</ol>
+    {{- with moreOpen $open.Near}}
     <details class="more">
       <summary>{{len .}} more candidate{{if ne (len .) 1}}s{{end}}</summary>
+      <ol class="candidates" role="list">{{range .}}{{template "candidate" (dict $ .)}}{{end}}</ol>
+    </details>
+    {{- end}}
+    {{- with $open.Others}}
+    <details class="more">
+      <summary>{{len .}} with another title or another singer</summary>
       <ol class="candidates" role="list">{{range .}}{{template "candidate" (dict $ .)}}{{end}}</ol>
     </details>
     {{- end}}
@@ -1080,10 +1096,8 @@ result lists recording identifiers as evidence; it proposes no value. */}}
     <p class="item-meta"><span>{{$c.Album}}</span>{{with placement $c}}<span>{{.}}</span>{{end}}{{if $c.Millis}}<span>{{clock $c.Millis}}</span>{{end}}{{if $c.Released}}<span>iTunes song date {{slice $c.Released 0 4}}</span>{{end}}</p>
     <p class="evidence">
       {{if .P.Job.Lookup.CollectionID}}<span class="tag">Numeric collection observation; text not compared</span>{{else}}
-      <span class="tag{{if $c.TitleMatch}} tag-ok{{end}}">Title {{if not $c.Title}}unavailable{{else if $c.TitleMatch}}matches{{else}}differs{{end}}</span>
-      <span class="tag{{if $c.ArtistMatch}} tag-ok{{end}}">Artist {{if $c.ArtistMatch}}matches{{else}}differs{{end}}</span>
-      {{- if eq .P.Job.Lookup.By "album"}}<span class="tag{{if $c.AlbumMatch}} tag-ok{{end}}">Album {{if $c.AlbumMatch}}matches{{else}}differs{{end}}</span>{{end}}{{end}}
-      {{- with gap $c.Millis .P.Job.Duration}}<span class="tag tag-warn">{{template "icon" "warning"}}Duration differs by {{.}}</span>{{end}}
+      {{if not $c.Title}}<span class="tag">Title unavailable</span>{{end}}{{template "choice-tags" (choiceTags .Choice.AutoMatchChoice .P.Job.Duration)}}
+      {{- if eq .P.Job.Lookup.By "album"}}{{template "choice-state" (printf "Album %s" .Choice.AlbumState)}}{{end}}{{end}}
     </p>
     <p class="candidate-links"><span class="path">track {{$c.TrackID}} · release {{$c.CollectionID}}</span>{{if $c.TrackURL}}<a href="{{$c.TrackURL}}" rel="noreferrer">Apple Music<span class="visually-hidden">: {{$c.Title}}, {{$c.Album}}</span></a>{{end}}</p>
   </div>

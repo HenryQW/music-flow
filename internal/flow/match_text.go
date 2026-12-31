@@ -381,10 +381,11 @@ func withParts(list []singer) []singer {
 }
 
 // singers compares two lists of singers and the guests in the two titles. The
-// note names those of only one side.
-func (m matchText) singers(file []singer, title string, match []singer, matchTitle string) (state, note string) {
+// note names those of only one side, and absent lists those that the file does
+// not have. The other names of the match only confirm a singer of the file.
+func (m matchText) singers(file []singer, title string, match []singer, matchTitle string, confirm ...singer) (state, note string, absent []string) {
 	if len(file) == 0 || len(match) == 0 {
-		return matchFieldUnknown, ""
+		return matchFieldUnknown, "", nil
 	}
 	file, match = append(slices.Clone(file), guests(title)...), append(slices.Clone(match), guests(matchTitle)...)
 	left, right := m.split(file, withParts(match)), m.split(match, withParts(file))
@@ -397,14 +398,15 @@ func (m matchText) singers(file []singer, title string, match []singer, matchTit
 		return names
 	}
 	// A name that one side splits and the other does not is on both sides.
-	missing, absent := only(left, slices.Concat(right, match, namesIn(withName, matchTitle))), only(right, slices.Concat(left, file, namesIn(withName, title)))
+	missing := only(left, slices.Concat(right, match, namesIn(withName, matchTitle), confirm))
+	absent = only(right, slices.Concat(left, file, namesIn(withName, title)))
 	switch {
 	case len(missing) == 0 && len(absent) == 0:
-		return matchFieldSame, ""
+		return matchFieldSame, "", nil
 	case len(missing) == len(left), len(absent) == len(right), len(missing) > 0 && len(absent) > 0:
-		return matchFieldDiffers, ""
+		return matchFieldDiffers, "", nil
 	case len(absent) > 0:
-		return matchFieldSimilar, "Not in the file: " + strings.Join(absent, ", ")
+		return matchFieldSimilar, "Not in the file: " + strings.Join(absent, ", "), absent
 	}
-	return matchFieldSimilar, "Only in the file: " + strings.Join(missing, ", ")
+	return matchFieldSimilar, "Only in the file: " + strings.Join(missing, ", "), nil
 }

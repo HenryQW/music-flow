@@ -17,16 +17,30 @@
 {{define "auto-match-result"}}
 {{if .AutoMatchUnavailable}}<p role="alert">Cannot read automatic matching results for this track.</p>{{else}}{{with .AutoMatch}}{{if .Status}}
 <section class="panel" aria-labelledby="auto-match-outcome">
-  <h2 id="auto-match-outcome">{{if eq .Status "matched"}}{{if $.MatchWarning}}Catalogue match differs from the file{{else}}Catalogue match found{{end}}{{else if eq .Status "exhausted"}}Manual matching needed{{else if eq .Status "retry"}}Catalogue search interrupted{{else}}Waiting for automatic matching{{end}}</h2>
+  {{$song := .Song}}{{$decide := and $song $.Job.CanLookup}}
+  <h2 id="auto-match-outcome">{{if $.MatchRefused}}Catalogue match refused{{else if .Changed}}Match of the earlier file content{{else if eq .Status "kept"}}Earlier catalogue match{{else if eq .Status "matched"}}{{if $.MatchWarning}}Catalogue match differs from the file{{else}}Catalogue match found{{end}}{{else if eq .Status "exhausted"}}Manual matching needed{{else if eq .Status "retry"}}Catalogue search interrupted{{else}}Waiting for automatic matching{{end}}</h2>
+  {{if .Changed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The file has other content than this match knew.</strong> The match is no proof for the present file. It stays here only until a new search succeeds.</span></p>{{end}}
+  {{if .Failed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The last search failed.</strong> {{.Failed}} {{if not .Changed}}The earlier match and its warnings stay until a new search succeeds.{{end}}</span></p>
+  {{else if and .Kept (not .Changed)}}<p>{{.Kept}} The earlier match and its warnings stay until a new search succeeds.</p>{{end}}
   {{with $.MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The match has another {{.}} than the file.</strong> It can be another song, singer or version. It can also be another spelling or a wrong tag. Compare the values before you approve.</span></p>{{end}}
-  {{with .Song}}{{template "match-song" .}}{{end}}
-  {{if .Summary}}<p>{{.Summary}}</p>{{end}}
+  {{with $song}}{{template "match-song" .}}{{end}}
+  {{if $decide}}
+  {{/* Enter in a field must save a draft, not decide about the match. */}}
+  <button hidden type="submit" form="review-form" name="save_primary" value="{{$.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save draft</button>
+  <div class="match-decision">
+    {{if $.MatchRefused}}<p>You refused this match. It gives no warning now, and no field changed. <a href="#manual-match">Match manually</a>, or <a href="#metadata">edit the fields</a>.</p>
+    <div class="form-actions"><button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="match_decision" value="accept:{{$song.ID}}" formaction="/review/match" formnovalidate>Take the refusal back</button></div>
+    {{else}}<p id="match-decision-help">Approve publishes the values in the <a href="#metadata">primary fields</a>. They come from the file and from your edits, not from this match.{{if $.MissingSingers}} Add the missing singer{{if gt (len $.MissingSingers) 1}}s{{end}} when you hear them in the recording.{{end}} Refuse the match when it is another recording: its warning goes away, and no field changes.</p>
+    <div class="form-actions">{{with $.MissingSingers}}<button class="btn btn-sm btn-primary" type="submit" form="review-form" name="match_decision" value="singers:{{$song.ID}}" formaction="/review/match" formnovalidate aria-describedby="match-decision-help">Add {{join . ", "}} to the artist field</button>{{end}}
+    <button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="match_decision" value="refuse:{{$song.ID}}" formaction="/review/match" formnovalidate aria-describedby="match-decision-help">Refuse this match</button></div>{{end}}
+  </div>{{end}}
+  {{if and .Summary (not $.MatchRefused) (not .Changed)}}<p>{{.Summary}}</p>{{end}}
   {{if $.AutoMatchOff}}<p>Automatic matching is off. This is the saved result of the last search. <a href="/settings">Settings</a></p>{{end}}
   {{if $.AutoChoices}}{{template "auto-choices" $}}{{end}}
   {{if .NotOffered}}<h3>Found but not offered</h3><ul>{{range .NotOffered}}<li>{{.}}</li>{{end}}</ul><p><a href="/match-history?id={{$.Job.ID}}">Match history</a> shows the complete answers.</p>{{end}}
   {{if .Attempts}}<details><summary>Search attempts ({{len .Attempts}})</summary><ol>{{range .Attempts}}<li>{{.}}{{with $.AttemptQuery .}}
     <button type="button" hidden class="btn btn-sm btn-secondary" data-attempt-store="{{.Store}}" data-attempt-title="{{.Title}}" data-attempt-artist="{{.Artist}}" aria-describedby="attempt-search-help">Search {{.Provider}} again</button>{{end}}</li>{{end}}</ol><p hidden id="attempt-search-help" class="hint">Searching saves primary edits. A new MusicBrainz result clears earlier recording choices. <a href="#recording-search-limits">Review effects</a>.</p></details>{{end}}
-  {{if eq .Status "matched"}}{{if not (and (eq $.Job.State "review") (or (not $.Job.WrongMatch) $.Job.Fresh))}}<a href="#metadata">Check the listening copy and approve processing</a>{{end}}{{else if eq .Status "exhausted"}}<a href="#manual-match">Change the search terms</a>{{end}}
+  {{if $.HasMatch}}{{if not (and (eq $.Job.State "review") (or (not $.Job.WrongMatch) $.Job.Fresh))}}<a href="#metadata">Check the listening copy and approve processing</a>{{end}}{{else if eq .Status "exhausted"}}<a href="#manual-match">Change the search terms</a>{{end}}
 </section>{{end}}{{end}}{{end}}{{end}}
 
 {{define "auto-choices"}}{{$first := firstChoices .AutoChoices}}{{$more := moreChoices .AutoChoices}}
@@ -45,11 +59,15 @@
   <div class="candidate-main">
     <p class="item-title"><span class="title">{{or $c.Title "Title unavailable"}}</span>{{if $c.Artist}}<span class="artist">{{$c.Artist}}</span>{{end}}</p>
     <p class="item-meta"><span>{{if $c.Millis}}{{clock $c.Millis}}{{else}}Length unknown{{end}}</span><span>{{if $c.Album}}{{$c.Album}}{{if $c.MoreAlbums}} and {{$c.MoreAlbums}} more{{end}}{{else}}Album not listed{{end}}</span></p>
-    <p class="evidence">{{with lengthNote $c.Millis $seconds}}<span class="tag{{if .Close}} tag-ok{{end}}">{{.Text}}</span>{{end}}{{with $c.Remark}}<span class="tag tag-remark">{{.}}</span>{{end}}{{with $c.Kind}}<span class="tag tag-remark tag-warn">{{.}}</span>{{end}}{{with $c.Singers}}<span class="tag tag-remark tag-warn">{{.}}</span>{{end}}</p>
+    <p class="evidence">{{template "choice-tags" (choiceTags $c $seconds)}}</p>
     <p class="candidate-links"><span>{{$c.Provider}}</span>{{if $c.Link}}<a href="{{$c.Link}}" rel="noreferrer">Open the page<span class="visually-hidden"> of {{$c.Title}}, {{$c.Key}}</span></a>{{end}}<span class="path">{{$c.Key}}</span></p>
   </div>
   <div class="candidate-action">{{if $c.Chosen}}<span class="tag tag-ok">Chosen from {{if eq $c.Provider "MusicBrainz"}}MusicBrainz{{else}}iTunes{{end}}</span>{{else if $c.Usable}}<button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="auto_candidate" value="{{$c.Key}}" formaction="/review/candidate#{{if eq $c.Provider "MusicBrainz"}}recording-observation{{else}}metadata{{end}}" formnovalidate aria-describedby="auto-choice-help" data-busy="Checking the candidate…">Use this<span class="visually-hidden">: {{$c.Title}}, {{$c.Key}}</span></button>{{else}}<p class="hint">Search again to use this candidate.</p>{{end}}</div>
 </li>{{end}}
+
+{{define "choice-tags"}}{{template "choice-state" (printf "Title %s" .TitleState)}}{{template "choice-state" (printf "Artist %s" .ArtistState)}}{{with lengthNote .Millis .Seconds}}<span class="tag{{if .Close}} tag-ok{{end}}">{{.Text}}</span>{{end}}{{with .Remark}}<span class="tag tag-remark">{{.}}</span>{{end}}{{with .Kind}}<span class="tag tag-remark tag-warn">{{.}}</span>{{end}}{{with .Singers}}<span class="tag tag-remark tag-warn">{{.}}</span>{{end}}{{end}}
+
+{{define "choice-state"}}{{if eq . "Title same" "Artist same" "Album same"}}<span class="tag tag-ok">{{.}}</span>{{else if eq . "Title similar" "Artist similar" "Album similar"}}<span class="tag">{{.}}</span>{{else if eq . "Title differs" "Artist differs" "Album differs"}}<span class="tag tag-warn">{{.}}</span>{{end}}{{end}}
 
 {{define "chosen-candidates"}}{{$itunes := .Selection}}{{$recording := .RecordingObservation}}{{if or $itunes $recording}}<div id="chosen-candidates">
   <p>The approval publishes the values in the fields. A chosen candidate changes no field by itself.{{if and $itunes $recording}} Two candidates are chosen: make sure that both are the recording in the file.{{end}}</p>
@@ -59,6 +77,6 @@
 
 {{define "match-song"}}<table class="match-song"><caption class="visually-hidden">The tags of the file beside the matched MusicBrainz recording</caption>
   <thead><tr><th scope="col">Field</th><th scope="col">File</th><th scope="col">Match</th><th scope="col">Result</th></tr></thead>
-  <tbody>{{range .Fields}}<tr{{if eq .State "differs"}} class="is-different"{{end}}><th scope="row">{{.Name}}</th><td class="value" data-label="File">{{or .File "Missing"}}</td><td class="value" data-label="Match">{{or .Match "Not listed"}}</td><td class="match-state" data-label="Result">{{if eq .State "same"}}Same{{else if eq .State "similar"}}Similar{{else if eq .State "differs"}}Different{{else}}Not compared{{end}}{{with .Kind}}<span class="match-note">{{.}}</span>{{end}}{{with .Note}}<span class="match-note">{{.}}</span>{{end}}</td></tr>{{end}}</tbody></table>
+  <tbody>{{range .Fields}}<tr{{if eq .State "differs"}} class="is-different"{{end}}><th scope="row">{{.Name}}</th><td class="value" data-label="File">{{or .File "Missing"}}</td><td class="value" data-label="Match">{{or .Match "Not listed"}}{{with .Other}}<span class="match-other">{{.}}</span>{{end}}</td><td class="match-state" data-label="Result">{{if eq .State "same"}}Same{{else if eq .State "similar"}}Similar{{else if eq .State "differs"}}Different{{else}}Not compared{{end}}{{with .Kind}}<span class="match-note">{{.}}</span>{{end}}{{with .Note}}<span class="match-note">{{.}}</span>{{end}}</td></tr>{{end}}</tbody></table>
 {{with .Partial}}<p>MusicBrainz did not answer for the recording itself: {{.}} The names above come from the release in the tags of the file. Other spellings of the artist and other albums were not compared.</p>{{end}}
 <p class="track-links"><a href="https://musicbrainz.org/recording/{{.ID}}" rel="noreferrer">Recording in MusicBrainz</a></p>{{end}}

@@ -25,7 +25,9 @@ type AutoMatchChoice struct {
 	// Kind and Singers say what the title and artist tags of the file do not
 	// agree with, such as a live version or one more singer.
 	Kind, Singers string
-	albums        []string
+	// TitleState, ArtistState and AlbumState compare the names with the file.
+	TitleState, ArtistState, AlbumState string
+	albums                              []string
 }
 
 // AutoMatchChoices describes the candidates of a saved result from the provider
@@ -62,6 +64,13 @@ func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchRes
 		choices = append(choices, c)
 	}
 	compareChoices(ctx, j, choices)
+	sortChoices(j, choices, func(c AutoMatchChoice) AutoMatchChoice { return c })
+	return choices, nil
+}
+
+// sortChoices puts the nearest length first, and for a live file the live
+// versions before the others.
+func sortChoices[T any](j Job, choices []T, of func(T) AutoMatchChoice) {
 	live := slices.Contains(saidKinds(slices.Concat(j.Proposed.Tags["TITLE"], j.Proposed.Tags["ALBUM"])...), "live")
 	order := func(c AutoMatchChoice) (int, int64) {
 		group := 0
@@ -76,12 +85,11 @@ func (s *Store) AutoMatchChoices(ctx context.Context, j Job, result AutoMatchRes
 		}
 		return group, max(c.Millis-int64(j.Duration*1000), int64(j.Duration*1000)-c.Millis)
 	}
-	slices.SortStableFunc(choices, func(a, b AutoMatchChoice) int {
-		groupA, gapA := order(a)
-		groupB, gapB := order(b)
+	slices.SortStableFunc(choices, func(a, b T) int {
+		groupA, gapA := order(of(a))
+		groupB, gapB := order(of(b))
 		return cmp.Or(cmp.Compare(groupA, groupB), cmp.Compare(gapA, gapB))
 	})
-	return choices, nil
 }
 
 // compareChoices notes how each candidate differs from the file, and names the
@@ -95,12 +103,13 @@ func compareChoices(ctx context.Context, j Job, choices []AutoMatchChoice) {
 		for _, spellings := range slices.Concat(withParts(names), guests(title), namesIn(withName, title)) {
 			texts = append(texts, spellings...)
 		}
+		texts = append(texts, title)
 	}
 	add(file, title)
 	fileAlbum := j.Proposed.Value("ALBUM")
 	texts = append(texts, fileAlbum)
 	for _, c := range choices {
-		texts = append(texts, c.albums...)
+		texts = append(append(texts, c.albums...), c.Album)
 		add(fileSingers([]string{c.Artist}), c.Title)
 	}
 	compare, err := newMatchText(ctx, texts...)
@@ -117,32 +126,40 @@ func compareChoices(ctx context.Context, j Job, choices []AutoMatchChoice) {
 			continue
 		}
 		c.Kind = kindNote(named, said, append(titleKinds(c.Title, c.Artist), kindsIn(c.Remark)...), saidKinds(c.Title, c.Album))
-		_, c.Singers = compare.singers(file, title, fileSingers([]string{c.Artist}), c.Title)
+		c.ArtistState, c.Singers, _ = compare.singers(file, title, fileSingers([]string{c.Artist}), c.Title)
+		c.TitleState, c.AlbumState = compare.title(title, c.Title), compare.title(fileAlbum, c.Album)
 	}
 }
 
 func (c *AutoMatchChoice) describe(search AutoMatchSearch) {
 	for _, i := range search.ITunes {
 		if itunesCandidateKey(search.Store, i) == c.Key {
-			c.Provider, c.Title, c.Artist, c.Album, c.Millis, c.Link = "iTunes "+search.Store, i.Title, i.Artist, i.Album, i.Millis, i.TrackURL
+			c.ofITunes(search.Store, i)
 			return
 		}
 	}
 	for _, r := range search.Recordings {
-		if "MusicBrainz:"+r.ID != c.Key {
-			continue
+		if "MusicBrainz:"+r.ID == c.Key {
+			c.ofRecording(r)
+			return
 		}
-		c.Title, c.Artist, c.Remark = r.Title, r.Artist, r.Disambiguation
-		if r.Video && !strings.Contains(strings.ToLower(r.Disambiguation), "video") {
-			c.Remark = strings.TrimPrefix(c.Remark+", video", ", ")
-		}
-		if r.Millis != nil {
-			c.Millis = *r.Millis
-		}
-		if len(r.Albums) > 0 {
-			c.albums, c.Album, c.MoreAlbums = r.Albums, r.Albums[0], len(r.Albums)-1+r.MoreAlbums
-		}
-		return
+	}
+}
+
+func (c *AutoMatchChoice) ofITunes(store string, i Candidate) {
+	c.Provider, c.Title, c.Artist, c.Album, c.Millis, c.Link = "iTunes "+store, i.Title, i.Artist, i.Album, i.Millis, i.TrackURL
+}
+
+func (c *AutoMatchChoice) ofRecording(r RecordingSearchResult) {
+	c.Title, c.Artist, c.Remark = r.Title, r.Artist, r.Disambiguation
+	if r.Video && !strings.Contains(strings.ToLower(r.Disambiguation), "video") {
+		c.Remark = strings.TrimPrefix(c.Remark+", video", ", ")
+	}
+	if r.Millis != nil {
+		c.Millis = *r.Millis
+	}
+	if len(r.Albums) > 0 {
+		c.albums, c.Album, c.MoreAlbums = r.Albums, r.Albums[0], len(r.Albums)-1+r.MoreAlbums
 	}
 }
 

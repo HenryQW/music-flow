@@ -224,7 +224,8 @@ func TestAutoMatchNeedsTheNamesOfTheMatch(t *testing.T) {
 	}
 }
 
-// A saved match from an earlier version has no comparison, so it runs again.
+// A saved match from an earlier version has no comparison, so it runs again. One
+// with an earlier comparison runs again too, but it stays until then.
 func TestAutoMatchChecksOldMatchesAgain(t *testing.T) {
 	s, reopen := testStore(t)
 	source(t, s, "flac")
@@ -259,16 +260,23 @@ func TestAutoMatchChecksOldMatchesAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	kept := func() (jobs string) {
+		t.Helper()
+		if err := s.db.QueryRow("SELECT COALESCE(group_concat(job),'') FROM (SELECT job FROM auto_match_results WHERE status='kept' AND json_extract(CAST(body AS TEXT),'$.Status')='kept' AND json_extract(CAST(body AS TEXT),'$.Song.ID')='x' ORDER BY job)").Scan(&jobs); err != nil {
+			t.Fatal(err)
+		}
+		return jobs
+	}
 	// A match without names goes at once. One with an earlier comparison stays
-	// readable while matching is off, because nothing would make it again.
+	// readable until the matcher makes it again, which needs matching on.
 	s.Close()
 	s = reopen()
-	if got := left(); got != "91,92,93" {
-		t.Fatalf("matching off, left %q", got)
+	if got := left(); got != "91,92,93" || kept() != "" {
+		t.Fatalf("matching off, left %q, kept %q", got, kept())
 	}
 	policy(true)
-	if got := left(); got != "92,93" {
-		t.Fatalf("matching on, left %q", got)
+	if got := left(); got != "91,92,93" || kept() != "91" {
+		t.Fatalf("matching on, left %q, kept %q", got, kept())
 	}
 	if _, err := s.db.Exec(`INSERT INTO auto_match_results VALUES(94,'t','matched',CAST('{"Status":"matched","Song":{"ID":"x"}}' AS BLOB),1,0,0,'')`); err != nil {
 		t.Fatal(err)
@@ -276,8 +284,8 @@ func TestAutoMatchChecksOldMatchesAgain(t *testing.T) {
 	s.Close()
 	s = reopen()
 	defer s.Close()
-	if got := left(); got != "92,93" {
-		t.Fatalf("a start with matching on, left %q", got)
+	if got := left(); got != "91,92,93,94" || kept() != "91,94" {
+		t.Fatalf("a start with matching on, left %q, kept %q", got, kept())
 	}
 	if k := mustJob(t, s); k.Revision != j.Revision || k.State != j.State {
 		t.Fatal("the migration changed a job")

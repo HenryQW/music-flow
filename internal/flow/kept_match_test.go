@@ -1,0 +1,319 @@
+package flow
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The checked release can give the song another title than the recording has. One
+// of the two is enough, but a really different title must still warn.
+func TestAutoMatchSongComparesTheReleaseTitle(t *testing.T) {
+	const own = `{"id":"` + mbRecording + `","title":"合成曲 Synthetic Song","artist-credit":[{"name":"Alpha","joinphrase":""}]}`
+	const live = `{"id":"` + mbRecording + `","title":"Song (Live)","artist-credit":[{"name":"Alpha","joinphrase":""}]}`
+	for _, tc := range []struct {
+		name, answer, track, file string
+		artists                   []string
+		state, match, warn        string
+	}{
+		{"another language", own, "Chanson fictive", "Chanson fictive", []string{"Alpha"}, matchFieldSame, "Chanson fictive", ""},
+		{"without the second language", own, "合成曲", "合成曲", []string{"Alpha"}, matchFieldSame, "合成曲", ""},
+		{"Traditional text", own, "測試樂章", "测试乐章", []string{"Alpha"}, matchFieldSame, "測試樂章", ""},
+		{"the title of the recording", own, "Chanson fictive", "合成曲 Synthetic Song", []string{"Alpha"}, matchFieldSame, "合成曲 Synthetic Song", ""},
+		{"guest only in the release title", own, "Chanson fictive (feat. Beta)", "Chanson fictive", []string{"Alpha", "Beta"}, matchFieldSimilar, "Chanson fictive (feat. Beta)", ""},
+		// Counter-examples.
+		{"another song", own, "Chanson fictive", "Something Else", []string{"Alpha"}, matchFieldDiffers, "合成曲 Synthetic Song", "title"},
+		{"another number", own, "Chanson (No. 1)", "Chanson (No. 2)", []string{"Alpha"}, matchFieldDiffers, "合成曲 Synthetic Song", "title"},
+		{"a part of the title", own, "Chanson fictive et longue", "Chanson", []string{"Alpha"}, matchFieldDiffers, "合成曲 Synthetic Song", "title"},
+		{"another singer", own, "Chanson fictive", "Chanson fictive", []string{"Gamma"}, matchFieldSame, "Chanson fictive", "artist"},
+		{"a live recording with a plain title", live, "Song", "Song", []string{"Alpha"}, matchFieldSimilar, "Song", "kind of recording"},
+		{"a release title of another version", own, "Chanson (Instrumental)", "Chanson", []string{"Alpha"}, matchFieldSimilar, "Chanson (Instrumental)", "kind of recording"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {tc.file}, "ARTIST": tc.artists}}}
+			song, err := compareSong(t.Context(), j, mbRecording, songAnswer(t, tc.answer), &Evidence{RecordingID: mbRecording, TrackTitle: tc.track})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f := song.Fields[0]; f.State != tc.state || f.Match != tc.match || strings.Join(song.Warnings(), " and ") != tc.warn || f.Other == "" {
+				t.Fatalf("%+v, warnings %v", f, song.Warnings())
+			}
+		})
+	}
+}
+
+// matchedQueue is one track with a saved match that warns about its title.
+func matchedQueue(t *testing.T) (*Store, Job, *AutoMatchResult, *int) {
+	t.Helper()
+	s, _ := testStore(t)
+	t.Cleanup(func() { s.Close() })
+	j := autoQueueJob(t, s, "sample.flac")
+	next, searches := &AutoMatchResult{Status: "matched", Song: &AutoMatchSong{ID: mbRecording, Rules: songRules, Fields: []AutoMatchField{{Name: "Title", File: "File title", Match: "Match title", State: matchFieldDiffers}}}}, new(int)
+	s.autoMatchSearch = func(context.Context, Job) (AutoMatchResult, error) {
+		*searches++
+		if next.Status == "" {
+			return AutoMatchResult{}, errors.New("provider unavailable")
+		}
+		return *next, nil
+	}
+	if err := s.SetAutoMatchEnabled(true, 0); err != nil {
+		t.Fatal(err)
+	}
+	runQueue(t, s, 1)
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "matched" {
+		t.Fatalf("%+v", got)
+	}
+	return s, j, next, searches
+}
+
+func runQueue(t *testing.T, s *Store, times int) {
+	t.Helper()
+	for range times {
+		if _, err := s.db.Exec("UPDATE auto_match_results SET due=0"); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 { // One call can only read the changed jobs. A failed search waits.
+			if err := s.autoMatchOne(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func listedReview(t *testing.T, s *Store) (items []ReviewListItem) {
+	t.Helper()
+	if _, _, err := s.VisitReviewPage(0, func(item ReviewListItem) { items = append(items, item) }); err != nil {
+		t.Fatal(err)
+	}
+	return items
+}
+
+// requireKept checks what a person sees of an earlier match: its page and its row.
+func requireKept(t *testing.T, s *Store, j Job, changed bool, failed, state string) {
+	t.Helper()
+	got := autoQueueStatus(t, s, j.ID)
+	if got.Status != "kept" || got.Song == nil || j.MatchWarning(got.Song) != "title" || got.Changed != changed || (got.Failed != "") != (failed != "") || !strings.Contains(got.Failed, failed) || failed == "" && got.Kept == "" {
+		t.Fatalf("%+v", got)
+	}
+	if list := listedReview(t, s); len(list) != 1 || list[0].MatchDiffers != "title" || list[0].MatchState != state {
+		t.Fatalf("Review list: %+v", list)
+	}
+	if id, err := s.NextReviewID(t.Context(), 0); err != nil || id != j.ID {
+		t.Fatalf("next review %d %v", id, err)
+	}
+}
+
+// A copy or a restore gives the same bytes another time and inode. The match
+// stays, and the same bytes need no new search.
+func TestAutoMatchStaysWhenOnlyTheFileStateChanged(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		s, j, next, searches := matchedQueue(t)
+		if !on {
+			if err := s.SetAutoMatchEnabled(false, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(filepath.Join(s.InputPath, j.Source), time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+			t.Fatal(err)
+		}
+		*next = AutoMatchResult{}
+		requireKept(t, s, j, false, "", "kept")
+		runQueue(t, s, 1)
+		if !on {
+			requireKept(t, s, j, false, "", "kept")
+			continue
+		}
+		if got := autoQueueStatus(t, s, j.ID); got.Status != "matched" || got.Kept+got.Failed != "" || *searches != 1 {
+			t.Fatalf("%d searches, %+v", *searches, got)
+		}
+	}
+}
+
+// Other bytes: the earlier match stays readable, but it says that it is no proof.
+func TestAutoMatchOfOtherContentIsNoProof(t *testing.T) {
+	s, j, next, _ := matchedQueue(t)
+	path := filepath.Join(s.InputPath, j.Source)
+	if err := os.WriteFile(path, []byte("other content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	*next = AutoMatchResult{}
+	requireKept(t, s, j, false, "", "kept") // Nobody compared the content yet.
+	runQueue(t, s, 1)
+	requireKept(t, s, j, true, "since its last scan", "interrupted")
+	runQueue(t, s, 3)
+	requireKept(t, s, j, true, "three attempts", "interrupted")
+
+	// A scan accepts the new content, and the next search fails too.
+	hash, err := fileHash(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.SourceHash = hash
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "kept" || !got.Changed {
+		t.Fatalf("before the search: %+v", got)
+	}
+	runQueue(t, s, 1)
+	requireKept(t, s, j, true, "provider unavailable", "interrupted")
+	*next = AutoMatchResult{Status: "exhausted"}
+	runQueue(t, s, 1)
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "exhausted" || got.Song != nil || got.Changed {
+		t.Fatalf("a finished search did not replace the match: %+v", got)
+	}
+}
+
+// New evidence starts a new search. A failure of that search loses no match.
+func TestAutoMatchStaysWhenTheNextSearchFails(t *testing.T) {
+	s, j, next, _ := matchedQueue(t)
+	j.MusicBrainz = &Evidence{SourceHash: j.SourceHash, At: time.Now(), ReleaseID: "release"}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "kept" || got.Changed || got.Kept == "" {
+		t.Fatalf("before the search: %+v", got)
+	}
+	*next = AutoMatchResult{}
+	runQueue(t, s, 1)
+	requireKept(t, s, j, false, "provider unavailable", "interrupted")
+	runQueue(t, s, 3)
+	requireKept(t, s, j, false, "three attempts", "interrupted")
+	*next = AutoMatchResult{Status: "matched", Song: &AutoMatchSong{ID: mbOther, Rules: songRules}}
+	if err := s.SetAutoMatchEnabled(false, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAutoMatchEnabled(true, 2); err != nil {
+		t.Fatal(err)
+	}
+	runQueue(t, s, 1)
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "matched" || got.Song.ID != mbOther || got.Failed != "" {
+		t.Fatalf("%+v", got)
+	}
+	// A field that a person keeps out of the search ends the match.
+	*next = AutoMatchResult{}
+	if err := s.SetFieldPolicies(j.ID, j.Revision, map[string]FieldPolicy{"TITLE": {ExcludeMatch: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := autoQueueStatus(t, s, j.ID); got.Status != "pending" || got.Song != nil {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A person can take the missing singer, correct a field or refuse the match.
+// Each of these answers the warning, and a refusal can be taken back.
+func TestReviewAnswersAMatchWarning(t *testing.T) {
+	s, j, next, _ := matchedQueue(t)
+	*next = AutoMatchResult{Status: "matched", Song: &AutoMatchSong{ID: mbRecording, Rules: songRules, Fields: []AutoMatchField{
+		{Name: "Title", File: "Song", Match: "Song", State: matchFieldSame},
+		{Name: "Artist", File: "Alpha", Match: "Alpha feat. Beta", State: matchFieldSimilar, Note: "Not in the file: Beta", Missing: []string{"Beta"}}}}}
+	j.Proposed.Tags["ARTIST"] = []string{"Alpha"}
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	runQueue(t, s, 1)
+	warned := func(want int) {
+		t.Helper()
+		ids := 0
+		_, total, _, count, err := s.VisitReviewWarnings(0, true, func(ReviewListItem) { ids++ })
+		if err != nil || total != want || count != want || ids != want {
+			t.Fatalf("filter: %d tracks, total %d, count %d, want %d, %v", ids, total, count, want, err)
+		}
+		if len(listedReview(t, s)) != 1 {
+			t.Fatal("the full list lost the track")
+		}
+	}
+	current := func() Job {
+		t.Helper()
+		k, err := s.Get(j.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	warned(1)
+	if err := s.RefuseMatch(j.ID, j.Revision, nil, mbOther, true); err == nil {
+		t.Fatal("a match that the page does not show was refused")
+	}
+	if err := s.RefuseMatch(j.ID, j.Revision, nil, mbRecording, true); err != nil {
+		t.Fatal(err)
+	}
+	warned(0)
+	j = current()
+	if len(j.Draft) != 0 || autoQueueStatus(t, s, j.ID).Status != "matched" {
+		t.Fatalf("a refusal changed the fields: %v", j.Draft)
+	}
+	if err := s.RefuseMatch(j.ID, j.Revision, nil, mbRecording, false); err != nil {
+		t.Fatal(err)
+	}
+	warned(1)
+	j = current()
+	if err := s.UseMatchSingers(j.ID, j.Revision, map[string]string{"ARTIST": "Alpha", "TITLE": "Edited"}, mbRecording); err != nil {
+		t.Fatal(err)
+	}
+	j = current()
+	if j.Draft["ARTIST"] != "Alpha\nBeta" || j.Draft["TITLE"] != "Edited" || j.State != "review" || j.Approved != nil {
+		t.Fatalf("%+v", j.Draft)
+	}
+	warned(0)
+	if err := s.UseMatchSingers(j.ID, j.Revision, nil, mbRecording); err == nil {
+		t.Fatal("the singer was added again")
+	}
+	// The refusal belongs to one content of the file.
+	j.RefusedMatch = &RefusedMatch{Recording: mbRecording, SourceHash: "other"}
+	if j.MatchRefused(next.Song) {
+		t.Fatal("a refusal of other content counts")
+	}
+}
+
+// The list that "Use this" opens has the order and the comparison of the first
+// list, and it does not offer songs of other singers beside it.
+func TestOpenListsAgreeWithTheFirstList(t *testing.T) {
+	found := []Candidate{
+		{Store: "HK", CollectionID: 1, TrackID: 1, Title: "測試樂章", Artist: "另一位歌手", Album: "丙", Millis: 200000},
+		{Store: "HK", CollectionID: 2, TrackID: 2, Title: "测试乐章", Artist: "合成乐队", Album: "甲", Millis: 230000},
+		{Store: "HK", CollectionID: 3, TrackID: 3, Title: "測試樂章", Artist: "合成樂隊", Album: "乙", Millis: 201000},
+		{Store: "HK", CollectionID: 4, TrackID: 4, Title: "別的歌", Artist: "合成樂隊", Album: "丁", Millis: 200000},
+	}
+	s, j := choiceStore(t, map[string][]string{"TITLE": {"测试乐章"}, "ARTIST": {"合成乐队"}}, AutoMatchSearch{Provider: "iTunes", Store: "HK", ITunes: found})
+	j.Duration = 200
+	var first []string
+	result := autoQueueStatus(t, s, j.ID)
+	result.Candidates = []string{itunesCandidateKey("HK", found[1]), itunesCandidateKey("HK", found[2])}
+	list, err := s.AutoMatchChoices(t.Context(), j, result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range list {
+		first = append(first, c.Album+c.TitleState+c.ArtistState)
+	}
+	j.openSavedITunes(AutoMatchSearch{Store: "HK", ITunes: slices.Clone(found)}, time.Now())
+	names := func(list []OpenChoice) (out []string) {
+		for _, c := range list {
+			out = append(out, c.Album+c.TitleState+c.ArtistState)
+		}
+		return out
+	}
+	open := j.OpenITunes(t.Context())
+	if want := []string{"乙samesame", "甲samesame"}; !slices.Equal(first, want) || !slices.Equal(names(open.Near), want) || open.Releases != 2 {
+		t.Fatalf("first %q, open %q, %d releases", first, names(open.Near), open.Releases)
+	}
+	if got := names(open.Others); !slices.Equal(got, []string{"丙samediffers", "丁differssame"}) {
+		t.Fatalf("others %q", got)
+	}
+	// A chosen song stays in sight.
+	j.Selected = &Selection{SourceHash: j.SourceHash, At: time.Now(), UniqueTrack: true, Candidate: found[0]}
+	if open = j.OpenITunes(t.Context()); len(open.Near) != 3 || len(open.Others) != 1 {
+		t.Fatalf("near %q others %q", names(open.Near), names(open.Others))
+	}
+	// A search with other terms than the fields has nothing near: it shows all.
+	j.Selected, j.Draft = nil, map[string]string{"TITLE": "Unrelated"}
+	if open = j.OpenITunes(t.Context()); len(open.Near) != 4 || len(open.Others) != 0 {
+		t.Fatalf("near %q others %q", names(open.Near), names(open.Others))
+	}
+}
