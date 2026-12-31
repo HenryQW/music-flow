@@ -1,6 +1,9 @@
 package flow
 
-import "maps"
+import (
+	"maps"
+	"strings"
+)
 
 // SavePrimaryDraft preserves a completed review when the submitted draft is unchanged.
 func (s *Store) SavePrimaryDraft(id int64, rev int, sourceHash string, draft map[string]string) error {
@@ -21,10 +24,22 @@ func (s *Store) SavePrimaryDraft(id int64, rev int, sourceHash string, draft map
 	if err = j.setDraft(draft); err != nil {
 		return err
 	}
+	unchanged := maps.Equal(before, j.Draft) && note == j.DraftNote
+	if !unchanged && j.Approved == nil {
+		const saved = "Primary fields saved for review. Processing still needs approval."
+		switch {
+		case j.Message == "" || j.Message == importReviewMessage:
+			j.Message = saved
+		case strings.HasSuffix(j.Message, manualReviewFailure):
+			j.Message = strings.TrimSuffix(j.Message, manualReviewFailure) + saved
+		case strings.HasSuffix(j.Message, expiredReview):
+			j.Message = strings.TrimSuffix(j.Message, expiredReview) + saved
+		}
+	}
 	if err = checkNumericReviewSize(j); err != nil {
 		return err
 	}
-	if maps.Equal(before, j.Draft) && note == j.DraftNote {
+	if unchanged {
 		return nil
 	}
 	if legacyNote {

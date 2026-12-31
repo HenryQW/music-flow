@@ -166,6 +166,16 @@ func TestReviewKeepsEarlierSearchWithMatchingOff(t *testing.T) {
 	if !strings.Contains(body, "Automatic matching is off. The earlier search is saved for the earlier file content.") || strings.Contains(body, "iTunes:US:7:42") {
 		t.Error("the page must explain the hidden search without offering its candidates")
 	}
+	if !strings.Contains(body, `Start automatic matching in <a href="/settings">Settings</a>`) {
+		t.Error("no way to start a search of the new content")
+	}
+	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "kept", Changed: true, Song: &flow.AutoMatchSong{ID: mbRecording}})
+	for _, path := range []string{"/review", "/review?id=1"} {
+		body := f.request("GET", path, "", "").Body.String()
+		if strings.Contains(body, "Interrupted catalogue searches") || !strings.Contains(body, "earlier file content") || !strings.Contains(body, `Start automatic matching in <a href="/settings">Settings</a>`) {
+			t.Errorf("%s gives no usable action for the old match", path)
+		}
+	}
 }
 
 func TestStaleCandidateErrorTarget(t *testing.T) {
@@ -207,6 +217,9 @@ func TestStaleCandidateErrorTarget(t *testing.T) {
 			if !ok || strings.Count(answer, target) != 1 || !strings.Contains(strings.ToLower(reason), "review changed") {
 				t.Errorf("%s, changed file %t: the failure is not at #%s", key, changed, anchor)
 			}
+			if !changed && (!strings.Contains(reason, "Edits from this tab were not saved") || !strings.Contains(reason, `href="#submitted-tag-inputs"`)) {
+				t.Errorf("%s: the candidate does not point to the unsaved edits", key)
+			}
 			// The read-only record of the old submission can still show this value.
 			_, title, found := strings.Cut(answer, `id="field-TITLE"`)
 			field, _, _ := strings.Cut(title, "</textarea>")
@@ -214,5 +227,71 @@ func TestStaleCandidateErrorTarget(t *testing.T) {
 				t.Errorf("%s, changed file %t: stale edit in current review", key, changed)
 			}
 		}
+	}
+}
+
+func TestSavedCandidateFailureAtChoice(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	c := flow.Candidate{Store: "US", CollectionID: 7, TrackID: 42, Title: "Other", Artist: "Different", Album: "Album", Disc: 1, Discs: 1, Track: 1, Tracks: 1, Millis: 1000}
+	near := c
+	near.TrackID, near.Title, near.Artist = 43, "Imported", "Artist"
+	f.job.Lookup = &flow.Lookup{SourceHash: f.job.SourceHash, Store: c.Store, At: time.Now().UTC(), Candidates: []flow.Candidate{near, c}}
+	saveArrivalWebJob(t, f, f.job, false)
+	form := f.matchForm(t, "candidate", "42")
+	form.Set("TITLE", "Imported")
+	w := f.browse("POST", "/review/select", form, "http://localhost:8080/review?id=1")
+	j, err := f.store.Get(1)
+	if err != nil || j.Lookup.Failure == "" || j.Selected != nil {
+		t.Fatal("missing saved provider failure", err)
+	}
+	target, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || w.Code != 303 || target.Fragment != "candidate-result" {
+		t.Fatal("missing link to the failed candidate", w.Code, target)
+	}
+	w = f.request("GET", target.RequestURI(), "", "")
+	before, result, ok := strings.Cut(w.Body.String(), `id="candidate-result"`)
+	row, _, _ := strings.Cut(result, "</li>")
+	details := before[max(0, strings.LastIndex(before, "<details")):]
+	if !ok || !strings.Contains(row, j.Lookup.Failure) || !strings.Contains(row, `id="choose-42"`) || !strings.Contains(details, " open>") {
+		t.Errorf("saved candidate failure hidden, status %d", w.Code)
+	}
+	// A stale repeat must point to the same row, with the new refusal.
+	w = f.browse("POST", "/review/select", form, "http://localhost:8080/review?id=1")
+	_, result, ok = strings.Cut(w.Body.String(), `id="candidate-result"`)
+	row, _, _ = strings.Cut(result, "</li>")
+	if !ok || !strings.Contains(strings.ToLower(row), "review changed") || !strings.Contains(row, `id="choose-42"`) || !strings.Contains(row, "Could not choose this candidate") {
+		t.Error("stale refusal is not beside the saved candidate")
+	}
+	if !strings.Contains(row, "Edits from this tab were not saved") || !strings.Contains(row, `href="#submitted-tag-inputs"`) {
+		t.Error("the saved candidate does not point to the unsaved edits")
+	}
+}
+
+func TestRestoredReviewMessageOnAllPages(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.job.Draft = map[string]string{"TITLE": "Edit"}
+	f.job.Message = "The earlier file content is back. Restored the primary draft. Restored the MusicBrainz choice."
+	saveArrivalWebJob(t, f, f.job, false)
+	for _, path := range []string{"/review", "/review?id=1", "/jobs"} {
+		if body := f.request("GET", path, "", "").Body.String(); !strings.Contains(body, f.job.Message) {
+			t.Error(path, "lost the restored review message")
+		}
+	}
+}
+
+func TestMusicBrainzChoiceLeavesITunesFailureInPast(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	f.job.Message = "The iTunes check failed."
+	f.job.Lookup = &flow.Lookup{SourceHash: f.job.SourceHash, Failure: f.job.Message, FailedAt: time.Now().Add(-time.Minute)}
+	saveArrivalWebJob(t, f, f.job, false)
+	if _, err := f.store.SelectRecordingResult(f.job.ID, f.job.Revision, f.job.RecordingSearch.ResultToken()+":"+mbRecording, nil); err != nil {
+		t.Fatal(err)
+	}
+	body := f.request("GET", "/review?id=1", "", "").Body.String()
+	if !strings.Contains(body, "Earlier recorded iTunes failure: "+f.job.Message) || !strings.Contains(body, "MusicBrainz recording chosen") {
+		t.Error("the current choice and the earlier failure are not distinct")
 	}
 }

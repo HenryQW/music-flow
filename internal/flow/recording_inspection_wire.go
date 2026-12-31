@@ -331,6 +331,11 @@ func unmarshalJob(raw []byte, j *Job) error {
 	if err := checkInspectionJobWire(raw); err != nil {
 		return err
 	}
+	// A later result keeps the instruction without the original scan reason.
+	if (j.State == "review" || j.State == "skipped") && j.Approved == nil {
+		j.ReviewSteps.ChooseITunes = strings.Contains(j.Message, chooseAgain) && j.Selection() == nil
+		j.ReviewSteps.InspectRelease = strings.Contains(j.Message, inspectAgain) && (j.RecordingSearch == nil || j.RecordingSearch.Selected == nil || j.RecordingSearch.Selected.Inspection.Status != "observed")
+	}
 	return j.captureQQEvidence()
 }
 

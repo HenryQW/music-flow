@@ -1163,6 +1163,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		return false, e
 	}
 	j.Source, j.SourceHash, j.SkippedSourceHash = rel, sourceHash, ""
+	j.ReviewSteps = reviewSteps{}
 	retiredITunesGenre := j.ITunesGenreReview() != nil
 	j.discardITunesGenre = retiredITunesGenre
 	j.Retry = nil
@@ -1183,7 +1184,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 	j.DraftArtistResolution = nil
 	j.RelationshipPreview, j.DraftRelationships, j.DraftRelease = nil, nil, nil
 	j.DraftClassical = nil
-	j.Message = "Import completion is not established. Confirm completed import, recording, edition, original credits and track position before approval."
+	j.Message = importReviewMessage
 	if j.Approved != nil {
 		j.Message = changedSource
 	} else if j.Release != nil {

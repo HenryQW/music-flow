@@ -39,6 +39,7 @@ type Job struct {
 	ID                                                         int64
 	Revision                                                   int
 	Source, SourceHash, State, Message, Warning, PublishedStem string
+	ReviewSteps                                                reviewSteps `json:"-"` // Derived from Message. Older writers reject new job fields.
 	Proposed                                                   Metadata
 	DraftCoverArt                                              *SelectedCoverArt         `json:",omitempty"`
 	CoverArtRefresh                                            *PublishedCoverArtRefresh `json:",omitempty"`
@@ -803,6 +804,12 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
 	if e != nil {
 		return fail(e)
 	}
+	// Earlier versions kept every damaged review. Keep the most recent for each track.
+	if _, e = s.db.Exec(`DELETE FROM damaged_manual_reviews WHERE rowid IN (
+ SELECT id FROM (SELECT rowid AS id, row_number() OVER (PARTITION BY lifetime ORDER BY rowid DESC) AS position
+ FROM damaged_manual_reviews) WHERE position>?)`, damagedManualReviewLimit); e != nil {
+		return fail(e)
+	}
 	if _, e = s.db.Exec(reviewListSchema); e != nil {
 		return fail(e)
 	}
@@ -1111,6 +1118,11 @@ func (s *Store) update(first func(*sql.Tx) error, jobs ...*Job) error {
 // uses the same transformation without changing its retained snapshots.
 func jobForSave(j Job) Job {
 	j.fieldPolicyEdit = false
+	if j.Approved != nil {
+		j.ReviewSteps = reviewSteps{}
+	} else if j.State == "review" || j.State == "skipped" {
+		j.Message = j.ReviewSteps.withResult(j.Message)
+	}
 	// Keep a changed imported review visible, but never revive it if a later
 	// edit restores an earlier identity, source, value or provider decision.
 	if d := j.FirstChineseAlbumTitle; d != nil && d.Imported != nil && !d.Imported.Stale && d.Imported.check(j, d.Preview) != nil {

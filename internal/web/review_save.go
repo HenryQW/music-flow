@@ -154,6 +154,7 @@ func (s *Server) savePrimary(w http.ResponseWriter, r *http.Request, csrf string
 	}
 	status := http.StatusOK
 	if err != nil {
+		p.UnsavedEdits = true
 		p.Error, status = err.Error(), http.StatusBadRequest
 	} else {
 		p.Notice = "Primary fields and any submitted identity note saved unapproved."

@@ -14,9 +14,11 @@
   {{end}}
 </section>{{end}}
 
+{{define "matching-off-help"}}Start automatic matching in <a href="/settings">Settings</a> or match this track manually.{{end}}
+
 {{define "auto-match-result"}}
 {{if .AutoMatchUnavailable}}<p role="alert">Cannot read automatic matching results for this track.</p>{{else}}{{with .AutoMatch}}
-{{if .EarlierContent}}<p role="status">Automatic matching is off. The earlier search is saved for the earlier file content.</p>{{end}}
+{{if and .EarlierContent (not .Changed)}}<p role="status">Automatic matching is off. The earlier search is saved for the earlier file content. {{template "matching-off-help"}}</p>{{end}}
 {{if .Status}}
 <section class="panel" aria-labelledby="auto-match-outcome">
   {{$song := .Song}}{{$decide := and $song $.Job.CanLookup}}
@@ -24,7 +26,6 @@
   {{if .Changed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The file has other content than this match knew.</strong> The match is no proof for the present file. It stays here only until a new search succeeds.</span></p>{{end}}
   {{if .Failed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The last search failed.</strong> {{.Failed}} {{if not .Changed}}The earlier match and its warnings stay until a new search succeeds.{{end}}{{if not (or .Stopped $.AutoMatchOff)}} The search runs again by itself.{{end}}</span></p>
   {{else if and .Kept (not .Changed)}}<p>{{.Kept}} The earlier match and its warnings stay until a new search succeeds.</p>{{end}}
-  {{if $.SearchAlreadyStarted}}<p role="status">Another request already started this search. Edits from this tab were not saved.</p>{{end}}
   {{if .Waiting}}<p role="status">A search for this track waits or runs now. <a href="/review?id={{$.Job.ID}}">Load this page again</a> to see its result.</p>{{end}}
   {{$again := and .Stopped $.Job.CanLookup}}
   {{if or $decide $.OtherRefusals $again}}
@@ -47,7 +48,7 @@
   {{template "other-refusals" $.OtherRefusals}}
   {{if and .Summary (not $.MatchRefused) (not .Changed)}}<p>{{.Summary}}{{if and (eq .Status "retry") (not (or .Stopped $.AutoMatchOff))}} The search runs again by itself.{{end}}</p>{{end}}
   {{if .Earlier}}<p>The candidates below come from an earlier search of this file. They stay until a new search finishes.</p>{{end}}
-  {{if $.AutoMatchOff}}<p>Automatic matching is off. This is the saved result of the last search. <a href="/settings">Settings</a></p>{{end}}
+  {{if and $.AutoMatchOff (or .Changed (not .EarlierContent))}}<p>Automatic matching is off. {{if .Changed}}{{template "matching-off-help"}}{{else}}This is the saved result of the last search. <a href="/settings">Settings</a>{{end}}</p>{{end}}
   {{if $.AutoChoices}}{{template "auto-choices" $}}{{end}}
   {{if .NotOffered}}<h3>Found but not offered</h3><ul>{{range .NotOffered}}<li>{{.}}</li>{{end}}</ul><p><a href="/match-history?id={{$.Job.ID}}">Match history</a> shows the complete answers.</p>{{end}}
   {{if .Attempts}}<details><summary>Search attempts ({{len .Attempts}})</summary><ol>{{range .Attempts}}<li>{{.}}{{with $.AttemptQuery .}}
@@ -76,9 +77,13 @@
   {{if $more}}<details class="more"{{if .FailedCandidate}} open{{end}}><summary>Show {{len $more}} more</summary><ol class="candidates" role="list">{{range $more}}{{template "auto-choice" (autoChoice $ .)}}{{end}}</ol></details>{{end}}
 </div>{{end}}
 
+{{define "candidate-failure"}}<p class="match-warning" id="candidate-result" role="alert">{{template "icon" "warning"}}<span><strong>Could not choose this candidate.</strong>
+  {{if .UnsavedEdits}}Edits from this tab were not saved. {{if .RelationshipInputs}}<a href="#submitted-tag-inputs">Copy the submitted fields</a> before you reload.{{end}}{{end}}
+  {{humanize (or .Error .Job.Lookup.Failure)}}</span></p>{{end}}
+
 {{define "auto-choice"}}{{$c := .Choice}}{{$seconds := .Page.Job.Duration}}<li class="candidate{{if $c.Chosen}} is-chosen{{end}}">
   <div class="candidate-main">
-    {{if and .Page.FailedCandidate (eq .Page.FailedCandidate $c.Key)}}<p class="match-warning" id="candidate-result" role="alert">{{template "icon" "warning"}}<span><strong>Could not choose this candidate.</strong> {{humanize .Page.Error}}</span></p>{{end}}
+    {{if and .Page.FailedCandidate (eq .Page.FailedCandidate $c.Key)}}{{template "candidate-failure" .Page}}{{end}}
     <p class="item-title"><span class="title">{{or $c.Title "Title unavailable"}}</span>{{if $c.Artist}}<span class="artist">{{$c.Artist}}</span>{{end}}</p>
     <p class="item-meta"><span>{{if $c.Millis}}{{clock $c.Millis}}{{else}}Length unknown{{end}}</span><span>{{if $c.Album}}{{$c.Album}}{{if $c.MoreAlbums}} and {{$c.MoreAlbums}} more{{end}}{{else}}Album not listed{{end}}</span></p>
     <p class="evidence">{{template "choice-tags" (choiceTags $c $seconds)}}</p>

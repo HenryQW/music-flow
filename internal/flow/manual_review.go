@@ -7,7 +7,38 @@ import (
 	"log"
 	"reflect"
 	"slices"
+	"strings"
 )
+
+// Retain only the newest damaged records for each track, outside the usable reviews.
+const damagedManualReviewLimit = 3
+const savedEarlierReview = "The saved review stays with the earlier content."
+const manualReviewFailure = "The scan could not restore the saved manual review. It kept the damaged record separately. Review this file again."
+
+const chooseAgain = "Choose the iTunes candidate again."
+const inspectAgain = "Inspect the release again."
+const clearedChoice = "The iTunes choice was cleared. " + chooseAgain
+const clearedInspection = "The release inspection was cleared. " + inspectAgain
+const expiredReview = "No saved manual review is available for this earlier file content. Only the three most recent earlier reviews are kept. Review this file again."
+
+// A new result may replace the scan message. Keep each unfinished action
+// until its own check succeeds. These flags grant no approval or evidence.
+type reviewSteps struct {
+	ChooseITunes, InspectRelease bool
+}
+
+func (steps reviewSteps) withResult(result string) string {
+	if steps == (reviewSteps{}) {
+		return result
+	}
+	if steps.ChooseITunes && !strings.Contains(result, chooseAgain) {
+		result += " " + chooseAgain
+	}
+	if steps.InspectRelease && !strings.Contains(result, inspectAgain) {
+		result += " " + inspectAgain
+	}
+	return strings.TrimSpace(result)
+}
 
 // Keep primary edits and ordinary catalogue choices outside the job. Older
 // versions can still read and save the active job without erasing these rows.
@@ -40,8 +71,8 @@ func manualReviewOf(j Job) manualReview {
 		list.Selected = &RecordingObservation{Source: c.Source, SourceHash: c.SourceHash, ListToken: c.ListToken, Result: c.Result, Revision: c.Revision, At: c.At}
 		r.Recordings = &list
 	}
-	r.ClearedITunes = j.Selected != nil && r.Selected == nil
-	r.ClearedInspection = r.Recordings != nil && j.RecordingSearch.Selected.Inspection.Number > 0
+	r.ClearedITunes = (j.Selected != nil || j.ReviewSteps.ChooseITunes) && r.Selected == nil
+	r.ClearedInspection = r.Recordings != nil && (j.ReviewSteps.InspectRelease || j.RecordingSearch.Selected.Inspection.Number > 0)
 	return r
 }
 
@@ -82,11 +113,12 @@ func restoreManualReview(j Job, raw []byte) (Job, error) {
 	if j.RecordingSearch != nil {
 		j.Message += " Restored the MusicBrainz choice."
 	}
+	j.ReviewSteps = reviewSteps{ChooseITunes: saved.ClearedITunes, InspectRelease: saved.ClearedInspection}
 	if saved.ClearedITunes {
-		j.Message += " The iTunes choice was cleared. Choose the iTunes candidate again."
+		j.Message += " " + clearedChoice
 	}
 	if saved.ClearedInspection {
-		j.Message += " The release inspection was cleared. Inspect the release again."
+		j.Message += " " + clearedInspection
 	}
 	return j, checkRecordingObservationSize(j)
 }
@@ -113,7 +145,7 @@ func swapManualReview(tx *sql.Tx, before Job, j *Job) error {
 		}
 		j.Message += " The file changed."
 		if hasReview {
-			j.Message += " The saved review stays with the earlier content."
+			j.Message += " " + savedEarlierReview
 		}
 		if r.ClearedITunes {
 			j.Message += " The earlier iTunes choice was cleared."
@@ -133,15 +165,40 @@ func swapManualReview(tx *sql.Tx, before Job, j *Job) error {
  SELECT lifetime,source_hash,revision,body FROM saved_manual_reviews WHERE lifetime=? AND source_hash=?`, lifetime, j.SourceHash); err != nil {
 				return err
 			}
+			if _, err = tx.Exec(`DELETE FROM damaged_manual_reviews WHERE rowid IN (
+ SELECT rowid FROM damaged_manual_reviews WHERE lifetime=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)`, lifetime, damagedManualReviewLimit); err != nil {
+				return err
+			}
 			log.Printf("job %d: cannot restore saved manual review: %v", j.ID, problem)
-			j.Message += " The scan could not restore the saved manual review. It kept the damaged record separately. Review this file again."
+			j.Message += " " + manualReviewFailure
 		}
 		if _, err = tx.Exec("DELETE FROM saved_manual_reviews WHERE lifetime=? AND source_hash=?", lifetime, j.SourceHash); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
+	} else {
+		// The scan of the next content records whether it kept a review for
+		// the content it replaced. A visit alone does not establish that.
+		var saved bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM history h WHERE job=? AND source=?
+ AND instr((SELECT CASE WHEN source<>h.source THEN message END FROM history WHERE job=h.job AND id>h.id ORDER BY id LIMIT 1),?)>0)`, j.ID, j.SourceHash, savedEarlierReview).Scan(&saved); err != nil {
+			return err
+		}
+		if saved {
+			j.Message += " " + expiredReview
+		}
 	}
-	_, err = tx.Exec("DELETE FROM saved_manual_reviews WHERE rowid IN (SELECT rowid FROM saved_manual_reviews WHERE lifetime=? ORDER BY revision DESC LIMIT -1 OFFSET ?)", lifetime, savedLists)
+	// A notice about a cleared choice is useful only while there is space.
+	// Include rows written by earlier versions. Never parse a damaged or oversized body.
+	_, err = tx.Exec(`DELETE FROM saved_manual_reviews WHERE rowid IN (
+ SELECT rowid FROM saved_manual_reviews WHERE lifetime=?
+ ORDER BY CASE WHEN octet_length(body)>? THEN 0 WHEN json_valid(CAST(body AS TEXT)) THEN
+  json_extract(CAST(body AS TEXT),'$.ClearedITunes') IS 1
+  AND coalesce(json_extract(CAST(body AS TEXT),'$.Draft'),'{}')='{}'
+  AND json_extract(CAST(body AS TEXT),'$.Note')=''
+  AND json_type(CAST(body AS TEXT),'$.Recordings')='null'
+  AND json_type(CAST(body AS TEXT),'$.Selected')='null'
+ ELSE 0 END, revision DESC LIMIT -1 OFFSET ?)`, lifetime, MaxInitialRecordBytes, savedLists)
 	return err
 }

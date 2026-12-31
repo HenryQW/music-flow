@@ -280,6 +280,9 @@ func (s *Store) SelectRecordingResult(id int64, rev int, pick string, draft map[
 		j.DraftDate = nil
 		j.retireRecordingAlbumTitleConversion()
 		j.RecordingSearch.Selected = &RecordingObservation{Source: j.Source, SourceHash: j.SourceHash, ListToken: j.RecordingSearch.ResultToken(), Result: r, Revision: j.Revision + 1, At: time.Now().UTC()}
+		if j.ReviewSteps != (reviewSteps{}) || strings.HasSuffix(j.Message, manualReviewFailure) {
+			j.Message = recordingChosenMessage
+		}
 		j.decision = "Recording selected for unapproved observation only. No identity, other evidence, metadata, files or queue changed."
 		return checkRecordingObservationSize(*j)
 	})
@@ -436,6 +439,10 @@ func (s *Store) InspectRecordingRelease(ctx context.Context, id int64, rev int, 
 		if len(p.Inspection.Failure) > 1000 || !utf8.ValidString(p.Inspection.Failure) || !text(p.Inspection.Failure) {
 			p.Inspection.Failure = "Release inspection failed; earlier observation was kept."
 		}
+	}
+	if err == nil && current.ReviewSteps.InspectRelease {
+		current.ReviewSteps.InspectRelease = false
+		current.Message = "Release inspected. Check the recording and edition before approval."
 	}
 	if e = checkRecordingObservationSize(current); e != nil {
 		return rev, errors.Join(err, e)
