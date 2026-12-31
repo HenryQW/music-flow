@@ -206,7 +206,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   </details>{{end}}
   {{if or .Job.CanPrepareInitial .CanLink}}<details class="review-tools" {{if or .Job.InitialReview .Error}}open{{end}}>
     <summary>Other ways to finish <span class="hint">{{if .Job.CanPrepareInitial}}approve many songs together{{if .CanLink}}, or {{end}}{{end}}{{if .CanLink}}replace a published song{{end}}</span></summary>
-    {{if .Job.CanPrepareInitial}}<section class="panel">{{template "initial-prepare" .}}</section>{{end}}
+    {{if .Job.CanPrepareInitial}}<section class="panel approve-panel">{{template "initial-prepare" .}}</section>{{end}}
     {{template "find-published" .}}
   </details>{{end}}
   </div>
