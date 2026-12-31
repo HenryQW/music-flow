@@ -1,4 +1,4 @@
-{{define "recording-search"}}{{$search := .Job.RecordingSearch}}
+{{define "recording-search"}}{{$search := .Job.RecordingSearch}}{{$open := .OpenRecordings}}
 <section class="panel lookup" id="recording-search" aria-labelledby="recording-search-title">
   <div class="panel-head">
     <h2 id="recording-search-title">Discover MusicBrainz recordings</h2>
@@ -21,19 +21,24 @@
     {{if .HistoryOmitted}}<p>{{.HistoryOmitted}} result{{if ne .HistoryOmitted 1}}s were{{else}} was{{end}} omitted from saved history.</p>{{end}}
     {{if .Results}}
     {{if ne .Status "results"}}<p><strong>Retained older results, not results of this attempt.</strong></p>{{end}}
-    <p>Unapproved list{{if .ResultMethod}} from {{.ResultMethod}}{{end}}{{with .ResultImportedID}} for imported identifier {{.}}{{end}} for Title: {{.ResultTitle}}. Artist: {{.ResultArtist}}. Received {{.ResultAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. Search order proves no identity.</p>
+    <p>Unapproved list{{if .ResultMethod}} from {{.ResultMethod}}{{end}}{{with .ResultImportedID}} for imported identifier {{.}}{{end}} for Title: {{.ResultTitle}}. Artist: {{.ResultArtist}}. Received {{.ResultAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time. {{template "choice-order"}} The order proves no identity.</p>
     <p id="recording-selection-help">Selection sends no request and grants no identity authority. Any conditional track-title conversion is also removed. Discard any unapproved manual release date separately before reselection. Reselection clears this path's earlier release observation, identity decision, recording genre observation, conditional album-title or album-artist conversion and provider release date choice.</p>
     <ol class="candidates" role="list">
-      {{range .Results}}<li>
-        <p><strong>{{.Title}}</strong>{{if .Artist}}. Recorded artist credit: {{.Artist}}{{else}}. Recorded artist credit not supplied{{end}}.</p>
-        {{with .Duration}}<p>Duration: {{.}}.</p>{{end}}{{if .Video}}<p>Video recording.</p>{{end}}{{with .Disambiguation}}<p>Disambiguation: {{.}}</p>{{end}}
-        <p class="path">Recording identifier: {{.ID}}</p><p>{{$.Job.RecordingFingerprintComparison .ID}}</p><p><a href="{{.Link}}" rel="noreferrer">Recording in MusicBrainz<span class="visually-hidden">: {{.Title}}</span></a></p>
-        <button class="btn btn-secondary" id="recording-pick-{{.ID}}" name="recording_pick" value="{{$search.ResultToken}}:{{.ID}}" formaction="/review/recordings/select" formnovalidate aria-describedby="recording-selection-help">Select recording for observation<span class="visually-hidden">: {{.Title}}, {{.ID}}</span></button>
-      </li>{{end}}
+      {{range firstOpen $open.Near}}{{template "recording-choice" (dict $ .)}}{{end}}
     </ol>
+    {{with moreOpen $open.Near}}<details class="more"><summary>{{len .}} more recording{{if ne (len .) 1}}s{{end}}</summary><ol class="candidates" role="list">{{range .}}{{template "recording-choice" (dict $ .)}}{{end}}</ol></details>{{end}}
+    {{with $open.Others}}<details class="more"><summary>{{len .}} with another title or another singer</summary><ol class="candidates" role="list">{{range .}}{{template "recording-choice" (dict $ .)}}{{end}}</ol></details>{{end}}
     {{else}}<p>No earlier recording results are retained.</p>{{end}}
     {{end}}
   </div>
 </section>
 {{template "recording-observation" .}}
 {{end}}
+
+{{define "recording-choice"}}{{$r := .Choice.Recording}}{{$job := .P.Job}}<li>
+        <p><strong>{{$r.Title}}</strong>{{if $r.Artist}}. Recorded artist credit: {{$r.Artist}}{{else}}. Recorded artist credit not supplied{{end}}.</p>
+        <p class="evidence">{{template "choice-tags" (choiceTags .Choice.AutoMatchChoice $job.Duration)}}</p>
+        {{with $r.Duration}}<p>Duration: {{.}}.</p>{{end}}{{if $r.Video}}<p>Video recording.</p>{{end}}{{with $r.Disambiguation}}<p>Disambiguation: {{.}}</p>{{end}}
+        <p class="path">Recording identifier: {{$r.ID}}</p><p>{{$job.RecordingFingerprintComparison $r.ID}}</p><p><a href="{{$r.Link}}" rel="noreferrer">Recording in MusicBrainz<span class="visually-hidden">: {{$r.Title}}</span></a></p>
+        <button class="btn btn-secondary" id="recording-pick-{{$r.ID}}" name="recording_pick" value="{{$job.RecordingSearch.ResultToken}}:{{$r.ID}}" formaction="/review/recordings/select" formnovalidate aria-describedby="recording-selection-help">Select recording for observation<span class="visually-hidden">: {{$r.Title}}, {{$r.ID}}</span></button>
+      </li>{{end}}

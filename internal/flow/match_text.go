@@ -381,10 +381,11 @@ func withParts(list []singer) []singer {
 }
 
 // singers compares two lists of singers and the guests in the two titles. The
-// note names those of only one side.
-func (m matchText) singers(file []singer, title string, match []singer, matchTitle string) (state, note string) {
+// note names those of only one side, and absent lists those that the file does
+// not have. The other names of the match only confirm a singer of the file.
+func (m matchText) singers(file []singer, title string, match []singer, matchTitle string, confirm ...singer) (state, note string, absent []string) {
 	if len(file) == 0 || len(match) == 0 {
-		return matchFieldUnknown, ""
+		return matchFieldUnknown, "", nil
 	}
 	file, match = append(slices.Clone(file), guests(title)...), append(slices.Clone(match), guests(matchTitle)...)
 	left, right := m.split(file, withParts(match)), m.split(match, withParts(file))
@@ -397,14 +398,31 @@ func (m matchText) singers(file []singer, title string, match []singer, matchTit
 		return names
 	}
 	// A name that one side splits and the other does not is on both sides.
-	missing, absent := only(left, slices.Concat(right, match, namesIn(withName, matchTitle))), only(right, slices.Concat(left, file, namesIn(withName, title)))
+	missing := only(left, slices.Concat(right, match, namesIn(withName, matchTitle), confirm))
+	inFile := slices.Concat(left, file, namesIn(withName, title))
+	absent = only(right, inFile)
 	switch {
 	case len(missing) == 0 && len(absent) == 0:
-		return matchFieldSame, ""
+		return matchFieldSame, "", nil
 	case len(missing) == len(left), len(absent) == len(right), len(missing) > 0 && len(absent) > 0:
-		return matchFieldDiffers, ""
+		return matchFieldDiffers, "", nil
 	case len(absent) > 0:
-		return matchFieldSimilar, "Not in the file: " + strings.Join(absent, ", ")
+		// A credited name such as "A, B & C" can be one artist. When the file has no
+		// part of it, the whole name is absent and not its parts.
+		absent = nil
+		for _, s := range match {
+			parts := m.split([]singer{s}, withParts(file))
+			gone := only(parts, inFile)
+			if len(gone) == len(parts) && len(gone) > 0 {
+				gone = []string{s[0]}
+			}
+			for _, name := range gone {
+				if !slices.ContainsFunc(absent, func(v string) bool { return m.known(singer{name}, withParts([]singer{{v}})) }) {
+					absent = append(absent, name)
+				}
+			}
+		}
+		return matchFieldSimilar, "Not in the file: " + strings.Join(absent, ", "), absent
 	}
-	return matchFieldSimilar, "Only in the file: " + strings.Join(missing, ", ")
+	return matchFieldSimilar, "Only in the file: " + strings.Join(missing, ", "), nil
 }

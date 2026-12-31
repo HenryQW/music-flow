@@ -90,13 +90,6 @@ func autoMatchToken(j Job) string {
 			audio.Results = append(audio.Results, audioMatch{match.Score, match.Recordings})
 		}
 	}
-	var excluded []string
-	for key, policy := range j.FieldPolicies {
-		if policy.ExcludeMatch {
-			excluded = append(excluded, key)
-		}
-	}
-	slices.Sort(excluded)
 	b, err := json.Marshal(struct {
 		Rules              int
 		Source, SourceHash string
@@ -106,11 +99,21 @@ func autoMatchToken(j Job) string {
 		Hints              map[string]hint
 		Evidence           *catalogueEvidence
 		Audio              *audioEvidence
-	}{autoMatchRules, j.Source, j.SourceHash, j.Duration, tags, excluded, hints, evidence, audio})
+	}{autoMatchRules, j.Source, j.SourceHash, j.Duration, tags, j.ignoredInMatch(), hints, evidence, audio})
 	if err != nil {
 		return ""
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func (j Job) ignoredInMatch() (keys []string) {
+	for key, policy := range j.FieldPolicies {
+		if policy.ExcludeMatch {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // autoMatchInputs is the token without the evidence that a person can ask for in
@@ -123,6 +126,57 @@ func autoMatchInputs(j Job) string {
 // sameInputs reports a search without a match that still fits the track.
 func (r AutoMatchResult) sameInputs(j Job) bool {
 	return r.Status == "exhausted" && r.Inputs != "" && r.Inputs == autoMatchInputs(j)
+}
+
+// earlier returns a saved match as the one that stays until a new search
+// succeeds. token is that of the saved row. A match ends when a person changed the
+// fields that matching must ignore.
+func (r AutoMatchResult) earlier(j Job, token, why string) (AutoMatchResult, bool) {
+	if r.Song == nil || r.Status != "matched" && r.Status != "kept" {
+		return AutoMatchResult{}, false
+	}
+	if r.SourceHash == "" { // a match of an earlier version of the app
+		if token != autoMatchToken(j) {
+			return AutoMatchResult{}, false
+		}
+		r.SourceHash, r.Ignored, r.MatchingToken = j.SourceHash, j.ignoredInMatch(), token
+	}
+	other := r.SourceHash != j.SourceHash
+	if !slices.Equal(r.Ignored, j.ignoredInMatch()) {
+		return AutoMatchResult{}, false
+	}
+	if r.Status == "matched" {
+		r.Kept = why
+	}
+	r.Status, r.Changed = "kept", r.Changed || other
+	return r, true
+}
+
+// retireAutoMatch starts a new search after the state of the file changed. A
+// match stays readable, see earlier. Hold s.mu.
+func (s *Store) retireAutoMatch(id int64, token, witness string) error {
+	kept, err := s.db.Exec(keepMatch(keptForFile)+" AND job=? AND token=? AND witness=?", id, token, witness)
+	if err != nil {
+		return err
+	}
+	if n, err := kept.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		if _, err = s.db.Exec("DELETE FROM auto_match_results WHERE job=? AND token=? AND witness=? AND status<>'kept'", id, token, witness); err != nil {
+			return err
+		}
+	}
+	s.wakeAutoMatch()
+	return nil
+}
+
+func (s *Store) wakeAutoMatch() {
+	if s.autoMatchWake != nil {
+		select {
+		case s.autoMatchWake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // savedMatchInputs reads the inputs of a search without a match for the lists. A
@@ -143,7 +197,7 @@ func (s *Store) autoMatchWitnessCurrent(source, witness, status string) bool {
 }
 
 func autoMatchTerminal(want, token, status string, stopped bool) bool {
-	return want != "" && want == token && (status == "matched" || status == "exhausted" || stopped)
+	return want != "" && want == token && (status == "matched" || status == "exhausted" || status == "kept" || stopped)
 }
 func autoMatchHidden(j Job, token, status string, stopped bool) bool {
 	return autoMatchEligible(j) && !autoMatchTerminal(autoMatchToken(j), token, status, stopped)
@@ -183,7 +237,7 @@ func (s *Store) SetAutoMatchEnabled(enabled bool, revision int64) error {
 		return ErrAutoMatchPolicyChanged
 	}
 	if enabled {
-		if _, err = tx.Exec("UPDATE auto_match_results SET attempts=0, due=0, stopped=0 WHERE status='retry' AND stopped=1"); err != nil {
+		if _, err = tx.Exec("UPDATE auto_match_results SET attempts=0, due=0, stopped=0 WHERE status IN ('retry','kept') AND stopped=1"); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(staleSongs); err != nil {
@@ -197,12 +251,7 @@ func (s *Store) SetAutoMatchEnabled(enabled bool, revision int64) error {
 	if !enabled && s.autoMatchCancel != nil {
 		s.autoMatchCancel()
 	}
-	if s.autoMatchWake != nil {
-		select {
-		case s.autoMatchWake <- struct{}{}:
-		default:
-		}
-	}
+	s.wakeAutoMatch()
 	return nil
 }
 
@@ -240,13 +289,15 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	}
 	var token, witness string
 	var raw []byte
-	err = s.db.QueryRow("SELECT token,body,witness FROM auto_match_results WHERE job=?", id).Scan(&token, &raw, &witness)
+	var stopped bool
+	err = s.db.QueryRow("SELECT token,body,witness,stopped FROM auto_match_results WHERE job=?", id).Scan(&token, &raw, &witness, &stopped)
 	s.mu.Unlock()
-	if errors.Is(err, sql.ErrNoRows) || err == nil && enabled && token != autoMatchToken(j) {
-		if !enabled {
-			return AutoMatchResult{}, nil
-		}
-		return AutoMatchResult{Status: "pending"}, nil
+	none := AutoMatchResult{}
+	if enabled {
+		none.Status = "pending"
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return none, nil
 	}
 	if err != nil {
 		return AutoMatchResult{}, err
@@ -255,31 +306,41 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	if err = json.Unmarshal(raw, &result); err != nil {
 		return AutoMatchResult{}, err
 	}
-	if token != autoMatchToken(j) && !result.sameInputs(j) {
-		return AutoMatchResult{}, nil // Matching is off, and the answers do not fit.
-	}
-	if result.Status == "matched" || result.Status == "exhausted" {
-		current, witnessErr := s.automationFileWitness(j.Source)
-		if !enabled && (witnessErr != nil || current != witness) {
-			return AutoMatchResult{}, nil // The source changed. A later start checks it again.
-		}
-		if witnessErr != nil || current != witness {
+	current := token == autoMatchToken(j)
+	if enabled && stopped {
+		// The attempts ended for another state of the file, such as a missing one.
+		if now, err := s.automationFileWitness(j.Source); err == nil && now != witness {
 			s.mu.Lock()
-			_, err = s.db.Exec("DELETE FROM auto_match_results WHERE job=? AND token=? AND witness=?", id, token, witness)
+			_, err = s.db.Exec("UPDATE auto_match_results SET attempts=0,due=0,stopped=0 WHERE job=? AND token=? AND witness=? AND stopped=1", id, token, witness)
 			s.mu.Unlock()
 			if err != nil {
 				return AutoMatchResult{}, err
 			}
-			if s.autoMatchWake != nil {
-				select {
-				case s.autoMatchWake <- struct{}{}:
-				default:
-				}
-			}
-			return AutoMatchResult{Status: "pending"}, nil
+			s.wakeAutoMatch()
 		}
 	}
-	return result, nil
+	why := keptForInput
+	if (result.Status == "matched" || result.Status == "exhausted") && (current || !enabled) {
+		if now, err := s.automationFileWitness(j.Source); err != nil || now != witness {
+			why = keptForFile // Matching must read the content again.
+			if enabled {
+				s.mu.Lock()
+				err = s.retireAutoMatch(id, token, witness)
+				s.mu.Unlock()
+				if err != nil {
+					return AutoMatchResult{}, err
+				}
+			}
+		} else if current || result.sameInputs(j) {
+			return result, nil
+		}
+	} else if current && result.Status != "kept" {
+		return result, nil
+	}
+	if kept, ok := result.earlier(j, token, why); ok {
+		return kept, nil
+	}
+	return none, nil
 }
 
 func (s *Store) runAutoMatch(ctx context.Context) {
@@ -344,13 +405,15 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	var token string
 	var revision int64
 	var tries int
-	err = s.db.QueryRow(`SELECT p.job,j.body,j.source,p.token,COALESCE(CASE WHEN a.token=p.token THEN a.attempts END,0),policy.revision
+	var old []byte
+	var oldToken sql.NullString
+	err = s.db.QueryRow(`SELECT p.job,j.body,j.source,p.token,a.body,a.token,COALESCE(CASE WHEN a.token=p.token THEN a.attempts END,0),policy.revision
  FROM auto_match_projection p JOIN review_list r ON r.job=p.job JOIN jobs j ON j.id=p.job
  JOIN auto_match_policy policy ON policy.id=1 AND policy.enabled=1
  LEFT JOIN auto_match_results a ON a.job=p.job
  WHERE p.eligible=1 AND r.waiting IN (1,2) AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=p.job)
- AND (a.job IS NULL OR a.token<>p.token OR (a.status='retry' AND a.stopped=0 AND a.due<=?))
- ORDER BY CASE WHEN a.token=p.token THEN a.due ELSE p.queued END,p.job LIMIT 1`, time.Now().Unix()).Scan(&id, &raw, &source, &token, &tries, &revision)
+ AND (a.job IS NULL OR a.token<>p.token OR (a.status IN ('retry','kept') AND a.stopped=0 AND a.due<=?))
+ ORDER BY CASE WHEN a.token=p.token THEN a.due ELSE p.queued END,p.job LIMIT 1`, time.Now().Unix()).Scan(&id, &raw, &source, &token, &old, &oldToken, &tries, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		s.mu.Unlock()
 		return nil
@@ -374,12 +437,21 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	s.mu.Unlock()
 	defer func() { cancel(); s.mu.Lock(); s.autoMatchCancel, s.autoMatchJob = nil, 0; s.mu.Unlock() }()
 
+	// A damaged saved result is no earlier match. The new one replaces it.
+	var kept AutoMatchResult
+	hasKept := false
+	if json.Unmarshal(old, &kept) == nil {
+		kept, hasKept = kept.earlier(j, oldToken.String, "")
+	}
 	witness, err := s.automationFileWitness(j.Source)
 	if err == nil {
 		var hash string
 		hash, _, err = scanHash(requestCtx, s.input, j.Source)
+		if err == nil {
+			kept.Changed = hash != kept.SourceHash
+		}
 		if err == nil && hash != j.SourceHash {
-			err = errors.New("source changed since discovery")
+			err = errors.New("The content of the file changed since its last scan. Scan the input folder again.")
 		}
 	}
 	sourceReady := err == nil
@@ -413,7 +485,13 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	if err == nil {
 		err = check()
 	}
-	if err == nil {
+	// The same bytes, evidence and rules give the same match. Only the state of
+	// the file was new, such as its time.
+	same := err == nil && hasKept && !kept.Changed && kept.MatchingToken == token && kept.Song.Rules == songRules
+	if same {
+		result = kept
+		result.Status, result.Kept, result.Failed = "matched", "", ""
+	} else if err == nil {
 		requestCtx = context.WithValue(requestCtx, providerRequestCheckKey{}, func() error {
 			if err := requestCtx.Err(); err != nil {
 				return err
@@ -461,7 +539,7 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	}
 	// Save completed attempts and partial results from interrupted searches.
 	var historyBody []byte
-	if result.Status != "retry" || len(result.Searches) > 0 {
+	if !same && result.Status != "retry" || len(result.Searches) > 0 {
 		historyBody, err = boundedAutoMatchHistory(result)
 		if err != nil {
 			return err
@@ -469,11 +547,17 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	}
 	// Full responses belong to history, not the disposable queue projection.
 	result.Searches = nil
+	result.MatchingToken, result.Inputs, result.SourceHash, result.Ignored = token, autoMatchInputs(j), j.SourceHash, j.ignoredInMatch()
 	result = result.shortened()
 	tries++
 	stopped := result.Status == "retry" && tries >= 3
 	if stopped {
 		result.Summary = "Automatic matching could not finish after three attempts: " + result.Summary
+	}
+	if result.Status == "retry" && hasKept {
+		failed := result.Summary
+		result = kept
+		result.Kept, result.Failed = "", failed
 	}
 	due := time.Now().Add([]time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}[min(tries-1, 2)]).Unix()
 	encoded, err := json.Marshal(result)

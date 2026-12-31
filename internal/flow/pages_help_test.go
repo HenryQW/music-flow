@@ -296,12 +296,12 @@ func TestFutureReleaseDateNeedsAPerson(t *testing.T) {
 		t.Errorf("the MusicBrainz date replaces %q", got)
 	}
 	draft.ITunesDateReview = &ITunesDateReview{Date: "2098", Resolution: &ITunesDateResolution{Winner: "iTunes"}}
-	if got := j.FutureDate(now); got != "2098" {
+	if got := j.FutureDate(now); got != "2098" || !j.DateFromITunes() {
 		t.Errorf("iTunes date: %q", got)
 	}
 	draft.ITunesDateReview.Resolution.Winner = "MusicBrainz"
 	draft.DateChoice.Date, j.Proposed.Tags["DATE"] = "2097", []string{"2019"}
-	if got := j.FutureDate(now); got != "2097" {
+	if got := j.FutureDate(now); got != "2097" || j.DateFromITunes() {
 		t.Errorf("MusicBrainz date: %q", got)
 	}
 	j.RecordingSearch = nil

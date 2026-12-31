@@ -15,11 +15,10 @@ func (j Job) FutureDate(now time.Time) string {
 	values := m.Tags["DATE"]
 	if j.Fresh() {
 		// The same order as applyITunesDate.
-		itunes := j.ITunesDateReview()
 		choice := j.RecordingDateChoice()
 		switch {
-		case itunes != nil && itunes.Resolution != nil && itunes.Resolution.Winner == "iTunes":
-			values = []string{itunes.Date}
+		case j.DateFromITunes():
+			values = []string{j.ITunesDateReview().Date}
 		case j.DraftDate != nil:
 			values = j.DraftDate.Correction.Values
 		case choice != nil:
@@ -34,4 +33,11 @@ func (j Job) FutureDate(now time.Time) string {
 		}
 	}
 	return ""
+}
+
+// DateFromITunes reports that a first approval would publish the reviewed date of
+// an iTunes collection.
+func (j Job) DateFromITunes() bool {
+	r := j.ITunesDateReview()
+	return j.Fresh() && r != nil && r.Resolution != nil && r.Resolution.Winner == "iTunes"
 }

@@ -26,6 +26,13 @@ type AutoMatchResult struct {
 	Inputs           string            `json:",omitempty"` // autoMatchInputs of the search
 	HistoryTruncated bool              `json:",omitempty"`
 	OmittedSearches  int               `json:",omitempty"`
+	SourceHash       string            `json:",omitempty"` // the content that the search compared
+	Ignored          []string          `json:",omitempty"` // fields that a person kept out of the search
+	// A match with the status "kept" is an earlier one. It stays until a new
+	// search succeeds: Kept says why a search runs again, Failed how the last one
+	// ended. Changed means that the file has other content than the match knew.
+	Kept, Failed string `json:",omitempty"`
+	Changed      bool   `json:",omitempty"`
 }
 
 // shortened limits the number and the length of all texts. The searches stay.
@@ -37,12 +44,20 @@ func (r AutoMatchResult) shortened() AutoMatchResult {
 		}
 		return out
 	}
-	r.Summary = clip(r.Summary)
+	// A part of a list, or a part of a name, would answer a warning that stays true.
+	whole := func(values []string) []string {
+		if len(values) > autoMatchArtistLimit || !slices.Equal(first(values, len(values)), values) {
+			return nil
+		}
+		return values
+	}
+	r.Summary, r.Kept, r.Failed = clip(r.Summary), clip(r.Kept), clip(r.Failed)
 	r.Attempts = first(r.Attempts, maxAutoMatchAttempts)
 	if r.Song != nil {
 		song := AutoMatchSong{ID: r.Song.ID, Rules: r.Song.Rules, Partial: clip(r.Song.Partial)}
 		for _, f := range r.Song.Fields {
 			f.File, f.Match, f.Kind, f.Note = clip(f.File), clip(f.Match), clip(f.Kind), clip(f.Note)
+			f.Other, f.Missing, f.Values = clip(f.Other), whole(f.Missing), whole(f.Values)
 			song.Fields = append(song.Fields, f)
 		}
 		r.Song = &song

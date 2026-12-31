@@ -938,6 +938,7 @@ func TestAutomationDryRunExclusions(t *testing.T) {
 		"skipped source":       {func(j *Job) { j.SkippedSourceHash = j.SourceHash }, "skipped"},
 		"pending journal":      {func(j *Job) { j.Pending = &Journal{} }, "journal is pending"},
 		"started date":         {func(j *Job) { j.DraftDate = &FirstDate{} }, "started date choice"},
+		"refused match":        {func(j *Job) { j.RefusedMatch = &RefusedMatch{Recording: mbRecording, SourceHash: j.SourceHash} }, "refusal of the match"},
 		"relationship draft":   {func(j *Job) { j.DraftRelationships = &RelationshipDraft{} }, "started relationship choice"},
 	} {
 		j := base

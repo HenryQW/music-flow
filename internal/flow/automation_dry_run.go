@@ -1131,6 +1131,7 @@ func (s *Store) exclusionsRule(ctx context.Context, j Job, members []Job, member
 		"lyrics choice":                j.ChosenLyrics != nil,
 		"instrumental decision":        j.DraftInstrumental != nil,
 		"date choice":                  j.DraftDate != nil,
+		"refusal of the match":         j.RefusedMatch != nil && j.RefusedMatch.SourceHash == j.SourceHash,
 		"genre choice":                 j.DraftGenre != nil,
 		"edition-only reuse":           len(j.DraftEditionReuse) > 0,
 		"relationship choice": j.RelationshipPreview != nil || j.DraftRelationships != nil ||

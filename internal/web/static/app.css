@@ -897,7 +897,10 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .items-cards .match-warning { margin: 4px 0 0; font-size: 13px; }
 .match-song { width: 100%; margin-block: 12px; border-collapse: collapse; table-layout: fixed; }
 .match-song th, .match-song td { padding: 8px 12px 8px 0; border-block-end: 1px solid var(--hairline); text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.match-decision { display: grid; gap: 12px; margin-block: 12px; }
+.match-decision p, .match-decision .form-actions { margin: 0; }
 .match-note { display: block; margin-top: 2px; color: var(--held); font-size: 12px; }
+.match-other { display: block; margin-top: 2px; color: var(--ink-subtle); font-size: 12px; }
 .match-song thead th { color: var(--ink-subtle); font-size: 12px; font-weight: 500; }
 .match-song tbody th { color: var(--ink-subtle); font-weight: 500; }
 .match-song th:first-child { width: 84px; }
@@ -938,6 +941,7 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
   .match-song tr { padding: 10px 0; border-block-end: 1px solid var(--hairline); }
   .match-song th, .match-song td { padding: 2px 0; border: 0; }
   .match-song td { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 8px; }
+  .match-song td > span { grid-column: 2; }
   .match-song td::before { content: attr(data-label); color: var(--ink-subtle); font-size: 12px; font-weight: 400; }
   .app { grid-template-rows: auto 1fr; }
 }

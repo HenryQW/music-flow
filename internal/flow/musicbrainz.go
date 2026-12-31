@@ -257,6 +257,11 @@ func (s *Store) CheckMusicBrainz(ctx context.Context, id int64, rev int, draft m
 	case err != nil:
 		return err
 	default:
+		if old := j.MusicBrainz; old == nil || old.TrackTitle != found.TrackTitle {
+			if e = s.compareMatchAgain(j.ID); e != nil {
+				return e
+			}
+		}
 		found.Number, found.SourceHash, found.At, found.Fresh = n, j.SourceHash, time.Now().UTC(), fresh
 		j.MusicBrainz = &found
 		checks := j.MusicBrainzChecks()
