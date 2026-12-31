@@ -140,3 +140,19 @@ func TestJobsLeadToTimedLyrics(t *testing.T) {
 		t.Error("unknown lyrics filter", w.Code)
 	}
 }
+
+// Settings and the results page must give one text for the same saved mode.
+func TestStoppedIntakeModeIsTheSameOnBothPages(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	if _, err := f.store.SetAutomationPolicy(flow.AutomationDryRun, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("UPDATE automation_policy SET rules=rules-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/settings", "/automation"} {
+		if body := f.request("GET", path, "", "").Body.String(); !strings.Contains(body, "Dry-run stopped: the rules changed") {
+			t.Errorf("%s hides that the dry-run stopped", path)
+		}
+	}
+}
