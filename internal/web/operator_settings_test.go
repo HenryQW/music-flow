@@ -151,7 +151,7 @@ func TestSettingsShowPresentValuesFirst(t *testing.T) {
 			}
 		}
 	}
-	check("at first", "Automatic matching: OnSends data to other services", "Automatic approval: OffCan approve songs without youSends data to other services", "Worker: Running")
+	check("at first", "Automatic matching: OnCan send data to other services", "Automatic approval: OffCan approve songs without youCan send data to other services", "Worker: Running")
 	if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
 		t.Fatal(err)
 	}

@@ -197,6 +197,10 @@ func (r jobRow) Why() string {
 			return "In your library. Timed lyrics are possible: the approved text has time codes, but it was published as plain text."
 		}
 		return "In your library."
+	case "failed":
+		if !r.CanRetry && !r.Pending {
+			return "It has no saved approval to use again. Retry all failed songs sends it back to review."
+		}
 	case "skipped":
 		return "Left out until you return it to review or its source file changes."
 	case "review":

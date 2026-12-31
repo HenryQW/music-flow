@@ -309,7 +309,7 @@
 
 {{/* The notice stands at the failed songs, or above the list when they are on another page. */}}
 {{define "retry-failed"}}{{if or (not (or .JobFilter.State .JobFilter.Lyrics)) (eq .JobFilter.State "failed")}}{{with index .Counts.States "failed"}}
-<div class="group-note group-note-warn" id="retry-failed"><p><strong>Failed songs: {{.}}.</strong> A retry checks each source file and published copy, then uses the saved approval again. A song with a changed source file goes back to review.</p><form method="post" action="/jobs/retry-failed"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button id="jobs-retry-failed" class="btn btn-sm btn-secondary" data-busy="Checking failed songs…">Retry all failed songs</button></form></div>
+<div class="group-note group-note-warn" id="retry-failed"><p><strong>Failed songs: {{.}}.</strong> A retry checks each source file and published copy, then uses the saved approval again. A song with a changed source file, or without a saved approval, goes back to review.</p><form method="post" action="/jobs/retry-failed"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button id="jobs-retry-failed" class="btn btn-sm btn-secondary" data-busy="Checking failed songs…">Retry all failed songs</button></form></div>
 {{- end}}{{end}}{{end}}
 
 {{/* One song: its name, its place on the path with the reason, the next action, and the rest behind one line. */}}
@@ -1164,7 +1164,7 @@ result lists recording identifiers as evidence; it proposes no value. */}}
     <h3 id="priority-title">Which source wins</h3>
     {{if .SettingsUnavailable}}{{template "priority" .}}{{else}}
     <p class="set-now"><b id="priority-first">{{.FirstSource}}</b>{{template "effect" "keeps-approved"}}</p>
-    <p>Used for the title and the artists when you reviewed more than one source. The first source with a reviewed value wins. Your own corrections always come first. After a change of the order, resolve titles and artists again.</p>
+    <p>Used when you reviewed the same value from more than one source: title, artists, album, album artists, release date, genre and lyrics. The first source with a reviewed value wins, but timed lyrics win over plain lyrics. Your own corrections always come first. After a change of the order, resolve these values again.</p>
     <p class="priority-help" id="priority-help">Drag a source by the handle on its right. With a keyboard, focus a handle and press Space to pick up the source, the up and down arrow keys to move it, then Space to drop it or Escape to cancel.</p>
     {{template "priority" .}}
     <p class="priority-status" id="priority-status" role="status"></p>
@@ -1225,11 +1225,11 @@ result lists recording identifiers as evidence; it proposes no value. */}}
     <li><b>MusicBrainz</b><div><p>Receives the title and the artists for a search. The answer is unapproved evidence only: it selects nothing and decides no edition.</p><p>Receives the identifiers of an imported file for a check. The check is evidence only. A separate action reviews the title of the release track.</p></div><span class="tag tag-ok">Automatic and on request</span></li>
     <li><b>iTunes</b><div><p>Receives the title, the artists or the album. Gives possible matches. A match that you choose still needs your approval.</p></div><span class="tag tag-ok">Automatic and on request</span></li>
     <li><b>AcoustID</b><div><p>{{if acoustid}}Receives an audio fingerprint and the length, for automatic matching, automatic approval and when you ask in Review. Gives recording identifiers as evidence and no field values. Live access, terms and coverage are not verified.{{else}}Mount an application key file to set it up. Nothing is sent without one.{{end}}</p></div>{{if acoustid}}<span class="tag tag-ok">Set up</span>{{else}}<span class="tag">Not set up</span>{{end}}</li>
-    <li><b>LRCLIB</b><div><p>A separate request shows metadata and if plain or timed lyrics exist. It gets no lyrics, and the rights to use content are not verified.</p></div><span class="tag">On request</span></li>
-    <li><b>Cover Art Archive</b><div><p>Gives one image that you select in Review, after you write down the evidence for the edition and the rights.</p></div><span class="tag">On request</span></li>
-    <li><b>QQ Music</b><div><p>Receives a search only after your consent. Gives unapproved candidates. Access and the rights to use content are not verified.</p></div><span class="tag">On request</span></li>
+    <li><b>LRCLIB</b><div><p>Receives the title and the artists for a search. The answer shows metadata and if plain or timed lyrics exist. A second request, for the record that you select, gets its lyrics as a draft. The rights to use content are not verified.</p></div><span class="tag">On request</span></li>
+    <li><b>Cover Art Archive</b><div><p>Receives the release identifier. Gives one image that you select in Review, after you write down the evidence for the edition and the rights. Internet Archive, which stores the images, also receives the identifier.</p></div><span class="tag">On request</span></li>
+    <li><b>QQ Music</b><div><p>Receives the title and the artists for a search, only after your consent. Gives unapproved candidates. Access and the rights to use content are not verified.</p></div><span class="tag">On request</span></li>
     <li><b>NetEase Music</b><div><p>Not connected. It is planned for a later release.</p></div><span class="tag">Not connected</span></li>
-    <li><b>Lidarr</b><div><p>{{if .LidarrPrefix}}Configured, for review only. Separate notification secret: present. Fixed username: lidarr. Saved prefix for new reports: <span class="mono">{{.LidarrPrefix}}</span> → input root <span class="mono">{{.Input}}</span>.{{else}}Disabled. Separate notification secret: absent. Input prefix: absent.{{end}} Live emitted payload unverified. Reports never establish edition, identity or import completion. Existing reports keep their saved mapping after configuration changes.</p></div><span class="tag">{{if .LidarrPrefix}}Review only{{else}}Disabled{{end}}</span></li>
+    <li><b>Lidarr</b><div><p>{{if .LidarrPrefix}}Reports configured, for review only. Separate notification secret: present. Fixed username: lidarr. Saved prefix for new reports: <span class="mono">{{.LidarrPrefix}}</span> → input root <span class="mono">{{.Input}}</span>.{{else}}Reports disabled. Separate notification secret: absent. Input prefix: absent.{{end}} Live emitted payload unverified. Reports never establish edition, identity or import completion. Existing reports keep their saved mapping after configuration changes.</p><p>Automatic approval, on or as a test, reads the download queue of Lidarr when its address and key are set up. The request has the key and no data of a song.</p></div><span class="tag">{{if .LidarrPrefix}}Review only{{else}}Reports off{{end}}</span></li>
   </ul>
   <details class="panel-details" id="services-details"><summary>What is not complete or not tested</summary>
     <ul class="services">
@@ -1247,7 +1247,7 @@ result lists recording identifiers as evidence; it proposes no value. */}}
 
 {{/* What a setting does, as an icon and words. */}}
 {{define "effect"}}<span class="effect{{if eq . "approves"}} effect-warn{{end}}">
-{{- if eq . "sends"}}{{template "icon" "sends"}}Sends data to other services
+{{- if eq . "sends"}}{{template "icon" "sends"}}Can send data to other services
 {{- else if eq . "approves"}}{{template "icon" "warning"}}Can approve songs without you
 {{- else if eq . "keeps-approved"}}{{template "icon" "safe"}}Changes no approved song
 {{- else if eq . "keeps-copies"}}{{template "icon" "safe"}}Changes no present copy
@@ -1310,7 +1310,7 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
     {{- range .Settings.Priority}}
     <li data-source="{{.}}">
       <input type="hidden" name="order" value="{{.}}">
-      <span class="priority-name">{{.}}</span><span class="priority-state">{{if eq . "iTunes"}}Available on request{{else if eq . "MusicBrainz"}}Check and title review{{else}}Not available for title or artist{{end}}</span>
+      <span class="priority-name">{{.}}</span><span class="priority-state">{{if eq . "iTunes" "MusicBrainz"}}All values except lyrics{{else if eq . "QQ Music"}}Title, artists and lyrics{{else if eq . "LRCLIB"}}Lyrics{{else if eq . "Cover Art Archive"}}Images, which have no order{{else}}Not connected{{end}}</span>
       <button type="button" class="drag-handle" id="handle-{{slug .}}" aria-label="Reorder {{.}}" aria-describedby="priority-help">{{template "icon" "grip"}}</button>
     </li>
     {{- end}}
