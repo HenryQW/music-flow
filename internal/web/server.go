@@ -389,6 +389,7 @@ type Page struct {
 	AutoChoices           []flow.AutoMatchChoice // the candidates of AutoMatch, nearest length first
 	CandidateAction       bool
 	FailedCandidate       string
+	UnsavedEdits          bool
 	SearchAlreadyStarted  bool
 	AutoMatchOff          bool
 	AutoMatchEnabled      bool
@@ -648,6 +649,12 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /approve", s.auth(s.approve))
 	mux.HandleFunc("POST /approve/next", s.auth(s.approve))
 	mux.HandleFunc("POST /review/initial", s.auth(s.initialRequest(s.prepareInitial)))
+	// A copied POST address has no track ID. Reopen Review without repeating the action.
+	for _, path := range []string{"/review/save-primary", "/review/select", "/review/candidate"} {
+		mux.HandleFunc("GET "+path, s.auth(func(w http.ResponseWriter, r *http.Request, _ string) {
+			http.Redirect(w, r, "/review", http.StatusSeeOther)
+		}))
+	}
 	mux.HandleFunc("POST /review/save-primary", s.auth(s.savePrimary))
 	mux.HandleFunc("GET /initial", s.auth(s.initialRequest(s.initialPage)))
 	mux.HandleFunc("GET /initial/member", s.auth(s.initialRequest(s.initialPage)))
@@ -1773,8 +1780,8 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			previewDraft = p.Job.SearchVariantPreview.Draft
 		}
 		p.SingersAdded = r.URL.Query().Get("added") == "singers"
-		p.SearchAlreadyStarted = r.URL.Query().Get("search") == "started"
 		p = s.reviewPage(p, previewDraft)
+		p.SearchAlreadyStarted = p.AutoMatch.Waiting && r.URL.Query().Get("search") == "started"
 		if p.Job.CanLookup() && previewDraft == nil {
 			prefillReviewEvidence(&p)
 		}
@@ -2165,7 +2172,7 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request, csrf string) {
 		if e != nil || track < 1 {
 			return errors.New("choose one of the listed candidates")
 		}
-		return s.store.Select(r.Context(), n, rev, draft, track)
+		return s.store.SelectForReview(r.Context(), n, rev, draft, track)
 	})
 }
 
@@ -2400,7 +2407,9 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	if e == nil && (release || artistDiscard || recordingSearch || queryLookup) {
 		draft = map[string]string{}
 	}
-	if r.URL.Path == "/review/candidate" && e != nil && (rev != before.Revision || before.SourceHash != j.SourceHash) {
+	candidate := r.URL.Path == "/review/candidate" || r.URL.Path == "/review/select"
+	stale := candidate && e != nil && rev != before.Revision
+	if candidate && e != nil && (stale || before.SourceHash != j.SourceHash) {
 		// Do not put edits from a stale tab into a new review.
 		draft = nil
 	}
@@ -2411,11 +2420,18 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	p.ClassificationResult, p.ClassificationReference, p.ClassificationNote = r.PostForm.Get("classification_result"), r.PostForm.Get("classification_reference"), r.PostForm.Get("classification_note")
 	p.RecordingRelease = r.PostForm.Get("recording_release")
 	s.recordingIdentityInputs(r, before, &p, resultRevision)
-	p.CandidateAction = r.URL.Path == "/review/candidate"
+	p.CandidateAction = candidate
+	p.UnsavedEdits = stale
 	status := http.StatusBadRequest
 	if e != nil {
 		p.Error = e.Error()
-		if p.CandidateAction && !p.AutoMatchUnavailable && p.AutoMatch.Status != "" {
+		if r.URL.Path == "/review/select" && !stale && j.CanLookup() && j.Lookup != nil && !j.Lookup.At.IsZero() {
+			key := r.PostForm.Get("candidate")
+			if slices.ContainsFunc(j.Lookup.Candidates, func(c flow.Candidate) bool { return strconv.FormatInt(c.TrackID, 10) == key }) {
+				p.FailedCandidate = key
+			}
+		}
+		if r.URL.Path == "/review/candidate" && !p.AutoMatchUnavailable && p.AutoMatch.Status != "" {
 			key := r.PostForm.Get("auto_candidate")
 			if slices.ContainsFunc(p.AutoChoices, func(c flow.AutoMatchChoice) bool { return c.Key == key }) {
 				p.FailedCandidate = key
@@ -2468,7 +2484,7 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	if _, submitted := r.PostForm["profile"]; submitted || release || classification || artistDiscard || recordingSearch {
 		p.ApprovalProfile = r.PostForm.Get("profile")
 	}
-	if relationship || release || classification || artistDiscard || recordingSearch || retainIdentity {
+	if relationship || release || classification || artistDiscard || recordingSearch || retainIdentity || stale {
 		s.relationshipInputs(r, before, &p, resultRevision, e == nil)
 	}
 	recordingTitleInputs(r, &p)

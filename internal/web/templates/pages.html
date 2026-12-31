@@ -75,6 +75,7 @@
     <div class="content">
       {{- if .Error}}
       <div class="alert alert-danger" role="alert"{{if and .CandidateAction (not .FailedCandidate)}} id="candidate-result"{{end}}>{{template "icon" "warning"}}<div><h2>Action not completed</h2><p>{{humanize .Error}}</p>
+        {{if .UnsavedEdits}}<p>Edits from this tab were not saved. {{if .RelationshipInputs}}<a href="#submitted-tag-inputs">Copy the submitted fields</a> before you continue. {{end}}<a id="saved-review" href="/review?id={{.Job.ID}}">Open the saved review</a>.</p>{{end}}
         {{if eq .Title "Classical mapping"}}<p><a href="#mapping-rejected">Check rejected fields</a>{{if and (not .ClassicalMapping.Problem) (not .ClassicalMapping.Job.Classical)}} · <a href="#mapping-principals">Check principal credits</a>{{end}}</p>{{end}}
         {{if eq .Title "Reviewed initial library"}}<p><a href="#initial-selection">Check selected reviews</a></p>{{end}}
         {{if .InitialInputs}}<p><a href="#initial-submitted">Check submitted review fields</a>{{if .Job.CanPrepareInitial}} · <a href="#initial-note">Check batch review evidence</a> · <a href="#initial-complete">Check completed-import confirmation</a>{{end}}</p>{{end}}
@@ -427,7 +428,7 @@
 
 {{define "review-row-action"}}
 {{if .SavedInitial}}<a class="btn btn-sm btn-secondary" href="/initial#initial-member-{{.ID}}">Select for batch<span class="visually-hidden"> {{.Track.Title}}</span></a>{{end}}
-<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if or (eq .MatchState "matched") (eq .MatchState "kept") (eq .MatchState "interrupted")}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{.Track.Title}}</span></a>
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if or (eq .MatchState "matched") (eq .MatchState "kept") (eq .MatchState "interrupted") (eq .MatchState "changed")}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{.Track.Title}}</span></a>
 {{end}}
 
 {{define "review-items"}}<ul class="items items-cards">
@@ -437,7 +438,9 @@
     <div class="item-main">
       <p class="item-title"><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
       <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}<span class="path">{{.Source}}</span></p>
-      {{- if eq .MatchState "kept"}}
+      {{- if eq .MatchState "changed"}}
+      <p class="item-message">The match is for earlier file content. Automatic matching is off. {{template "matching-off-help"}}</p>
+      {{- else if eq .MatchState "kept"}}
       <p class="item-message">Earlier match. No new search has replaced it yet.</p>
       {{- else if eq .MatchState "refused"}}
       <p class="item-message">You refused the match.</p>
@@ -480,7 +483,7 @@
 {{template "instrumental-draft" .}}
 {{template "lidarr-review" .}}
 {{$changed := and .Job.Approved (eq .Job.State "review")}}
-<div class="callout{{if $changed}} callout-warn{{end}}">{{template "icon" (or (and $changed "warning") "info")}}<div><p>{{lookupMessage .Job.Message}}</p>{{template "lookup-record-note" .Job.Message}}<p class="callout-sub">{{if $sel}}The iTunes candidate and imported tags alone do not confirm identity.{{else}}Imported file tags and filenames alone do not confirm identity.{{end}}</p></div></div>
+<div class="callout{{if $changed}} callout-warn{{end}}">{{template "icon" (or (and $changed "warning") "info")}}<div><p>{{lookupMessage (.Job.ReviewMessage false)}}</p>{{template "lookup-record-note" .Job.Message}}<p class="callout-sub">{{if $sel}}The iTunes candidate and imported tags alone do not confirm identity.{{else}}Imported file tags and filenames alone do not confirm identity.{{end}}</p></div></div>
 {{- if .Job.Warning}}
 <p class="track-note">{{optionalWarning .Job.Warning}}</p>
 {{- end}}
@@ -913,8 +916,8 @@ automatically. A failure keeps earlier results beside its message. */}}
     {{- with .Collection}}{{template "collection-attempt" .}}{{end}}
     {{- if .Attempts}}<p>Search attempts: {{range $i, $a := .Attempts}}{{if $i}}; {{end}}{{$a.Store}} — {{$a.Status}}{{end}}. Recorded search attempts may describe a different search from the saved candidates.</p>{{end}}
     {{- if or .Attempts .Failure}}<p>Recorded search attempts and failures are not verified against the saved candidates.</p>{{end}}
-    {{- if .Failure}}
-    <div class="callout callout-warn" role="status">{{template "icon" "warning"}}<div><p>{{if $.Job.ITunesSelectionLatest}}Earlier recorded iTunes failure: {{end}}{{lookupMessage .Failure}}</p>{{if ne (lookupMessage .Failure) .Failure}}<details><summary>Original saved lookup failure</summary><pre class="value">{{.Failure}}</pre></details>{{end}}<p class="callout-sub">{{if $.Job.ITunesSelectionLatest}}A later selection succeeded. Earlier candidates and your edits are kept.{{else}}Earlier candidates, any chosen candidate and your edits are kept. Retry lookup, try another storefront, or enter the fields manually.{{end}}</p></div></div>
+    {{- if .Failure}}{{$earlier := $.Job.EarlierITunesFailure}}
+    <div class="callout callout-warn" role="status">{{template "icon" "warning"}}<div><p>{{if $earlier}}Earlier recorded iTunes failure: {{end}}{{lookupMessage .Failure}}</p>{{if ne (lookupMessage .Failure) .Failure}}<details><summary>Original saved lookup failure</summary><pre class="value">{{.Failure}}</pre></details>{{end}}<p class="callout-sub">{{if $earlier}}A later selection succeeded. Earlier candidates and your edits are kept.{{else}}Earlier candidates, any chosen candidate and your edits are kept. Retry lookup, try another storefront, or enter the fields manually.{{end}}</p></div></div>
     {{- end}}
     {{- if not .At.IsZero}}
     <p class="lookup-status">{{len .Candidates}} candidate{{if ne (len .Candidates) 1}}s{{end}} · iTunes {{.Store}} storefront · {{if .CollectionID}}numeric collection {{.CollectionID}}; not title search{{else}}title and {{.By}}{{end}} · {{.At.UTC.Format "2006-01-02 15:04"}} UTC{{if .Fresh}} · cache bypassed{{end}}{{if .Skipped}} · {{.Skipped}} unreadable results skipped{{end}}{{if .HistoryOmitted}} · {{.HistoryOmitted}} results omitted from saved history{{end}}</p>
@@ -923,13 +926,13 @@ automatically. A failure keeps earlier results beside its message. */}}
     <p class="hint">{{if .CollectionID}}Numeric collection candidates retain provider order. Observed counts do not prove edition completeness.{{else}}{{template "choice-order"}}{{end}} The order proves no identity.{{with $open.Releases}}{{if gt . 1}} {{.}} releases have a matching title and artist: choose the edition that matches your import.{{end}}{{end}}</p>
     <ol class="candidates" role="list">{{range firstOpen $open.Near}}{{template "candidate" (dict $ .)}}{{end}}</ol>
     {{- with moreOpen $open.Near}}
-    <details class="more">
+    <details class="more"{{if $.FailedCandidate}} open{{end}}>
       <summary>{{len .}} more candidate{{if ne (len .) 1}}s{{end}}</summary>
       <ol class="candidates" role="list">{{range .}}{{template "candidate" (dict $ .)}}{{end}}</ol>
     </details>
     {{- end}}
     {{- with $open.Others}}
-    <details class="more">
+    <details class="more"{{if $.FailedCandidate}} open{{end}}>
       <summary>{{len .}} with another title or another singer</summary>
       <ol class="candidates" role="list">{{range .}}{{template "candidate" (dict $ .)}}{{end}}</ol>
     </details>
@@ -1104,6 +1107,7 @@ result lists recording identifiers as evidence; it proposes no value. */}}
 {{define "candidate"}}{{$c := .C}}{{$sel := .P.Job.Selection}}{{$chosen := .P.Job.CandidateChosen $c}}{{$same := and $sel ($sel.Is $c)}}{{$recheck := and $sel (not (and $chosen $sel.UniqueTrack))}}
 <li class="candidate{{if $chosen}} is-chosen{{end}}">
   <div class="candidate-main">
+    {{if eq .P.FailedCandidate (printf "%d" $c.TrackID)}}{{template "candidate-failure" .P}}{{end}}
     <p class="item-title"><span class="title">{{or $c.Title "Title unavailable"}}</span><span class="artist">{{$c.Artist}}</span></p>
     <p class="item-meta"><span>{{$c.Album}}</span>{{with placement $c}}<span>{{.}}</span>{{end}}{{if $c.Millis}}<span>{{clock $c.Millis}}</span>{{end}}{{if $c.Released}}<span>iTunes song date {{slice $c.Released 0 4}}</span>{{end}}</p>
     <p class="evidence">
@@ -1113,7 +1117,7 @@ result lists recording identifiers as evidence; it proposes no value. */}}
     </p>
     <p class="candidate-links"><span class="path">track {{$c.TrackID}} · release {{$c.CollectionID}}</span>{{if $c.TrackURL}}<a href="{{$c.TrackURL}}" rel="noreferrer">Apple Music<span class="visually-hidden">: {{$c.Title}}, {{$c.Album}}</span></a>{{end}}</p>
   </div>
-  <div class="candidate-action">{{if and $chosen $sel.UniqueTrack}}<span class="tag tag-ok">Chosen</span>{{else}}{{if $recheck}}<p class="hint" id="candidate-recheck-{{$c.TrackID}}">{{if not $same}}This is a different candidate from the saved selection.{{else if not $sel.UniqueTrack}}The saved selection does not establish a unique track.{{else if not $sel.CollectionAlbum}}The saved selection does not include the original song album. This row cannot be compared with it.{{else if not (.P.Job.CandidateSongMatches $c)}}The displayed song could not be matched to the saved selection.{{else}}The displayed collection could not be verified against the saved selection.{{end}} A successful check replaces the selection and clears any saved draft iTunes title and artist reviews.</p>{{end}}<button class="btn btn-sm btn-secondary" id="choose-{{$c.TrackID}}" name="candidate" value="{{$c.TrackID}}" formaction="/review/select" formnovalidate data-busy="Checking release…"{{if $recheck}} aria-describedby="candidate-recheck-{{$c.TrackID}}"{{end}}>{{if and $recheck $same}}Check this candidate again{{else}}Use this{{end}}<span class="visually-hidden">: {{$c.Title}}, {{$c.Album}}; {{$c.Store}} storefront, collection {{$c.CollectionID}}, track {{$c.TrackID}}</span></button>{{end}}</div>
+  <div class="candidate-action">{{if and $chosen $sel.UniqueTrack}}<span class="tag tag-ok">Chosen</span>{{else}}{{if $recheck}}<p class="hint" id="candidate-recheck-{{$c.TrackID}}">{{if not $same}}This is a different candidate from the saved selection.{{else if not $sel.UniqueTrack}}The saved selection does not establish a unique track.{{else if not $sel.CollectionAlbum}}The saved selection does not include the original song album. This row cannot be compared with it.{{else if not (.P.Job.CandidateSongMatches $c)}}The displayed song could not be matched to the saved selection.{{else}}The displayed collection could not be verified against the saved selection.{{end}} A successful check replaces the selection and clears any saved draft iTunes title and artist reviews.</p>{{end}}<button class="btn btn-sm btn-secondary" id="choose-{{$c.TrackID}}" name="candidate" value="{{$c.TrackID}}" formaction="/review/select#candidate-result" formnovalidate data-busy="Checking release…"{{if $recheck}} aria-describedby="candidate-recheck-{{$c.TrackID}}"{{end}}>{{if and $recheck $same}}Check this candidate again{{else}}Use this{{end}}<span class="visually-hidden">: {{$c.Title}}, {{$c.Album}}; {{$c.Store}} storefront, collection {{$c.CollectionID}}, track {{$c.TrackID}}</span></button>{{end}}</div>
 </li>
 {{end}}
 

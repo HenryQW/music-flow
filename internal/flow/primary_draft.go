@@ -21,10 +21,14 @@ func (s *Store) SavePrimaryDraft(id int64, rev int, sourceHash string, draft map
 	if err = j.setDraft(draft); err != nil {
 		return err
 	}
+	unchanged := maps.Equal(before, j.Draft) && note == j.DraftNote
+	if !unchanged && j.Approved == nil {
+		j.Message = "Primary fields saved for review. Processing still needs approval."
+	}
 	if err = checkNumericReviewSize(j); err != nil {
 		return err
 	}
-	if maps.Equal(before, j.Draft) && note == j.DraftNote {
+	if unchanged {
 		return nil
 	}
 	if legacyNote {

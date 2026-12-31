@@ -280,6 +280,9 @@ func (s *Store) SelectRecordingResult(id int64, rev int, pick string, draft map[
 		j.DraftDate = nil
 		j.retireRecordingAlbumTitleConversion()
 		j.RecordingSearch.Selected = &RecordingObservation{Source: j.Source, SourceHash: j.SourceHash, ListToken: j.RecordingSearch.ResultToken(), Result: r, Revision: j.Revision + 1, At: time.Now().UTC()}
+		if j.Approved == nil {
+			j.Message = "MusicBrainz recording chosen. Check the recording and edition before approval."
+		}
 		j.decision = "Recording selected for unapproved observation only. No identity, other evidence, metadata, files or queue changed."
 		return checkRecordingObservationSize(*j)
 	})

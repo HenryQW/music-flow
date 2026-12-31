@@ -573,13 +573,7 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .items-cards .item-actions { grid-column: 3; margin-top: 0; }
 .items-cards .item-meta { display: flex; flex-wrap: wrap; gap: 0 8px; }
 .items-cards .item-meta .path { overflow-wrap: anywhere; }
-.items-cards .item-message {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  font-size: 12px;
-}
+.items-cards .item-message { font-size: 12px; }
 .items-cards .warn { margin: 4px 0 0; font-size: 12px; }
 @container workspace (min-width: 720px) {
   .items-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -803,6 +803,12 @@ CREATE TABLE IF NOT EXISTS selected_cover_art(id INTEGER PRIMARY KEY AUTOINCREME
 	if e != nil {
 		return fail(e)
 	}
+	// Earlier versions kept every damaged review. Keep the most recent for each track.
+	if _, e = s.db.Exec(`DELETE FROM damaged_manual_reviews WHERE rowid IN (
+ SELECT id FROM (SELECT rowid AS id, row_number() OVER (PARTITION BY lifetime ORDER BY rowid DESC) AS position
+ FROM damaged_manual_reviews) WHERE position>?)`, damagedManualReviewLimit); e != nil {
+		return fail(e)
+	}
 	if _, e = s.db.Exec(reviewListSchema); e != nil {
 		return fail(e)
 	}

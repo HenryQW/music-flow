@@ -96,8 +96,11 @@ func (s *Store) matchState(j *Job, enabled bool, source string, m listedMatch) s
 				return ""
 			}
 		}
+		if !enabled && saved.Changed {
+			return "changed"
+		}
 		// The search failed, or the file has other content: a person must look.
-		if saved.Failed != "" || saved.Changed {
+		if enabled && (saved.Failed != "" || saved.Changed) {
 			return "interrupted"
 		}
 		return "kept"
@@ -231,6 +234,33 @@ type ReviewListItem struct {
 	Message                       *string  `json:",omitempty"`
 }
 
+const importReviewMessage = "Import completion is not established. Confirm completed import, recording, edition, original credits and track position before approval."
+
+// ReviewMessage keeps scan notices and manual decisions on all three pages.
+// Omit the routine import reminder and unrelated diagnostics from compact rows.
+func (j Job) ReviewMessage(compact bool) string {
+	if !compact || j.Approved != nil || j.Lookup != nil {
+		return j.Message
+	}
+	if strings.HasPrefix(j.Message, importReviewMessage) {
+		return strings.TrimSpace(strings.TrimPrefix(j.Message, importReviewMessage))
+	}
+	if len(j.Draft) != 0 || j.DraftNote != "" || j.Selected != nil || j.RecordingSearch != nil && j.RecordingSearch.Selected != nil {
+		return j.Message
+	}
+	return ""
+}
+
+// EarlierITunesFailure is for display only. A later recording choice does
+// not change any iTunes evidence or its eligibility for approval.
+func (j Job) EarlierITunesFailure() bool {
+	if j.ITunesSelectionLatest() {
+		return true
+	}
+	r := j.RecordingObservation()
+	return r != nil && j.Lookup != nil && !j.Lookup.FailedAt.IsZero() && r.At.After(j.Lookup.FailedAt)
+}
+
 func reviewListItem(j *Job) ReviewListItem {
 	m := &j.Proposed
 	if j.Approved != nil {
@@ -241,8 +271,7 @@ func reviewListItem(j *Job) ReviewListItem {
 		Artists: strings.Join(m.Tags["ARTIST"], ", "), Album: strings.Join(m.Tags["ALBUM"], " / "),
 	}
 	item.Refused = j.RefusedRecordings()
-	if j.Approved != nil || j.Lookup != nil {
-		message := j.Message
+	if message := j.ReviewMessage(true); message != "" {
 		item.Message = &message
 	}
 	return item

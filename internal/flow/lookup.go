@@ -381,6 +381,11 @@ func (s *Store) Select(ctx context.Context, id int64, rev int, draft map[string]
 	return s.selectCandidate(ctx, id, rev, draft, track, false)
 }
 
+// SelectForReview also returns a saved provider failure for display at the button.
+func (s *Store) SelectForReview(ctx context.Context, id int64, rev int, draft map[string]string, track int64) error {
+	return s.selectCandidate(ctx, id, rev, draft, track, true)
+}
+
 func (s *Store) selectCandidate(ctx context.Context, id int64, rev int, draft map[string]string, track int64, reportFailure bool) error {
 	var picked Candidate
 	j, e := s.beginSelectionReview(id, rev, draft, func(j *Job) error {
@@ -522,8 +527,6 @@ func (s *Store) selectCandidate(ctx context.Context, id int64, rev int, draft ma
 	if e = s.save(&j); e != nil {
 		return e
 	}
-	// The automatic list needs the failure at the button. The lookup
-	// page already reports it from the saved record.
 	if reportFailure && err != nil {
 		return errors.New(j.Lookup.Failure)
 	}

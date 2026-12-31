@@ -9,6 +9,9 @@ import (
 	"slices"
 )
 
+// Retain only the newest damaged records for each track, outside the usable reviews.
+const damagedManualReviewLimit = 3
+
 // Keep primary edits and ordinary catalogue choices outside the job. Older
 // versions can still read and save the active job without erasing these rows.
 type manualReview struct {
@@ -133,6 +136,10 @@ func swapManualReview(tx *sql.Tx, before Job, j *Job) error {
  SELECT lifetime,source_hash,revision,body FROM saved_manual_reviews WHERE lifetime=? AND source_hash=?`, lifetime, j.SourceHash); err != nil {
 				return err
 			}
+			if _, err = tx.Exec(`DELETE FROM damaged_manual_reviews WHERE rowid IN (
+ SELECT rowid FROM damaged_manual_reviews WHERE lifetime=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)`, lifetime, damagedManualReviewLimit); err != nil {
+				return err
+			}
 			log.Printf("job %d: cannot restore saved manual review: %v", j.ID, problem)
 			j.Message += " The scan could not restore the saved manual review. It kept the damaged record separately. Review this file again."
 		}
@@ -141,7 +148,26 @@ func swapManualReview(tx *sql.Tx, before Job, j *Job) error {
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
+	} else {
+		// History can confirm a return, but cannot tell us whether the user saved edits.
+		var returned bool
+		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM history WHERE job=? AND source=?)", j.ID, j.SourceHash).Scan(&returned); err != nil {
+			return err
+		}
+		if returned {
+			j.Message += " No saved manual review is available for this earlier file content. Only the three most recent earlier reviews are kept. Review this file again."
+		}
 	}
-	_, err = tx.Exec("DELETE FROM saved_manual_reviews WHERE rowid IN (SELECT rowid FROM saved_manual_reviews WHERE lifetime=? ORDER BY revision DESC LIMIT -1 OFFSET ?)", lifetime, savedLists)
+	// A notice about a cleared choice is useful only while there is space.
+	// Include rows written by earlier versions. Never parse a damaged or oversized body.
+	_, err = tx.Exec(`DELETE FROM saved_manual_reviews WHERE rowid IN (
+ SELECT rowid FROM saved_manual_reviews WHERE lifetime=?
+ ORDER BY CASE WHEN octet_length(body)>? THEN 0 WHEN json_valid(CAST(body AS TEXT)) THEN
+  json_extract(CAST(body AS TEXT),'$.ClearedITunes') IS 1
+  AND coalesce(json_extract(CAST(body AS TEXT),'$.Draft'),'{}')='{}'
+  AND json_extract(CAST(body AS TEXT),'$.Note')=''
+  AND json_type(CAST(body AS TEXT),'$.Recordings')='null'
+  AND json_type(CAST(body AS TEXT),'$.Selected')='null'
+ ELSE 0 END, revision DESC LIMIT -1 OFFSET ?)`, lifetime, MaxInitialRecordBytes, savedLists)
 	return err
 }

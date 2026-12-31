@@ -152,6 +152,10 @@ func TestReviewSearchAgainInTwoTabs(t *testing.T) {
 		t.Fatal(err)
 	}
 	form := f.matchForm(t, "match_decision", "again:")
+	save := primarySaveForm(t, f)
+	choose := f.matchForm(t, "auto_candidate", "MusicBrainz:"+mbRecording)
+	saved := f.matchForm(t, "candidate", "42")
+	var second string
 	for _, title := range []string{"First edit", "Stale edit"} {
 		form.Set("TITLE", title)
 		w := f.browse("POST", "/review/match", form, "http://localhost:8080/review?id=1")
@@ -159,10 +163,29 @@ func TestReviewSearchAgainInTwoTabs(t *testing.T) {
 		if err != nil || w.Code != 303 || target.Fragment != "auto-match-outcome" {
 			t.Fatalf("%s: %d %v", title, w.Code, target)
 		}
-		page := f.request("GET", target.RequestURI(), "", "")
+		second = target.RequestURI()
+		page := f.request("GET", second, "", "")
+		if strings.Contains(page.Body.String(), "Another request already started") != (title == "Stale edit") {
+			t.Error("the duplicate notice belongs only to the second tab")
+		}
 		if page.Code != 200 || !strings.Contains(page.Body.String(), "A search for this track waits or runs now.") {
 			t.Fatal("cannot reload the running search")
 		}
+	}
+	for path, values := range map[string]url.Values{"/review/save-primary": save, "/review/candidate": choose, "/review/select": saved} {
+		values.Set("TITLE", "Stale <edit>")
+		w := f.browse("POST", path, values, "http://localhost:8080/review?id=1")
+		body := w.Body.String()
+		if w.Code != 400 || !strings.Contains(body, "Edits from this tab were not saved") || !strings.Contains(body, "Stale &lt;edit&gt;") || !strings.Contains(body, `href="/review?id=1"`) {
+			t.Errorf("%s lost the unsaved edits or the return link", path)
+		}
+		if get := f.request("GET", path, "", ""); get.Code != 303 || get.Header().Get("Location") != "/review" {
+			t.Errorf("reopening %s gave %d", path, get.Code)
+		}
+	}
+	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "exhausted"})
+	if body := f.request("GET", second, "", "").Body.String(); strings.Contains(body, "Another request already started") {
+		t.Error("the duplicate notice outlived the search")
 	}
 	if j, err := f.store.Get(1); err != nil || j.Draft["TITLE"] != "First edit" || j.Revision != f.job.Revision+1 {
 		t.Fatal("duplicate request wrote the stale draft", err)

@@ -43,7 +43,7 @@ type jobRow struct {
 func compactJob(j flow.Job, defaultProfile int) jobRow {
 	r := jobRow{
 		ID: j.ID, SavedInitial: j.HasSavedInitialReview(), Revision: j.Revision, Source: j.Source, State: j.State, Message: j.Message, Track: track(j),
-		ShowMessage:  j.State == "failed" || j.State == "held" || j.State == "active" || j.State == "replaced" || (j.State == "review" && (j.Approved != nil || j.Lookup != nil)),
+		ShowMessage:  j.State == "failed" || j.State == "held" || j.State == "active" || j.State == "replaced",
 		Instrumental: j.Instrumental != nil, Pending: j.Pending != nil, CapacityHold: j.CapacityHold,
 		Review: j.State == "review", Skip: (j.State == "review" || j.State == "failed") && j.Pending == nil,
 		ReturnToReview: j.State == "skipped", Cancel: j.State == "queued" && j.Pending == nil,
@@ -54,6 +54,10 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 		Lyrics:       j.State == "published" && j.Pending == nil && j.Instrumental == nil,
 		CorrectTrack: j.CanCorrectTrack() == nil, Verifiable: j.Verifiable(), Refreshable: j.Refreshable() || j.PublishedCoverArtRefreshable(), LyricPolicy: j.LyricPolicyConflict() != "",
 		TimedLyrics: j.TimedLyricsPossible(),
+	}
+	if r.Review {
+		r.Message = j.ReviewMessage(true)
+		r.ShowMessage = r.Message != ""
 	}
 	if j.CapacityHold && j.Source == "" {
 		r.Track.Title = fmt.Sprintf("Saved job %d", j.ID)

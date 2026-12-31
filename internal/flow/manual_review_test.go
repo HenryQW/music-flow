@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Change a synthetic file after saving a primary draft.
@@ -148,4 +149,126 @@ func TestFirstApprovalRemovesInactiveReviews(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0)
+}
+
+func TestManualReviewRetention(t *testing.T) {
+	for _, kind := range []string{"draft", "numeric", "damaged"} {
+		t.Run(kind, func(t *testing.T) {
+			s, _ := testStore(t)
+			defer s.Close()
+			path := source(t, s, "flac")
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scan := func(version byte) Job {
+				t.Helper()
+				if err := os.WriteFile(path, append(original, version), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.Scan(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				return mustJob(t, s)
+			}
+			if kind == "numeric" {
+				collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, collectionBody) })
+			}
+			for version := byte(1); version <= 5; version++ {
+				j := scan(version)
+				if kind == "numeric" && version > 1 {
+					if version == 5 {
+						break
+					}
+					if err := discover(t, s, j, false); err != nil {
+						t.Fatal(err)
+					}
+					j = mustJob(t, s)
+					if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if err := s.SavePrimaryDraft(j.ID, j.Revision, j.SourceHash, map[string]string{"TITLE": fmt.Sprint(version)}); err != nil {
+					t.Fatal(err)
+				}
+				if kind == "damaged" {
+					scan(0)
+					if _, err := s.db.Exec("UPDATE saved_manual_reviews SET body=?", fmt.Sprint(version)); err != nil {
+						t.Fatal(err)
+					}
+					scan(version)
+				}
+			}
+			j := scan(1)
+			switch kind {
+			case "draft":
+				if j.Draft != nil || !strings.Contains(j.Message, "No saved manual review") || !strings.Contains(j.Message, "three") {
+					t.Fatal(j.Message)
+				}
+				if got := scan(4); got.Draft["TITLE"] != "4" {
+					t.Fatal("newer draft lost")
+				}
+			case "numeric":
+				if j.Draft["TITLE"] != "1" {
+					t.Fatal("cleared choices displaced the draft")
+				}
+			case "damaged":
+				var got string
+				if err := s.db.QueryRow("SELECT group_concat(body ORDER BY rowid) FROM damaged_manual_reviews").Scan(&got); err != nil || got != "3,4,5" {
+					t.Fatal(got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestManualReviewMessagesFollowEdits(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	_, restore := changedManualFile(t, s)
+	if _, err := s.db.Exec("UPDATE saved_manual_reviews SET body='broken'"); err != nil {
+		t.Fatal(err)
+	}
+	j := restore()
+	if err := s.SavePrimaryDraft(j.ID, j.Revision, j.SourceHash, map[string]string{"TITLE": "New edit"}); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	if strings.Contains(j.Message, "could not restore") {
+		t.Error(j.Message)
+	}
+	j.Message = "iTunes failed."
+	j.Lookup = &Lookup{SourceHash: j.SourceHash, Failure: j.Message}
+	r := choiceRecording(1, "Synthetic", "", 1)
+	j.openSavedRecordings(AutoMatchSearch{Title: r.Title, Artist: r.Artist, Recordings: []RecordingSearchResult{r}}, time.Now().UTC())
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectRecordingResult(j.ID, j.Revision, j.RecordingSearch.ResultToken()+":"+r.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustJob(t, s); !strings.Contains(got.Message, "MusicBrainz") || got.Lookup.Failure != j.Lookup.Failure {
+		t.Error(got.Message)
+	}
+}
+
+func TestOpenTrimsDamagedReviewsPerTrack(t *testing.T) {
+	s, reopen := testStore(t)
+	for _, id := range []int{1, 2} {
+		for i := 1; i <= 5; i++ {
+			if _, err := s.db.Exec("INSERT INTO damaged_manual_reviews VALUES(?, 'other', ?, 'broken')", id, i); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	s.Close()
+	s = reopen()
+	defer s.Close()
+	for _, id := range []int{1, 2} {
+		var got string
+		if err := s.db.QueryRow("SELECT group_concat(revision ORDER BY revision) FROM damaged_manual_reviews WHERE lifetime=?", id).Scan(&got); err != nil || got != "3,4,5" {
+			t.Fatal(id, got, err)
+		}
+	}
 }
