@@ -53,7 +53,12 @@ func (j Job) MatchWarnings(song *AutoMatchSong) []string {
 		if edited && f.answeredBy(draft) {
 			continue
 		}
-		if len(f.Missing) > 0 && len(j.MissingSingers(song)) == 0 {
+		// The field must keep the singers of the file beside the added ones.
+		lines := strings.Split(draft, "\n")
+		lost := slices.ContainsFunc(j.Proposed.Tags["ARTIST"], func(name string) bool {
+			return !slices.ContainsFunc(lines, func(v string) bool { return same(v, name) })
+		})
+		if len(f.Missing) > 0 && edited && !lost && len(j.MissingSingers(song)) == 0 {
 			f.Note = ""
 		}
 		open.Fields = append(open.Fields, f)

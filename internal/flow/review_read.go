@@ -123,7 +123,8 @@ func (s *Store) matchState(j *Job, enabled bool, source string, m listedMatch) s
 // are decoded.
 func reviewWarnings(tx *sql.Tx, enabled bool) (warnings, songs map[int64]string, err error) {
 	warnings, songs = map[int64]string{}, map[int64]string{}
-	rows, err := tx.Query("SELECT job,token,body FROM auto_match_results WHERE status IN ('matched','kept')")
+	rows, err := tx.Query(`SELECT a.job,a.token,a.body FROM review_list r JOIN auto_match_results a ON a.job=r.job
+ WHERE (r.waiting IS NULL OR r.waiting IN (1,2)) AND a.status IN ('matched','kept')`)
 	if err != nil {
 		return nil, nil, err
 	}

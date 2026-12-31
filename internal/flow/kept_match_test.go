@@ -421,6 +421,26 @@ func TestReviewAnswersAMatchWarning(t *testing.T) {
 	if err := s.UseMatchSingers(j.ID, j.Revision, nil, mbRecording); err == nil {
 		t.Fatal("the singer was added again")
 	}
+	// A field that lost the singer of the file still differs from the match.
+	if err := s.SaveDraft(j.ID, j.Revision, map[string]string{"ARTIST": "Beta"}); err != nil {
+		t.Fatal(err)
+	}
+	warned(1)
+	j = current()
+	// A published track costs the list nothing, and its warning does not count.
+	published := j
+	published.State = "published"
+	if err := s.save(&published); err != nil {
+		t.Fatal(err)
+	}
+	if _, total, _, count, err := s.VisitReviewWarnings(0, false, func(ReviewListItem) {}); err != nil || total != 0 || count != 0 {
+		t.Fatalf("a published track counts: %d %d %v", total, count, err)
+	}
+	published.State = "review"
+	if err := s.save(&published); err != nil {
+		t.Fatal(err)
+	}
+	j = current()
 	// A page that was open before the content changed cannot add a singer.
 	if err := s.setSavedMatch(j.ID, "$.Changed", true); err != nil {
 		t.Fatal(err)
