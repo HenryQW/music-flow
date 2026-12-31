@@ -390,7 +390,6 @@ type Page struct {
 	CandidateAction       bool
 	FailedCandidate       string
 	UnsavedEdits          bool
-	SearchAlreadyStarted  bool
 	AutoMatchOff          bool
 	AutoMatchEnabled      bool
 	AutoMatchRevision     int64
@@ -650,7 +649,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /approve/next", s.auth(s.approve))
 	mux.HandleFunc("POST /review/initial", s.auth(s.initialRequest(s.prepareInitial)))
 	// A copied POST address has no track ID. Reopen Review without repeating the action.
-	for _, path := range []string{"/review/save-primary", "/review/select", "/review/candidate"} {
+	for _, path := range []string{"/review/save-primary", "/review/select", "/review/candidate", "/review/match"} {
 		mux.HandleFunc("GET "+path, s.auth(func(w http.ResponseWriter, r *http.Request, _ string) {
 			http.Redirect(w, r, "/review", http.StatusSeeOther)
 		}))
@@ -1782,7 +1781,6 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		p.SingersAdded = r.URL.Query().Get("added") == "singers"
 		p = s.reviewPage(p, previewDraft)
 		p.FailedCandidate = p.Job.FailedITunesChoice()
-		p.SearchAlreadyStarted = p.AutoMatch.Waiting && r.URL.Query().Get("search") == "started"
 		if p.Job.CanLookup() && previewDraft == nil {
 			prefillReviewEvidence(&p)
 		}
@@ -2337,10 +2335,6 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	} else if e = recordingTitleReviewFields(r, before); e == nil {
 		resultRevision, e = step(n, rev, draft)
 	}
-	if errors.Is(e, flow.ErrSearchRunning) {
-		http.Redirect(w, r, fmt.Sprintf("/review?id=%d&search=started#auto-match-outcome", n), http.StatusSeeOther)
-		return
-	}
 	var qqReadErr *qqMusicReviewReadError
 	if errors.As(e, &qqReadErr) {
 		if !s.qqMusicBoundedReadRefusal(w, r, qqReadErr) {
@@ -2416,8 +2410,11 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 		draft = map[string]string{}
 	}
 	candidate := r.URL.Path == "/review/candidate" || r.URL.Path == "/review/select"
-	stale := candidate && e != nil && rev != before.Revision
-	if candidate && e != nil && (stale || before.SourceHash != j.SourceHash) {
+	// A retry can be active between attempts. Report a refused submission
+	// once, on this response, without putting either its text or notice in a URL.
+	again := r.URL.Path == "/review/match" && r.PostForm.Get("match_decision") == "again:"
+	stale := e != nil && (again || candidate && rev != before.Revision)
+	if stale || candidate && e != nil && before.SourceHash != j.SourceHash {
 		// Do not put edits from a stale tab into a new review.
 		draft = nil
 	}
@@ -2433,6 +2430,21 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 	status := http.StatusBadRequest
 	if e != nil {
 		p.Error = e.Error()
+		if errors.Is(e, flow.ErrSearchRunning) {
+			p.Error = "Another request already started this search."
+		}
+		if r.URL.Path == "/review/select" && j.CanLookup() && j.Lookup != nil && j.Lookup.SourceHash == j.SourceHash && !j.Lookup.At.IsZero() {
+			key := r.PostForm.Get("candidate")
+			matches := 0
+			for _, c := range j.Lookup.Candidates {
+				if strconv.FormatInt(c.TrackID, 10) == key {
+					matches++
+				}
+			}
+			if matches == 1 {
+				p.FailedCandidate = key
+			}
+		}
 		if r.URL.Path == "/review/candidate" && !p.AutoMatchUnavailable && p.AutoMatch.Status != "" {
 			key := r.PostForm.Get("auto_candidate")
 			if slices.ContainsFunc(p.AutoChoices, func(c flow.AutoMatchChoice) bool { return c.Key == key }) {

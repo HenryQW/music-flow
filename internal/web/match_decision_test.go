@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -155,21 +156,25 @@ func TestReviewSearchAgainInTwoTabs(t *testing.T) {
 	save := primarySaveForm(t, f)
 	choose := f.matchForm(t, "auto_candidate", "MusicBrainz:"+mbRecording)
 	saved := f.matchForm(t, "candidate", "42")
-	var second string
-	for _, title := range []string{"First edit", "Stale edit"} {
-		form.Set("TITLE", title)
-		w := f.browse("POST", "/review/match", form, "http://localhost:8080/review?id=1")
-		target, err := url.Parse(w.Header().Get("Location"))
-		if err != nil || w.Code != 303 || target.Fragment != "auto-match-outcome" {
-			t.Fatalf("%s: %d %v", title, w.Code, target)
+	form.Set("TITLE", "First edit")
+	post := func() *httptest.ResponseRecorder {
+		return f.browse("POST", "/review/match", form, "http://localhost:8080/review?id=1")
+	}
+	if w := post(); w.Code != 303 || w.Header().Get("Location") != "/review?id=1#auto-match-outcome" {
+		t.Fatal("first search", w.Code)
+	}
+	for _, attempts := range []int{0, 1} {
+		if attempts > 0 {
+			f.saveAutoMatch(t, flow.AutoMatchResult{Status: "retry", Summary: "The provider did not answer."})
 		}
-		second = target.RequestURI()
-		page := f.request("GET", second, "", "")
-		if strings.Contains(page.Body.String(), "Another request already started") != (title == "Stale edit") {
-			t.Error("the duplicate notice belongs only to the second tab")
+		form.Set("TITLE", "Stale <edit>")
+		w := post()
+		body := w.Body.String()
+		if strings.Count(body, "Edits from this tab were not saved") != 1 || !strings.Contains(body, "Stale &lt;edit&gt;") || !strings.Contains(body, "Another request already started") {
+			t.Errorf("attempts %d: refused edits missing from response %d", attempts, w.Code)
 		}
-		if page.Code != 200 || !strings.Contains(page.Body.String(), "A search for this track waits or runs now.") {
-			t.Fatal("cannot reload the running search")
+		if body := f.request("GET", "/review?id=1&search=started", "", "").Body.String(); strings.Contains(body, "Another request already started") {
+			t.Error("refusal repeated on GET")
 		}
 	}
 	for path, values := range map[string]url.Values{"/review/save-primary": save, "/review/candidate": choose, "/review/select": saved} {
@@ -184,7 +189,7 @@ func TestReviewSearchAgainInTwoTabs(t *testing.T) {
 		}
 	}
 	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "exhausted"})
-	if body := f.request("GET", second, "", "").Body.String(); strings.Contains(body, "Another request already started") {
+	if body := f.request("GET", "/review?id=1&search=started", "", "").Body.String(); strings.Contains(body, "Another request already started") {
 		t.Error("the duplicate notice outlived the search")
 	}
 	if j, err := f.store.Get(1); err != nil || j.Draft["TITLE"] != "First edit" || j.Revision != f.job.Revision+1 {

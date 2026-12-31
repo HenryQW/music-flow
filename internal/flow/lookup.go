@@ -516,6 +516,7 @@ func (s *Store) selectCandidate(ctx context.Context, id int64, rev int, draft ma
 			chosen.Integrity = selectionIntegrity(chosen)
 		}
 		j.Selected = &chosen
+		j.ReviewSteps.ChooseITunes = false
 		j.Lookup.CollectionSelectionIntegrity = ""
 		if chosen.Origin == collectionOrigin {
 			j.Lookup.CollectionSelectionIntegrity = chosen.Integrity

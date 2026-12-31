@@ -133,7 +133,7 @@ func (s *Server) relationshipInputs(r *http.Request, before flow.Job, p *Page, e
 	if sourceKey == "recording_identity_discard" {
 		sourceBound = before.RecordingIdentityDiscardToken() == r.PostForm.Get(sourceKey)
 	}
-	bound := err == nil && len(r.PostForm["revision"]) == 1 && len(r.PostForm[sourceKey]) == 1 &&
+	bound := !p.UnsavedEdits && err == nil && len(r.PostForm["revision"]) == 1 && len(r.PostForm[sourceKey]) == 1 &&
 		before.Revision == rev && sourceBound && p.Job.Revision == expected &&
 		checkReview(p.Job.ID, expected, before.SourceHash) == nil
 	if sourceKey == "classification_source" {

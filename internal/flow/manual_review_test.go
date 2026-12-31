@@ -2,6 +2,7 @@ package flow
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -152,7 +153,7 @@ func TestFirstApprovalRemovesInactiveReviews(t *testing.T) {
 }
 
 func TestManualReviewRetention(t *testing.T) {
-	for _, kind := range []string{"draft", "numeric", "damaged"} {
+	for _, kind := range []string{"draft", "numeric", "damaged", "untouched"} {
 		t.Run(kind, func(t *testing.T) {
 			s, _ := testStore(t)
 			defer s.Close()
@@ -176,6 +177,9 @@ func TestManualReviewRetention(t *testing.T) {
 			}
 			for version := byte(1); version <= 5; version++ {
 				j := scan(version)
+				if kind == "untouched" {
+					continue
+				}
 				if kind == "numeric" && version > 1 {
 					if version == 5 {
 						break
@@ -202,6 +206,10 @@ func TestManualReviewRetention(t *testing.T) {
 			}
 			j := scan(1)
 			switch kind {
+			case "untouched":
+				if strings.Contains(j.ReviewMessage(false), "No saved manual review") {
+					t.Fatal(j.Message)
+				}
 			case "draft":
 				if j.Draft != nil || !strings.Contains(j.Message, "No saved manual review") || !strings.Contains(j.Message, "three") {
 					t.Fatal(j.Message)
@@ -270,5 +278,75 @@ func TestOpenTrimsDamagedReviewsPerTrack(t *testing.T) {
 		if err := s.db.QueryRow("SELECT group_concat(revision ORDER BY revision) FROM damaged_manual_reviews WHERE lifetime=?", id).Scan(&got); err != nil || got != "3,4,5" {
 			t.Fatal(id, got, err)
 		}
+	}
+}
+
+func TestReviewInstructionsFollowTheirOwnActions(t *testing.T) {
+	s, reopen := testStore(t)
+	defer func() { s.Close() }()
+	j := pickObservation(t, s, searchObservation(t, s, recordingSearchJob(t, s)), mbRecording)
+	j = inspectObservation(t, s, j)
+	saved := manualReviewOf(j)
+	saved.ClearedITunes = true
+	raw, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Message = importReviewMessage
+	j, err = restoreManualReview(j, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SavePrimaryDraft(j.ID, j.Revision, j.SourceHash, map[string]string{"TITLE": "New edit"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = reopen()
+	j = mustJob(t, s)
+	check := func(itunes, inspection bool) {
+		t.Helper()
+		for _, compact := range []bool{false, true} {
+			message := j.ReviewMessage(compact)
+			if strings.Contains(message, "Choose the iTunes candidate again") != itunes || strings.Contains(message, "Inspect the release again") != inspection {
+				t.Errorf("wrong open instructions: %q", message)
+			}
+		}
+	}
+	check(true, true)
+	j = pickObservation(t, s, j, mbRecording)
+	check(true, true)
+	j = inspectObservation(t, s, j)
+	check(true, false)
+	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, collectionBody) })
+	if err := discover(t, s, j, false); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	check(true, false)
+	if err := s.Select(t.Context(), j.ID, j.Revision, nil, 30); err != nil {
+		t.Fatal(err)
+	}
+	j = mustJob(t, s)
+	check(false, false)
+}
+
+func TestInspectionDoesNotReviveClearedChoiceNotice(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := searchObservation(t, s, recordingSearchJob(t, s))
+	j.Message = importReviewMessage + " The earlier file content is back. The iTunes choice was cleared. Choose the iTunes candidate again."
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	j = pickObservation(t, s, j, mbRecording)
+	if !strings.Contains(j.ReviewMessage(false), "MusicBrainz recording chosen") {
+		t.Fatal(j.ReviewMessage(false))
+	}
+	j = inspectObservation(t, s, j)
+	if got := j.ReviewMessage(false); strings.Contains(got, "choice was cleared") || !strings.Contains(got, "Choose the iTunes candidate again") {
+		t.Fatal(got)
 	}
 }

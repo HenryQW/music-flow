@@ -259,7 +259,7 @@ function restore(form, text) {
 
 // The refusal keeps the submitted text on screen. A copied address opens the saved review.
 const savedReview = document.getElementById('saved-review');
-if (savedReview) history.replaceState(null, '', savedReview.href);
+if (savedReview) history.replaceState(null, '', savedReview.href + location.hash);
 
 const matchPanel = document.getElementById('manual-match');
 if (matchPanel) {

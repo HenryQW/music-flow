@@ -252,6 +252,13 @@ func TestSavedCandidateFailureAtChoice(t *testing.T) {
 	if !ok || !strings.Contains(row, j.Lookup.Failure) || !strings.Contains(row, `id="choose-42"`) || !strings.Contains(details, " open>") {
 		t.Errorf("saved candidate failure hidden, status %d", w.Code)
 	}
+	// A stale repeat must point to the same row, with the new refusal.
+	w = f.browse("POST", "/review/select", form, "http://localhost:8080/review?id=1")
+	_, result, ok = strings.Cut(w.Body.String(), `id="candidate-result"`)
+	row, _, _ = strings.Cut(result, "</li>")
+	if !ok || !strings.Contains(strings.ToLower(row), "review changed") || !strings.Contains(row, `id="choose-42"`) || !strings.Contains(row, "Could not choose this candidate") {
+		t.Error("stale refusal is not beside the saved candidate")
+	}
 }
 
 func TestRestoredReviewMessageOnAllPages(t *testing.T) {

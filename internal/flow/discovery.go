@@ -1163,6 +1163,7 @@ func (s *Store) inspectSource(ctx context.Context, rel, ext string, hint *Lidarr
 		return false, e
 	}
 	j.Source, j.SourceHash, j.SkippedSourceHash = rel, sourceHash, ""
+	j.ReviewSteps = reviewSteps{}
 	retiredITunesGenre := j.ITunesGenreReview() != nil
 	j.discardITunesGenre = retiredITunesGenre
 	j.Retry = nil

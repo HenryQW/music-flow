@@ -39,6 +39,7 @@ type Job struct {
 	ID                                                         int64
 	Revision                                                   int
 	Source, SourceHash, State, Message, Warning, PublishedStem string
+	ReviewSteps                                                reviewSteps `json:",omitzero"`
 	Proposed                                                   Metadata
 	DraftCoverArt                                              *SelectedCoverArt         `json:",omitempty"`
 	CoverArtRefresh                                            *PublishedCoverArtRefresh `json:",omitempty"`
@@ -1117,6 +1118,9 @@ func (s *Store) update(first func(*sql.Tx) error, jobs ...*Job) error {
 // uses the same transformation without changing its retained snapshots.
 func jobForSave(j Job) Job {
 	j.fieldPolicyEdit = false
+	if j.Approved != nil || j.State == "skipped" {
+		j.ReviewSteps = reviewSteps{}
+	}
 	// Keep a changed imported review visible, but never revive it if a later
 	// edit restores an earlier identity, source, value or provider decision.
 	if d := j.FirstChineseAlbumTitle; d != nil && d.Imported != nil && !d.Imported.Stale && d.Imported.check(j, d.Preview) != nil {

@@ -236,16 +236,22 @@ type ReviewListItem struct {
 
 const importReviewMessage = "Import completion is not established. Confirm completed import, recording, edition, original credits and track position before approval."
 
+const recordingChosenMessage = "MusicBrainz recording chosen. Check the recording and edition before approval."
+
 // ReviewMessage keeps scan notices and manual decisions on all three pages.
 // Omit the routine import reminder and unrelated diagnostics from compact rows.
 func (j Job) ReviewMessage(compact bool) string {
+	return j.ReviewSteps.withResult(j.reviewResult(compact))
+}
+
+func (j Job) reviewResult(compact bool) string {
 	// A recording choice has its own History entry. It does not replace the
 	// stored import or provider record when it supersedes a failure on screen.
 	if selection := j.RecordingObservation(); j.Approved == nil && selection != nil {
 		failed := j.Lookup != nil && j.Lookup.Failure != "" && strings.HasPrefix(j.Message, j.Lookup.Failure) &&
 			!j.Lookup.FailedAt.IsZero() && selection.At.After(j.Lookup.FailedAt)
 		if selection.Revision == j.Revision || failed || strings.HasSuffix(j.Message, manualReviewFailure) {
-			return "MusicBrainz recording chosen. Check the recording and edition before approval."
+			return recordingChosenMessage
 		}
 	}
 	if !compact || j.Approved != nil || j.Lookup != nil {

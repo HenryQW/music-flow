@@ -26,7 +26,6 @@
   {{if .Changed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The file has other content than this match knew.</strong> The match is no proof for the present file. It stays here only until a new search succeeds.</span></p>{{end}}
   {{if .Failed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The last search failed.</strong> {{.Failed}} {{if not .Changed}}The earlier match and its warnings stay until a new search succeeds.{{end}}{{if not (or .Stopped $.AutoMatchOff)}} The search runs again by itself.{{end}}</span></p>
   {{else if and .Kept (not .Changed)}}<p>{{.Kept}} The earlier match and its warnings stay until a new search succeeds.</p>{{end}}
-  {{if $.SearchAlreadyStarted}}<p role="status">Another request already started this search. Edits from this tab were not saved.</p>{{end}}
   {{if .Waiting}}<p role="status">A search for this track waits or runs now. <a href="/review?id={{$.Job.ID}}">Load this page again</a> to see its result.</p>{{end}}
   {{$again := and .Stopped $.Job.CanLookup}}
   {{if or $decide $.OtherRefusals $again}}
