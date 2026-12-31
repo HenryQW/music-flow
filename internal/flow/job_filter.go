@@ -17,6 +17,17 @@ type JobFilter struct {
 	Lyrics      bool
 }
 
+// WithoutText is the filter that stays when a person searches again.
+func (f JobFilter) WithoutText() JobFilter {
+	f.Text = ""
+	return f
+}
+
+// Shows reports that a track in this state can still be in the list.
+func (f JobFilter) Shows(j Job) bool {
+	return (f.State == "" || f.State == j.State) && (!f.Lyrics || j.TimedLyricsPossible())
+}
+
 // savedState reads the state of a saved job. The index jobs_state holds it, so
 // that a count does not read each job. SQLite uses the index only for this
 // exact text.
@@ -80,8 +91,9 @@ func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, er
 		tags = "json_extract(CASE WHEN json_valid(body) THEN body END, '$.Proposed.Tags', '$.Draft', '$.Approved.Tags')"
 	}
 	lyrics := "NULL"
-	if filter.Lyrics { // Few plain lyrics start with a bracket, so few tracks are decoded.
-		lyrics = "CASE WHEN " + jobState + "='published' AND ltrim(json_extract(CASE WHEN json_valid(body) THEN body END, '$.Approved.Tags.LYRICS[0]'), char(65279,32,9,10,13)) LIKE '[%' THEN body END"
+	if filter.Lyrics {
+		// A list with a bracket in a value. Few plain lyrics have one, so few tracks are decoded.
+		lyrics = "CASE WHEN " + jobState + "='published' AND json_extract(CASE WHEN json_valid(body) THEN body END, '$.Approved.Tags.LYRICS') LIKE '%[%[%]%]%' THEN body END"
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT id, source, "+tags+", "+lyrics+" FROM jobs WHERE ?1='' OR "+jobState+"=?1", filter.State)
 	if err != nil {

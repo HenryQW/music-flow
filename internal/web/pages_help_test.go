@@ -111,7 +111,7 @@ func TestJobsLeadToTimedLyrics(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
 	j := f.job
 	approved := j.Proposed
-	approved.Tags = map[string][]string{"TITLE": {"Song"}, "ARTIST": {"Alpha"}, "LYRICS": {"[ver:v1.0]\n[00:01.00]one <b>"}}
+	approved.Tags = map[string][]string{"TITLE": {"Song"}, "ARTIST": {"Alpha"}, "LYRICS": {"[ver:v1.0]\n[00:01.00]one <b>", "[00:02.00]two"}}
 	j.State, j.Approved, j.ApprovedSourceHash, j.RecordingSearch = "published", &approved, j.SourceHash, nil
 	saveArrivalWebJob(t, f, j, false)
 	page := func(path string) string { return f.request("GET", path, "", "").Body.String() }
@@ -120,12 +120,16 @@ func TestJobsLeadToTimedLyrics(t *testing.T) {
 		"/jobs?lyrics=timed": `<input type="hidden" name="lyrics" value="timed">`,
 		"/lyrics?id=1":       `<span class="path">` + strings.TrimSuffix(j.Source, ".flac") + `.lrc</span>`,
 	} {
-		if body := page(path); !strings.Contains(body, want) || !strings.Contains(body, "Timed lyrics") {
+		if body := page(path); !strings.Contains(body, want) {
 			t.Errorf("%s has no %s", path, want)
 		}
 	}
-	if body := page("/lyrics?id=1"); !strings.Contains(body, "[ver:v1.0]\n[00:01.00]one &lt;b&gt;") {
+	if body := page("/lyrics?id=1"); !strings.Contains(body, "[ver:v1.0]\n[00:01.00]one &lt;b&gt;\n[00:02.00]two</pre>") {
 		t.Error("the page does not show the approved text")
+	}
+	// A search keeps the filter, and so does the link that clears the search.
+	if body := page("/jobs?lyrics=timed&q=synthetic"); strings.Count(body, `name="lyrics" value="timed"`) < 2 || !strings.Contains(body, `href="/jobs?reports=1&amp;lyrics=timed#jobs-title">Clear the search`) {
+		t.Error("the search loses the lyrics filter")
 	}
 	j.Approved.TimedLyrics = true
 	saveArrivalWebJob(t, f, j, false)

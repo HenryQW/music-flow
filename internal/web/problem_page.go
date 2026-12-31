@@ -5,6 +5,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -85,7 +86,8 @@ func (s *Server) backLink(r *http.Request) string {
 				back = from.Query()
 				back.Del("notice")
 			}
-			back["track"] = chosen
+			slices.Sort(chosen)
+			back["track"] = slices.Compact(chosen) // The list refuses a repeated track.
 			return "/releases?" + back.Encode()
 		}
 	}

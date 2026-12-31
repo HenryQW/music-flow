@@ -3050,7 +3050,11 @@ func (s *Store) act(ctx context.Context, id int64, rev int, action string) error
 			}
 			h, e := rootHashContext(ctx, s.input, j.Source)
 			if errors.Is(e, fs.ErrNotExist) {
-				return fmt.Errorf("%s Nothing was queued. The saved approval and the published copy stay as they are", missingSource(j.Source))
+				stays := "The saved approval stays as it is"
+				if len(j.Owned) > 0 {
+					stays = "The saved approval and the published copy stay as they are"
+				}
+				return fmt.Errorf("%s Nothing was queued. %s", missingSource(j.Source), stays)
 			} else if e != nil {
 				return e
 			}

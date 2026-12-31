@@ -574,7 +574,7 @@ func TestJobsNameTracksThatCanGetTimedLyrics(t *testing.T) {
 		text, state string
 		timed, want bool
 	}{
-		"old.flac": {old, "published", false, true}, "bom.flac": {"\ufeff" + old, "published", false, true},
+		"old.flac": {old, "published", false, true}, "bom.flac": {"\ufeff\u3000\n" + old, "published", false, true},
 		"timed.flac": {old, "published", true, false}, "plain.flac": {"[Chorus]\none", "published", false, false},
 		"review.flac": {old, "review", false, false}, "none.flac": {"", "published", false, false},
 	} {

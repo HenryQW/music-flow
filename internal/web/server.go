@@ -2559,7 +2559,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	if filter != (flow.JobFilter{}) {
 		// The filtered list stays. A track that left it needs a word.
-		if j, err := s.store.Get(n); err == nil && notice == "" && filter.State != "" && j.State != filter.State {
+		if j, err := s.store.Get(n); err == nil && notice == "" && !filter.Shows(j) {
 			notice = fmt.Sprintf("Track %d is now in the state %s, so it is no longer in this list.", n, stateLabel(j.State))
 		}
 		target := "/jobs?" + strings.TrimPrefix(string(Page{JobFilter: filter}.FilterQuery()), "&")

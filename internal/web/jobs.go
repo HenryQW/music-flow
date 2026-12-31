@@ -113,6 +113,12 @@ func (p Page) FilterQuery() template.URL {
 	return template.URL(query)
 }
 
+// WithoutText is this page without the search text.
+func (p Page) WithoutText() Page {
+	p.JobFilter = p.JobFilter.WithoutText()
+	return p
+}
+
 // StateCount is one link of the state filter.
 type StateCount struct {
 	State string

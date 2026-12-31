@@ -152,7 +152,7 @@
 </section>
 {{template "provider-recovery" .}}
 {{if .TotalJobs}}<form method="get" action="/jobs" class="job-search" role="search" aria-label="Tracks">
-  {{with .JobFilter.State}}<input type="hidden" name="state" value="{{.}}">{{end}}
+  {{template "job-filter-fields" .JobFilter.WithoutText}}
   <label class="form-label" for="job-search">Find a track by title, artist, album or path</label>
   <div class="job-search-row"><input class="form-control" type="search" name="q" id="job-search" maxlength="256" value="{{.JobFilter.Text}}"><button class="btn btn-secondary">Find</button></div>
 </form>{{end}}
@@ -242,7 +242,7 @@
     {{- end}}
   </nav>
   {{- if .JobFilter.Lyrics}}<p class="group-note">Published tracks whose approved lyrics have time codes, but were published as plain text. <strong>Refresh lyrics</strong> on a track corrects it.</p>{{end}}
-  {{- with .JobFilter.Text}}<p class="group-note">Tracks with <strong class="value">{{.}}</strong> in the title, artist, album or path. The numbers above count all tracks. <a href="/jobs{{with $.JobFilter.State}}?state={{.}}{{end}}#jobs-title">Clear the search</a></p>{{end}}
+  {{- with .JobFilter.Text}}<p class="group-note">Tracks with <strong class="value">{{.}}</strong> in the title, artist, album or path. The numbers above count all tracks. <a href="/jobs?reports={{$.HintPage}}{{$.WithoutText.FilterQuery}}#jobs-title">Clear the search</a></p>{{end}}
   {{- end}}
   {{- if .Settings.Paused}}
   <div class="callout callout-warn">{{template "icon" "warning"}}<div><p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker.</p><form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="jobs"><button id="jobs-resume" class="btn btn-secondary" name="worker" value="resume">Resume worker</button></form></div></div>
@@ -1585,7 +1585,7 @@ a change after loading refuses the choice. */}}
 <p class="hint">Lyric refresh of a published track: choosing a file only previews it beside the approved lyrics. A separate approval replaces the approved lyrics and queues publication; identity, other metadata and your corrections stay as approved.</p>
 {{- if .Job.TimedLyricsPossible}}
 <section class="callout" id="timed-lyrics">{{template "icon" "info"}}<div><p><strong>Timed lyrics are possible.</strong> The approved text has time codes, but an earlier version read it as plain text. Preview the .lrc file below. If there is none, save the text below as <span class="path">{{lyricFileName .Job.Source}}</span> in the folder of the source, then <a href="/lyrics?id={{.Job.ID}}">load this page again</a>.</p>
-<details><summary>Approved text with time codes</summary><pre class="lyric-text" tabindex="0">{{index .Job.Approved.Tags.LYRICS 0}}</pre></details></div></section>
+<details><summary>Approved text with time codes</summary><pre class="lyric-text" tabindex="0">{{.Job.Approved.Value "LYRICS"}}</pre></details></div></section>
 {{- end}}
 {{if .Job.LRCLIBLyricsRefreshable}}
 <section class="panel" id="lrclib-refresh" aria-labelledby="lrclib-refresh-title">
