@@ -91,7 +91,25 @@ func TestAutoMatchSongKeepsTheWarningAboutAnotherPart(t *testing.T) {
 		{"故事 下", "Story 1", "title"},
 		{"Song (Part 2)", "Song", "title"},
 		{"Song, Part 2", "Song, Vol. 2", "title"},
+		{"七年", "8 Years", "title"},
+		{"七年", "Eight Years", "title"},
+		{"故事 二", "Story Three", "title"},
+		{"故事二 (Live)", "Story Three (Live)", "title"},
+		{"夏天一九九二", "Summer 1993", "title"},
+		{"Song II", "Song - Finale - Remastered 2011", "title"},
+		{"Song - Finale", "Song II", "title"},
 		// The same part, or no part to compare.
+		{"十年", "Ten Years", ""},
+		{"二十一年", "Twenty-One Years", ""},
+		{"一年", "365 Days", ""},
+		{"几十年", "20 Years", ""},
+		{"故事 二", "Story Two", ""},
+		{"第二次", "The First One", ""},
+		{"故事 二", "Twenty Two", ""},
+		{"合成曲 - Finale", "Song II", ""},
+		{"Song - Finale", "Song", ""},
+		{"Song Two", "Song 2", ""},
+		{"夏天一九九二", "夏天1992", ""},
 		{"星期三", "星期五", "title"},
 		{"张三", "Someone 5", "title"}, // too many, but "故事二" looks the same
 		{"星期三", "Wednesday 5AM", ""},
@@ -505,7 +523,7 @@ func TestAutoMatchStartsAgainWhenTheFileIsBack(t *testing.T) {
 	if err := os.Rename(path+".away", path); err != nil {
 		t.Fatal(err)
 	}
-	requireKept(t, s, j, false, "three attempts", "interrupted")
+	requireKept(t, s, j, false, "", "kept") // A search waits now.
 	runQueue(t, s, 1)
 	if got := autoQueueStatus(t, s, j.ID); got.Status != "matched" || got.Failed != "" || *searches != 1 {
 		t.Fatalf("%d searches, %+v", *searches, got)

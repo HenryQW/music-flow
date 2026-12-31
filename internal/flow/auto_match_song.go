@@ -44,7 +44,7 @@ type AutoMatchField struct {
 
 // songRules is the version of the comparison. A saved match with an earlier one
 // is compared again, see staleSongs.
-const songRules = 6
+const songRules = 7
 
 // keepMatch makes a saved match an earlier one, so that the matcher searches
 // again and a person can still read it. The row counts as new work.
@@ -58,6 +58,7 @@ const (
 	keptForRules = "This version of the app compares a match in another way."
 	keptForFile  = "The state of the file changed after this search. Its content is not compared yet."
 	keptForInput = "The evidence, the tags or the matching rules of this track changed after this search."
+	keptForAgain = "A new search was started."
 )
 
 // staleSongs keeps the matches that an earlier comparison made until the matcher

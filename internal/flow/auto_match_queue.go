@@ -182,7 +182,7 @@ func (s *Store) recheckAutoMatch(ctx context.Context) error {
 	s.mu.Lock()
 	if s.autoMatchChanged && len(s.autoMatchRechecks) == 0 {
 		s.autoMatchChanged = false
-		rows, err := s.db.Query("SELECT job FROM auto_match_results WHERE status IN ('matched','exhausted') ORDER BY job DESC")
+		rows, err := s.db.Query("SELECT job FROM auto_match_results WHERE status IN ('matched','exhausted','kept') OR (status='retry' AND json_valid(CAST(body AS TEXT)) AND json_extract(CAST(body AS TEXT),'$.Saved') IS NOT NULL) ORDER BY job DESC")
 		if err != nil {
 			s.mu.Unlock()
 			return err
@@ -226,7 +226,7 @@ func (s *Store) recheckAutoMatchJob(ctx context.Context, id int64) error {
 	var source, token, witness, status string
 	s.mu.Lock()
 	err := s.db.QueryRow(`SELECT j.body,j.source,a.token,a.witness,a.status,a.body FROM auto_match_results a JOIN jobs j ON j.id=a.job
- WHERE a.job=? AND a.status IN ('matched','exhausted')`, id).Scan(&body, &source, &token, &witness, &status, &saved)
+ WHERE a.job=? AND a.status IN ('matched','exhausted','kept','retry')`, id).Scan(&body, &source, &token, &witness, &status, &saved)
 	s.mu.Unlock()
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -240,11 +240,23 @@ func (s *Store) recheckAutoMatchJob(ctx context.Context, id int64) error {
 		return nil
 	}
 	current, err := s.automationFileWitness(source)
-	if err != nil || current == witness {
+	if err != nil {
 		return nil // A missing file says nothing about its content.
 	}
+	valid := json.Unmarshal(saved, &result) == nil
+	// The earlier content of the file can be back, also with its earlier state.
+	earlier, waits := AutoMatchResult{}, status == "kept" || status == "retry"
+	if waits {
+		back := false
+		if earlier, back = result.returned(j, token); !valid || !back {
+			return nil
+		}
+	} else if current == witness {
+		return nil
+	}
 	known := ""
-	if json.Unmarshal(saved, &result) == nil {
+	if valid {
+		result = result.named(j, token)
 		known = result.SourceHash
 	}
 	if known == "" && token == autoMatchToken(j) { // a result of an earlier version of the app
@@ -263,9 +275,16 @@ func (s *Store) recheckAutoMatchJob(ctx context.Context, id int64) error {
 	defer s.mu.Unlock()
 	s.jobsGeneration++
 	switch {
+	case waits:
+		if hashErr != nil || hash != j.SourceHash {
+			return nil
+		}
+		return s.restoreAutoMatch(id, token, witness, current, earlier)
+	case hashErr == nil && known != hash && status == "exhausted" && result.Inputs != "":
+		return s.retireCandidates(id, token, witness, current, result)
 	case hashErr == nil && known != hash:
 		if err = s.retireAutoMatch(id, token, witness); err == nil {
-			_, err = s.db.Exec("UPDATE auto_match_results SET body=CAST(json_set(CAST(body AS TEXT),'$.Changed',json('true')) AS BLOB) WHERE job=? AND token=? AND witness=? AND status='kept'", id, token, witness)
+			_, err = s.db.Exec("UPDATE auto_match_results SET witness=?,body=CAST(json_set(CAST(body AS TEXT),'$.Changed',json('true')) AS BLOB) WHERE job=? AND token=? AND witness=? AND status='kept'", current, id, token, witness)
 		}
 		return err
 	case hashErr != nil && status == "matched":
@@ -361,7 +380,7 @@ func (s *Store) SetAutoMatchEnabled(enabled bool, revision int64) error {
 		return ErrAutoMatchPolicyChanged
 	}
 	if enabled {
-		if _, err = tx.Exec("UPDATE auto_match_results SET attempts=0, due=0, stopped=0 WHERE status IN ('retry','kept') AND stopped=1"); err != nil {
+		if _, err = tx.Exec(searchAgain); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(staleSongs); err != nil {
@@ -414,11 +433,12 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	var token, witness string
 	var raw []byte
 	var stopped bool
-	err = s.db.QueryRow("SELECT token,body,witness,stopped FROM auto_match_results WHERE job=?", id).Scan(&token, &raw, &witness, &stopped)
+	var attempts int
+	err = s.db.QueryRow("SELECT token,body,witness,stopped,attempts FROM auto_match_results WHERE job=?", id).Scan(&token, &raw, &witness, &stopped, &attempts)
 	s.mu.Unlock()
 	none := AutoMatchResult{}
 	if enabled {
-		none.Status = "pending"
+		none.Status, none.Waiting = "pending", true
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return none, nil
@@ -435,13 +455,19 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 		// The attempts ended for another state of the file, such as a missing one.
 		if now, err := s.automationFileWitness(j.Source); err == nil && now != witness {
 			s.mu.Lock()
-			_, err = s.db.Exec("UPDATE auto_match_results SET attempts=0,due=0,stopped=0 WHERE job=? AND token=? AND witness=? AND stopped=1", id, token, witness)
+			_, err = s.db.Exec(searchAgain+" AND job=? AND token=? AND witness=?", id, token, witness)
 			s.mu.Unlock()
 			if err != nil {
 				return AutoMatchResult{}, err
 			}
 			s.wakeAutoMatch()
-			stopped = false
+			return s.AutoMatchStatus(id)
+		}
+	}
+	if !enabled && (result.Status == "kept" || len(result.Saved) > 0) {
+		// No search looks at the file, and its earlier content can be back.
+		if now, err := s.automationFileWitness(j.Source); err == nil && now != witness {
+			s.recheckFirst(id)
 		}
 	}
 	result.Stopped = enabled && stopped && current
@@ -449,11 +475,8 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 	if (result.Status == "matched" || result.Status == "exhausted") && (current || !enabled) {
 		now, err := s.automationFileWitness(j.Source)
 		if err == nil && now != witness {
-			why = keptForFile // The matcher must read the content again, this file first.
-			s.mu.Lock()
-			s.autoMatchRechecks = append([]int64{id}, slices.DeleteFunc(s.autoMatchRechecks, func(v int64) bool { return v == id })...)
-			s.wakeAutoMatch()
-			s.mu.Unlock()
+			why = keptForFile // The matcher must read the content again.
+			s.recheckFirst(id)
 		} else if err != nil && result.Status == "matched" {
 			why = keptForFile
 			if enabled { // The search names the problem.
@@ -467,13 +490,32 @@ func (s *Store) AutoMatchStatus(id int64) (AutoMatchResult, error) {
 		} else if current || result.sameInputs(j) {
 			return result, nil
 		}
+	} else if result.Status == "retry" && (current || !enabled) {
+		result = result.named(j, token).withSaved(j)
+		if attempts > 0 && current {
+			return result, nil
+		}
+		result.Status, result.Summary, result.Waiting = none.Status, "", none.Waiting
+		if !enabled && len(result.Candidates) > 0 {
+			result.Status, result.Summary = "retry", "The last search did not finish."
+		}
+		return result, nil
 	} else if current && result.Status != "kept" {
 		return result, nil
 	}
 	if kept, ok := result.earlier(j, token, why); ok {
+		kept.Waiting = enabled && !stopped && kept.Failed == ""
 		return kept, nil
 	}
 	return none, nil
+}
+
+// recheckFirst makes the matcher read the content of this file before others.
+func (s *Store) recheckFirst(id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.autoMatchRechecks = append([]int64{id}, slices.DeleteFunc(s.autoMatchRechecks, func(v int64) bool { return v == id })...)
+	s.wakeAutoMatch()
 }
 
 // SearchMatchAgain saves the draft and gives a search that ended after three
@@ -498,7 +540,7 @@ func (s *Store) SearchMatchAgain(id int64, rev int, draft map[string]string) err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err = s.db.Exec("UPDATE auto_match_results SET attempts=0,due=0,stopped=0 WHERE job=? AND stopped=1", id)
+	_, err = s.db.Exec(searchAgain+" AND job=?", id)
 	s.wakeAutoMatch()
 	return err
 }
@@ -613,8 +655,10 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 
 	// A damaged saved result is no earlier match. The new one replaces it.
 	var kept AutoMatchResult
-	hasKept := false
+	hasKept, otherContent := false, false
+	var lists []AutoMatchResult
 	if json.Unmarshal(old, &kept) == nil {
+		lists, otherContent = kept.named(j, oldToken.String).lists(), kept.Changed
 		kept, hasKept = kept.earlier(j, oldToken.String, "")
 	}
 	witness, err := s.automationFileWitness(j.Source)
@@ -622,7 +666,7 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 		var hash string
 		hash, _, err = scanHash(requestCtx, s.input, j.Source)
 		if err == nil {
-			kept.Changed = hash != kept.SourceHash
+			kept.Changed, otherContent = hash != kept.SourceHash, hash != j.SourceHash
 		}
 		if err == nil && hash != j.SourceHash {
 			err = errors.New("The content of the file changed since its last scan. Scan the input folder again.")
@@ -665,6 +709,8 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	if same {
 		result = kept
 		result.Status, result.Kept, result.Failed = "matched", "", ""
+	} else if i := slices.IndexFunc(lists, func(v AutoMatchResult) bool { return v.Status == "exhausted" && v.MatchingToken == token }); err == nil && !hasKept && i >= 0 {
+		result, same = lists[i], true
 	} else if err == nil {
 		requestCtx = context.WithValue(requestCtx, providerRequestCheckKey{}, func() error {
 			if err := requestCtx.Err(); err != nil {
@@ -732,6 +778,8 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 		failed := result.Summary
 		result = kept
 		result.Kept, result.Failed = "", failed
+	} else if result.Status == "retry" {
+		result.Saved, result.Changed = lists, otherContent
 	}
 	due := time.Now().Add([]time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}[min(tries-1, 2)]).Unix()
 	encoded, err := json.Marshal(result)

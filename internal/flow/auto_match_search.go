@@ -33,8 +33,13 @@ type AutoMatchResult struct {
 	// ended. Changed means that the file has other content than the match knew.
 	Kept, Failed string `json:",omitempty"`
 	Changed      bool   `json:",omitempty"`
+	// Saved are the candidates of earlier searches, see lists.
+	Saved []AutoMatchResult `json:",omitempty"`
 	// Stopped says that no more attempt starts by itself. AutoMatchStatus sets it.
 	Stopped bool `json:"-"`
+	// Waiting says that a search waits or runs, and Earlier that the candidates are
+	// those of an earlier search. AutoMatchStatus sets both.
+	Waiting, Earlier bool `json:"-"`
 }
 
 // shortened limits the number and the length of all texts. The searches stay.

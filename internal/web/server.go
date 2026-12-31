@@ -2556,6 +2556,28 @@ func placement(c flow.Candidate) string {
 	return strings.Join(parts, " · ")
 }
 
+// actionNotice says what an action in Jobs did, because the row can be in another
+// group then. A retry of a skipped source queues nothing.
+func actionNotice(action, state string) string {
+	switch action {
+	case "skip":
+		return "Track skipped. Return to review takes the skip back."
+	case "review":
+		return "Track returned to Review."
+	case "cancel":
+		return "Queued work cancelled. Track moved to Skipped."
+	case "retry", "rebuild":
+		if state == "skipped" {
+			return "Checks passed. The saved skip stays, and no work was queued."
+		}
+		if action == "rebuild" {
+			return "Rebuild queued. The published copy stays until the new one is validated."
+		}
+		return "Checks passed. The track is queued again."
+	}
+	return ""
+}
+
 func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	n, e := id(r)
 	at, cursorErr := jobsCursor(r.PostForm)
@@ -2578,12 +2600,13 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 		return
 	}
 	notice := ""
-	if r.FormValue("action") == "cancel" {
-		notice = "Queued work cancelled. Track moved to Skipped."
+	j, err := s.store.Get(n)
+	if action := r.FormValue("action"); err == nil && (action == "cancel" || filter == (flow.JobFilter{})) {
+		notice = actionNotice(action, j.State)
 	}
 	if filter != (flow.JobFilter{}) {
 		// The filtered list stays. A track that left it needs a word.
-		if j, err := s.store.Get(n); err == nil && notice == "" && !filter.Shows(j) {
+		if err == nil && notice == "" && !filter.Shows(j) {
 			notice = fmt.Sprintf("Track %d is now in the state %s, so it is no longer in this list.", n, stateLabel(j.State))
 		}
 		target := "/jobs?" + strings.TrimPrefix(string(Page{JobFilter: filter}.FilterQuery()), "&")
