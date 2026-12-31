@@ -24,16 +24,18 @@
   {{else if and .Kept (not .Changed)}}<p>{{.Kept}} The earlier match and its warnings stay until a new search succeeds.</p>{{end}}
   {{with $.MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The match has another {{.}} than the file.</strong> It can be another song, singer or version. It can also be another spelling or a wrong tag. Compare the values before you approve.</span></p>{{end}}
   {{with $song}}{{template "match-song" .}}{{end}}
-  {{if $decide}}
+  {{if or $decide $.OtherRefusals}}
   {{/* Enter in a field must save a draft, not decide about the match. */}}
-  <button hidden type="submit" form="review-form" name="save_primary" value="{{$.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save draft</button>
-  <div class="match-decision">
+  <button hidden type="submit" form="review-form" name="save_primary" value="{{$.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save draft</button>{{end}}
+  {{if $decide}}<div class="match-decision">
     {{if $.MatchRefused}}<p>You refused this match. It gives no warning now, and no field changed. <a href="#manual-match">Match manually</a>, or <a href="#metadata">edit the fields</a>.</p>
+    {{if $.FileIdentifiers}}<p>The tags of the file already had these identifiers: {{join $.FileIdentifiers ", "}}. They do not come from the match, so the refusal keeps them in the saved record.{{if $.NamesRefused}} <strong>The recording identifier names the recording that you refused.</strong>{{end}} The listening copy gets an identifier only when you choose <a href="#identifiers">Verify and embed</a> for it.</p>{{else}}<p>The file has no MusicBrainz identifiers for the release or the recording, and a match adds none.</p>{{end}}
     <div class="form-actions"><button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="match_decision" value="accept:{{$song.ID}}" formaction="/review/match" formnovalidate>Take the refusal back</button></div>
     {{else}}<p id="match-decision-help">Approve publishes the values in the <a href="#metadata">primary fields</a>. They come from the file and from your edits, not from this match.{{if $.MissingSingers}} Add the missing singer{{if gt (len $.MissingSingers) 1}}s{{end}} when you hear them in the recording.{{end}} Refuse the match when it is another recording: its warning goes away, and no field changes.</p>
     <div class="form-actions">{{with $.MissingSingers}}<button class="btn btn-sm btn-primary" type="submit" form="review-form" name="match_decision" value="singers:{{$song.ID}}" formaction="/review/match" formnovalidate aria-describedby="match-decision-help">Add {{join . ", "}} to the artist field</button>{{end}}
     <button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="match_decision" value="refuse:{{$song.ID}}" formaction="/review/match" formnovalidate aria-describedby="match-decision-help">Refuse this match</button></div>{{end}}
   </div>{{end}}
+  {{template "other-refusals" $.OtherRefusals}}
   {{if and .Summary (not $.MatchRefused) (not .Changed)}}<p>{{.Summary}}</p>{{end}}
   {{if $.AutoMatchOff}}<p>Automatic matching is off. This is the saved result of the last search. <a href="/settings">Settings</a></p>{{end}}
   {{if $.AutoChoices}}{{template "auto-choices" $}}{{end}}
@@ -41,7 +43,16 @@
   {{if .Attempts}}<details><summary>Search attempts ({{len .Attempts}})</summary><ol>{{range .Attempts}}<li>{{.}}{{with $.AttemptQuery .}}
     <button type="button" hidden class="btn btn-sm btn-secondary" data-attempt-store="{{.Store}}" data-attempt-title="{{.Title}}" data-attempt-artist="{{.Artist}}" aria-describedby="attempt-search-help">Search {{.Provider}} again</button>{{end}}</li>{{end}}</ol><p hidden id="attempt-search-help" class="hint">Searching saves primary edits. A new MusicBrainz result clears earlier recording choices. <a href="#recording-search-limits">Review effects</a>.</p></details>{{end}}
   {{if $.HasMatch}}{{if not (and (eq $.Job.State "review") (or (not $.Job.WrongMatch) $.Job.Fresh))}}<a href="#metadata">Check the listening copy and approve processing</a>{{end}}{{else if eq .Status "exhausted"}}<a href="#manual-match">Change the search terms</a>{{end}}
+</section>{{else if $.OtherRefusals}}
+<section class="panel" aria-labelledby="auto-match-outcome">
+  <h2 id="auto-match-outcome">Refused matches</h2>
+  {{/* Enter in a field must save a draft, not decide about the match. */}}
+  <button hidden type="submit" form="review-form" name="save_primary" value="{{$.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save draft</button>
+  {{template "other-refusals" $.OtherRefusals}}
 </section>{{end}}{{end}}{{end}}{{end}}
+
+{{define "other-refusals"}}{{with .}}<div class="match-decision"><p>You refused {{if eq (len .) 1}}this recording{{else}}these recordings{{end}} for the present content of the file. Automatic intake does not approve the track while a refusal stays.</p>
+    <ul>{{range .}}<li><a class="path" href="https://musicbrainz.org/recording/{{.}}" rel="noreferrer">{{.}}</a> <button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="match_decision" value="accept:{{.}}" formaction="/review/match" formnovalidate>Take this refusal back<span class="visually-hidden">: {{.}}</span></button></li>{{end}}</ul></div>{{end}}{{end}}
 
 {{define "auto-choices"}}{{$first := firstChoices .AutoChoices}}{{$more := moreChoices .AutoChoices}}
 <div id="match">

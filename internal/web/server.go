@@ -362,6 +362,9 @@ type Page struct {
 	MatchWarning, FutureDate                                                                  string
 	MatchRefused                                                                              bool
 	MissingSingers                                                                            []string // of the match, not in the artist field
+	OtherRefusals                                                                             []string // refused recordings that are not the shown match
+	FileIdentifiers                                                                           []string // MusicBrainz identifiers in the tags of the file
+	NamesRefused                                                                              bool     // the file has the identifier of the refused recording
 	ReviewWarned                                                                              int      // tracks with a match warning
 	OnlyWarnings                                                                              bool
 	ITunesFieldLabels                                                                         []string
@@ -482,7 +485,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "fileSize": fileSize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel,
+	}, "humanize": humanize, "fileSize": fileSize, "lyricFileName": lyricFileName, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel,
 		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
@@ -720,6 +723,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /settings/auto-match", s.auth(s.saveAutoMatch))
 	mux.HandleFunc("POST /settings/automation", s.auth(s.saveAutomation))
 	mux.HandleFunc("POST /logout", s.auth(s.logout))
+	mux.HandleFunc(unknownPage, s.unknown)
 	return startupGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -1514,6 +1518,14 @@ func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 		p.MatchWarning, p.MatchRefused = j.MatchWarning(song), j.MatchRefused(song)
 		if !p.AutoMatch.Changed && !j.FieldPolicies["ARTIST"].Locked {
 			p.MissingSingers = j.MissingSingers(song)
+		}
+	}
+	if j.CanLookup() {
+		p.OtherRefusals = j.RefusedRecordings()
+		if p.MatchRefused {
+			id := p.AutoMatch.Song.ID
+			p.OtherRefusals = slices.DeleteFunc(p.OtherRefusals, func(v string) bool { return v == id })
+			p.FileIdentifiers, p.NamesRefused = j.FileIdentifiers(id)
 		}
 	}
 	if j.State == "review" {
@@ -2558,7 +2570,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	if filter != (flow.JobFilter{}) {
 		// The filtered list stays. A track that left it needs a word.
-		if j, err := s.store.Get(n); err == nil && notice == "" && filter.State != "" && j.State != filter.State {
+		if j, err := s.store.Get(n); err == nil && notice == "" && !filter.Shows(j) {
 			notice = fmt.Sprintf("Track %d is now in the state %s, so it is no longer in this list.", n, stateLabel(j.State))
 		}
 		target := "/jobs?" + strings.TrimPrefix(string(Page{JobFilter: filter}.FilterQuery()), "&")
@@ -3082,7 +3094,7 @@ func (s *Server) chooseLyrics(w http.ResponseWriter, r *http.Request, csrf strin
 	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
 		e = errors.New("invalid review version")
 	} else {
-		e = s.store.ChooseLyrics(n, rev, r.FormValue("file"), r.PostForm["seen"], true, true)
+		e = s.store.ChooseLyrics(n, rev, r.FormValue("file"), r.PostForm["seen"])
 	}
 	if e != nil {
 		p, err := s.lyricsView(csrf, n)

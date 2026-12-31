@@ -83,7 +83,7 @@ func TestProviderLyricPriorityApproval(t *testing.T) {
 				if err := s.Approve(j.ID, j.Revision, wrong, "", false, false, false, true, j.Profile); err == nil {
 					t.Fatal("accepted stale losing LRCLIB identity")
 				}
-				if err := s.ChooseLyrics(j.ID, j.Revision, "", nil, false, false); err != nil {
+				if err := s.ChooseLyrics(j.ID, j.Revision, "", nil); err != nil {
 					t.Fatal(err)
 				}
 				j = mustJob(t, s)

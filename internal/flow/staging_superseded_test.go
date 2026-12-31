@@ -490,7 +490,36 @@ func TestStagingKeepsTheLastWholeCopy(t *testing.T) {
 	if err := os.Chmod(src, 0600); err != nil {
 		t.Fatal(err)
 	}
-	// The original is back, so the copies can go.
+	// The original is back. The scan read other content before, so the track waits
+	// in Review, and the copies stay until it is approved and published again.
+	if err := os.WriteFile(src, good, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = reopen()
+	kept(3, "")
+	if j = mustJob(t, s); j.State != "review" {
+		t.Fatal(j.State, j.Message)
+	}
+	if err := s.Approve(j.ID, j.Revision, *j.Approved, "The same recording and edition", true, false, false, true, j.Profile); err != nil {
+		t.Fatal(err)
+	}
+	if j = runJob(t, s); j.State != "published" {
+		t.Fatal(j.State, j.Message)
+	}
+	kept(0, "")
+	// A damage that the scan refuses changes no saved hash. The refusal names the
+	// reason, and the track stays published, so a start is enough afterwards.
+	fill()
+	if err := os.WriteFile(src, []byte("no audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = s.Scan(t.Context())
+	clean()
+	kept(3, "one that the last scan refused or could not check")
 	if err := os.WriteFile(src, good, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -498,11 +527,74 @@ func TestStagingKeepsTheLastWholeCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	if j = mustJob(t, s); j.State != "published" {
-		j.State = "published"
-		if err := s.save(&j); err != nil {
-			t.Fatal(err)
-		}
+		t.Fatal(j.State, j.Message)
 	}
 	clean()
 	kept(0, "")
+}
+
+// A rebuild without the source file must say so in plain words.
+func TestRebuildWithoutTheSourceSaysWhatToDo(t *testing.T) {
+	s, _, before := sourceCopyReplacement(t)
+	defer s.Close()
+	src := filepath.Join(s.InputPath, before.Source)
+	if err := os.Rename(src, src+".away"); err != nil {
+		t.Fatal(err)
+	}
+	// The file went away after the rebuild was queued.
+	if ran, err := s.ProcessOne(t.Context()); !ran || err != nil {
+		t.Fatal(ran, err)
+	}
+	want := "The source file is missing: " + before.Source + ". Put it back at this path"
+	j := mustJob(t, s)
+	if j.State != "held" || !strings.Contains(j.Message, want) {
+		t.Fatal(j.State, j.Message)
+	}
+	j.State = "published"
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Action(j.ID, j.Revision, "rebuild")
+	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "no such file") {
+		t.Fatal(err)
+	}
+	if after := mustJob(t, s); after.State != "published" || after.Revision != j.Revision {
+		t.Fatal(after.State, after.Message)
+	}
+}
+
+// Only published tracks whose approved plain text has a time code in each line
+// can get timed lyrics. The filter and the row must agree.
+func TestJobsNameTracksThatCanGetTimedLyrics(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	const old = "[ver:v1.0]\n[00:01.00]one\n[00:02.00]two"
+	want := map[string]bool{}
+	for name, c := range map[string]struct {
+		text, state string
+		timed, want bool
+	}{
+		"old.flac": {old, "published", false, true}, "bom.flac": {"\ufeff\u3000\n" + old, "published", false, true},
+		"timed.flac": {old, "published", true, false}, "plain.flac": {"[Chorus]\none", "published", false, false},
+		"review.flac": {old, "review", false, false}, "none.flac": {"", "published", false, false},
+	} {
+		m := metadata()
+		m.Tags["LYRICS"], m.TimedLyrics = []string{c.text}, c.timed
+		j := Job{Source: name, State: c.state, SourceHash: "h", ApprovedSourceHash: "h", Proposed: m, Approved: &m}
+		if err := s.save(&j); err != nil {
+			t.Fatal(err)
+		}
+		if j.TimedLyricsPossible() != c.want {
+			t.Errorf("%s: want %v", name, c.want)
+		}
+		if c.want {
+			want[name] = true
+		}
+	}
+	for _, f := range []JobFilter{{Lyrics: true}, {Lyrics: true, State: "published"}, {Lyrics: true, Text: "flac"}} {
+		got := map[string]bool{}
+		if _, err := s.VisitJobsFiltered(t.Context(), 0, f, func(j Job, _, _ string) { got[j.Source] = true }); err != nil || !maps.Equal(got, want) {
+			t.Fatalf("%+v: %v, %v", f, got, err)
+		}
+	}
 }

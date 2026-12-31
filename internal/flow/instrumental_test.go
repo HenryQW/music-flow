@@ -147,7 +147,7 @@ func TestInstrumentalLifecycleAndLyricConflict(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e = s.ChooseLyrics(j.ID, j.Revision, ".txt", []string{files[0].Seen(), files[1].Seen()}, true, true); e != nil {
+		if e = s.ChooseLyrics(j.ID, j.Revision, ".txt", []string{files[0].Seen(), files[1].Seen()}); e != nil {
 			t.Fatal(e)
 		}
 		j = mustJob(t, s)
@@ -201,7 +201,7 @@ func TestInstrumentalLifecycleAndLyricConflict(t *testing.T) {
 		if apply {
 			e = s.ApplyLyrics(j.ID, j.Revision)
 		} else {
-			e = s.ChooseLyrics(j.ID, j.Revision, ".txt", nil, true, true)
+			e = s.ChooseLyrics(j.ID, j.Revision, ".txt", nil)
 		}
 		if e == nil || !strings.Contains(e.Error(), "withdraw") {
 			t.Fatal("verified status did not block lyrics", e)
@@ -295,7 +295,7 @@ func TestInstrumentalLifecycleAndLyricConflict(t *testing.T) {
 		t.Fatal(e)
 	}
 	j = jobAt(t, s, j.Source)
-	if e := s.ChooseLyrics(j.ID, j.Revision, ".txt", nil, true, true); e == nil {
+	if e := s.ChooseLyrics(j.ID, j.Revision, ".txt", nil); e == nil {
 		t.Fatal("same-identity review allowed lyrics without withdrawal")
 	}
 	if e := os.WriteFile(strings.TrimSuffix(src, ".flac")+".txt", []byte("Different recording lyrics"), 0600); e != nil {
@@ -312,7 +312,7 @@ func TestInstrumentalLifecycleAndLyricConflict(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = s.ChooseLyrics(j.ID, j.Revision, ".txt", []string{candidates[0].Seen(), candidates[1].Seen()}, true, true); err != nil {
+		if err = s.ChooseLyrics(j.ID, j.Revision, ".txt", []string{candidates[0].Seen(), candidates[1].Seen()}); err != nil {
 			t.Fatal(err)
 		}
 		j = jobAt(t, s, j.Source)

@@ -152,7 +152,7 @@
 </section>
 {{template "provider-recovery" .}}
 {{if .TotalJobs}}<form method="get" action="/jobs" class="job-search" role="search" aria-label="Tracks">
-  {{with .JobFilter.State}}<input type="hidden" name="state" value="{{.}}">{{end}}
+  {{template "job-filter-fields" .JobFilter.WithoutText}}
   <label class="form-label" for="job-search">Find a track by title, artist, album or path</label>
   <div class="job-search-row"><input class="form-control" type="search" name="q" id="job-search" maxlength="256" value="{{.JobFilter.Text}}"><button class="btn btn-secondary">Find</button></div>
 </form>{{end}}
@@ -217,7 +217,7 @@
   {{end}}{{end}}
   {{- if .StagedCopies}}
   <details class="panel-details" id="staged-copies"><summary>Private copies that no work uses: {{len .StagedCopies}}, {{fileSize .StagedBytes}}</summary>
-    <p>The app keeps these folders in <code>.staging</code> of the output folder, because it cannot prove that each file in them has another copy, or because the original file is missing, not readable or changed. A new attempt of the same track removes an older copy when it has that proof. Check a folder before you remove it, and stop the service first.</p>
+    <p>The app keeps these folders in <code>.staging</code> of the output folder, because it cannot prove that each file in them has another copy, or because the original file is missing, not readable, refused by the scan or changed. A new attempt of the same track removes an older copy when it has that proof. Check a folder before you remove it, and stop the service first.</p>
     <ul class="items">
       {{- range .StagedCopies}}
       <li class="item"><div class="item-main"><p class="item-meta"><span class="path">{{.Folder}}</span><span>{{fileSize .Bytes}}</span></p>{{with .Original}}<p class="match-warning">{{template "icon" "warning"}}<span>The original file is {{.}}. The source copy in this folder can be the last whole copy, so keep it.</span></p>{{end}}<p class="item-message">{{if .Source}}<a href="/jobs?around={{.Job}}#job-{{.Job}}">Job {{.Job}}</a> <span class="path">{{.Source}}</span>{{else}}No saved job {{.Job}}{{end}}</p></div></li>
@@ -233,12 +233,16 @@
   </div>
   {{- if .TotalJobs}}
   <nav class="state-filter" aria-label="Tracks by state">
-    <a class="state-link" href="/jobs?reports={{.HintPage}}{{with .JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if not .JobFilter.State}} aria-current="true"{{end}}>All <span class="count">{{.TotalJobs}}</span></a>
+    <a class="state-link" href="/jobs?reports={{.HintPage}}{{with .JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if not (or .JobFilter.State .JobFilter.Lyrics)}} aria-current="true"{{end}}>All <span class="count">{{.TotalJobs}}</span></a>
     {{- range .StateCounts}}
     <a class="state-link" href="/jobs?reports={{$.HintPage}}&amp;state={{.State}}{{with $.JobFilter.Text}}&amp;q={{.}}{{end}}#jobs-title"{{if eq .State $.JobFilter.State}} aria-current="true"{{end}}>{{template "status-icon" .State}}{{stateLabel .State}} <span class="count">{{.Count}}</span></a>
     {{- end}}
+    {{- if or .JobFilter.Lyrics (index .JobCounts "published")}}
+    <a class="state-link" href="/jobs?reports={{.HintPage}}{{with .JobFilter.Text}}&amp;q={{.}}{{end}}&amp;lyrics=timed#jobs-title"{{if .JobFilter.Lyrics}} aria-current="true"{{end}}>Timed lyrics possible</a>
+    {{- end}}
   </nav>
-  {{- with .JobFilter.Text}}<p class="group-note">Tracks with <strong class="value">{{.}}</strong> in the title, artist, album or path. The numbers above count all tracks. <a href="/jobs{{with $.JobFilter.State}}?state={{.}}{{end}}#jobs-title">Clear the search</a></p>{{end}}
+  {{- if .JobFilter.Lyrics}}<p class="group-note">Published tracks whose approved lyrics have time codes, but were published as plain text. <strong>Refresh lyrics</strong> on a track corrects it.</p>{{end}}
+  {{- with .JobFilter.Text}}<p class="group-note">Tracks with <strong class="value">{{.}}</strong> in the title, artist, album or path. The numbers above count all tracks. <a href="/jobs?reports={{$.HintPage}}{{$.WithoutText.FilterQuery}}#jobs-title">Clear the search</a></p>{{end}}
   {{- end}}
   {{- if .Settings.Paused}}
   <div class="callout callout-warn">{{template "icon" "warning"}}<div><p><strong>Worker paused.</strong> Queued tracks wait until you resume the worker.</p><form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="jobs"><button id="jobs-resume" class="btn btn-secondary" name="worker" value="resume">Resume worker</button></form></div></div>
@@ -297,6 +301,9 @@
           {{with .Notice}}<p class="alert alert-notice" role="status">{{.}}</p>{{end}}
           <p class="item-title"><span class="visually-hidden">{{stateLabel .State}}: </span><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
           <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if .HasRelease}}<a href="/releases?release={{.ReleaseID}}#release-{{.ReleaseID}}" id="job-{{.ID}}-release">Release {{.ReleaseID}}</a>{{end}}<span class="path">{{.Source}}</span></p>
+          {{- if .TimedLyrics}}
+          <p class="item-message">Timed lyrics are possible: the approved text has time codes, but it was published as plain text. <a href="/lyrics?id={{.ID}}" id="job-{{.ID}}-timed-lyrics">Refresh lyrics<span class="visually-hidden"> of {{$t.Title}}</span></a></p>
+          {{- end}}
           {{with .OutputOverride}}<p class="item-meta">Output for this track: {{.}}</p>{{end}}
           {{- if .ShowMessage}}
           <p class="item-message">{{lookupMessage .Message}}</p>
@@ -448,7 +455,7 @@
   {{- end}}
 </ul>{{end}}
 
-{{define "job-filter-fields"}}{{with .State}}<input type="hidden" name="state" value="{{.}}">{{end}}{{with .Text}}<input type="hidden" name="q" value="{{.}}">{{end}}{{end}}
+{{define "job-filter-fields"}}{{with .State}}<input type="hidden" name="state" value="{{.}}">{{end}}{{with .Text}}<input type="hidden" name="q" value="{{.}}">{{end}}{{if .Lyrics}}<input type="hidden" name="lyrics" value="timed">{{end}}{{end}}
 
 {{define "source-cover"}}<figure class="source-cover">{{if .Proposed.ArtworkBytes}}<a href="/review/cover?id={{.ID}}"><img src="/review/cover?id={{.ID}}" alt="Cover in the source file" width="128" height="128" data-cover></a><p class="cover-missing" data-cover-missing hidden>The source file changed, or a browser cannot show this format.</p><figcaption>Cover in the file, {{fileSize .CoverBytes}}</figcaption>{{else}}<p class="cover-missing">No cover in the file</p>{{end}}</figure>{{end}}
 
@@ -1151,7 +1158,7 @@ result lists recording identifiers as evidence; it proposes no value. */}}
   <section aria-labelledby="automation-title">
     <h2 id="automation-title">Automatic intake</h2>
     {{if .AutomationUnavailable}}<p class="alert alert-danger" role="alert">{{.AutomationError}}</p>{{else}}
-    <p class="section-note">Current mode: <strong>{{if .Automation.Active}}Active{{else if .Automation.DryRun}}Dry-run{{else if eq .Automation.Mode "dry-run"}}Dry-run stopped: the rules changed, so start it again to confirm{{else if eq .Automation.Mode "active"}}Active mode stopped: the rules changed, so confirm again{{else}}Off{{end}}</strong>{{if .Automation.Revision}}, saved {{.Automation.At.Format "2006-01-02 15:04 UTC"}} (policy revision {{.Automation.Revision}}, rules version {{.Automation.Rules}}){{end}}.</p>
+    <p class="section-note">Current mode: <strong>{{template "automation-mode" .Automation}}</strong>{{if .Automation.Revision}}, saved {{.Automation.At.Format "2006-01-02 15:04 UTC"}} (policy revision {{.Automation.Revision}}, rules version {{.Automation.Rules}}){{end}}.</p>
     <p><a href="/automation">{{if .Automation.Active}}View active intake results{{else}}View dry-run results{{end}}</a></p>
     {{if .AutomationError}}<p class="alert alert-danger" role="alert">{{.AutomationError}}</p>{{end}}
     <form method="post" action="/settings/automation" class="panel">
@@ -1267,10 +1274,12 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
 </section>
 {{- end}}{{end}}
 
+{{define "automation-mode"}}{{if .Active}}Active{{else if .DryRun}}Dry-run{{else if eq .Mode "dry-run"}}Dry-run stopped: the rules changed, so start it again to confirm{{else if eq .Mode "active"}}Active mode stopped: the rules changed, so confirm again{{else}}Off{{end}}{{end}}
+
 {{define "automation-dry-run"}}
 <section aria-labelledby="dry-run-summary-title">
   <h2 id="dry-run-summary-title">Last evaluated outcomes</h2>
-  <p class="section-note">Mode: <strong>{{if .DryRun.Policy.Active}}Active{{else if .DryRun.Policy.DryRun}}Dry-run{{else}}Off{{end}}</strong>{{if .DryRun.Policy.Revision}} (policy revision {{.DryRun.Policy.Revision}}){{end}}. {{if .DryRun.Policy.Active}}These are active intake evaluations. Eligible jobs may be approved and queued. The release group must match MusicBrainz.{{else}}These are saved dry-run results, which approve, queue and publish nothing.{{end}} <a href="/settings#automation-title">Change the mode in Settings</a>.</p>
+  <p class="section-note">Mode: <strong>{{template "automation-mode" .DryRun.Policy}}</strong>{{if .DryRun.Policy.Revision}} (policy revision {{.DryRun.Policy.Revision}}){{end}}. {{if .DryRun.Policy.Active}}These are active intake evaluations. Eligible jobs may be approved and queued. The release group must match MusicBrainz.{{else}}These are saved dry-run results, which approve, queue and publish nothing.{{end}} <a href="/settings#automation-title">Change the mode in Settings</a>.</p>
   <p class="section-note">Saved results reflect conditions at the time of evaluation. They do not show current eligibility. Unevaluated and oversized job counts cover all jobs. Other counts cover this page.</p>
   <dl class="panel facts">
     <div><dt>Would approve at last evaluation</dt><dd>{{.DryRun.Approve}}</dd></div>
@@ -1574,6 +1583,10 @@ a change after loading refuses the choice. */}}
 {{- else}}
 {{- if not $fresh}}
 <p class="hint">Lyric refresh of a published track: choosing a file only previews it beside the approved lyrics. A separate approval replaces the approved lyrics and queues publication; identity, other metadata and your corrections stay as approved.</p>
+{{- if .Job.TimedLyricsPossible}}
+<section class="callout" id="timed-lyrics">{{template "icon" "info"}}<div><p><strong>Timed lyrics are possible.</strong> The approved text has time codes, but an earlier version read it as plain text. Preview the .lrc file below. If there is none, save the text below as <span class="path">{{lyricFileName .Job.Source}}</span> in the folder of the source, then <a href="/lyrics?id={{.Job.ID}}">load this page again</a>.</p>
+<details><summary>Approved text with time codes</summary><pre class="lyric-text" tabindex="0">{{.Job.Approved.Value "LYRICS"}}</pre></details></div></section>
+{{- end}}
 {{if .Job.LRCLIBLyricsRefreshable}}
 <section class="panel" id="lrclib-refresh" aria-labelledby="lrclib-refresh-title">
   <h2 id="lrclib-refresh-title">Refresh approved LRCLIB lyrics</h2>

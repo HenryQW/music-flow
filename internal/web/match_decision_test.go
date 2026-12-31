@@ -12,10 +12,11 @@ import (
 // match. A date in the future must lead to the control that repairs it.
 func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
-	result := flow.AutoMatchResult{Status: "matched", Song: &flow.AutoMatchSong{ID: mbRecording, Rules: 4, Fields: []flow.AutoMatchField{
+	result := flow.AutoMatchResult{Status: "matched", Song: &flow.AutoMatchSong{ID: mbRecording, Rules: 5, Fields: []flow.AutoMatchField{
 		{Name: "Title", File: "Imported", Match: "Imported", Other: "The checked release has the title Chanson <x>", State: "same"},
 		{Name: "Artist", File: "Artist", Match: "Artist feat. Beta <b>", State: "similar", Note: "Not in the file: Beta <b>", Missing: []string{"Beta <b>"}}}}}
 	f.job.Proposed.Tags["DATE"] = []string{"2999-01-01"}
+	f.job.Proposed.Tags["MUSICBRAINZ_TRACKID"], f.job.Proposed.Tags["MUSICBRAINZ_ALBUMID"] = []string{mbRecording}, []string{mbRelease}
 	saveArrivalWebJob(t, f, f.job, false)
 	f.saveAutoMatch(t, result)
 	page := func(path string) string { return f.request("GET", path, "", "").Body.String() }
@@ -56,7 +57,9 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	}
 	decide("refuse")
 	body = page("/review?id=1")
-	has(body, "Catalogue match refused", "Take the refusal back", `id="manual-match"`)
+	has(body, "Catalogue match refused", "Take the refusal back", `id="manual-match"`,
+		"The tags of the file already had these identifiers: MusicBrainz recording, MusicBrainz release.", "The recording identifier names the recording that you refused.",
+		`<a href="#identifiers">Verify and embed</a>`, `id="identifiers"`)
 	if strings.Contains(body, "The match has another") {
 		t.Fatal("a refused match still warns")
 	}
@@ -64,7 +67,29 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	if list := page("/review"); !strings.Contains(list, "You refused the match.") || strings.Contains(list, "Matched recordings awaiting") {
 		t.Fatal("a refused match waits for approval in the list")
 	}
+	// Another match does not hide the refusal, because it stops automatic intake.
+	song := *result.Song
+	other := song
+	other.ID = "88888888-8888-4888-8888-888888888888"
+	result.Song = &other
+	f.saveAutoMatch(t, result)
+	has(page("/review?id=1"), "Refuse this match", "You refused this recording for the present content of the file", `value="accept:`+mbRecording+`"`)
+	// Without a saved search, only this list can give the reason.
+	if enabled, revision, err := f.store.AutoMatchPolicy(); err != nil {
+		t.Fatal(err)
+	} else if err := f.store.SetAutoMatchEnabled(false, revision); enabled && err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("DELETE FROM auto_match_results"); err != nil {
+		t.Fatal(err)
+	}
+	has(page("/review?id=1"), "Refused matches", `value="accept:`+mbRecording+`"`)
+	result.Song = &song
+	f.saveAutoMatch(t, result)
 	decide("accept")
+	if body = page("/review?id=1"); strings.Contains(body, "Take this refusal back") {
+		t.Fatal("the page names a refusal that was taken back")
+	}
 	decide("singers")
 	j, err := f.store.Get(1)
 	if err != nil || j.Draft["ARTIST"] != "Artist\nBeta <b>" || j.Draft["TITLE"] != "Typed by hand" || j.State != "review" || j.Approved != nil {
