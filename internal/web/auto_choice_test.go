@@ -217,6 +217,9 @@ func TestStaleCandidateErrorTarget(t *testing.T) {
 			if !ok || strings.Count(answer, target) != 1 || !strings.Contains(strings.ToLower(reason), "review changed") {
 				t.Errorf("%s, changed file %t: the failure is not at #%s", key, changed, anchor)
 			}
+			if !changed && (!strings.Contains(reason, "Edits from this tab were not saved") || !strings.Contains(reason, `href="#submitted-tag-inputs"`)) {
+				t.Errorf("%s: the candidate does not point to the unsaved edits", key)
+			}
 			// The read-only record of the old submission can still show this value.
 			_, title, found := strings.Cut(answer, `id="field-TITLE"`)
 			field, _, _ := strings.Cut(title, "</textarea>")
@@ -258,6 +261,9 @@ func TestSavedCandidateFailureAtChoice(t *testing.T) {
 	row, _, _ = strings.Cut(result, "</li>")
 	if !ok || !strings.Contains(strings.ToLower(row), "review changed") || !strings.Contains(row, `id="choose-42"`) || !strings.Contains(row, "Could not choose this candidate") {
 		t.Error("stale refusal is not beside the saved candidate")
+	}
+	if !strings.Contains(row, "Edits from this tab were not saved") || !strings.Contains(row, `href="#submitted-tag-inputs"`) {
+		t.Error("the saved candidate does not point to the unsaved edits")
 	}
 }
 

@@ -318,6 +318,14 @@ func TestReviewInstructionsFollowTheirOwnActions(t *testing.T) {
 	check(true, true)
 	j = pickObservation(t, s, j, mbRecording)
 	check(true, true)
+	// Older releases reject unknown fields on writes to a recording choice.
+	var body string
+	if err := s.db.QueryRow("SELECT body FROM jobs WHERE id = ?", j.ID).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, `"ReviewSteps"`) || !strings.Contains(j.Message, inspectAgain) || !strings.Contains(j.Message, chooseAgain) {
+		t.Error("open instructions must use the existing job message for older writers")
+	}
 	j = inspectObservation(t, s, j)
 	check(true, false)
 	collectionProvider(t, s, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, collectionBody) })
@@ -331,6 +339,28 @@ func TestReviewInstructionsFollowTheirOwnActions(t *testing.T) {
 	}
 	j = mustJob(t, s)
 	check(false, false)
+}
+
+func TestReviewInstructionsSurviveSkipAndReturn(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	j := recordingSearchJob(t, s)
+	j.Message = importReviewMessage + " " + clearedChoice + " " + clearedInspection
+	if err := s.save(&j); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"skip", "review"} {
+		if err := s.Action(j.ID, j.Revision, action); err != nil {
+			t.Fatal(err)
+		}
+		j = mustJob(t, s)
+	}
+	for _, compact := range []bool{true, false} {
+		got := j.ReviewMessage(compact)
+		if strings.Count(got, chooseAgain) != 1 || strings.Count(got, inspectAgain) != 1 {
+			t.Errorf("missing or repeated instruction after return to review: %q", got)
+		}
+	}
 }
 
 func TestInspectionDoesNotReviveClearedChoiceNotice(t *testing.T) {

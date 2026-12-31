@@ -331,10 +331,10 @@ func unmarshalJob(raw []byte, j *Job) error {
 	if err := checkInspectionJobWire(raw); err != nil {
 		return err
 	}
-	// Earlier versions kept the open actions only in the scan message.
-	if j.State == "review" && j.Approved == nil && j.ReviewSteps == (reviewSteps{}) {
-		j.ReviewSteps.ChooseITunes = strings.Contains(j.Message, clearedChoice) && j.Selection() == nil
-		j.ReviewSteps.InspectRelease = strings.Contains(j.Message, clearedInspection) && (j.RecordingSearch == nil || j.RecordingSearch.Selected == nil || j.RecordingSearch.Selected.Inspection.Status != "observed")
+	// A later result keeps the instruction without the original scan reason.
+	if (j.State == "review" || j.State == "skipped") && j.Approved == nil {
+		j.ReviewSteps.ChooseITunes = strings.Contains(j.Message, chooseAgain) && j.Selection() == nil
+		j.ReviewSteps.InspectRelease = strings.Contains(j.Message, inspectAgain) && (j.RecordingSearch == nil || j.RecordingSearch.Selected == nil || j.RecordingSearch.Selected.Inspection.Status != "observed")
 	}
 	return j.captureQQEvidence()
 }
