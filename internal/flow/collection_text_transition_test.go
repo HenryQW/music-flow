@@ -192,7 +192,7 @@ func TestCollectionTextTransitionWaitAndLateResult(t *testing.T) {
 			}
 			if tc.wait == "pacing" {
 				s.Catalogue.mu.Lock()
-				s.Catalogue.limit, s.Catalogue.window = 1, 200*time.Millisecond
+				s.Catalogue.limit, s.Catalogue.window = 1, time.Second
 				// Keep wait's clock read blocked until dispatch is demonstrably held.
 			}
 			result := make(chan error, 1)
