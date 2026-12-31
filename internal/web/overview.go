@@ -315,11 +315,11 @@ func (s *Server) repairPage(csrf string) Page {
 // navigationCounts gives the number at Review in the navigation. A page without
 // it is still useful, so an unreadable library only removes the number.
 func (s *Server) navigationCounts() (flow.SongCounts, bool) {
-	counts, err := s.store.SongCounts()
+	total, err := s.store.ReviewTotal()
 	if err != nil {
-		log.Printf("song counts for the navigation failed: %v", err)
+		log.Printf("song count for the navigation failed: %v", err)
 	}
-	return counts, err == nil
+	return flow.SongCounts{Review: total}, err == nil
 }
 
 // SongsTitle names the list that the filter of Songs selects.

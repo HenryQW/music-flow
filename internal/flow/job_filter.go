@@ -49,7 +49,9 @@ const jobStateIndex = `CREATE INDEX IF NOT EXISTS jobs_state ON jobs(` + savedSt
 const jobState = `CASE WHEN jobs.id IN (SELECT job FROM edition_capacity_holds) THEN 'held' ELSE ` + savedState + ` END`
 
 // matchingJobs finds the text in the source path and in the title, artist and
-// album that the file, the draft or the approval holds. It ignores the state.
+// album that the file, the draft or the approval holds. A state only limits the
+// songs that it reads: the result can hold songs of other states, and the caller
+// decides about the state.
 func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, error) {
 	term := strings.ToLower(strings.TrimSpace(filter.Text))
 	if len(term) > 256 {
@@ -64,7 +66,20 @@ func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, er
 		// A list with a bracket in a value. Few plain lyrics have one, so few tracks are decoded.
 		lyrics = "CASE WHEN " + jobState + "='published' AND json_extract(CASE WHEN json_valid(body) THEN body END, '$.Approved.Tags.LYRICS') LIKE '%[%[%]%]%' THEN body END"
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id, source, "+tags+", "+lyrics+" FROM jobs")
+	query, args := "SELECT id, source, "+tags+", "+lyrics+" FROM jobs", []any(nil)
+	if filter.State != "" {
+		// Both terms use an index. A song on hold keeps its saved state.
+		first, second := filter.State, filter.State
+		switch filter.State {
+		case StateSearching:
+			first, second = "review", "review"
+		case StateWork:
+			first, second = "active", "queued"
+		}
+		query += " WHERE " + savedState + " IN (?, ?) OR id IN (SELECT job FROM edition_capacity_holds)"
+		args = []any{first, second}
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

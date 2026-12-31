@@ -1755,6 +1755,9 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			http.Error(w, "Cannot read review jobs.", http.StatusInternalServerError)
 			return
 		}
+		if !p.OnlyWarnings { // Then the total holds only the songs with a warning.
+			p.Counts.Review, p.HasCounts = p.ReviewTotal, true
+		}
 	} else {
 		n, e := id(r)
 		if e != nil {

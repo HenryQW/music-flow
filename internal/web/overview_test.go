@@ -49,6 +49,20 @@ func TestOverviewNumbersAreTheirLists(t *testing.T) {
 			n, _ := strconv.Atoi(m[1])
 			return n
 		}
+		// Each full page shows the same number at Review, also a page that counts in another way.
+		counts, err := f.store.SongCounts()
+		if err != nil || !matching && counts.Review == 0 {
+			t.Fatal(counts, err)
+		}
+		for _, link := range []string{"/", "/jobs", "/review", "/review?warnings=1", "/review?id=1", "/jobs?state=failed&q=failed", "/settings", "/repair", "/match-history?id=1"} {
+			page, shown := f.request("GET", link, "", ""), 0
+			if m := regexp.MustCompile(`class="waiting">(\d+)<`).FindStringSubmatch(page.Body.String()); m != nil {
+				shown, _ = strconv.Atoi(m[1])
+			}
+			if page.Code != 200 || shown != counts.Review {
+				t.Errorf("matching %t: %s is %d and shows %d at Review, not %d", matching, link, page.Code, shown, counts.Review)
+			}
+		}
 		seen := map[string]int{}
 		read := func(link string, n int) {
 			page := f.request("GET", html.UnescapeString(link), "", "")

@@ -141,6 +141,14 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 				t.Errorf("matching %t, %s: number %d, list %d of %d", enabled, reason, n, len(ids), matching)
 			}
 		}
+		// A text that each song has does not change a list or a number.
+		for _, state := range append(slices.Collect(maps.Keys(counts.States)), "", StateWork, StateSearching) {
+			all, _, _ := songList(t, s, JobFilter{State: state})
+			ids, matching, with := songList(t, s, JobFilter{State: state, Text: ".flac"})
+			if !slices.Equal(ids, all) || matching != len(all) || !maps.Equal(with.States, counts.States) || !maps.Equal(with.Reasons, counts.Reasons) {
+				t.Errorf("matching %t, %s with a text: %d songs of %d, counts %+v", enabled, state, len(ids), len(all), with)
+			}
+		}
 		if ids, _, _ := songList(t, s, JobFilter{State: StateWork}); len(ids) != counts.States["active"]+counts.States["queued"] {
 			t.Errorf("work: %d songs", len(ids))
 		}
@@ -167,6 +175,9 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 		if groups[ReasonManual] -= counts.Review - counts.States["review"]; !maps.Equal(groups, counts.Reasons) {
 			t.Errorf("matching %t: Review groups %v, reasons %v", enabled, groups, counts.Reasons)
 		}
+		if n, err := s.ReviewTotal(); err != nil || n != counts.Review {
+			t.Errorf("matching %t: the navigation shows %d of %d, %v", enabled, n, counts.Review, err)
+		}
 		if next, err := s.NextReviewID(t.Context(), 0); err != nil || next != counts.NextReview {
 			t.Errorf("next review %d, %d, %v", next, counts.NextReview, err)
 		}
@@ -183,6 +194,9 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 	// The same numbers come from the records themselves, without the cache.
 	if _, err = s.db.Exec("UPDATE review_list SET waiting=NULL, item=NULL, warning=NULL, song=NULL"); err != nil {
 		t.Fatal(err)
+	}
+	if _, unread, err := s.cachedReviewTotal(); err != nil || !unread {
+		t.Fatalf("an empty cache gives a number: %t, %v", unread, err)
 	}
 	s.mu.Lock()
 	places, err := readSongPlaces(s.db)
@@ -275,7 +289,9 @@ func TestLargeLibraryReads(t *testing.T) {
 		}
 		t.Logf("first counts after a start: %.0f ms, %+v", time.Since(start).Seconds()*1000, counts)
 		measure("counts", func() error { _, err := s.SongCounts(); return err })
-		for _, filter := range []JobFilter{{}, {State: "review"}, {State: "review", Reason: ReasonDiffers}, {State: "published"}, {State: "held"}, {Text: "Song 77"}} {
+		measure("navigation", func() error { _, err := s.ReviewTotal(); return err })
+		for _, filter := range []JobFilter{{}, {State: "review"}, {State: "review", Reason: ReasonDiffers}, {State: "published"}, {State: "held"}, {Text: "Song 77"},
+			{State: "failed", Text: "Song 77"}, {State: "review", Text: "Song 77"}, {State: StateSearching, Text: "Song 77"}, {State: "published", Text: "Song 77"}, {State: StateWork, Text: "Song 77"}, {State: "held", Text: "Song 77"}, {Lyrics: true}} {
 			measure(fmt.Sprintf("list %s %s %s", filter.State, filter.Reason, filter.Text), func() error {
 				_, _, _, err := s.VisitSongs(t.Context(), 0, filter, func(Job, string, string, string, string) {})
 				return err
