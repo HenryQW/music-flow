@@ -131,3 +131,51 @@ func TestOperatorAutomaticApprovalSubmitter(t *testing.T) {
 		t.Fatalf("active policy missing: %+v %v", policy, err)
 	}
 }
+
+// The top of Settings says what is set now, before any explanation, and which
+// settings send data or approve songs. Each way to change a setting is there.
+func TestSettingsShowPresentValuesFirst(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	page := func() (top, all string) {
+		all = f.request("GET", "/settings", "", "").Body.String()
+		top, _, _ = strings.Cut(all, `<ol class="rail">`)
+		return top, all
+	}
+	check := func(when string, want ...string) {
+		t.Helper()
+		top, _ := page()
+		top = regexp.MustCompile(`<[^>]*>`).ReplaceAllString(top, "")
+		for _, text := range want {
+			if !strings.Contains(top, text) {
+				t.Errorf("%s: the top of Settings does not say %q", when, text)
+			}
+		}
+	}
+	check("at first", "Automatic matching: OnSends data to other services", "Automatic approval: OffCan approve songs without youSends data to other services", "Worker: Running")
+	if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.SetAutomationPolicy(flow.AutomationDryRun, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	check("test", "Automatic matching: Off", "Automatic approval: Test only")
+	if _, err := f.store.SetAutomationPolicy(flow.AutomationActive, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetPausedReviewed(true, f.store.Settings().SettingsVersion()); err != nil {
+		t.Fatal(err)
+	}
+	check("on", "Automatic approval: On", "The app approves songs that pass each check", "Worker: Paused")
+	_, all := page()
+	for _, want := range []string{`action="/settings/profile"`, `action="/settings/worker"`, `action="/settings/priority"`, `action="/settings/auto-match"`, `action="/settings/automation"`, `href="/automation"`,
+		`id="processing-title"`, `id="priority-title"`, `id="auto-match-title"`, `id="automation-title"`, `id="storage-title"`, `id="integrations-title"`} {
+		if !strings.Contains(all, want) {
+			t.Errorf("Settings lost %s", want)
+		}
+	}
+	for _, link := range regexp.MustCompile(`href="#([^"]+)"`).FindAllStringSubmatch(all, -1) {
+		if !strings.Contains(all, `id="`+link[1]+`"`) {
+			t.Errorf("no target for #%s", link[1])
+		}
+	}
+}

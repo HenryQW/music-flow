@@ -148,7 +148,7 @@ func TestPlacesOfTheOldJobsPage(t *testing.T) {
 	for path, want := range map[string][]string{
 		"/":                          {"The worker is paused", "until you resume the worker", "Nothing is copied before you approve it.", `action="/scan"`, `action="/jobs/retry-failed"`, "Confirm that the import has finished before approval.", "New copies: "},
 		"/jobs":                      {`href="/versions"`, `action="/settings/worker"`, `action="/jobs/retry-failed"`, "External changes are never accepted automatically.", "Skip discards unapproved genre observations.", "Scan: "},
-		"/jobs?state=review":         {"Confirm each song before"},
+		"/jobs?state=review":         {"This song needs a match or a check by hand."},
 		"/jobs?around=2":             {`id="job-2"`},
 		"/repair":                    {`href="/scan-recovery"`, `href="/versions"`, `href="/jobs?state=held"`},
 		"/versions":                  {"Song versions"},

@@ -92,6 +92,150 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 	return r
 }
 
+// songView is a row of Songs with the parts of the page that its forms need.
+type songView struct {
+	jobRow
+	CSRF      string
+	JobCursor int64
+	JobFilter flow.JobFilter
+	Next      *songAction  // the one action that stands open in the row
+	More      []songAction // the others, behind Details and actions
+}
+
+type songAction struct {
+	jobRow
+	CSRF      string
+	JobCursor int64
+	JobFilter flow.JobFilter
+	Action    string
+}
+
+func newSongView(p Page, r jobRow) songView {
+	v := songView{jobRow: r, CSRF: p.CSRF, JobCursor: p.JobCursor, JobFilter: p.JobFilter}
+	next := r.next()
+	for _, a := range r.actions() {
+		action := songAction{r, p.CSRF, p.JobCursor, p.JobFilter, a}
+		if a == next {
+			v.Next = &action
+		} else {
+			v.More = append(v.More, action)
+		}
+	}
+	return v
+}
+
+// actions lists each action that this song has now. The page offers no other one.
+func (r jobRow) actions() (list []string) {
+	for _, a := range []struct {
+		name string
+		ok   bool
+	}{
+		{"capacity-hold", r.CapacityHold}, {"lyric-policy", r.LyricPolicy}, {"outputs", r.CheckOutputs}, {"retry", r.CanRetry}, {"archive", r.Archive},
+		{"select-batch", r.Review && r.SavedInitial}, {"review", r.Review}, {"return", r.ReturnToReview}, {"cancel", r.Cancel},
+		{"timed-lyrics", r.TimedLyrics}, {"lyrics", r.Lyrics && !r.TimedLyrics}, {"metadata", r.EditFieldPolicies}, {"correct", r.CorrectTrack},
+		{"refresh", r.Refreshable}, {"identifiers", r.Verifiable}, {"instrumental", r.InstrumentalAction}, {"history", true}, {"rebuild", r.Rebuild}, {"skip", r.Skip},
+	} {
+		if a.ok {
+			list = append(list, a.name)
+		}
+	}
+	return list
+}
+
+// next is the first action that takes the song further, or empty when the song
+// needs no person. It never is a decision that the row cannot explain, such as
+// Skip, and it never approves.
+func (r jobRow) next() string {
+	if r.State == flow.StateSearching {
+		return ""
+	}
+	for _, a := range r.actions() {
+		switch a {
+		case "capacity-hold", "lyric-policy", "outputs", "retry", "select-batch", "review", "return", "cancel", "timed-lyrics":
+			return a
+		}
+	}
+	return ""
+}
+
+// Step is the place on the path, as on the Overview, or 0 for a song that left it.
+func (r jobRow) Step() int {
+	return map[string]int{flow.StateSearching: 2, "review": 3, "active": 4, "queued": 4, "failed": 4, "published": 5, "held": 5}[r.State]
+}
+
+func (r jobRow) StepName() string {
+	return [...]string{"", "Find", "Match", "Review", "Convert and check", "Publish"}[r.Step()]
+}
+
+// Dots draws the five steps: the ones behind the song, its place, and the rest.
+func (r jobRow) Dots() (dots [5]string) {
+	for i := range dots {
+		if at := r.Step(); i+1 < at {
+			dots[i] = "past"
+		} else if i+1 == at {
+			dots[i] = "here"
+		}
+	}
+	return dots
+}
+
+// Why says in one sentence why the song is where it is. A saved message stands
+// after it, so a state that always has one needs no sentence here.
+func (r jobRow) Why() string {
+	switch r.State {
+	case flow.StateSearching:
+		return "The app looks for the data of this song. It comes to Review when the search ends."
+	case "queued":
+		switch {
+		case r.Cancel:
+			return "Approved. It waits for the worker. Cancel moves it to Skipped."
+		default:
+			return "Approved. It waits for the worker."
+		}
+	case "published":
+		if r.TimedLyrics {
+			return "In your library. Timed lyrics are possible: the approved text has time codes, but it was published as plain text."
+		}
+		return "In your library."
+	case "skipped":
+		return "Left out until you return it to review or its source file changes."
+	case "review":
+		switch {
+		case r.Reason == flow.ReasonDiffers:
+			return "The match differs from the file. Compare the values before you approve."
+		case r.Reason == flow.ReasonReady && r.MatchState == "kept":
+			return "An earlier match agrees with the file. No new search has replaced it yet. It waits for your approval."
+		case r.Reason == flow.ReasonReady:
+			return "The match agrees with the file. It waits for your approval."
+		case r.Reason == flow.ReasonStopped:
+			return "The search stopped without an answer. Check the source or provider first, then search again."
+		case r.Reason == flow.ReasonBatch:
+			return "Its review is saved for the batch selection."
+		case r.MatchState == "changed":
+			return "The match is for earlier file content. Automatic matching is off."
+		case r.MatchState == "exhausted":
+			return "The search found no match. Match it by hand."
+		case r.ShowMessage: // the saved message says what to check
+			return ""
+		}
+		return "This song needs a match or a check by hand."
+	}
+	return ""
+}
+
+// FailedOnPage reports that the notice about failed songs stands at their rows.
+func (p Page) FailedOnPage() bool {
+	return slices.ContainsFunc(p.JobRows, func(r jobRow) bool { return r.State == "failed" })
+}
+
+// ProblemListed reports that the list of refused files on this page already has
+// the latest problem of the scan. The status then does not say it again.
+func (p Page) ProblemListed() bool {
+	return p.JobFilter.State == "" && !p.JobFilter.Lyrics && slices.ContainsFunc(p.Refusals, func(r flow.ScanRefusal) bool {
+		return p.JobsProgress.Discovery.Problem == fmt.Sprintf("%q: %s", r.Path, r.Reason)
+	})
+}
+
 func jobFilter(query url.Values) (flow.JobFilter, error) {
 	f := flow.JobFilter{State: query.Get("state"), Reason: query.Get("reason"), Text: strings.TrimSpace(query.Get("q")), Lyrics: query.Get("lyrics") == "timed"}
 	if len(query["state"]) > 1 || len(query["reason"]) > 1 || len(query["q"]) > 1 || len(query["lyrics"]) > 1 || query.Get("lyrics") != "" && !f.Lyrics || f.State != "" && f.State != flow.StateWork && !slices.Contains(stateOrder, f.State) ||

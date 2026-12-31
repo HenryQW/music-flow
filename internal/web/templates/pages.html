@@ -69,7 +69,7 @@
       <h1>{{pageName .Title}}</h1>
       {{- end}}
       {{- if eq .Title "Jobs"}}
-      <a class="topbar-meta" href="/settings" id="worker-status">{{if .Settings.Paused}}{{template "status-icon" "held"}}Worker paused{{else}}{{template "status-icon" "active"}}Worker running{{end}}</a>
+      <a class="topbar-meta" href="/settings#worker" id="worker-status">{{if .Settings.Paused}}{{template "status-icon" "held"}}Worker paused{{else}}{{template "status-icon" "active"}}Worker running{{end}}</a>
       {{- else if and (eq .Title "Review") (not .Job.ID)}}
       <span class="topbar-meta">{{if .OnlyWarnings}}{{.ReviewWarned}} with a match warning{{else}}{{.ReviewTotal}} waiting{{end}}</span>
       {{- end}}
@@ -169,7 +169,7 @@
       {{with .Outputs}}{{if .State}}<span>Output check: {{.State}} · {{.Visited}} {{if eq .Visited 1}}song{{else}}songs{{end}}{{if .Errors}} · {{.Errors}} errors{{end}}</span>{{end}}{{end}}
       {{if not .LastComplete.IsZero}}<span>Last complete <time datetime="{{.LastComplete.UTC.Format "2006-01-02T15:04:05Z"}}">{{.LastComplete.UTC.Format "2006-01-02 15:04 UTC"}}</time></span>{{end}}
     </p>
-    {{with .Problem}}<p class="status-problem">{{.}}</p>{{end}}
+    {{if not $.ProblemListed}}{{with .Problem}}<p class="status-problem">{{.}}</p>{{end}}{{end}}
     {{with .Cursor}}<p>Scan resumes after <code>{{printf "%q" .}}</code>.</p>{{end}}
     {{with .Outputs}}{{with .Problem}}<p class="status-problem">{{.}}</p>{{end}}{{if .Through}}<p>Output check resumes after song {{.Cursor}}, through song {{.Through}}.</p>{{end}}{{end}}
     {{end}}
@@ -242,14 +242,12 @@
   {{- with .JobFilter.Text}}<p class="group-note">Songs with <strong class="value">{{.}}</strong> in the title, artist, album or path. The numbers above count all songs. <a href="/jobs?reports={{$.HintPage}}{{$.WithoutText.FilterQuery}}#jobs-title">Clear the search</a></p>{{end}}
   {{- end}}
   {{- if .Settings.Paused}}
-  <div class="callout callout-warn">{{template "icon" "warning"}}<div><p><strong>Worker paused.</strong> Queued songs wait until you resume the worker.</p><form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="jobs"><button id="jobs-resume" class="btn btn-secondary" name="worker" value="resume">Resume worker</button></form></div></div>
+  <div class="callout callout-warn callout-row">{{template "icon" "warning"}}<div><p><strong>Worker paused.</strong> Queued songs wait until you resume the worker.</p><form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="jobs"><button id="jobs-resume" class="btn btn-secondary" name="worker" value="resume">Resume worker</button></form></div></div>
   {{- end}}
   {{- with .PublicationBlock}}
   <div class="callout callout-warn" id="publication-block" role="status">{{template "icon" "warning"}}<div><p><strong>New publications wait.</strong> Reason: {{.Reason}}. Approved songs stay queued and keep their approval. Other work continues.{{if .Final}} The service cannot repair this record. <a href="/jobs/capacity-hold?id={{.JobID}}">See what to do about song {{.JobID}}</a>.{{else if .JobID}} <a href="/jobs?around={{.JobID}}#job-{{.JobID}}">Resolve song {{.JobID}}</a> first.{{end}}</p></div></div>
   {{- end}}
-  {{- if or (not (or .JobFilter.State .JobFilter.Lyrics)) (eq .JobFilter.State "failed")}}{{with index .Counts.States "failed"}}
-  <div class="callout callout-warn" id="retry-failed">{{template "icon" "warning"}}<div><p><strong>Failed songs: {{.}}.</strong> A retry checks each source file and published copy, then uses the saved approval again. A song with a changed source file goes back to review.</p><form method="post" action="/jobs/retry-failed"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button id="jobs-retry-failed" class="btn btn-secondary" data-busy="Checking failed songs…">Retry all failed songs</button></form></div></div>
-  {{- end}}{{end}}
+  {{- if not .FailedOnPage}}{{template "retry-failed" .}}{{end}}
   {{- if not (or .JobFilter.State .JobFilter.Lyrics)}}
   {{- if .Refusals}}
   <div class="group" id="scan-refusals">
@@ -275,104 +273,19 @@
   {{- end}}
   {{- end}}
   {{- range groups .JobRows}}
-  <div class="group">
-    <h3 class="group-head">{{template "status-icon" .State}}{{stateLabel .State}}<span class="count">{{len .Jobs}} on this page</span></h3>
+  <section class="group" aria-label="{{stateLabel .State}}">
+    <h3 class="visually-hidden">{{stateLabel .State}}, {{len .Jobs}} on this page</h3>
     {{- if eq .State "held"}}
-    <p class="group-note group-note-warn"><strong>Blocked until you act.</strong> External changes are never accepted automatically. Restore the recorded files from your backup and select Check and retry, or check the outputs to retain changed or deleted files as they are. Both actions keep saved skips. Source changes need a new scan.</p>
+    <div class="group-note group-note-warn"><p><strong>Songs on hold wait until you act.</strong> External changes are never accepted automatically. Restore the recorded files from your backup and select Check and retry, or check the outputs to keep changed or deleted files as they are. Both actions keep saved skips. A changed source file needs a new scan.</p></div>
     {{- else if eq .State "failed"}}
-    <p class="group-note">Check and retry rechecks the source and output ownership before it processes the saved approval again.</p>
-    {{- else if eq .State "review"}}
-    <p class="group-note">Confirm each song before the app makes its copy.</p>
-    {{- else if eq .State "searching"}}
-    <p class="group-note">The app looks for the data of these songs. They come to Review when the search ends.</p>
-    {{- else if eq .State "queued"}}
-    <p class="group-note">Waiting for the worker. Cancelling moves a song to Skipped.</p>
-    {{- else if eq .State "skipped"}}
-    <p class="group-note">Skips persist across scans until the source changes.</p>
+    {{template "retry-failed" $}}
     {{- else if eq .State "replaced"}}
-    <p class="group-note">A newer source took over the published copy and saved metadata of these songs. Their source files and history are kept; scans no longer process their paths.</p>
+    <div class="group-note"><p>A newer source file took over the published copy and the saved metadata of these songs. Their source files and history are kept. Scans no longer process their paths.</p></div>
     {{- end}}
-    {{- $hasSkip := false}}{{range .Jobs}}{{if .Skip}}{{$hasSkip = true}}{{end}}{{end}}
-    {{- if $hasSkip}}<p class="group-note">Skip discards unapproved genre observations.</p>{{end}}
-    <ul class="items">
-      {{- range .Jobs}}{{$t := .Track}}
-      <li class="item" id="job-{{.ID}}">
-        {{template "status-icon" .State}}
-        <div class="item-main">
-          {{with .Notice}}<p class="alert alert-notice" role="status">{{.}}</p>{{end}}
-          <p class="item-title"><span class="visually-hidden">{{stateLabel .State}}: </span><span class="title">{{$t.Title}}</span>{{if $t.Artists}}<span class="artist">{{$t.Artists}}</span>{{end}}</p>
-          <p class="item-meta">{{if $t.Album}}<span>{{$t.Album}}</span>{{end}}{{if .HasRelease}}<a href="/releases?release={{.ReleaseID}}#release-{{.ReleaseID}}" id="job-{{.ID}}-release">Release {{.ReleaseID}}</a>{{end}}<span class="path">{{.Source}}</span></p>
-          {{- if .TimedLyrics}}
-          <p class="item-message">Timed lyrics are possible: the approved text has time codes, but it was published as plain text. <a href="/lyrics?id={{.ID}}" id="job-{{.ID}}-timed-lyrics">Refresh lyrics<span class="visually-hidden"> of {{$t.Title}}</span></a></p>
-          {{- end}}
-          {{with .OutputOverride}}<p class="item-meta">Output for this song: {{.}}</p>{{end}}
-          {{- if .ShowMessage}}
-          <p class="item-message">{{lookupMessage .Message}}</p>
-          {{template "lookup-record-note" .Message}}
-          {{- end}}
-          {{template "retry-wait" .}}
-          {{if ne .State "published"}}{{template "job-metadata" .}}{{end}}
-        </div>
-        {{if eq .State "published"}}
-        <div class="item-actions">{{template "job-history-link" .}}</div>
-        <details class="job-tools" id="job-{{.ID}}-tools">
-          <summary id="job-{{.ID}}-manage">Song details and actions<span class="visually-hidden"> for {{$t.Title}}</span></summary>
-          {{template "job-metadata" .}}
-        {{end}}
-        <div class="item-actions">
-          {{- if .Review}}
-          {{template "review-row-action" .}}
-          {{- end}}
-          {{- if .Skip}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="skip"><button id="job-{{.ID}}-skip" class="btn btn-sm btn-secondary">Skip<span class="visually-hidden"> {{$t.Title}}</span></button></form>
-          {{- end}}
-          {{- if .ReturnToReview}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="review"><button id="job-{{.ID}}-review-again" class="btn btn-sm btn-secondary">Return to review<span class="visually-hidden"> {{$t.Title}}</span></button></form>
-          {{- end}}
-          {{- if .Cancel}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="cancel"><button id="job-{{.ID}}-cancel" class="btn btn-sm btn-secondary">Cancel<span class="visually-hidden"> queued work for {{$t.Title}}</span></button></form>
-          {{- end}}
-          {{- if .CanRetry}}
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
-          {{- end}}
-          {{- if .LyricPolicy}}
-          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-lyric-policy" href="/lyrics/policy?id={{.ID}}">Review lyric content policy<span class="visually-hidden"> of {{$t.Title}}</span></a>
-          {{- end}}
-          {{- if .CapacityHold}}
-          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-capacity-hold" href="/jobs/capacity-hold?id={{.ID}}">Review capacity hold<span class="visually-hidden"> for {{$t.Title}}</span></a>
-          {{- end}}
-          {{- if .Archive}}
-          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-archive" href="/journal/archive?id={{.ID}}">Archive held journal…<span class="visually-hidden"> of {{$t.Title}}</span></a>
-          {{- end}}
-          {{- if .CheckOutputs}}
-          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-outputs" href="/outputs?id={{.ID}}">Check outputs<span class="visually-hidden"> of {{$t.Title}}</span></a>
-          {{- end}}
-          {{- if .Rebuild}}
-          <p class="hint job-rebuild-hint">Rebuild uses the saved approval and current format for new copies.</p>
-          <form method="post" action="/action"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{with $.JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" $.JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}"><input type="hidden" name="action" value="rebuild"><button id="job-{{.ID}}-rebuild" class="btn btn-sm btn-secondary">Rebuild<span class="visually-hidden"> {{$t.Title}} with saved approval</span></button></form>
-          {{- end}}
-          {{- if .InstrumentalAction}}
-          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-instrumental" href="/instrumental?id={{.ID}}">Instrumental status<span class="visually-hidden"> of {{$t.Title}}</span></a>
-          {{if .Lyrics}}<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-lyrics" href="/lyrics?id={{.ID}}">Refresh lyrics<span class="visually-hidden"> of {{$t.Title}}</span></a>{{end}}
-          {{- end}}
-          {{- if .EditFieldPolicies}}<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-metadata" href="/review?id={{.ID}}#metadata">Metadata controls<span class="visually-hidden"> for {{$t.Title}}</span></a>{{end}}
-          {{- if .CorrectTrack}}
-          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-correct-track" href="/correct-track?id={{.ID}}">Correct title and artists<span class="visually-hidden"> of {{$t.Title}}</span></a>
-          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-correct-genre" href="/correct-genre?id={{.ID}}">Correct genre<span class="visually-hidden"> of {{$t.Title}}</span></a>
-          {{- end}}
-          {{- if .Verifiable}}
-          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-identifiers" href="/identifiers?id={{.ID}}">Identifiers<span class="visually-hidden"> of {{$t.Title}}</span></a>
-          {{- end}}
-          {{- if .Refreshable}}
-          <a class="btn btn-sm btn-secondary" id="job-{{.ID}}-refresh" href="/refresh?id={{.ID}}">Refresh metadata<span class="visually-hidden"> of {{$t.Title}}</span></a>
-          {{- end}}
-          {{if ne .State "published"}}{{template "job-history-link" .}}{{end}}
-        </div>
-        {{if eq .State "published"}}</details>{{end}}
-      </li>
-      {{- end}}
+    <ul class="songs">
+      {{- range .Jobs}}{{template "song" (songView $ .)}}{{end}}
     </ul>
-  </div>
+  </section>
   {{- else}}
   {{- if .FilterQuery}}
   <p>No song matches{{if .JobCursor}} on this page{{end}}. <a href="/jobs">Show all songs</a></p>
@@ -393,6 +306,92 @@
   </nav>{{end}}
   {{if or .Lidarr.Hints .Lidarr.Receipt.Event .Lidarr.ReceiptProblem}}{{template "lidarr-reports" .}}{{end}}
 </section>{{end}}
+
+{{/* The notice stands at the failed songs, or above the list when they are on another page. */}}
+{{define "retry-failed"}}{{if or (not (or .JobFilter.State .JobFilter.Lyrics)) (eq .JobFilter.State "failed")}}{{with index .Counts.States "failed"}}
+<div class="group-note group-note-warn" id="retry-failed"><p><strong>Failed songs: {{.}}.</strong> A retry checks each source file and published copy, then uses the saved approval again. A song with a changed source file goes back to review.</p><form method="post" action="/jobs/retry-failed"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button id="jobs-retry-failed" class="btn btn-sm btn-secondary" data-busy="Checking failed songs…">Retry all failed songs</button></form></div>
+{{- end}}{{end}}{{end}}
+
+{{/* One song: its name, its place on the path with the reason, the next action, and the rest behind one line. */}}
+{{define "song"}}{{$t := .Track}}
+<li class="song" id="job-{{.ID}}">
+  <div class="song-name">
+    {{- with .Notice}}<p class="alert alert-notice" role="status">{{.}}</p>{{end}}
+    <p class="title">{{$t.Title}}</p>
+    {{- if or $t.Artists $t.Album}}
+    <p class="who">{{$t.Artists}}{{if and $t.Artists $t.Album}} · {{end}}{{$t.Album}}</p>
+    {{- end}}
+  </div>
+  <div class="song-place">
+    <p class="song-now">{{template "song-dots" .}}{{template "status-icon" .State}}<span><b>{{stateLabel .State}}</b>{{with .StepName}} <span class="kind">step {{$.Step}} of 5, {{.}}</span>{{end}}</span></p>
+    {{- with .Why}}
+    <p class="song-why">{{.}}</p>
+    {{- end}}
+    {{- if .ShowMessage}}
+    <p class="song-why">{{lookupMessage .Message}}</p>
+    {{template "lookup-record-note" .Message}}
+    {{- end}}
+    {{template "retry-wait" .}}
+  </div>
+  {{- with .Next}}
+  <div class="song-next">{{template "song-action" .}}</div>
+  {{- end}}
+  <details class="job-tools" id="job-{{.ID}}-tools">
+    <summary id="job-{{.ID}}-manage">Details and actions<span class="visually-hidden"> for {{$t.Title}}</span></summary>
+    <p class="item-meta"><span class="path">{{.Source}}</span>{{if .HasRelease}}<a href="/releases?release={{.ReleaseID}}#release-{{.ReleaseID}}" id="job-{{.ID}}-release">Release {{.ReleaseID}}</a>{{end}}</p>
+    {{with .OutputOverride}}<p class="item-message">Format of this song: {{.}}</p>{{end}}
+    {{template "job-metadata" .}}
+    <div class="item-actions">
+      {{- range .More}}{{template "song-action" .}}{{end}}
+    </div>
+  </details>
+</li>{{end}}
+
+{{define "song-dots"}}<span class="dots dots-{{.State}}" aria-hidden="true">{{range .Dots}}<i{{with .}} class="{{.}}"{{end}}></i>{{end}}</span>{{end}}
+
+{{define "song-form"}}<input type="hidden" name="csrf" value="{{.CSRF}}">{{with .JobCursor}}<input type="hidden" name="at" value="{{.}}">{{end}}{{template "job-filter-fields" .JobFilter}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="revision" value="{{.Revision}}">{{end}}
+
+{{define "song-action"}}{{$t := .Track}}
+{{- if eq .Action "select-batch"}}
+<a class="btn btn-sm btn-secondary" href="/initial#initial-member-{{.ID}}">Select for batch<span class="visually-hidden"> {{$t.Title}}</span></a>
+{{- else if eq .Action "review"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if or (eq .MatchState "matched") (eq .MatchState "kept") (eq .MatchState "interrupted") (eq .MatchState "changed")}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else if eq .Reason "differs"}}Check the difference{{else if eq .Reason "stopped"}}Check the stopped search{{else if and (eq .State "review") (eq .MatchState "exhausted")}}Match by hand{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{$t.Title}}</span></a>
+{{- else if eq .Action "retry"}}
+<form method="post" action="/action">{{template "song-form" .}}<input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+{{- else if eq .Action "lyric-policy"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-lyric-policy" href="/lyrics/policy?id={{.ID}}">Review lyric content policy<span class="visually-hidden"> of {{$t.Title}}</span></a>
+{{- else if eq .Action "capacity-hold"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-capacity-hold" href="/jobs/capacity-hold?id={{.ID}}">Review capacity hold<span class="visually-hidden"> for {{$t.Title}}</span></a>
+{{- else if eq .Action "archive"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-archive" href="/journal/archive?id={{.ID}}">Archive held journal…<span class="visually-hidden"> of {{$t.Title}}</span></a>
+{{- else if eq .Action "outputs"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-outputs" href="/outputs?id={{.ID}}">Check outputs<span class="visually-hidden"> of {{$t.Title}}</span></a>
+{{- else if eq .Action "return"}}
+<form method="post" action="/action">{{template "song-form" .}}<input type="hidden" name="action" value="review"><button id="job-{{.ID}}-review-again" class="btn btn-sm btn-secondary">Return to review<span class="visually-hidden"> {{$t.Title}}</span></button></form>
+{{- else if eq .Action "cancel"}}
+<form method="post" action="/action">{{template "song-form" .}}<input type="hidden" name="action" value="cancel"><button id="job-{{.ID}}-cancel" class="btn btn-sm btn-secondary">Cancel<span class="visually-hidden"> queued work for {{$t.Title}}</span></button></form>
+{{- else if eq .Action "timed-lyrics"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-timed-lyrics" href="/lyrics?id={{.ID}}">Refresh lyrics<span class="visually-hidden"> of {{$t.Title}}</span></a>
+{{- else if eq .Action "lyrics"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-lyrics" href="/lyrics?id={{.ID}}">Refresh lyrics<span class="visually-hidden"> of {{$t.Title}}</span></a>
+{{- else if eq .Action "instrumental"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-instrumental" href="/instrumental?id={{.ID}}">Instrumental status<span class="visually-hidden"> of {{$t.Title}}</span></a>
+{{- else if eq .Action "metadata"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-metadata" href="/review?id={{.ID}}#metadata">Metadata controls<span class="visually-hidden"> for {{$t.Title}}</span></a>
+{{- else if eq .Action "correct"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-correct-track" href="/correct-track?id={{.ID}}">Correct title and artists<span class="visually-hidden"> of {{$t.Title}}</span></a>
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-correct-genre" href="/correct-genre?id={{.ID}}">Correct genre<span class="visually-hidden"> of {{$t.Title}}</span></a>
+{{- else if eq .Action "identifiers"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-identifiers" href="/identifiers?id={{.ID}}">Identifiers<span class="visually-hidden"> of {{$t.Title}}</span></a>
+{{- else if eq .Action "refresh"}}
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-refresh" href="/refresh?id={{.ID}}">Refresh metadata<span class="visually-hidden"> of {{$t.Title}}</span></a>
+{{- else if eq .Action "history"}}
+{{template "job-history-link" .}}
+{{- else if eq .Action "rebuild"}}
+<div class="action-note"><form method="post" action="/action">{{template "song-form" .}}<input type="hidden" name="action" value="rebuild"><button id="job-{{.ID}}-rebuild" class="btn btn-sm btn-secondary">Rebuild<span class="visually-hidden"> {{$t.Title}} with saved approval</span></button></form><p class="hint">Rebuild uses the saved approval and current format for new copies.</p></div>
+{{- else if eq .Action "skip"}}
+<div class="action-note"><form method="post" action="/action">{{template "song-form" .}}<input type="hidden" name="action" value="skip"><button id="job-{{.ID}}-skip" class="btn btn-sm btn-secondary">Skip<span class="visually-hidden"> {{$t.Title}}</span></button></form><p class="hint">Skip leaves this song out until you return it to review or its source file changes. Skip discards unapproved genre observations.</p></div>
+{{- end}}{{end}}
 
 {{define "lookup-record-note"}}{{if lookupRecord .}}<p class="warn">This saved lookup or selection message is not verified against the retained candidates.</p>{{if ne (lookupMessage .) .}}<details><summary>Original saved lookup message</summary><pre class="value">{{.}}</pre></details>{{end}}{{end}}{{end}}
 
@@ -1123,111 +1122,178 @@ result lists recording identifiers as evidence; it proposes no value. */}}
 {{end}}
 
 {{define "settings"}}
-<div class="settings">
-  {{if not .SettingsUnavailable}}
-  <section aria-labelledby="processing-title">
-    <h2 id="processing-title">Processing</h2>
-    <form method="post" action="/settings/profile" class="panel">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}">
-      <div class="setting setting-split">
-        <div><label for="profile" class="form-label">Output profile</label><p class="hint" id="profile-help">Mono mixdown loses stereo separation. Compatible lossy audio keeps its encoding and original channels, even with mono selected.</p></div>
-        <select class="form-select" id="profile" name="profile" aria-describedby="profile-help">
-          {{- range profileGroups}}<optgroup label="{{.Label}}">{{range .Indexes}}<option value="{{.}}" {{if eq . $.Settings.Profile}}selected{{end}}>{{profileSummary .}}</option>{{end}}</optgroup>{{end}}
-        </select>
-      </div>
-      <div class="setting-actions"><button class="btn btn-primary">Save output profile</button></div>
-    </form>
-    <form method="post" action="/settings/worker" class="panel panel-inset">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}">
-      <p class="hint">An active job finishes before the worker pauses.</p>
-      <div class="setting-actions"><button class="btn btn-secondary" name="worker" value="{{if .Settings.Paused}}resume{{else}}pause{{end}}">{{if .Settings.Paused}}Resume worker{{else}}Pause worker{{end}}</button></div>
-    </form>
-    <details class="panel-details">
-      <summary>Details</summary>
-      <p>The default applies to first approvals and explicit rebuilds. Each approval saves its submitted profile.</p>
-      <p>Outputs are Advanced Audio Coding Low Complexity (AAC-LC) in M4A, or MP3, the MPEG Layer III format. Free Lossless Audio Codec (FLAC) and Apple Lossless Audio Codec (ALAC) sources are encoded. Compatible lossy sources are never encoded again merely to meet a lower bitrate.</p>
-    </details>
-  </section>
+<section class="panel map settings-map" aria-labelledby="settings-map-title">
+  <h2 id="settings-map-title">What is set at each step</h2>
+  <ol class="flow">
+    {{- range .SettingSteps}}
+    <li class="step">
+      <span class="node">{{template "icon" .Icon}}</span>
+      <div class="step-main"><span class="step-name">{{.Name}}</span><span class="step-say">{{.Text}}</span></div>
+      {{- with .Settings}}
+      <ul class="stops">
+        {{- range .}}
+        <li><a id="{{.ID}}" href="#{{.Anchor}}"><span>{{.Name}}: <b{{if eq .ID "now-order"}} id="priority-now"{{end}}>{{.Value}}</b>{{range .Effects}}{{template "effect" .}}{{end}}</span></a></li>
+        {{- end}}
+      </ul>
+      {{- end}}
+    </li>
+    {{- end}}
+  </ol>
+</section>
 
-  <section aria-labelledby="priority-title">
-    <h2 id="priority-title">Metadata source priority</h2>
-    <p class="section-note">Set the priority for reviewed titles and track artists.</p>
-    <p class="section-note">Resolve titles and artists again after reordering.</p>
-    <details class="panel-details"><summary>Details</summary><p>Manual corrections stay first. Only eligible reviewed values follow this order. Review saves the displayed order and proposal. Published tracks need a separate current-source preview. The order does not change saved approvals or other fields.</p></details>
-    <p class="section-note priority-help" id="priority-help">Drag a source by the handle on its right. With a keyboard, focus a handle and press Space to pick up the source, the up and down arrow keys to move it, then Space to drop it or Escape to cancel.</p>
-    {{template "priority" .}}
-    <p class="section-note priority-status" id="priority-status" role="status"></p>
+<ol class="rail">
+<li><span class="node">{{template "icon" "find"}}</span>
+  <h2>Find</h2>
+  <p>The app scans at startup and every five minutes, or when you select Scan now on Overview. A scan does not prove that an import has finished, and it approves nothing.</p>
+  <section class="set" aria-labelledby="source-folder-title">
+    <h3 id="source-folder-title">Source folder</h3>
+    <p class="set-now"><b class="path">{{.Input}}</b>{{template "effect" "fixed"}}</p>
+    <p>Read only. The app never changes these files.</p>
   </section>
-
-  {{end}}
+</li>
+<li><span class="node">{{template "icon" "match"}}</span>
+  <h2>Match</h2>
+  <p>The app can look for the data of each new song in online catalogues.</p>
   {{template "auto-match-settings" .}}
-  <section aria-labelledby="automation-title">
-    <h2 id="automation-title">Automatic intake</h2>
-    {{if .AutomationUnavailable}}<p class="alert alert-danger" role="alert">{{.AutomationError}}</p>{{else}}
-    <p class="section-note">Current mode: <strong>{{template "automation-mode" .Automation}}</strong>{{if .Automation.Revision}}, saved {{.Automation.At.Format "2006-01-02 15:04 UTC"}} (policy revision {{.Automation.Revision}}, rules version {{.Automation.Rules}}){{end}}.</p>
-    <p><a href="/automation">{{if .Automation.Active}}View active intake results{{else}}View dry-run results{{end}}</a></p>
-    {{if .AutomationError}}<p class="alert alert-danger" role="alert">{{.AutomationError}}</p>{{end}}
-    <form method="post" action="/settings/automation" class="panel">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <input type="hidden" name="automation_revision" value="{{.Automation.Revision}}">
-      <input type="hidden" name="automation_rules" value="{{automationRules}}">
-      {{if or .Automation.DryRun .Automation.Active}}
-      <input type="hidden" name="mode" value="off">
-      <p class="hint">Turning automation off stops new evaluations and approvals. Already queued work continues.</p>
-      <div class="setting-actions"><button class="btn btn-secondary">{{if .Automation.DryRun}}Turn dry-run off{{else}}Turn automation off{{end}}</button></div>
-      {{else}}
-      <input type="hidden" name="mode" value="dry-run">
-      <p class="hint">{{automationConsent}}</p>
-      <div class="setting-actions"><button class="btn btn-primary">Start dry-run</button></div>
-      {{end}}
-    </form>
-    {{if not .Automation.Active}}
-    <form method="post" action="/settings/automation" class="panel">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <input type="hidden" name="automation_revision" value="{{.Automation.Revision}}">
-      <input type="hidden" name="automation_rules" value="{{automationRules}}">
-      <input type="hidden" name="mode" value="active">
-      <p class="hint">{{automationActiveConsent}}</p>
-      <div class="setting-actions"><button class="btn btn-primary" name="consent" value="yes">Enable automatic approval</button></div>
-    </form>
-    {{end}}
+</li>
+<li><span class="node">{{template "icon" "review"}}</span>
+  <h2>Review</h2>
+  <p>{{if and (not .AutomationUnavailable) .Automation.Active}}The app approves songs that pass each check. You decide the others.{{else}}You decide which songs are copied, and with which values.{{end}}</p>
+  {{template "approval-settings" .}}
+  <section class="set" aria-labelledby="priority-title">
+    <h3 id="priority-title">Which source wins</h3>
+    {{if .SettingsUnavailable}}{{template "priority" .}}{{else}}
+    <p class="set-now"><b id="priority-first">{{.FirstSource}}</b>{{template "effect" "keeps-approved"}}</p>
+    <p>Used for the title and the artists when you reviewed more than one source. The first source with a reviewed value wins. Your own corrections always come first. After a change of the order, resolve titles and artists again.</p>
+    <p class="priority-help" id="priority-help">Drag a source by the handle on its right. With a keyboard, focus a handle and press Space to pick up the source, the up and down arrow keys to move it, then Space to drop it or Escape to cancel.</p>
+    {{template "priority" .}}
+    <p class="priority-status" id="priority-status" role="status"></p>
+    <details class="panel-details" id="priority-details"><summary>What the order does not change</summary><p>Only eligible reviewed values follow this order. Review saves the displayed order and proposal. Published songs need a separate current-source preview. The order does not change saved approvals or other fields.</p></details>
     {{end}}
   </section>
-
-  <section aria-labelledby="storage-title">
-    <h2 id="storage-title">Storage and access</h2>
-    <dl class="panel facts">
-      <div><dt>Input</dt><dd><span class="path">{{.Input}}</span><span class="tag">Read-only</span></dd></div>
-      <div><dt>Listening library</dt><dd><span class="path">{{.Output}}/library</span><span class="tag">Writable</span></dd></div>
-      <div><dt>Private staging</dt><dd><span class="path">{{.Output}}/.staging</span><span class="tag">Writable</span></dd></div>
-      <div><dt>Administrator password</dt><dd>Configured from a mounted file. The value is never displayed.</dd></div>
-    </dl>
-    <p class="section-note">Mount only the library folder into a player and keep staging private. One service process must own these folders.</p>
+</li>
+<li><span class="node">{{template "icon" "convert"}}</span>
+  <h2 id="processing-title">Convert and check</h2>
+  <p>The worker makes a private copy, writes the values and checks the result.</p>
+  {{if .SettingsUnavailable}}<p role="alert">The saved format and worker state are unavailable. Reload after resolving the settings error.</p>{{else}}
+  <form method="post" action="/settings/profile" class="set" id="format" aria-labelledby="format-title">
+    <h3 id="format-title">Format of new copies</h3>
+    <p class="set-now"><b>{{profileSummary .Settings.Profile}}</b>{{template "effect" "keeps-copies"}}</p>
+    <p>The start value for each first approval and each rebuild that you ask for. Each approval saves the format that you chose there.</p>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}">
+    <div class="set-field">
+      <label for="profile" class="form-label">New format</label>
+      <select class="form-select" id="profile" name="profile" aria-describedby="profile-help">
+        {{- range profileGroups}}<optgroup label="{{.Label}}">{{range .Indexes}}<option value="{{.}}" {{if eq . $.Settings.Profile}}selected{{end}}>{{profileSummary .}}</option>{{end}}</optgroup>{{end}}
+      </select>
+      <p class="hint" id="profile-help">Mono mixdown loses stereo separation. Compatible lossy audio keeps its encoding and original channels, even with mono selected.</p>
+    </div>
+    <div class="form-actions"><button class="btn btn-primary">Save the format</button></div>
+    <details class="panel-details" id="format-details"><summary>About the formats</summary><p>Copies are Advanced Audio Coding Low Complexity (AAC-LC) in M4A, or MP3, the MPEG Layer III format. Free Lossless Audio Codec (FLAC) and Apple Lossless Audio Codec (ALAC) sources are encoded. Compatible lossy sources are never encoded again merely to meet a lower bitrate.</p></details>
+  </form>
+  <form method="post" action="/settings/worker" class="set" id="worker" aria-labelledby="worker-title">
+    <h3 id="worker-title">Worker</h3>
+    <p class="set-now"><b>{{if .Settings.Paused}}Paused{{else}}Running{{end}}</b>{{template "effect" "pause"}}</p>
+    <p>The worker makes and publishes the copies of approved songs. A song in work finishes before the worker pauses. Scans and matching continue.</p>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}">
+    <div class="form-actions"><button class="btn btn-secondary" name="worker" value="{{if .Settings.Paused}}resume{{else}}pause{{end}}">{{if .Settings.Paused}}Resume the worker{{else}}Pause the worker{{end}}</button></div>
+  </form>
+  {{end}}
+</li>
+<li><span class="node">{{template "icon" "publish"}}</span>
+  <h2 id="storage-title">Publish</h2>
+  <p>Only checked copies arrive in the library.</p>
+  <section class="set" aria-labelledby="library-folder-title">
+    <h3 id="library-folder-title">Library folder</h3>
+    <p class="set-now"><b class="path">{{.Output}}/library</b>{{template "effect" "fixed"}}</p>
+    <p>The app writes here. Mount only this folder into a player.</p>
   </section>
+  <section class="set" aria-labelledby="staging-folder-title">
+    <h3 id="staging-folder-title">Private work folder</h3>
+    <p class="set-now"><b class="path">{{.Output}}/.staging</b>{{template "effect" "fixed"}}</p>
+    <p>The app writes here. Keep this folder private. One service process must own these folders.</p>
+  </section>
+</li>
+</ol>
 
-  <section aria-labelledby="integrations-title">
-    <h2 id="integrations-title">Integrations</h2>
-    <ul class="panel facts integrations">
-      <li><div><span class="name">Input discovery</span><span class="hint">Runs at startup and every five minutes, or from Songs. Discovery does not establish import completion or approve processing.</span></div><span class="tag tag-ok">Available</span></li>
-      <li><div><span class="name">iTunes metadata lookup</span><span class="hint">Runs only when you request it in Review. A chosen candidate still needs your approval.</span></div><span class="tag tag-ok">Available</span></li>
-      <li><div><span class="name">MusicBrainz recording discovery</span><span class="hint">Literal title and artist search on request in Review. Unapproved evidence only, with no selection or edition decision.</span></div><span class="tag tag-ok">Available on request</span></li>
-      <li><div><span class="name">MusicBrainz identifier check</span><span class="hint">Runs only when you request it in Review, for imported identifiers. The check is evidence-only; a separate action reviews the release-track title.</span></div><span class="tag tag-ok">Available</span></li>
-      <li><div><span class="name">LRCLIB lyrics catalogue</span><span class="hint">A separate request shows metadata and lyric availability only. Lyrics are not retrieved, and content-use rights remain unverified.</span></div><span class="tag">Metadata only</span></li>
-      <li><div><span class="name">Cover Art Archive</span><span class="hint">Review can request one selected image after written edition and rights evidence.</span></div><span class="tag">Selected image</span></li>
-      <li><div><span class="name">QQ Music</span><span class="hint">Consented searches provide unapproved candidates only. Access and content-use rights remain unverified.</span></div><span class="tag">Search only</span></li>
-      <li><div><span class="name">NetEase Music</span><span class="hint">This provider is deferred to a future release and is not connected.</span></div><span class="tag">Deferred</span></li>
-      <li><div><span class="name">Other metadata refresh</span><span class="hint">Some fields need provider access and exact-edition checks.</span></div><span class="tag">Incomplete</span></li>
-      <li><div><span class="name">Lidarr review-only notifications</span><span class="hint">{{if .LidarrPrefix}}Configured. Separate notification secret: present. Fixed username: lidarr. Saved prefix for new reports: <span class="mono">{{.LidarrPrefix}}</span> → input root <span class="mono">{{.Input}}</span>.{{else}}Disabled. Separate notification secret: absent. Input prefix: absent.{{end}} Live emitted payload unverified. Reports never establish edition, identity or import completion. Existing reports keep their saved mapping after configuration changes.</span></div><span class="tag">{{if .LidarrPrefix}}Review only{{else}}Disabled{{end}}</span></li>
-      <li><div><span class="name">AcoustID fingerprint lookup</span><span class="hint">{{if acoustid}}Runs only when you request it in Review. Shows recording identifiers as evidence; supplies no field values. Live access, terms and coverage are not verified.{{else}}Mount an application key file to set it up. Nothing is sent without one.{{end}}</span></div>{{if acoustid}}<span class="tag tag-ok">Set up</span>{{else}}<span class="tag">Not set up</span>{{end}}</li>
-      <li><div><span class="name">Chinese text conversion and classical credits</span><span class="hint">Separate reviews support selected Chinese text conversions and classical credit decisions. Full provider coverage remains incomplete.</span></div><span class="tag">Partial</span></li>
-      <li><div><span class="name">Plex migration and playback</span><span class="hint">Keep production unchanged until history and playback checks pass.</span></div><span class="tag">Not tested</span></li>
+<section class="settings-part" aria-labelledby="integrations-title">
+  <h2 id="integrations-title">Services and what they receive</h2>
+  <p>A service gives possible values. It never approves a song.</p>
+  <ul class="services">
+    <li><b>MusicBrainz</b><div><p>Receives the title and the artists for a search. The answer is unapproved evidence only: it selects nothing and decides no edition.</p><p>Receives the identifiers of an imported file for a check. The check is evidence only. A separate action reviews the title of the release track.</p></div><span class="tag tag-ok">Automatic and on request</span></li>
+    <li><b>iTunes</b><div><p>Receives the title, the artists or the album. Gives possible matches. A match that you choose still needs your approval.</p></div><span class="tag tag-ok">Automatic and on request</span></li>
+    <li><b>AcoustID</b><div><p>{{if acoustid}}Receives an audio fingerprint and the length, for automatic matching, automatic approval and when you ask in Review. Gives recording identifiers as evidence and no field values. Live access, terms and coverage are not verified.{{else}}Mount an application key file to set it up. Nothing is sent without one.{{end}}</p></div>{{if acoustid}}<span class="tag tag-ok">Set up</span>{{else}}<span class="tag">Not set up</span>{{end}}</li>
+    <li><b>LRCLIB</b><div><p>A separate request shows metadata and if plain or timed lyrics exist. It gets no lyrics, and the rights to use content are not verified.</p></div><span class="tag">On request</span></li>
+    <li><b>Cover Art Archive</b><div><p>Gives one image that you select in Review, after you write down the evidence for the edition and the rights.</p></div><span class="tag">On request</span></li>
+    <li><b>QQ Music</b><div><p>Receives a search only after your consent. Gives unapproved candidates. Access and the rights to use content are not verified.</p></div><span class="tag">On request</span></li>
+    <li><b>NetEase Music</b><div><p>Not connected. It is planned for a later release.</p></div><span class="tag">Not connected</span></li>
+    <li><b>Lidarr</b><div><p>{{if .LidarrPrefix}}Configured, for review only. Separate notification secret: present. Fixed username: lidarr. Saved prefix for new reports: <span class="mono">{{.LidarrPrefix}}</span> → input root <span class="mono">{{.Input}}</span>.{{else}}Disabled. Separate notification secret: absent. Input prefix: absent.{{end}} Live emitted payload unverified. Reports never establish edition, identity or import completion. Existing reports keep their saved mapping after configuration changes.</p></div><span class="tag">{{if .LidarrPrefix}}Review only{{else}}Disabled{{end}}</span></li>
+  </ul>
+  <details class="panel-details" id="services-details"><summary>What is not complete or not tested</summary>
+    <ul class="services">
+      <li><b>Other metadata refresh</b><div><p>Some fields need provider access and exact-edition checks.</p></div><span class="tag">Incomplete</span></li>
+      <li><b>Chinese text conversion and classical credits</b><div><p>Separate reviews support selected Chinese text conversions and classical credit decisions. Full provider coverage remains incomplete.</p></div><span class="tag">Partial</span></li>
+      <li><b>Plex migration and playback</b><div><p>Keep production unchanged until history and playback checks pass.</p></div><span class="tag">Not tested</span></li>
     </ul>
-    <details class="panel-details"><summary>Details</summary><p class="section-note">LRCLIB lists plain and timed lyrics. The AcoustID key comes from a mounted file.</p></details>
-  </section>
-</div>
+  </details>
+</section>
+<section class="settings-part" aria-labelledby="access-title">
+  <h2 id="access-title">Administrator password</h2>
+  <p>Configured from a mounted file. The value is never displayed.</p>
+</section>
 {{end}}
+
+{{/* What a setting does, as an icon and words. */}}
+{{define "effect"}}<span class="effect{{if eq . "approves"}} effect-warn{{end}}">
+{{- if eq . "sends"}}{{template "icon" "sends"}}Sends data to other services
+{{- else if eq . "approves"}}{{template "icon" "warning"}}Can approve songs without you
+{{- else if eq . "keeps-approved"}}{{template "icon" "safe"}}Changes no approved song
+{{- else if eq . "keeps-copies"}}{{template "icon" "safe"}}Changes no present copy
+{{- else if eq . "pause"}}{{template "icon" "safe"}}Safe to pause
+{{- else}}{{template "icon" "lock"}}Fixed when the app starts
+{{- end}}</span>{{end}}
+
+{{/* The consent texts are the saved statements, word for word. */}}
+{{define "approval-settings"}}
+<section class="set set-warn" aria-labelledby="automation-title">
+  <h3 id="automation-title">Automatic approval</h3>
+  {{if .AutomationUnavailable}}<p class="alert alert-danger" role="alert">{{.AutomationError}}</p>{{else}}
+  <p class="set-now"><b>{{template "automation-mode" .Automation}}</b>{{template "effect" "approves"}}{{template "effect" "sends"}}</p>
+  {{if .AutomationError}}<p class="alert alert-danger" role="alert">{{.AutomationError}}</p>{{end}}
+  <p>{{if .Automation.Active}}The app approves and queues each song that passes all its rules.
+    {{- else if .Automation.DryRun}}The app tests each song in Review and saves the result. It approves nothing.
+    {{- else}}You approve each song.{{end}} <a href="/automation">{{if .Automation.Active}}See the results{{else}}See the test results{{end}}</a></p>
+  {{if .Automation.Revision}}<p class="hint">Saved {{.Automation.At.Format "2006-01-02 15:04 UTC"}}, policy revision {{.Automation.Revision}}, rules version {{.Automation.Rules}}.</p>{{end}}
+  <form method="post" action="/settings/automation" class="set-way">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="automation_revision" value="{{.Automation.Revision}}">
+    <input type="hidden" name="automation_rules" value="{{automationRules}}">
+    {{if or .Automation.DryRun .Automation.Active}}
+    <input type="hidden" name="mode" value="off">
+    <p id="approval-off-text">This stops new tests and approvals. Songs that are already queued continue.</p>
+    <button class="btn btn-secondary" aria-describedby="approval-off-text">{{if .Automation.DryRun}}Turn the test off{{else}}Turn automatic approval off{{end}}</button>
+    {{else}}
+    <input type="hidden" name="mode" value="dry-run">
+    <h4>Test only</h4>
+    <p id="approval-test-text">{{automationConsent}}</p>
+    <button class="btn btn-secondary" aria-describedby="approval-test-text">Start the test</button>
+    {{end}}
+  </form>
+  {{if not .Automation.Active}}
+  <form method="post" action="/settings/automation" class="set-way">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="automation_revision" value="{{.Automation.Revision}}">
+    <input type="hidden" name="automation_rules" value="{{automationRules}}">
+    <input type="hidden" name="mode" value="active">
+    <h4>On</h4>
+    <p id="approval-on-text">{{automationActiveConsent}}</p>
+    <button class="btn btn-warn" name="consent" value="yes" aria-describedby="approval-on-text">Let the app approve songs</button>
+  </form>
+  {{end}}
+  {{end}}
+</section>{{end}}
 
 {{/* Each item carries its hidden order field, so the form always submits the
 order on screen. With the script, the handle drags or, from the keyboard,
@@ -1258,6 +1324,9 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
   </div>
 </form>{{end}}{{end}}
 
+{{/* A saved order also changes its value in the map at the top. */}}
+{{define "priority-saved"}}{{template "priority" .}}{{if not .SettingsUnavailable}}<b id="priority-now" hx-swap-oob="true">{{.FirstSource}}</b><b id="priority-first" hx-swap-oob="true">{{.FirstSource}}</b>{{end}}{{end}}
+
 {{define "retry-wait"}}{{if eq .State "queued"}}{{with .Retry}}
 <p class="item-message">Automatic retry {{.Count}} of 3. Not before <time datetime="{{.Due.UTC.Format "2006-01-02T15:04:05.000Z"}}">{{.Due.UTC.Format "2006-01-02 15:04:05"}} UTC (Coordinated Universal Time)</time>. Cause: {{.Cause}}. Pause prevents starts.</p>
 {{end}}{{if and .Retry .Pending}}<p class="item-message">A publication journal is pending. Cancellation is not available; recovery must finish first.</p>{{end}}{{end}}{{end}}
@@ -1282,34 +1351,34 @@ Only a rejected order (400) returns the saved list; other errors keep the page. 
 </section>
 {{- end}}{{end}}
 
-{{define "automation-mode"}}{{if .Active}}Active{{else if .DryRun}}Dry-run{{else if eq .Mode "dry-run"}}Dry-run stopped: the rules changed, so start it again to confirm{{else if eq .Mode "active"}}Active mode stopped: the rules changed, so confirm again{{else}}Off{{end}}{{end}}
+{{define "automation-mode"}}{{approvalMode .}}{{if and (eq .Mode "dry-run") (not .DryRun)}}: the rules changed, so start it again to confirm{{else if and (eq .Mode "active") (not .Active)}}: the rules changed, so confirm again{{end}}{{end}}
 
 {{define "automation-dry-run"}}
 <section aria-labelledby="dry-run-summary-title">
   <h2 id="dry-run-summary-title">Last evaluated outcomes</h2>
-  <p class="section-note">Mode: <strong>{{template "automation-mode" .DryRun.Policy}}</strong>{{if .DryRun.Policy.Revision}} (policy revision {{.DryRun.Policy.Revision}}){{end}}. {{if .DryRun.Policy.Active}}These are active intake evaluations. Eligible jobs may be approved and queued. The release group must match MusicBrainz.{{else}}These are saved dry-run results, which approve, queue and publish nothing.{{end}} <a href="/settings#automation-title">Change the mode in Settings</a>.</p>
-  <p class="section-note">Saved results reflect conditions at the time of evaluation. They do not show current eligibility. Unevaluated and oversized job counts cover all jobs. Other counts cover this page.</p>
+  <p class="section-note">Mode: <strong>{{template "automation-mode" .DryRun.Policy}}</strong>{{if .DryRun.Policy.Revision}} (policy revision {{.DryRun.Policy.Revision}}){{end}}. {{if .DryRun.Policy.Active}}These are the results of automatic approval. Songs that pass may be approved and queued. The release group must match MusicBrainz.{{else}}These are saved test results, which approve, queue and publish nothing.{{end}} <a href="/settings#automation-title">Change the mode in Settings</a>.</p>
+  <p class="section-note">Saved results reflect conditions at the time of evaluation. They do not show current eligibility. The numbers of songs without a test and of songs that are too large cover all songs. Other counts cover this page.</p>
   <dl class="panel facts">
     <div><dt>Would approve at last evaluation</dt><dd>{{.DryRun.Approve}}</dd></div>
     <div><dt>Stale</dt><dd>{{.DryRun.Stale}}</dd></div>
-    <div><dt>Review jobs not evaluated yet</dt><dd>{{.DryRun.Pending}}</dd></div>
+    <div><dt>Songs in Review without a test</dt><dd>{{.DryRun.Pending}}</dd></div>
     <div><dt>Could not be evaluated</dt><dd>{{.DryRun.Unreadable}}</dd></div>
-    <div><dt>Jobs too large to evaluate</dt><dd>{{.DryRun.TooLarge}}</dd></div>
+    <div><dt>Songs too large to evaluate</dt><dd>{{.DryRun.TooLarge}}</dd></div>
   </dl>
   <div class="table-responsive"><table class="table table-sm" aria-labelledby="dry-run-wait-title">
-    <caption id="dry-run-wait-title">Jobs that would wait at last evaluation, by failed rule</caption>
+    <caption id="dry-run-wait-title">Songs that would wait at last evaluation, by failed rule</caption>
     <thead><tr><th scope="col">Rule</th><th scope="col">Would wait</th></tr></thead>
     <tbody>{{range .DryRun.Waiting}}<tr><td>{{.Rule}}</td><td>{{.Count}}</td></tr>{{end}}</tbody>
   </table></div>
 </section>
 <section aria-labelledby="dry-run-results-title">
   <h2 id="dry-run-results-title">Results</h2>
-  {{if not .DryRun.Runs}}<p class="section-note">{{if .DryRun.After}}No further results.{{else}}{{if .DryRun.Policy.Active}}No active intake result is recorded.{{else}}No dry-run result is recorded.{{end}}{{end}}</p>{{else}}
+  {{if not .DryRun.Runs}}<p class="section-note">{{if .DryRun.After}}No further results.{{else}}{{if .DryRun.Policy.Active}}No result is recorded.{{else}}No test result is recorded.{{end}}{{end}}</p>{{else}}
   <div class="table-responsive"><table class="table table-sm">
-    <thead><tr><th scope="col">Job</th><th scope="col">Outcome</th><th scope="col">Rules</th></tr></thead>
+    <thead><tr><th scope="col">Song</th><th scope="col">Outcome</th><th scope="col">Rules</th></tr></thead>
     <tbody>{{range .DryRun.Runs}}
     <tr>
-      <td><a href="{{jobURL .Job}}">Job {{.Job}}</a> · <a href="/history?id={{.Job}}">History</a><br><span class="path">{{.Source}}</span><br>Evaluated {{.At.Format "2006-01-02 15:04 UTC"}}</td>
+      <td><a href="{{jobURL .Job}}">Song {{.Job}}</a> · <a href="/history?id={{.Job}}">History</a><br><span class="path">{{.Source}}</span><br>Evaluated {{.At.Format "2006-01-02 15:04 UTC"}}</td>
       <td>{{if eq .JobRevision -1}}<strong>Could not be evaluated</strong>. It stays in Review.{{else if .Stale}}<strong>Stale</strong>. {{.Stale}}{{else if eq .Outcome "approve"}}<strong>Would approve at last evaluation</strong>{{else}}<strong>Would wait at last evaluation</strong>{{end}}</td>
       <td><ul class="list-unstyled mb-0">{{range .Results}}<li>{{if .Pass}}Pass{{else}}<strong>Fail</strong>{{end}}: {{.Rule}}: {{.Reason}}</li>{{end}}</ul></td>
     </tr>{{end}}</tbody>
@@ -2155,6 +2224,9 @@ changes nothing; approval applies exactly the previewed values. */}}
 {{- else if eq . "chevron"}}<path d="M6.5 4l4 4-4 4"/>
 {{- else if eq . "grip"}}<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01"/>
 {{- else if eq . "check"}}<circle cx="8" cy="8" r="6.25"/><path d="M5.5 8.2l1.7 1.7 3.3-3.6"/>
+{{- else if eq . "sends"}}<path d="M6.5 3.25H4c-.7 0-1.25.55-1.25 1.25V12c0 .7.55 1.25 1.25 1.25h7.5c.7 0 1.25-.55 1.25-1.25V9.5M9.25 2.75h4v4M13 3L7.5 8.5"/>
+{{- else if eq . "safe"}}<path d="M8 1.75l5.25 2v4c0 3.2-2.2 5.4-5.25 6.5-3.05-1.1-5.25-3.3-5.25-6.5v-4z"/><path d="M5.75 8l1.6 1.6 2.9-3.1"/>
+{{- else if eq . "lock"}}<rect x="3.25" y="7" width="9.5" height="6.75" rx="1.5"/><path d="M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2"/>
 {{- else if eq . "warning"}}<path d="M7.13 2.75a1 1 0 0 1 1.74 0l5.2 9.25a1 1 0 0 1-.87 1.5H2.8a1 1 0 0 1-.87-1.5z"/><path d="M8 6.5v2.75M8 11.25v.01"/>
 {{- else}}<circle cx="8" cy="8" r="6.25"/><path d="M8 7.5v3.25M8 5.25v.01"/>
 {{- end}}</svg>

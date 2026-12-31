@@ -135,7 +135,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 		if !ok {
 			t.Fatalf("job %d is missing", j.ID)
 		}
-		if got, want := strings.Contains(row, "Output for this song: "+profileSummary(6)), j.State == "queued" && j.Profile == 6; got != want {
+		if got, want := strings.Contains(row, "Format of this song: "+profileSummary(6)), j.State == "queued" && j.Profile == 6; got != want {
 			t.Fatalf("job %d queued profile visibility = %t, want %t", j.ID, got, want)
 		}
 		// The oracle uses the original full Job conditions, not jobRow.
@@ -159,7 +159,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 		if state == "" {
 			state = j.State
 		}
-		for _, value := range []string{label.Title, label.Artists, label.Album, j.Source, state + ": "} {
+		for _, value := range []string{label.Title, label.Artists, label.Album, j.Source, state} {
 			if !strings.Contains(row, html.EscapeString(value)) {
 				t.Fatalf("job %d lost display value %q", j.ID, value)
 			}
@@ -364,8 +364,8 @@ INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Re
 	if context.Code != http.StatusOK || !strings.Contains(body, `id="job-2"`) || !strings.Contains(body, `id="job-4"`) || !strings.Contains(body, `id="job-102"`) || strings.Contains(body, `id="job-104"`) || !strings.Contains(body, `&amp;at=102`) {
 		t.Fatal("approval context lost target, surrounding groups, or stable cursor", context.Code)
 	}
-	if strings.Count(body, "Skip discards unapproved genre observations.") != 1 {
-		t.Fatal("skip warning must appear once for the affected group")
+	if n := strings.Count(body, "Skip discards unapproved genre observations."); n == 0 || n != strings.Count(body, `-skip"`) {
+		t.Fatal("each Skip must have its warning, and no other action")
 	}
 	if _, err = db.Exec(`UPDATE jobs SET body=json_set(body,'$.State','review') WHERE id=4`); err != nil {
 		t.Fatal(err)
@@ -519,5 +519,77 @@ func TestJobsFilteredActionReceipt(t *testing.T) {
 		} else if i := strings.Index(body, `id="job-1"`); i < 0 || strings.Index(body, step.want) < i {
 			t.Error("no receipt at the search result after", step.action)
 		}
+	}
+}
+
+// Each song shows one next action. It never is an approval or a loss, and every
+// other action stays behind Details and actions.
+func TestSongShowsOneNextAction(t *testing.T) {
+	m := flow.Metadata{Tags: map[string][]string{"TITLE": {"Invented song"}}}
+	job := func(state string, edit func(*flow.Job)) flow.Job {
+		j := flow.Job{ID: 7, State: state, Source: "a.flac", SourceHash: "h", Proposed: m}
+		if edit != nil {
+			edit(&j)
+		}
+		return j
+	}
+	approved := func(j *flow.Job) { j.Approved, j.ApprovedSourceHash = &m, "h" }
+	pending := func(j *flow.Job) { approved(j); j.Pending = &flow.Journal{} }
+	for _, tc := range []struct {
+		name          string
+		job           flow.Job
+		state, reason string
+		match, want   string
+	}{
+		{"searching", job("review", nil), flow.StateSearching, "", "pending", ""},
+		{"ready", job("review", nil), "review", flow.ReasonReady, "matched", "review"},
+		{"differs", job("review", nil), "review", flow.ReasonDiffers, "matched", "review"},
+		{"by hand", job("review", nil), "review", flow.ReasonManual, "exhausted", "review"},
+		{"stopped", job("review", nil), "review", flow.ReasonStopped, "interrupted", "review"},
+		{"active", job("active", approved), "active", "", "", ""},
+		{"queued", job("queued", approved), "queued", "", "", "cancel"},
+		{"queued with a journal", job("queued", pending), "queued", "", "", ""},
+		{"published", job("published", approved), "published", "", "", ""},
+		{"failed", job("failed", approved), "failed", "", "", "retry"},
+		{"failed without an approval", job("failed", nil), "failed", "", "", ""},
+		{"held", job("held", approved), "held", "", "", "outputs"},
+		{"held with a journal", job("held", pending), "held", "", "", "retry"},
+		{"too large", job("held", func(j *flow.Job) { approved(j); j.CapacityHold = true }), "held", "", "", "capacity-hold"},
+		{"skipped", job("skipped", nil), "skipped", "", "", "return"},
+		{"replaced", job("replaced", approved), "replaced", "", "", ""},
+	} {
+		row := compactJob(tc.job, 0)
+		row.State, row.Reason, row.MatchState = tc.state, tc.reason, tc.match
+		v := newSongView(Page{}, row)
+		got := ""
+		if v.Next != nil {
+			got = v.Next.Action
+		}
+		if got != tc.want {
+			t.Errorf("%s: next action %q, want %q", tc.name, got, tc.want)
+		}
+		all := row.actions()
+		if n := len(v.More) + min(1, len(got)); n != len(all) {
+			t.Errorf("%s: the row has %d of %d actions", tc.name, n, len(all))
+		}
+		if row.Why() == "" && !row.ShowMessage {
+			t.Errorf("%s: no reason", tc.name)
+		}
+	}
+}
+
+// The latest problem of the scan stands one time: in the list of refused files,
+// or in the status when the page does not have that list.
+func TestScanProblemStandsOneTime(t *testing.T) {
+	p := Page{Refusals: []flow.ScanRefusal{{Path: "a \"b\".flac", Reason: "too short"}}}
+	p.JobsProgress.Discovery.Problem = `"a \"b\".flac": too short`
+	if !p.ProblemListed() {
+		t.Error("the listed problem stands two times")
+	}
+	other, filtered := p, p
+	other.JobsProgress.Discovery.Problem = `"c.flac": too short`
+	filtered.JobFilter.State = "failed"
+	if other.ProblemListed() || filtered.ProblemListed() {
+		t.Error("a problem without a list is hidden")
 	}
 }

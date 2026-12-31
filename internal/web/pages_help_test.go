@@ -172,7 +172,7 @@ func TestStoppedIntakeModeIsTheSameOnBothPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/settings", "/automation"} {
-		if body := f.request("GET", path, "", "").Body.String(); !strings.Contains(body, "Dry-run stopped: the rules changed") {
+		if body := f.request("GET", path, "", "").Body.String(); !strings.Contains(body, "Test stopped: the rules changed") {
 			t.Errorf("%s hides that the dry-run stopped", path)
 		}
 	}

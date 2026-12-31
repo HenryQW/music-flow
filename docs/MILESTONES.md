@@ -639,3 +639,12 @@ While the numbers were read again every two seconds, a loop that only saves song
 The old addresses stay valid. Repair collects the places for rare problems.
 A browser check with synthetic songs covered 1440, 390 and 320 pixels, text at 200 percent, keyboard, focus after a refresh, reduced motion and contrast.
 NOT CHECKED: Assistive technology, browsers other than Chromium, and a real library.
+
+## Path of each song, and Settings along the path
+
+VERIFIED: Each song in Songs shows its place on the path, the reason and one next action. The other actions stand behind one line, with the same addresses and forms.
+Settings follows the path and shows each present value first, with a sign for a setting that sends data out or can approve songs. No rule, default or consent text changed.
+Tests cover the next action for each state and reason, that no action gets lost, that a scan problem stands one time, and the values at the top of Settings.
+With 20,000 synthetic songs in a container, Songs took about 70 ms and Settings about 18 ms, the same as before within the noise of the measurement.
+A browser check with synthetic songs covered 1440, 1024, 768, 390 and 320 pixels, text at 200 percent, keyboard, focus and open details after a refresh, a changed source order, reduced motion and contrast.
+NOT CHECKED: Assistive technology, browsers other than Chromium, a real touch screen, and a real library.
