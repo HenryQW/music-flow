@@ -73,13 +73,14 @@ func TestScanStagingAdvisoryAfterRestart(t *testing.T) {
 	if signed.Code != http.StatusSeeOther {
 		t.Fatal("login failed", signed.Code)
 	}
-	jobs := request("GET", "/jobs", nil, signed.Result().Cookies())
-	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(jobs.Body.String())
+	overview := request("GET", "/", nil, signed.Result().Cookies())
+	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(overview.Body.String())
 	if len(csrf) != 2 {
-		t.Fatal("jobs token missing")
+		t.Fatal("overview token missing")
 	}
+	repair := request("GET", "/repair", nil, signed.Result().Cookies())
 	for _, text := range []string{"Private staging check", "1 work entry", "1 publication entry", "Ownership unknown", "Stop the service before inspection", "Keep publication staging files"} {
-		if !strings.Contains(jobs.Body.String(), text) {
+		if !strings.Contains(repair.Body.String(), text) {
 			t.Fatalf("missing %q", text)
 		}
 	}
@@ -94,8 +95,8 @@ func TestScanStagingAdvisoryAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	jobs = request("GET", "/jobs", nil, signed.Result().Cookies())
-	if !strings.Contains(jobs.Body.String(), "3 work entries") {
+	repair = request("GET", "/repair", nil, signed.Result().Cookies())
+	if !strings.Contains(repair.Body.String(), "3 work entries") {
 		t.Fatal("lookup and fingerprint copies were not reported")
 	}
 	for _, name := range []string{"lookup-possible", "fingerprint-possible"} {
@@ -106,15 +107,15 @@ func TestScanStagingAdvisoryAfterRestart(t *testing.T) {
 	if err := os.Rename(stage, filepath.Join(filepath.Dir(stage), "renamed-leftover")); err != nil {
 		t.Fatal(err)
 	}
-	jobs = request("GET", "/jobs", nil, signed.Result().Cookies())
-	if !strings.Contains(jobs.Body.String(), "1 publication entry") || !strings.Contains(jobs.Body.String(), "Stop the service before inspection") {
+	repair = request("GET", "/repair", nil, signed.Result().Cookies())
+	if !strings.Contains(repair.Body.String(), "1 publication entry") || !strings.Contains(repair.Body.String(), "Stop the service before inspection") {
 		t.Fatal("publication-only staging needs safe inspection guidance")
 	}
 	if err := os.Rename(publication, filepath.Join(filepath.Dir(stage), "renamed-publication")); err != nil {
 		t.Fatal(err)
 	}
-	jobs = request("GET", "/jobs", nil, signed.Result().Cookies())
-	if strings.Contains(jobs.Body.String(), "Private staging check") || strings.Contains(jobs.Body.String(), "Stop the service before inspection") {
+	repair = request("GET", "/repair", nil, signed.Result().Cookies())
+	if strings.Contains(repair.Body.String(), "Private staging check") || strings.Contains(repair.Body.String(), "Stop the service before inspection") {
 		t.Fatal("zero matches should not suggest inspection")
 	}
 	if err := os.Rename(filepath.Join(filepath.Dir(stage), "renamed-publication"), publication); err != nil {
@@ -130,9 +131,9 @@ func TestScanStagingAdvisoryAfterRestart(t *testing.T) {
 	if err := os.Symlink(input, staging); err != nil {
 		t.Fatal(err)
 	}
-	jobs = request("GET", "/jobs", nil, signed.Result().Cookies())
-	if jobs.Code != http.StatusOK || !strings.Contains(jobs.Body.String(), "Private staging check incomplete") {
-		t.Fatal("incomplete check not shown", jobs.Code)
+	repair = request("GET", "/repair", nil, signed.Result().Cookies())
+	if repair.Code != http.StatusOK || !strings.Contains(repair.Body.String(), "Private staging check incomplete") {
+		t.Fatal("incomplete check not shown", repair.Code)
 	}
 	if err := os.Remove(staging); err != nil {
 		t.Fatal(err)
@@ -151,10 +152,12 @@ func TestScanStagingAdvisoryAfterRestart(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	jobs = request("GET", "/jobs", nil, signed.Result().Cookies())
-	for _, text := range []string{"Cannot read jobs", "1 immediate scan-*, check-*, lookup-* or fingerprint-* names", "1 job-* name", "Do not remove publication staging", "incomplete: false", "ownership is unknown", "No matching names do not prove staging is clear"} {
-		if jobs.Code != http.StatusInternalServerError || !strings.Contains(jobs.Body.String(), text) {
-			t.Fatalf("database error response: status=%d missing %q: %s", jobs.Code, text, jobs.Body.String())
+	for _, path := range []string{"/", "/jobs"} {
+		failed := request("GET", path, nil, signed.Result().Cookies())
+		for _, text := range []string{"Cannot read jobs", "1 immediate scan-*, check-*, lookup-* or fingerprint-* names", "1 job-* name", "Do not remove publication staging", "incomplete: false", "ownership is unknown", "No matching names do not prove staging is clear"} {
+			if failed.Code != http.StatusInternalServerError || !strings.Contains(failed.Body.String(), text) {
+				t.Fatalf("%s: database error response: status=%d missing %q: %s", path, failed.Code, text, failed.Body.String())
+			}
 		}
 	}
 	pathAction := request("POST", "/notifications/lidarr/action", url.Values{"csrf": {csrf[1]}, "id": {"1"}, "revision": {"1"}, "action": {"retry"}}, signed.Result().Cookies())
@@ -180,9 +183,9 @@ func TestScanStagingAdvisoryAfterRestart(t *testing.T) {
 	if err := os.Symlink(input, staging); err != nil {
 		t.Fatal(err)
 	}
-	jobs = request("GET", "/jobs", nil, signed.Result().Cookies())
-	if jobs.Code != http.StatusInternalServerError || !strings.Contains(jobs.Body.String(), "incomplete: true") {
-		t.Fatalf("incomplete check not shown with database error: status=%d body=%s", jobs.Code, jobs.Body.String())
+	repair = request("GET", "/jobs", nil, signed.Result().Cookies())
+	if repair.Code != http.StatusInternalServerError || !strings.Contains(repair.Body.String(), "incomplete: true") {
+		t.Fatalf("incomplete check not shown with database error: status=%d body=%s", repair.Code, repair.Body.String())
 	}
 	if w := request("GET", "/jobs", nil, nil); w.Code != http.StatusSeeOther || strings.Contains(w.Body.String(), "staging") {
 		t.Fatal("unauthenticated error exposed staging", w.Code)

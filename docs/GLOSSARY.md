@@ -162,3 +162,31 @@ _Avoid_: Metadata refresh, which asks a provider
 **Storefront**:
 A provider's country-specific catalogue, not a statement of a song's or text field's language.
 _Avoid_: Song language
+
+## Word on the page
+
+The pages use a plain word where the exact term above does not help the reader. Documents, code and saved data keep the exact term.
+
+| Term in documents and code | Word on the page |
+| --- | --- |
+| Track or job, as one entry of the library | Song |
+| Jobs, the page | Songs |
+| Releases, the page | Albums; one edition stays "Release" with its number |
+| Input discovery | Scan |
+| Input folder | Source folder |
+| Processing, active | Working |
+| Queued or active work | In work or queued |
+| Track that automatic matching still checks | Searching |
+| Review hold | Needs review |
+| Safety hold, held | On hold |
+| Matched recording awaiting processing approval | Ready to approve |
+| Match warning | Match differs |
+| Interrupted search | Search stopped |
+| Complete first-approval review, saved | Saved for the batch selection |
+| Output profile | Format of new copies |
+| Audio preparation, validation | Convert and check |
+| Published copy | Song in the library |
+| Pending publication journal | New publications wait, with the reason |
+| Private staging | Private work files |
+
+Review and Settings still use some of the exact terms.

@@ -629,3 +629,13 @@ The combined checkout passed the full offline Go suite and static analysis.
 Independent review corrections, focused race checks and a synthetic browser check passed.
 See [the complete boundaries, validation and remaining first-release gaps](GENRE-CORRECTION.md).
 NOT CHECKED: Full-suite race checks, assistive technology, player, real-media and production acceptance.
+
+## Overview, navigation and state colours
+
+VERIFIED: The first page shows all songs in five steps. One classification of the saved songs gives the numbers of the map, the lists behind them, the reasons in Review and the number in the navigation.
+Tests compare each number with its list, with automatic matching on and off, and during changes from a second writer.
+With 20,000 synthetic songs, one read of all numbers took about 50 ms in a container with 4 processors; a list with its numbers took about 52 ms and a text search about 160 ms. A state together with a text reads only the songs of that state (Failed: about 75 ms), and the number at Review on the other pages takes about 17 ms.
+While the numbers were read again every two seconds, a loop that only saves songs made 438 saves in a second instead of 455. An open Overview reads them at most every five seconds.
+The old addresses stay valid. Repair collects the places for rare problems.
+A browser check with synthetic songs covered 1440, 390 and 320 pixels, text at 200 percent, keyboard, focus after a refresh, reduced motion and contrast.
+NOT CHECKED: Assistive technology, browsers other than Chromium, and a real library.

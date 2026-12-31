@@ -93,7 +93,7 @@ func readCapacityHold(q holdQuery, id int64) (CapacityHoldReview, string, error)
 		FROM edition_capacity_holds h JOIN jobs j ON j.id=h.job WHERE j.id=?`,
 		MaxInitialRecordBytes, MaxInitialRecordBytes, id).Scan(&raw, &source, &hash, &cause, &lastEvent)
 	if errors.Is(err, sql.ErrNoRows) {
-		return review, "", CapacityHoldRefusal{Reason: "this job has no capacity hold to release; reload Jobs"}
+		return review, "", CapacityHoldRefusal{Reason: "this job has no capacity hold to release; reload Songs"}
 	}
 	if err != nil {
 		return review, "", err

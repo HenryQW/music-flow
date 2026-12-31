@@ -75,7 +75,7 @@ func TestJobsRetriesAllFailedTracks(t *testing.T) {
 		t.Fatal("sign-in failed")
 	}
 	page = request("GET", "/jobs", nil).Body.String()
-	if !strings.Contains(page, "Failed tracks: 2.") || !strings.Contains(page, `action="/jobs/retry-failed"`) || !strings.Contains(page, "Play the source file") {
+	if !strings.Contains(page, "Failed songs: 2.") || !strings.Contains(page, `action="/jobs/retry-failed"`) || !strings.Contains(page, "Play the source file") {
 		t.Fatal("Jobs does not offer the retry or does not explain the failure")
 	}
 	if w := request("POST", "/jobs/retry-failed", url.Values{"csrf": {"wrong"}}); w.Code != 403 {
@@ -100,7 +100,7 @@ func TestJobsRetriesAllFailedTracks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, want := range []string{"Queued again with the saved approval: 2.", "No failed track needs a retry."} {
+	for _, want := range []string{"Queued again with the saved approval: 2.", "No failed song needs a retry."} {
 		w := request("POST", "/jobs/retry-failed", form)
 		location, err := w.Result().Location()
 		if w.Code != 303 || err != nil || !strings.Contains(location.Query().Get("notice"), want) {

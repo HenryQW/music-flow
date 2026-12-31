@@ -252,9 +252,9 @@ func TestReviewFormKeepsNoteQueryAndCandidateIdentity(t *testing.T) {
 	if w := request("POST", "/login", url.Values{"password": {"synthetic-password-for-tests"}, "csrf": {csrfPattern.FindStringSubmatch(page)[1]}}); w.Code != 303 {
 		t.Fatal("sign-in failed")
 	}
-	discoveryPage := request("GET", "/jobs", nil).Body.String()
-	if !strings.Contains(discoveryPage, "Scan: not started") || !strings.Contains(discoveryPage, "Confirm the import has finished before approval") {
-		t.Fatal("Jobs does not show discovery and import state")
+	discoveryPage := request("GET", "/", nil).Body.String()
+	if !strings.Contains(discoveryPage, "Scan: not started") || !strings.Contains(discoveryPage, "Confirm that the import has finished before approval") {
+		t.Fatal("Overview does not show discovery and import state")
 	}
 	csrf := csrfPattern.FindStringSubmatch(discoveryPage)[1]
 	// Discovery needs no completed-import claim; approval needs its own.
@@ -1333,7 +1333,7 @@ func TestReleaseAssociationNeedsConsent(t *testing.T) {
 		t.Fatal("sign-in failed")
 	}
 	page = request("GET", "/releases", nil).Body.String()
-	if !strings.Contains(page, `value="1" id="choose-1">`) || !strings.Contains(page, `value="2" id="choose-2">`) || strings.Contains(page, "checked") {
+	if !strings.Contains(page, `value="1" id="choose-1">`) || !strings.Contains(page, `value="2" id="choose-2">`) || regexp.MustCompile(`<input[^>]*\schecked`).MatchString(page) {
 		t.Fatal("tracks not offered, or a track was preselected")
 	}
 	csrf := csrfPattern.FindStringSubmatch(page)[1]

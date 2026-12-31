@@ -382,6 +382,46 @@ func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, e
 	return 0, rows.Err()
 }
 
+// waitingReviews selects the validated cache entries of the tracks in Review.
+func waitingReviews(enabled bool) string {
+	// REPLACE can implicitly delete a different source-conflicting job without
+	// firing its delete trigger. Only current job keys count or appear on a page.
+	waiting := ` FROM review_list r JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_projection p ON p.job=r.job LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IN (1,2)`
+	if enabled {
+		waiting += ` AND (r.waiting=2 OR COALESCE(p.eligible,0)=0 OR (a.token=p.token AND (a.status IN ('matched','exhausted','kept') OR a.stopped=1)))`
+	}
+	return waiting
+}
+
+// ReviewTotal returns the number of tracks in Review for the navigation. It is
+// SongCounts().Review, without the time for the reasons.
+func (s *Store) ReviewTotal() (int, error) {
+	busy, err := s.refreshReviewList()
+	if err != nil {
+		return 0, err
+	}
+	total, unread := 0, busy
+	if !busy {
+		total, unread, err = s.cachedReviewTotal()
+	}
+	if err != nil || !unread {
+		return total, err
+	}
+	counts, err := s.SongCounts() // It decodes the records that the cache does not have.
+	return counts.Review, err
+}
+
+func (s *Store) cachedReviewTotal() (total int, unread bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	enabled, err := autoMatchEnabledQuery(s.db)
+	if err != nil {
+		return 0, false, err
+	}
+	err = s.db.QueryRow(`SELECT count(*), EXISTS(SELECT 1 FROM review_list u JOIN jobs k ON k.id=u.job WHERE u.waiting IS NULL)`+waitingReviews(enabled)).Scan(&total, &unread)
+	return total, unread, err
+}
+
 // VisitReviewPage visits up to 100 tracks awaiting review, newest first. A zero
 // cursor starts at the newest track. The next cursor is the first omitted row key.
 // The caller must discard visited rows on failure and must not call Store methods.
@@ -506,12 +546,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 	if err := rows.Close(); err != nil {
 		return 0, 0, 0, 0, err
 	}
-	// REPLACE can implicitly delete a different source-conflicting job without
-	// firing its delete trigger. Only current job keys count or appear on a page.
-	waiting := ` FROM review_list r JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_projection p ON p.job=r.job LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IN (1,2)`
-	if enabled {
-		waiting += ` AND (r.waiting=2 OR COALESCE(p.eligible,0)=0 OR (a.token=p.token AND (a.status IN ('matched','exhausted','kept') OR a.stopped=1)))`
-	}
+	waiting := waitingReviews(enabled)
 	const warns = `(COALESCE(r.warning,'')<>'' OR r.job IN (SELECT value FROM json_each(?)))`
 	ids, err := json.Marshal(unreadWarned)
 	if err != nil {

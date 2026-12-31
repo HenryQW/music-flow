@@ -100,7 +100,7 @@ func (s *Server) lidarrNotification(w http.ResponseWriter, r *http.Request) {
 	if e = s.store.RecordLidarr(report, s.lidarr.prefix); e != nil {
 		// Do not echo database text or request data. Jobs exposes capacity and
 		// protected dismiss controls; the sender must retry a failed delivery.
-		http.Error(w, "Notification was not saved. Check storage and the path report limit in Jobs before retrying.", http.StatusServiceUnavailable)
+		http.Error(w, "Notification was not saved. Check storage and the path report limit in Songs before retrying.", http.StatusServiceUnavailable)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

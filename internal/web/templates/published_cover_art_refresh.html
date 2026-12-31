@@ -2,7 +2,7 @@
 <section class="panel" id="cover-art-refresh" aria-labelledby="cover-art-refresh-heading">
 <h2 id="cover-art-refresh-heading">Cover Art Archive refresh</h2>
 <p>Preview the saved image from the same release again.</p>
-<p>Saving changes only the approved artwork. Use Rebuild in Jobs to queue a new listening copy.</p>
+<p>Saving changes only the approved artwork. Use Rebuild in Songs to queue a new listening copy.</p>
 {{if .Job.PublishedCoverArtRefreshable}}
 <form method="post" action="/refresh/cover-art/preview" aria-labelledby="cover-art-refresh-heading">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">

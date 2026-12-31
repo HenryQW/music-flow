@@ -7,7 +7,7 @@ import (
 	"slices"
 )
 
-// recoverProviderCooldown handles recovery from the Jobs hold notice. It
+// recoverProviderCooldown handles recovery from the Repair page. It
 // changes only the saved cooldown and sends no provider request.
 func (s *Server) recoverProviderCooldown(w http.ResponseWriter, r *http.Request, csrf string) {
 	var err error
@@ -17,17 +17,17 @@ func (s *Server) recoverProviderCooldown(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	if err == nil && (!r.PostForm.Has("provider") || !r.PostForm.Has("observed")) {
-		err = errors.New("reload Jobs and choose one listed provider; nothing was changed")
+		err = errors.New("reload Repair and choose one listed provider; nothing was changed")
 	}
 	notice := ""
 	if err == nil {
 		notice, err = s.store.RecoverProviderCooldown(r.PostForm.Get("provider"), r.PostForm.Get("observed"), true)
 	}
 	if err != nil {
-		p, _ := s.jobPage(csrf, 0)
+		p := s.repairPage(csrf)
 		p.Error = err.Error()
 		s.render(w, p, http.StatusBadRequest, "")
 		return
 	}
-	http.Redirect(w, r, "/jobs?notice="+url.QueryEscape(notice), http.StatusSeeOther)
+	http.Redirect(w, r, "/repair?notice="+url.QueryEscape(notice), http.StatusSeeOther)
 }

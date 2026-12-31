@@ -1,0 +1,158 @@
+{{define "overview"}}
+<div id="overview-live">{{template "overview-body" .}}</div>
+{{template "signs" .}}
+{{end}}
+
+{{define "overview-live"}}<div id="overview-live">{{template "overview-body" .}}</div>{{end}}
+
+{{define "overview-body"}}{{$o := .Overview}}{{$first := not (or .Counts.Total $o.Refused)}}
+<section class="panel map" aria-labelledby="map-title">
+  <div class="map-head">
+    <div>
+      {{- if $first}}
+      <h2 id="map-title">Put music into the source folder, then scan it</h2>
+      <p>Music Flow makes a checked listening copy of each song that you approve. The source files stay unchanged. These are the five steps and their present settings.</p>
+      {{- else}}
+      <h2 id="map-title">Where your songs are now</h2>
+      <p>Each song goes through these steps in order. Select a number to see its songs.</p>
+      {{- end}}
+    </div>
+    <a class="topbar-meta" href="/settings" id="worker-status">{{if .Settings.Paused}}{{template "status-icon" "held"}}Worker paused{{else}}{{template "status-icon" "active"}}Worker running{{end}}</a>
+  </div>
+  <ol class="flow">
+    {{- range $i, $s := $o.Steps}}
+    <li class="step{{with .Class}} step-{{.}}{{end}}{{if .Cut}} step-cut{{end}}">
+      <span class="node">{{template "icon" .Icon}}</span>
+      {{if .Link}}<a class="step-main" id="map-step-{{position $i}}" href="{{.Link}}">{{else}}<div class="step-main">{{end}}
+        <span class="step-name">{{with .Number}}<span class="step-number">{{.}}</span>{{end}} <span>{{.Name}}</span></span>
+        <span class="step-say">{{if .Last}}{{.Text}}{{with .Strong}} <b>{{.}}</b>{{end}}{{else}}{{with .Strong}}<b>{{.}}</b> {{end}}{{.Text}}{{end}}</span>
+      {{if .Link}}</a>{{else}}</div>{{end}}
+      {{- with .Stops}}
+      <ul class="stops" aria-label="{{if $first}}Settings of {{$s.Name}}{{else}}Groups at {{$s.Name}}{{end}}">
+        {{- range .}}
+        <li><a id="{{.ID}}" href="{{.Link}}">{{template "sign" .Icon}}<span>{{.Text}}</span></a></li>
+        {{- end}}
+      </ul>
+      {{- end}}
+    </li>
+    {{- end}}
+  </ol>
+  <div class="map-foot">
+    {{- if $first}}
+    <p>The app also scans at startup and every five minutes.</p>
+    {{- else}}
+    <p>{{$c := .Counts.States}}All {{.Counts.Total}} {{if eq .Counts.Total 1}}song{{else}}songs{{end}}: {{index $c "searching"}} in search, {{index $c "review"}} in review, {{sum (index $c "active") (index $c "queued")}} in work or queued, {{index $c "published"}} published, {{index $c "failed"}} failed, {{index $c "held"}} on hold
+      {{- range $o.Rest}}, <a id="{{.ID}}" href="{{.Link}}">{{.Text}}</a>{{end}}
+      {{- with $o.Unreadable}}, {{.}} with a saved record that the app cannot read{{end}}.</p>
+    {{- end}}
+    <div class="form-actions">
+      <form method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="overview">{{if .Settings.Paused}}<button id="map-resume" class="btn btn-secondary" name="worker" value="resume">Resume the worker</button>{{else if not $first}}<button id="map-pause" class="btn btn-secondary" name="worker" value="pause">Pause the worker</button>{{end}}</form>
+      <form method="post" action="/scan"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="map-scan" class="btn {{if $first}}btn-primary{{else}}btn-secondary{{end}}" data-busy="Scanning…">{{if $first}}Scan the source folder{{else}}Scan now{{end}}</button></form>
+    </div>
+  </div>
+</section>
+{{if not $first}}{{template "needs-you" .}}{{else if .ProviderHolds}}{{template "provider-holds" .}}{{end}}
+<section class="scan-section" aria-labelledby="scan-title">
+  <h2 id="scan-title">Scan</h2>
+  {{template "overview-status" .}}
+  <details class="panel-details" id="scan-details">
+    <summary>Scan details</summary>
+    <p>Scanning and Lidarr reports find songs. Confirm that the import has finished before approval.</p>
+    <p>Scans run at startup and every five minutes, even when the worker is paused. Each pass stops at 500 supported paths, 2,000 entries or two minutes.</p>
+    <p>The independent output check visits up to 100 saved songs per pass. It checks owned files when published or skipped songs have missing or unreadable sources. Both checks resume after restart.</p>
+    <p>New copies: {{profileSummary .Settings.Profile}}. <a href="/settings">Change the format</a></p>
+  </details>
+</section>
+{{end}}
+
+{{define "overview-status"}}<div id="overview-status" hx-get="/overview/status?seen={{.Overview.Seen}}&amp;since={{.Overview.Since}}" hx-trigger="every {{if .JobsProgress.PollQuickly}}2s{{else}}30s{{end}}" hx-target="this" hx-swap="outerHTML">
+  {{template "scan-status" .}}
+  {{if .RefreshJobs}}<div hidden hx-get="/" hx-trigger="load" hx-target="#overview-live" hx-swap="outerHTML"></div>{{end}}
+</div>{{end}}
+
+{{define "needs-you"}}{{$o := .Overview}}{{$c := .Counts.States}}
+<section class="needs" aria-labelledby="needs-title">
+  <h2 id="needs-title">What needs you</h2>
+  <ul class="todo panel">
+    {{- if .Settings.Paused}}
+    <li>{{template "status-icon" "held"}}<div><strong>The worker is paused</strong><p>{{with index $c "queued"}}{{.}} approved {{if eq . 1}}song waits{{else}}songs wait{{end}} until you resume the worker. {{end}}Scans and matching continue.</p></div>
+      <form class="todo-action" method="post" action="/settings/worker"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="settings_version" value="{{.Settings.SettingsVersion}}"><input type="hidden" name="return" value="overview"><button id="needs-resume" class="btn btn-secondary" name="worker" value="resume">Resume the worker</button></form></li>
+    {{- end}}
+    {{- with .PublicationBlock}}
+    <li>{{template "status-icon" "held"}}<div><strong>New publications wait</strong><p>Reason: {{.Reason}}. Approved songs stay queued and keep their approval. Other work continues.{{if .Final}} The service cannot repair this record.{{end}}</p></div>
+      <div class="todo-action">{{if .Final}}<a id="needs-block" class="btn btn-secondary" href="/jobs/capacity-hold?id={{.JobID}}">See what to do</a>{{else if .JobID}}<a id="needs-block" class="btn btn-secondary" href="/jobs?around={{.JobID}}#job-{{.JobID}}">Resolve this song</a>{{end}}</div></li>
+    {{- end}}
+    {{- with index $c "held"}}
+    <li>{{template "status-icon" "held"}}<div><strong>{{if eq . 1}}1 song is{{else}}{{.}} songs are{{end}} on hold</strong><p>{{with $o.Held}}<span class="value-inline">{{.Track.Title}}</span>: {{lookupMessage .Message}}{{else}}The app does not touch the files until you decide.{{end}}</p></div>
+      <div class="todo-action"><a id="needs-held" class="btn btn-secondary" href="/jobs?state=held">Show the {{if eq . 1}}song{{else}}songs{{end}} on hold</a></div></li>
+    {{- end}}
+    {{- with index $c "failed"}}
+    <li>{{template "status-icon" "failed"}}<div><strong>{{if eq . 1}}1 song{{else}}{{.}} songs{{end}} failed</strong><p>{{with $o.Failed}}<span class="value-inline">{{.Track.Title}}</span>: {{lookupMessage .Message}}</p><p>{{end}}A retry checks each source file and published copy, then uses the saved approval again. A song with a changed source file goes back to review.</p></div>
+      <div class="todo-action"><a id="needs-failed" class="btn btn-secondary" href="/jobs?state=failed">Show the failed {{if eq . 1}}song{{else}}songs{{end}}</a><form method="post" action="/jobs/retry-failed"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button id="needs-retry-failed" class="btn btn-secondary" data-busy="Checking failed songs…">Retry all failed songs</button></form></div></li>
+    {{- end}}
+    {{- with index $c "review"}}
+    <li>{{template "status-icon" "review"}}<div><strong>{{if eq . 1}}1 song needs{{else}}{{.}} songs need{{end}} your review</strong><p>Nothing is copied before you approve it.</p></div>
+      <div class="todo-action"><a id="needs-review" class="btn btn-primary" href="/review?id={{$.Counts.NextReview}}">Review the next song</a></div></li>
+    {{- end}}
+    {{- with $o.Refused}}
+    <li>{{template "status-icon" "failed"}}<div><strong>The scan refused {{if eq . 1}}1 file{{else}}{{.}} files{{end}} or could not check {{if eq . 1}}it{{else}}them{{end}}</strong><p>These files did not change and have no new review. Correct the cause. The next scan reads a file again after its size or time changes.</p></div>
+      <div class="todo-action"><a id="needs-refused" class="btn btn-secondary" href="/jobs#scan-refusals">Show the {{if eq . 1}}file{{else}}files{{end}}</a></div></li>
+    {{- end}}
+    {{- with .ProviderHolds}}
+    <li>{{template "sign" "icon-warning"}}<div><strong>Provider requests need investigation</strong><p>Providers: {{range $i, $hold := .}}{{if $i}}, {{end}}{{$hold.Name}}{{end}}. A provider may be paused, or its status could not be checked.</p></div>
+      <div class="todo-action"><a id="needs-providers" class="btn btn-secondary" href="/repair#providers">Open Repair</a></div></li>
+    {{- end}}
+    {{- if or $o.StagingEntries .ScanStaging.Incomplete}}
+    <li>{{template "icon" "info"}}<div><strong>{{if .ScanStaging.Incomplete}}The check of the private work folder is incomplete{{else}}{{$o.StagingEntries}} {{if eq $o.StagingEntries 1}}entry{{else}}entries{{end}} in the private work folder{{end}}</strong><p>Ownership is unknown. Nothing is removed. Repair says what is safe.</p></div>
+      <div class="todo-action"><a id="needs-staging" class="btn btn-secondary" href="/repair#private-files">Open Repair</a></div></li>
+    {{- end}}
+    {{- if not (or .Settings.Paused .PublicationBlock (index $c "held") (index $c "failed") (index $c "review") $o.Refused .ProviderHolds $o.StagingEntries .ScanStaging.Incomplete)}}
+    <li>{{template "status-icon" "published"}}<div><strong>Nothing needs you now</strong><p>The app scans again in a few minutes.</p></div></li>
+    {{- end}}
+  </ul>
+</section>
+{{end}}
+
+{{define "sign"}}
+{{- if eq . "icon-warning"}}<span class="sign-warning">{{template "icon" "warning"}}</span>
+{{- else if eq . "icon-match"}}<span class="sign-review">{{template "icon" "match"}}</span>
+{{- else if eq . "icon-search"}}<span class="sign-warning">{{template "icon" "search"}}</span>
+{{- else if eq . "icon-settings"}}{{template "icon" "settings"}}
+{{- else if eq . "status-review"}}{{template "status-icon" "review"}}
+{{- else if eq . "status-failed"}}{{template "status-icon" "failed"}}
+{{- else if eq . "status-held"}}{{template "status-icon" "held"}}
+{{- else if eq . "status-queued"}}{{template "status-icon" "queued"}}
+{{- else}}{{template "status-icon" "skipped"}}
+{{- end}}{{end}}
+
+{{define "signs"}}<details class="signs" id="signs"><summary>What the signs mean</summary>
+  <ul>
+    <li>{{template "status-icon" "review"}}<span><b>Yellow:</b> your turn</span></li>
+    <li>{{template "status-icon" "active"}}<span><b>Blue:</b> the app works</span></li>
+    <li>{{template "status-icon" "published"}}<span><b>Green:</b> done, or the values agree</span></li>
+    <li>{{template "status-icon" "held"}}<span><b>Orange:</b> stopped for safety</span></li>
+    <li>{{template "sign" "icon-warning"}}<span><b>Orange triangle:</b> a difference or a risk to check</span></li>
+    <li>{{template "status-icon" "failed"}}<span><b>Red:</b> failed or not readable</span></li>
+    <li>{{template "status-icon" "queued"}}<span><b>Grey, dashed:</b> waits in the queue</span></li>
+    <li>{{template "status-icon" "skipped"}}<span><b>Grey, line:</b> left out</span></li>
+  </ul>
+</details>{{end}}
+
+{{define "repair"}}
+<p class="lede">These places are for rare problems. Nothing here needs you on a normal day, and nothing here changes by itself.</p>
+<ul class="todo panel">
+  <li>{{template "icon" "find"}}<div><strong>Scan recovery</strong><p>For scans that wait because an earlier scan left a private copy, and for Lidarr reports that the app cannot read.</p></div><div class="todo-action"><a class="btn btn-secondary" href="/scan-recovery">Open Scan recovery</a></div></li>
+  <li>{{template "icon" "songs"}}<div><strong>Song versions</strong><p>Find earlier titles, artists and identifiers of a song, and use them again in a correction.</p></div><div class="todo-action"><a class="btn btn-secondary" href="/versions">Search song versions</a></div></li>
+  <li>{{template "status-icon" "held"}}<div><strong>Songs on hold</strong><p>The app does not touch their files until you decide.</p></div><div class="todo-action"><a class="btn btn-secondary" href="/jobs?state=held">Show songs on hold</a></div></li>
+</ul>
+<section class="repair-part" id="providers" aria-labelledby="providers-title">
+  <h2 id="providers-title">Metadata providers</h2>
+  {{if .ProviderHolds}}{{template "provider-holds" .}}{{template "provider-recovery" .}}{{else}}<p>No provider needs a repair.</p>{{end}}
+</section>
+<section class="repair-part" id="private-files" aria-labelledby="private-title">
+  <h2 id="private-title">Private work files</h2>
+  {{- if not (or .ScanStaging.Matches .ScanStaging.Publication .ScanStaging.Incomplete .StagedCopies .StagedUnread)}}<p>No leftover private files found.</p>{{end}}
+  {{template "private-files" .}}
+  <details class="panel-details"><summary>How the app counts them</summary><p>Staging warnings count scan-, check-, lookup-, fingerprint- and job- names. Renamed files may go undetected.</p></details>
+</section>
+{{end}}

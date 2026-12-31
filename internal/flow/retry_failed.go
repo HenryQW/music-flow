@@ -34,14 +34,6 @@ type RetriedJobs struct {
 // ErrRetryRunning refuses a second press; the first one continues.
 var ErrRetryRunning = errors.New("a retry of the failed tracks is already running. Refresh the tracks to see its result")
 
-// FailedCount counts the failed jobs on all pages.
-func (s *Store) FailedCount() (n int, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	err = s.db.QueryRow("SELECT count(*)" + failedJobs).Scan(&n)
-	return n, err
-}
-
 // RetryFailed runs Check and retry for each failed job. It saves each job
 // alone, so an interruption leaves the other jobs failed and unchanged. A job
 // that another action took in the meantime is left alone. A job with a changed

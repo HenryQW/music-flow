@@ -99,7 +99,7 @@ func (s *Store) RecoverProviderCooldown(provider, observed string, consent bool)
 	case p.dispatch <- struct{}{}:
 		defer func() { <-p.dispatch }()
 	default:
-		return "", fmt.Errorf("%s has a request in progress; nothing was changed. Reload Jobs after it ends", p.name)
+		return "", fmt.Errorf("%s has a request in progress; nothing was changed. Reload Repair after it ends", p.name)
 	}
 	until := time.Now().Add(providerRecoveryPause).UTC()
 	// A backoff the provider announced but that could not be saved is still
@@ -146,7 +146,7 @@ func (p providerCooldown) recover(db *sql.DB, observed string, until time.Time) 
 	at, invalid := time.Parse(time.RFC3339Nano, saved)
 	switch {
 	case saved != observed:
-		return fmt.Errorf("%s cooldown changed after Jobs showed it; nothing was changed. Reload Jobs and check it again", p.name)
+		return fmt.Errorf("%s cooldown changed after Repair showed it; nothing was changed. Reload Repair and check it again", p.name)
 	case invalid == nil && at.After(time.Now()):
 		return fmt.Errorf("%s cooldown runs until %s UTC and is never shortened; nothing was changed", p.name, at.UTC().Format("2006-01-02 15:04:05"))
 	case !*p.disabled && (absent || invalid == nil):

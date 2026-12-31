@@ -593,7 +593,7 @@ func TestJobsNameTracksThatCanGetTimedLyrics(t *testing.T) {
 	}
 	for _, f := range []JobFilter{{Lyrics: true}, {Lyrics: true, State: "published"}, {Lyrics: true, Text: "flac"}} {
 		got := map[string]bool{}
-		if _, err := s.VisitJobsFiltered(t.Context(), 0, f, func(j Job, _, _ string) { got[j.Source] = true }); err != nil || !maps.Equal(got, want) {
+		if _, _, _, err := s.VisitSongs(t.Context(), 0, f, func(j Job, _, _, _, _ string) { got[j.Source] = true }); err != nil || !maps.Equal(got, want) {
 			t.Fatalf("%+v: %v, %v", f, got, err)
 		}
 	}

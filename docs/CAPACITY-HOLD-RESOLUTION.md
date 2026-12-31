@@ -2,13 +2,13 @@
 
 ## Goal
 
-Let the administrator release an eligible capacity hold from Jobs. Keep the exact saved job, its source and publication journal, and all media files.
+Let the administrator release an eligible capacity hold from Songs. Keep the exact saved job, its source and publication journal, and all media files.
 
 The worker or startup can create a hold when a save exceeds 524,288 bytes or cannot safely preserve evidence. The hold binds the diagnostic to the exact saved job bytes. It can also retain a saved journal after a failed publication update. Before this action, the operations guide described offline inspection and evidence preservation. It provided no supported way to clear a matching hold.
 
 ## Design
 
-1. Open **Review capacity hold** on Jobs. The signed-in administrator sees the saved diagnostic and job digest.
+1. Open **Review capacity hold** on Songs. The signed-in administrator sees the saved diagnostic and job digest.
 2. Enter a rationale and consent. The form binds the decision to the saved hold, source and latest History event. The session token protects the request against cross-site request forgery.
 3. The service takes the database writer lock. It rechecks the form and refuses a changed hold or live attempt.
 4. The service checks the saved job and its publication inputs, where applicable. For an interrupted active job, it tries the startup requeue save and then the worker reservation save. The reservation can increase the record size when the attempt count gains a digit. The service discards all trial changes, including History and revisions.

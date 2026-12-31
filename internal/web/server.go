@@ -97,8 +97,8 @@ func humanize(message string) string {
 	return message
 }
 
-var stateLabels = map[string]string{"held": "Held", "failed": "Failed", "review": "Needs review", "active": "Processing", "queued": "Queued", "published": "Published", "skipped": "Skipped", "replaced": "Replaced"}
-var stateOrder = []string{"held", "failed", "review", "active", "queued", "published", "skipped", "replaced"}
+var stateLabels = map[string]string{"held": "On hold", "failed": "Failed", "review": "Needs review", "searching": "Searching", "active": "Working", "queued": "Queued", "published": "Published", "skipped": "Skipped", "replaced": "Replaced"}
+var stateOrder = []string{"held", "failed", "review", "searching", "active", "queued", "published", "skipped", "replaced"}
 
 type jobGroup struct {
 	State string
@@ -356,7 +356,10 @@ type Page struct {
 	JobCursor, JobNext                                                                        int64
 	JobFilter                                                                                 flow.JobFilter
 	SingersAdded                                                                              bool // the redirect after "Add ... to the artist field"
-	JobCounts                                                                                 map[string]int
+	Counts                                                                                    flow.SongCounts
+	HasCounts                                                                                 bool
+	Matching                                                                                  int // the songs that the filter selects, on all pages
+	Overview                                                                                  Overview
 	StagedCopies                                                                              []flow.StagedCopy
 	StagedBytes                                                                               int64
 	StagedUnread                                                                              bool
@@ -371,7 +374,6 @@ type Page struct {
 	ReviewWarned                                                                              int      // tracks with a match warning
 	OnlyWarnings                                                                              bool
 	ITunesFieldLabels                                                                         []string
-	FailedCount                                                                               int
 	Settings                                                                                  flow.Settings
 	SettingsUnavailable                                                                       bool
 	Input, Output                                                                             string
@@ -491,7 +493,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "fileSize": fileSize, "lyricFileName": lyricFileName, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel,
+	}, "humanize": humanize, "fileSize": fileSize, "lyricFileName": lyricFileName, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel, "pageName": pageName, "sum": func(a, b int) int { return a + b },
 		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
@@ -525,7 +527,9 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.login)
-	mux.HandleFunc("GET /{$}", s.auth(s.jobs))
+	mux.HandleFunc("GET /{$}", s.auth(s.overview))
+	mux.HandleFunc("GET /overview/status", s.auth(s.overviewStatus))
+	mux.HandleFunc("GET /repair", s.auth(s.repair))
 	mux.HandleFunc("GET /jobs", s.auth(s.jobs))
 	mux.HandleFunc("GET /jobs/status", s.auth(s.jobsStatus))
 	mux.HandleFunc("GET /jobs/capacity-hold", s.auth(s.capacityHold))
@@ -870,6 +874,9 @@ func (s *Server) render(w http.ResponseWriter, p Page, status int, fragment stri
 			return
 		}
 	}
+	if fragment == "" && p.Title != "Sign in" && !p.HasCounts {
+		p.Counts, p.HasCounts = s.navigationCounts()
+	}
 	w.Header().Set("Vary", "HX-Request, HX-Request-Type")
 	name := "page"
 	if fragment != "" {
@@ -887,7 +894,7 @@ func (s *Server) render(w http.ResponseWriter, p Page, status int, fragment stri
 }
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	if s.noSignIn {
-		http.Redirect(w, r, "/jobs", http.StatusSeeOther)
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	t := token()
@@ -926,7 +933,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	s.cookie(w, "session", sessionToken, 8*3600)
 	s.cookie(w, "login_csrf", "", -1)
-	http.Redirect(w, r, "/jobs", http.StatusSeeOther)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -1004,7 +1011,7 @@ func jobsCursor(values url.Values) (int64, error) {
 			return at, nil
 		}
 	}
-	return 0, errors.New("Invalid Jobs page cursor.")
+	return 0, errors.New("Invalid Songs page cursor.")
 }
 
 func (s *Server) jobPage(csrf string, at int64) (Page, error) {
@@ -1016,33 +1023,21 @@ func (s *Server) jobPageFiltered(ctx context.Context, csrf string, at int64, fil
 	progress := s.store.JobsProgress()
 	settings := s.store.Settings()
 	var rows []jobRow
-	next, e := s.store.VisitJobsFiltered(ctx, at, filter, func(j flow.Job, stage, matchState string) {
+	next, matching, counts, e := s.store.VisitSongs(ctx, at, filter, func(j flow.Job, stage, matchState, state, reason string) {
 		row := compactJob(j, settings.Profile)
-		row.MatchState = matchState
+		row.MatchState, row.State, row.Reason = matchState, state, reason
 		if row.State == "active" && stage != "" {
 			row.Message = stage
 		}
 		rows = append(rows, row)
 	})
-	p := Page{Title: "Jobs", CSRF: csrf, JobCursor: at, JobFilter: filter, Settings: settings, JobsProgress: progress, JobsGeneration: progress.Generation, ScanStaging: s.store.ScanStaging(), ProviderHolds: s.store.ProviderHolds()}
+	p := Page{Title: "Jobs", CSRF: csrf, JobCursor: at, JobFilter: filter, Settings: settings, JobsProgress: progress, JobsGeneration: progress.Generation, ProviderHolds: s.store.ProviderHolds()}
 	if e != nil {
+		p.ScanStaging = s.store.ScanStaging()
 		return p, e
 	}
-	p.JobRows, p.JobNext = rows, next
-	if p.FailedCount, e = s.store.FailedCount(); e != nil {
-		return p, e
-	}
-	if p.JobCounts, e = s.store.JobCounts(); e != nil {
-		return p, e
-	}
-	if p.StagedCopies, p.StagedBytes, e = s.store.StagedCopies(); e != nil {
-		log.Printf("private copies check failed: %v", e)
-		p.StagedUnread = true
-	}
-	if p.PublicationBlock, e = s.store.PublicationBlock(); e != nil {
-		log.Printf("publication check failed: %v", e)
-		p.PublicationBlock = &flow.PublicationBlock{Reason: "the saved jobs could not be checked for an interrupted publication"}
-	}
+	p.JobRows, p.JobNext, p.Matching, p.Counts, p.HasCounts = rows, next, matching, counts, true
+	p.publicationBlock(s.store)
 	if p.Refusals, p.RefusalCount, e = s.store.ScanRefusals(500); e != nil {
 		return p, e
 	}
@@ -1061,12 +1056,12 @@ func (s *Server) jobPageFiltered(ctx context.Context, csrf string, at int64, fil
 func (s *Server) jobsStatus(w http.ResponseWriter, r *http.Request, csrf string) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		http.Error(w, "Invalid Jobs query.", http.StatusBadRequest)
+		http.Error(w, "Invalid Songs query.", http.StatusBadRequest)
 		return
 	}
 	generation, err := strconv.ParseUint(query.Get("generation"), 10, 64)
 	if err != nil {
-		http.Error(w, "Invalid Jobs list version.", http.StatusBadRequest)
+		http.Error(w, "Invalid Songs list version.", http.StatusBadRequest)
 		return
 	}
 	at, err := jobsCursor(query)
@@ -1088,7 +1083,7 @@ func (s *Server) jobsStatus(w http.ResponseWriter, r *http.Request, csrf string)
 func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		http.Error(w, "Invalid Jobs query.", http.StatusBadRequest)
+		http.Error(w, "Invalid Songs query.", http.StatusBadRequest)
 		return
 	}
 	at, err := jobsCursor(query)
@@ -1104,18 +1099,18 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 	var aroundID int64
 	if around, ok := query["around"]; ok {
 		if len(around) != 1 || at != 0 || len(query["at"]) != 0 {
-			http.Error(w, "Invalid Jobs context.", http.StatusBadRequest)
+			http.Error(w, "Invalid Songs context.", http.StatusBadRequest)
 			return
 		}
 		id, parseErr := strconv.ParseInt(around[0], 10, 64)
 		if parseErr != nil || id < 1 {
-			http.Error(w, "Invalid Jobs context.", http.StatusBadRequest)
+			http.Error(w, "Invalid Songs context.", http.StatusBadRequest)
 			return
 		}
 		aroundID = id
 		at, err = s.store.JobsContextCursor(id)
 		if err != nil {
-			http.Error(w, "Cannot read Jobs context.", http.StatusInternalServerError)
+			http.Error(w, "Cannot read Songs context.", http.StatusInternalServerError)
 			return
 		}
 	}
@@ -1148,7 +1143,7 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 		if p.Notice != "" && filter != (flow.JobFilter{}) {
 			if j, err := s.store.Get(acted); err == nil {
-				p.Notice = fmt.Sprintf("%s (track %d). %s", track(j).Title, acted, p.Notice)
+				p.Notice = fmt.Sprintf("%s (song %d). %s", track(j).Title, acted, p.Notice)
 			}
 		}
 	}
@@ -1199,9 +1194,9 @@ func skippedLinks(list []flow.ScanRefusal, total int) string {
 		name = strings.ToValidUTF8(name[:200], "") + " [truncated]"
 	}
 	if total == 1 {
-		return fmt.Sprintf(" It skipped 1 link: %s. Jobs shows the reason.", name)
+		return fmt.Sprintf(" It skipped 1 link: %s. Songs shows the reason.", name)
 	}
-	return fmt.Sprintf(" It skipped %d links: %s and %d more. Jobs shows all with their reasons.", total, name, total-1)
+	return fmt.Sprintf(" It skipped %d links: %s and %d more. Songs shows all with their reasons.", total, name, total-1)
 }
 
 func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
@@ -1224,9 +1219,10 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 		return
 	}
 	if e != nil {
-		p, pageErr := s.jobPage(csrf, 0)
+		p, pageErr := s.overviewPage(csrf)
 		message := fmt.Sprintf("Scan stopped after %d new or changed files: %v", n, e)
 		if pageErr != nil {
+			p.ScanStaging = s.store.ScanStaging()
 			s.jobPageError(w, r, p, message+" Cannot read jobs.")
 			return
 		}
@@ -1239,7 +1235,7 @@ func (s *Server) scan(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, p, status, "")
 		return
 	}
-	http.Redirect(w, r, "/review?notice="+url.QueryEscape(fmt.Sprintf("Directory discovery found %d new or changed files.%s Lidarr path observations are shown in Jobs. Nothing has been approved by this scan.", n, skipped)), 303)
+	http.Redirect(w, r, "/review?notice="+url.QueryEscape(fmt.Sprintf("Directory discovery found %d new or changed files.%s Lidarr path observations are shown in Songs. Nothing has been approved by this scan.", n, skipped)), 303)
 }
 
 // retryFailed runs Check and retry for each failed track, on all pages.
@@ -1248,7 +1244,7 @@ func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request, csrf string
 	done, e := s.store.RetryFailed(context.WithoutCancel(r.Context()))
 	if e != nil {
 		p, pageErr := s.jobPage(csrf, 0)
-		message := fmt.Sprintf("The retry of the failed tracks stopped after %d queued tracks: %v", done.Queued, e)
+		message := fmt.Sprintf("The retry of the failed songs stopped after %d queued songs: %v", done.Queued, e)
 		if errors.Is(e, flow.ErrRetryRunning) {
 			message = humanize(e.Error()) + "."
 		}
@@ -1265,26 +1261,26 @@ func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request, csrf string
 
 func retriedNotice(done flow.RetriedJobs) string {
 	if done == (flow.RetriedJobs{}) {
-		return "No failed track needs a retry."
+		return "No failed song needs a retry."
 	}
-	notice := fmt.Sprintf("Failed tracks checked. Queued again with the saved approval: %d.", done.Queued)
+	notice := fmt.Sprintf("Failed songs checked. Queued again with the saved approval: %d.", done.Queued)
 	if done.Review > 0 {
 		notice += fmt.Sprintf(" Back in review, because the source or its approval changed: %d.", done.Review)
 	}
 	if done.Held > 0 {
-		notice += fmt.Sprintf(" Held, because a published copy or its record changed: %d.", done.Held)
+		notice += fmt.Sprintf(" On hold, because a published copy or its record changed: %d.", done.Held)
 	}
 	if done.Refused > 0 {
 		notice += fmt.Sprintf(" Not retried: %d.", done.Refused)
 	}
 	if done.Review+done.Held+done.Refused > 0 {
-		notice += " Each of these tracks shows its reason."
+		notice += " Each of these songs shows its reason."
 	}
 	if done.Unusable > 0 {
 		notice += fmt.Sprintf(" Saved records that the app cannot read: %d. The service log names them.", done.Unusable)
 	}
 	if done.Left > 0 {
-		notice += fmt.Sprintf(" Not checked before the time limit: %d. Select Retry all failed tracks again.", done.Left)
+		notice += fmt.Sprintf(" Not checked before the time limit: %d. Select Retry all failed songs again.", done.Left)
 	}
 	return notice
 }
@@ -1758,6 +1754,9 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		if err != nil {
 			http.Error(w, "Cannot read review jobs.", http.StatusInternalServerError)
 			return
+		}
+		if !p.OnlyWarnings { // Then the total holds only the songs with a warning.
+			p.Counts.Review, p.HasCounts = p.ReviewTotal, true
 		}
 	} else {
 		n, e := id(r)
@@ -2548,6 +2547,18 @@ func gap(ms int64, seconds float64) string {
 // shownChoices is the number of candidates that are open at first.
 const shownChoices = 8
 
+// pageName is the word on the page for a place whose address and code have an
+// earlier name.
+func pageName(title string) string {
+	switch title {
+	case "Jobs":
+		return "Songs"
+	case "Releases":
+		return "Albums"
+	}
+	return title
+}
+
 // stateLabel is the name of a job state on the pages.
 func stateLabel(s string) string {
 	if l, ok := stateLabels[s]; ok {
@@ -2617,16 +2628,16 @@ func placement(c flow.Candidate) string {
 	return strings.Join(parts, " · ")
 }
 
-// actionNotice says what an action in Jobs did, because the row can be in another
+// actionNotice says what an action in Songs did, because the row can be in another
 // group then. A retry of a skipped source queues nothing.
 func actionNotice(action, state string) string {
 	switch action {
 	case "skip":
-		return "Track skipped. Return to review takes the skip back."
+		return "Song skipped. Return to review takes the skip back."
 	case "review":
-		return "Track returned to Review."
+		return "Song returned to Review."
 	case "cancel":
-		return "Queued work cancelled. Track moved to Skipped."
+		return "Queued work cancelled. The song moved to Skipped."
 	case "retry", "rebuild":
 		if state == "skipped" {
 			return "Checks passed. The saved skip stays, and no work was queued."
@@ -2634,7 +2645,7 @@ func actionNotice(action, state string) string {
 		if action == "rebuild" {
 			return "Rebuild queued. The published copy stays until the new one is validated."
 		}
-		return "Checks passed. The track is queued again."
+		return "Checks passed. The song is queued again."
 	}
 	return ""
 }
@@ -2649,7 +2660,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	if e == nil {
 		rev, err := strconv.Atoi(r.PostForm.Get("revision"))
 		if err != nil || rev < 1 {
-			e = errors.New("invalid job revision; reload Jobs before choosing an action")
+			e = errors.New("invalid job revision; reload Songs before choosing an action")
 		} else {
 			e = s.store.Action(n, rev, r.FormValue("action"))
 		}
@@ -2668,7 +2679,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	if filter != (flow.JobFilter{}) {
 		// The filtered list stays. A track that left it needs a word.
 		if err == nil && !filter.Shows(j) {
-			notice += " The track is no longer in this list."
+			notice += " The song is no longer in this list."
 		}
 		target := "/jobs?" + strings.TrimPrefix(string(Page{JobFilter: filter}.FilterQuery()), "&")
 		if at != 0 {
@@ -2748,8 +2759,8 @@ func (s *Server) saveWorker(w http.ResponseWriter, r *http.Request, csrf string)
 		s.render(w, p, 400, "")
 		return
 	}
-	if r.PostForm.Get("return") == "jobs" {
-		http.Redirect(w, r, "/jobs", http.StatusSeeOther)
+	if to, ok := map[string]string{"jobs": "/jobs", "overview": "/"}[r.PostForm.Get("return")]; ok {
+		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
@@ -3503,7 +3514,7 @@ func (s *Server) releases(w http.ResponseWriter, r *http.Request, csrf string) {
 		if values, ok := query[key]; ok {
 			n, parseErr := strconv.ParseInt(values[0], 10, 64)
 			if len(values) != 1 || parseErr != nil || n < 1 {
-				http.Error(w, "Invalid Releases page.", http.StatusBadRequest)
+				http.Error(w, "Invalid Albums page.", http.StatusBadRequest)
 				return
 			}
 			*dst = n

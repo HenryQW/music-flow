@@ -18,10 +18,13 @@
   --accent: #5e6ad2;
   --accent-text: #828fff;
   --accent-pressed: #5e69d1;
-  --success: #27a644;
+  /* Colours of a state. Lavender is only for links and buttons. */
   --review: #f2c94c;
+  --working: #4db8d9;
+  --success: #35bb54;
   --held: #f2994a;
-  --danger: #eb5757;
+  --danger: #f26d6d;
+  --line: #757b87; /* the path of a song, at least 3:1 on each surface */
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --section-gap: 24px;
@@ -99,11 +102,13 @@ a { text-underline-offset: .2em; }
 
 .status-icon { color: var(--ink-subtle); }
 .status-review { color: var(--review); }
-.status-active { color: var(--accent-text); }
+.status-active, .status-searching { color: var(--working); }
 .status-published { color: var(--success); }
 .status-failed { color: var(--danger); }
 .status-held { color: var(--held); }
-.status-skipped { color: var(--ink-tertiary); }
+.status-skipped { color: var(--ink-subtle); }
+.sign-warning, .sign-review { display: inline-flex; color: var(--held); }
+.sign-review { color: var(--review); }
 
 /* Workspace layout: a top bar on phones, a sidebar from tablet width. */
 .app { display: grid; min-height: 100vh; }
@@ -124,20 +129,15 @@ a { text-underline-offset: .2em; }
   letter-spacing: -.01em;
   text-decoration: none;
 }
-.side-nav {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
-}
+.side-nav { display: grid; gap: 4px; }
 .side-nav a,
 .nav-button {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 32px;
-  padding: 0 10px;
+  min-height: 34px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 6px;
   background: none;
@@ -146,8 +146,15 @@ a { text-underline-offset: .2em; }
   font-size: 13px;
   text-decoration: none;
 }
-@media (min-width: 480px) {
-  .side-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.waiting { color: var(--review); font-variant-numeric: tabular-nums; }
+/* On a phone the places stand in one row, with the icon above the word. They use
+   a second row when large text needs it. Repair stays apart, beside the name. */
+@media (max-width: 767px) {
+  .sidebar { grid-template-columns: 1fr auto auto; }
+  .places { grid-column: 1 / -1; display: flex; flex-wrap: wrap; }
+  .places a { position: relative; flex: 1 0 auto; flex-direction: column; gap: 3px; min-height: 48px; padding: 5px 2px; font-size: 12px; }
+  .places .waiting { position: absolute; top: 2px; left: calc(50% + 12px); }
+  .nav-low a, .nav-button { min-height: 44px; }
 }
 .side-nav a:hover,
 .nav-button:hover { background: var(--surface-2); color: var(--ink); }
@@ -157,7 +164,8 @@ a { text-underline-offset: .2em; }
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .side-nav a[aria-current] .icon { color: var(--accent-text); }
-.signout { grid-row: 1; grid-column: 2; }
+.signout { grid-row: 1; grid-column: 3; }
+.nav-low { grid-row: 1; grid-column: 2; }
 
 .workspace {
   container: workspace / inline-size;
@@ -185,10 +193,8 @@ a { text-underline-offset: .2em; }
   font-size: 12px;
   text-decoration: none;
 }
+a.topbar-meta { padding-block: 4px; }
 a.topbar-meta:hover { color: var(--ink); }
-.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-subtle); }
-.dot-on { background: var(--success); }
-.dot-paused { background: var(--held); }
 .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
 .crumbs a { color: var(--ink-subtle); text-decoration: none; }
 .crumbs a:hover { color: var(--ink); }
@@ -221,8 +227,10 @@ a.topbar-meta:hover { color: var(--ink); }
   }
   .brand { padding: 6px 8px; }
   .side-nav { display: flex; flex-direction: column; gap: 2px; margin-top: 16px; }
+  .nav-low { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hairline); }
   .side-nav a,
-  .nav-button { justify-content: flex-start; width: 100%; height: 30px; padding: 0 8px; }
+  .nav-button { justify-content: flex-start; width: 100%; }
+  .waiting { margin-left: auto; }
   .signout { margin-top: auto; }
   .workspace {
     margin: 8px 8px 8px 0;
@@ -332,6 +340,77 @@ a.topbar-meta:hover { color: var(--ink); }
   --bs-btn-active-bg: var(--surface-3);
   --bs-btn-active-border-color: var(--hairline-strong);
 }
+
+/* The path of the songs. One list: from left to right on a wide page, from top to
+   bottom on a narrow one. */
+.map { padding: var(--panel-inset); }
+.map h2, .needs h2, .scan-section h2, .repair-part h2 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+.map-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 24px; margin-bottom: 22px; }
+.map-head p { max-width: 68ch; color: var(--ink-subtle); }
+.flow { display: grid; margin: 0; padding: 0; list-style: none; }
+.step { position: relative; min-width: 0; padding: 0 0 26px 60px; }
+.step:last-child { padding-bottom: 0; }
+/* The line of a step leads to the next one. */
+.step::before { content: ""; position: absolute; left: 21px; top: 44px; bottom: 0; width: 2px; background: var(--line); }
+.step:last-child::before { display: none; }
+.node { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 44px; height: 44px; border: 2px solid var(--line); border-radius: 50%; background: var(--canvas); color: var(--ink-muted); }
+.node .icon { width: 20px; height: 20px; }
+.step-turn .node { border-color: var(--review); color: var(--review); }
+.step-work .node { border-color: var(--working); color: var(--working); }
+.step-done .node { border-color: var(--success); color: var(--success); }
+.step-stop .node { border-color: var(--held); color: var(--held); }
+.step-main { display: block; min-height: 44px; border-radius: 8px; color: var(--ink-muted); text-decoration: none; }
+a.step-main:hover .step-name { text-decoration: underline; }
+.step-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; color: var(--ink); font-size: 16px; font-weight: 600; }
+.step-number { font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.step-say { display: block; color: var(--ink-subtle); font-size: 13px; overflow-wrap: anywhere; }
+.step-say b { color: var(--ink); font-weight: 500; }
+.stops { margin: 8px 0 0; padding: 0; list-style: none; }
+.stops li { position: relative; padding: 0 0 6px 20px; }
+.stops li::before { content: ""; position: absolute; left: 5px; top: -8px; width: 11px; height: 23px; border: solid var(--line); border-width: 0 0 2px 2px; border-bottom-left-radius: 7px; }
+.stops li:not(:last-child)::after { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+.stops a { display: inline-flex; align-items: flex-start; gap: 6px; min-height: 28px; padding: 4px 6px; border-radius: 6px; color: var(--ink-muted); font-size: 13px; line-height: 1.4; text-decoration: none; }
+.stops a:hover { background: var(--surface-3); color: var(--ink); }
+.stops .icon { margin-top: 1px; }
+@media (pointer: coarse) {
+  .stops a { min-height: 44px; align-items: center; }
+  .stops li::before { height: 31px; }
+}
+/* Nothing goes into a cut step. Its line comes from the step before it. */
+.step:has(+ .step-cut)::before { background: repeating-linear-gradient(to bottom, var(--held) 0 5px, transparent 5px 11px); }
+@container workspace (min-width: 860px) {
+  .flow { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 18px; }
+  .step { padding: 58px 0 0; }
+  .step::before { left: 44px; right: -18px; top: 21px; bottom: auto; width: auto; height: 2px; }
+  .step:has(+ .step-cut)::before { background: repeating-linear-gradient(to right, var(--held) 0 6px, transparent 6px 13px); }
+}
+.map-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--hairline); color: var(--ink-subtle); font-size: 13px; }
+.map-foot p { flex: 1 1 28rem; }
+.needs, .scan-section, .repair-part { margin-top: var(--section-gap); }
+.repair-part > * + * { margin-top: 10px; }
+
+/* One line for each thing that needs a person. */
+.todo { margin: 0; padding: 0; list-style: none; }
+.todo > li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 4px 12px; padding: 14px var(--panel-inset); border-top: 1px solid var(--hairline); }
+.todo > li:first-child { border-top: 0; }
+.todo > li > .icon, .todo > li > .sign-warning { margin-top: 3px; }
+.todo > li > :nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+.todo strong { color: var(--ink); font-weight: 600; }
+.todo-action { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.todo-action:empty { display: none; }
+@container workspace (min-width: 720px) {
+  .todo > li { grid-template-columns: 16px minmax(0, 1fr) minmax(0, max-content); }
+  .todo-action { grid-column: 3; align-self: center; flex-direction: column; align-items: stretch; margin: 0; }
+}
+
+/* The meaning of the signs, closed at first. */
+.signs { margin-top: var(--section-gap); padding-top: 12px; border-top: 1px solid var(--hairline); }
+.signs summary { width: fit-content; cursor: pointer; }
+.signs summary, .panel-details > summary { padding-block: 4px; }
+.signs ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 24px; margin: 12px 0 0; padding: 0; list-style: none; color: var(--ink-muted); font-size: 13px; }
+.signs li { display: flex; gap: 8px; }
+.signs .icon { margin-top: 2px; }
+.signs b { color: var(--ink); font-weight: 500; }
 
 /* Forms: native controls, visible labels, hairline fields. */
 .form-label { margin-bottom: 6px; color: var(--ink); font-size: 13px; font-weight: 500; }
@@ -472,13 +551,7 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 }
 .table th { color: var(--ink); font-weight: 500; }
 
-/* Jobs */
-.scan { padding: var(--panel-inset); }
-.scan-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; }
-.scan h2 { margin: 0 0 2px; font-size: 16px; font-weight: 600; }
-.scan-head p { color: var(--ink-subtle); font-size: 13px; }
-.scan-profile { font-size: 12px; }
-.scan-profile span { margin: 0 4px; color: var(--ink-muted); }
+/* Songs */
 .jobs { margin-top: var(--section-gap); }
 .scan-status { margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--hairline); color: var(--ink-subtle); font-size: 12px; overflow-wrap: anywhere; }
 .scan-summary, .jobs .list-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
@@ -497,9 +570,9 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
+  min-height: 34px;
   margin: 0;
-  padding: 0 12px;
+  padding: 6px 12px;
   border: 1px solid var(--hairline);
   border-radius: 8px;
   background: var(--surface-2);
@@ -716,7 +789,6 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .selection .warn, .lookup .warn { display: flex; gap: 6px; color: var(--ink-muted); }
 .selection .warn .icon, .lookup .warn .icon { margin-top: 2px; color: var(--held); }
 .origin { display: inline-block; margin-right: 6px; color: var(--ink-subtle); font-weight: 500; }
-.origin-itunes { color: var(--accent-text); }
 .origin-your-edit { color: var(--ink); }
 .catalogue { color: var(--ink-muted); white-space: pre-wrap; }
 .hint:empty { display: none; }
@@ -917,8 +989,8 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 #review-matching { margin-block-end: var(--section-gap); }
 .content > .items-cards + h2, .content > section + h2, .content > section + section:not(.panel) > h2:first-child, .content > .track-links + .history { margin-block-start: var(--section-gap); }
 
-/* Find a track in Jobs. */
-.job-search { margin-block: var(--section-gap); }
+/* Find a song. */
+.job-search { margin-block-end: var(--section-gap); }
 #staged-copies, .state-filter + .group-note { margin-block-end: var(--section-gap); }
 .job-search-row { display: flex; gap: 8px; }
 .job-search-row .form-control { min-width: 0; flex: 1; }

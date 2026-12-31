@@ -123,7 +123,7 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	has(page("/review"), "Interrupted catalogue searches", "open a track and choose <strong>Search again</strong>")
-	has(page("/review?id=1"), "made three attempts and stopped", "scan the input folder in Jobs", `value="again:"`, "Search again</button>")
+	has(page("/review?id=1"), "made three attempts and stopped", "scan the source folder in Overview", `value="again:"`, "Search again</button>")
 	decide("again")
 	if body = page("/review?id=1"); !strings.Contains(body, "A search for this track waits or runs now.") || strings.Contains(body, "The last search failed.") || strings.Contains(body, "Search again</button>") {
 		t.Fatal("the page does not say that a search waits")

@@ -73,7 +73,7 @@ func TestJobsFilterStaysInEachLink(t *testing.T) {
 	j.ID, j.Source, j.State = 2, "Second.flac", "skipped"
 	saveArrivalWebJob(t, f, j, true)
 	body := f.request("GET", "/jobs?state=skipped&q=second", "", "").Body.String()
-	for _, want := range []string{`id="job-2"`, `href="/jobs?reports=1&amp;state=skipped&amp;q=second#jobs-title">Refresh tracks`, `&amp;reports=1&amp;state=skipped&amp;q=second" hx-trigger`, `All <span class="count">2</span>`} {
+	for _, want := range []string{`id="job-2"`, `href="/jobs?reports=1&amp;state=skipped&amp;q=second#jobs-title">Refresh the list`, `&amp;reports=1&amp;state=skipped&amp;q=second" hx-trigger`, `All <span class="count">2</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -199,8 +199,8 @@ func TestJobsSayWhatAnActionDid(t *testing.T) {
 			t.Errorf("%s: the row does not say %q", action, want)
 		}
 	}
-	act("skip", "Track skipped.")
-	act("review", "Track returned to Review.")
+	act("skip", "Song skipped. Return to review takes the skip back.")
+	act("review", "Song returned to Review.")
 	for action, state := range map[string]string{"skip": "review", "rebuild": "published", "retry": "failed", "cancel": "queued"} {
 		if actionNotice(action, state) == "" {
 			t.Errorf("no message after %s", action)

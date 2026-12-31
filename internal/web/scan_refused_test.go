@@ -33,7 +33,7 @@ func TestManualScanSaysThatItRefusedFiles(t *testing.T) {
 		}
 	}
 	page := httptest.NewRecorder()
-	handler.ServeHTTP(page, httptest.NewRequest("GET", "/jobs", nil))
+	handler.ServeHTTP(page, httptest.NewRequest("GET", "/", nil))
 	csrf := regexp.MustCompile(`name="csrf" value="([a-f0-9]+)"`).FindStringSubmatch(page.Body.String())[1]
 	r := httptest.NewRequest("POST", "/scan", strings.NewReader(url.Values{"csrf": {csrf}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

@@ -171,12 +171,22 @@ func TestScanRecoveryPreviewAuthorizationAndAudit(t *testing.T) {
 	if _, err = db.Exec("ALTER TABLE synthetic_unavailable_intents RENAME TO scan_intents"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("ALTER TABLE lidarr_hints RENAME TO synthetic_unavailable_reports"); err != nil {
+	if _, err = db.Exec("ALTER TABLE jobs RENAME TO synthetic_unavailable_jobs"); err != nil {
 		t.Fatal(err)
 	}
 	w = request("POST", "/scan", url.Values{"csrf": {csrf}})
 	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read jobs.") || !strings.Contains(w.Body.String(), "Private staging check") {
-		t.Fatalf("scan error with unavailable Jobs page: %d", w.Code)
+		t.Fatalf("scan error with unavailable songs: %d", w.Code)
+	}
+	if _, err = db.Exec("ALTER TABLE synthetic_unavailable_jobs RENAME TO jobs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("ALTER TABLE lidarr_hints RENAME TO synthetic_unavailable_reports"); err != nil {
+		t.Fatal(err)
+	}
+	w = request("POST", "/scan", url.Values{"csrf": {csrf}})
+	if w.Code < 400 || !strings.Contains(w.Body.String(), "Scan stopped after") || !strings.Contains(w.Body.String(), `id="map-title"`) {
+		t.Fatalf("scan error with unavailable reports: %d", w.Code)
 	}
 	w = request("GET", "/scan-recovery?id=2", nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Held reports could not be read") || !strings.Contains(w.Body.String(), "Evidence for intent 2") {
