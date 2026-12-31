@@ -327,6 +327,11 @@ func compareSong(ctx context.Context, j Job, id string, r mbSong, e *Evidence) (
 	for _, spellings := range credited {
 		artist.Values = append(artist.Values, spellings[0])
 	}
+	for _, guest := range guests(r.Title) { // The title can name a singer that the credit does not.
+		if !compare.known(guest, withParts(credited)) {
+			artist.Values = append(artist.Values, guest[0])
+		}
+	}
 	if len(file) > 0 {
 		// A guest in the title of the release confirms a singer of the file. It can
 		// be written in another way than in the credit, so it gives no warning.

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // RefusedMatch is the recording that a person refused as the match of the file.
@@ -73,22 +74,40 @@ func (j Job) MatchWarnings(song *AutoMatchSong) []string {
 }
 
 // answeredBy reports a saved review field that holds the value of the match: one
-// of its titles, or all its singers in any order.
+// of its titles, or all its singers in any order. When in doubt the warning stays,
+// because a person can still refuse the match.
 func (f AutoMatchField) answeredBy(draft string) bool {
 	holds := func(list []string, v string) bool {
 		return slices.ContainsFunc(list, func(w string) bool { return same(v, w) })
 	}
 	lines := strings.Split(draft, "\n")
-	if same(strings.Join(lines, " / "), f.Match) || f.Name == "Title" && holds(f.Values, draft) {
-		return true
+	if f.Name == "Title" {
+		titles := append([]string{f.Match}, f.Values...)
+		// "Song (Live)" names the kind that the catalogue has only in its remark.
+		return holds(titles, draft) || len(f.Unsaid) > 0 && holds(titles, withoutKind(draft))
 	}
-	// "Song (Live)" names the kind that the catalogue has only in its remark.
-	if f.Name == "Title" && len(f.Unsaid) > 0 {
-		plain := func(v string) string { return bracketText.ReplaceAllString(plainText(v), "") }
-		return slices.ContainsFunc(append([]string{f.Match}, f.Values...), func(v string) bool { return same(plain(v), plain(draft)) })
+	missing := func(v string) bool { return !holds(lines, v) }
+	if same(strings.Join(lines, " / "), f.Match) { // The whole credit in one line.
+		missing = func(v string) bool { return !strings.Contains(strings.ToLower(f.Match), strings.ToLower(v)) }
+	} else if len(lines) != len(f.Values) {
+		return false
 	}
-	return f.Name == "Artist" && len(f.Values) > 0 && len(lines) == len(f.Values) &&
-		!slices.ContainsFunc(f.Values, func(v string) bool { return !holds(lines, v) })
+	return len(f.Values) > 0 && !slices.ContainsFunc(f.Values, missing)
+}
+
+// withoutKind removes a last bracket that names only a kind of recording. A
+// bracket with a number stays, because it can name another song.
+func withoutKind(title string) string {
+	title = strings.TrimSpace(title)
+	at := bracketText.FindAllStringIndex(title, -1)
+	if len(at) == 0 || at[len(at)-1][1] != len(title) {
+		return title
+	}
+	last := title[at[len(at)-1][0]:]
+	if len(titleKinds(last)) == 0 || strings.ContainsFunc(last, unicode.IsNumber) {
+		return title
+	}
+	return strings.TrimSpace(strings.TrimSuffix(title, last))
 }
 
 // MatchWarning is MatchWarnings as one text for "another ... than the file".

@@ -312,10 +312,32 @@ func TestReviewKeepsTheWarningAboutTheKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for title, want := range map[string]string{"Song": "kind of recording", "Song (Live)": "", "Another (Live)": "kind of recording"} {
+	for title, want := range map[string]string{"Song": "kind of recording", "Song (Live)": "", "Another (Live)": "kind of recording",
+		"Song (No. 2) (Live)": "kind of recording", "Song (No. 2 Live)": "kind of recording"} {
 		j.Draft = map[string]string{"TITLE": title}
 		if got := j.MatchWarning(song); got != want {
 			t.Errorf("%q: %q, want %q", title, got, want)
+		}
+	}
+}
+
+// A guest that only the title of the match names is a part of its singers.
+func TestReviewFieldsNeedTheGuestOfTheTitle(t *testing.T) {
+	const answer = `{"id":"` + mbRecording + `","title":"Song (feat. Beta)","artist-credit":[{"name":"Alpha","joinphrase":""}]}`
+	for file, wants := range map[string]map[string]string{
+		"Alpha": {"ALPHA": "list of singers", "Alpha\nBeta": ""},
+		"Gamma": {"Alpha": "artist", "Alpha\nBeta": ""},
+	} {
+		j := Job{Proposed: Metadata{Tags: map[string][]string{"TITLE": {"Song"}, "ARTIST": {file}}}}
+		song, err := compareSong(t.Context(), j, mbRecording, songAnswer(t, answer), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for artist, want := range wants {
+			j.Draft = map[string]string{"ARTIST": artist}
+			if got := j.MatchWarning(song); got != want {
+				t.Errorf("%s, %q: %q, want %q, %+v", file, artist, got, want, song.Fields[1])
+			}
 		}
 	}
 }
