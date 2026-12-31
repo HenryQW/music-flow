@@ -18,8 +18,6 @@ const (
 	StateWork      = "work"
 )
 
-// DamagedMessage stands at a song whose saved record the app cannot read. Without
-// a capacity hold, no other message names the damage.
 const DamagedMessage = "The app cannot read the saved record of this song. It changed nothing in the record. Keep a copy of the database before you repair or replace the record."
 
 // ReviewReasons says why a song waits for a person, in the order of the pages.
@@ -152,7 +150,6 @@ func (s *Store) VisitSongs(ctx context.Context, at int64, filter JobFilter, visi
 	return next, matching, counts, tx.Commit()
 }
 
-// ListedSong reads one song as VisitSongs shows it.
 func (s *Store) ListedSong(id int64) (j Job, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -255,7 +252,7 @@ type reviewFacts struct {
 	differs, refused bool
 	failed, changed  bool // The last search failed; the file has other content.
 	lost             bool // An earlier match does not fit the track any more.
-	damaged          bool // The app cannot read the record. It has no other fact.
+	damaged          bool
 }
 
 // reason follows the groups of the Review page. It is empty while automatic

@@ -232,11 +232,10 @@ type ReviewListItem struct {
 	SavedInitial                  bool     `json:",omitempty"`
 	Refused                       []string `json:",omitempty"` // the recordings that a person refused as the match
 	Message                       *string  `json:",omitempty"`
-	Damaged                       bool     `json:"-"` // Only ID and Source are known. It is not in Review.
-	Reason                        string   `json:"-"` // one of ReviewReasons
+	Damaged                       bool     `json:"-"`
+	Reason                        string   `json:"-"`
 }
 
-// reason follows the rules of reviewFacts.reason for an entry of the Review list.
 func (item ReviewListItem) reason() string {
 	switch {
 	case item.MatchDiffers != "":
@@ -265,11 +264,8 @@ func (j Job) ReviewMessage(compact bool) string {
 	return j.ReviewSteps.withResult(result)
 }
 
-// changedSourceShown is the text on the pages for changedSource, which stays in the records.
 const changedSourceShown = "The source file changed after you approved this song. If it is still the same recording and edition, confirm that, and the saved values go with it. If it is a different recording or edition, record that, and choose which of your saved corrections to keep. The published copy stays unchanged until you approve a replacement and the app has checked it."
 
-// ReviewNotice is ReviewMessage without the routine import reminder. The
-// approval panel always lists the points of that reminder.
 func (j Job) ReviewNotice() string {
 	return strings.TrimSpace(strings.TrimPrefix(j.ReviewMessage(false), importReviewMessage))
 }
@@ -372,8 +368,7 @@ func (s *Store) SkipReviewID(ctx context.Context, skipped int64) (int64, error) 
 	return s.nextReviewID(ctx, skipped, skipped)
 }
 
-// nextReviewID takes the tracks below before first. Read uncached states from the
-// same snapshot, without loading cached display data.
+// Read uncached states from the same snapshot, without loading cached display data.
 func (s *Store) nextReviewID(ctx context.Context, except, before int64) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -404,7 +399,7 @@ func (s *Store) nextReviewID(ctx context.Context, except, before int64) (int64, 
 		}
 		if !waiting.Valid {
 			j, err := decodeJob(id, string(body))
-			if err != nil || j.State != "review" { // Songs shows a damaged record.
+			if err != nil || j.State != "review" {
 				continue
 			}
 			if enabled && autoMatchHidden(j, token.String, status.String, stopped.Bool) {
@@ -476,8 +471,7 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 }
 
 // VisitReviewWarnings is VisitReviewList that also counts the tracks with a match
-// warning, and shows only these on request. Before the tracks of the first page
-// it visits up to 100 damaged records without a hold. No number counts them.
+// warning, and shows only these on request.
 func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListItem)) (next int64, total, matching, warned int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -491,7 +485,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 		}
 	}
 	// One read snapshot supplies the page. It decodes entries that changed after
-	// the refresh, and the damaged records.
+	// the refresh.
 	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, 0, 0, 0, err

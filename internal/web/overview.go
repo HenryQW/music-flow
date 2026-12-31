@@ -248,7 +248,7 @@ func (s *Server) onlySong(counts flow.SongCounts, state string) *jobRow {
 		return nil
 	}
 	j, err := s.store.ListedSong(counts.Newest[state])
-	if err != nil || j.State != state || j.CapacityHold || j.Message == "" { // The page of a capacity hold explains it.
+	if err != nil || j.State != state || j.CapacityHold || j.Message == "" {
 		return nil
 	}
 	row := compactJob(j, 0)

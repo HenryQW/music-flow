@@ -79,7 +79,7 @@ func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, er
 		query += " WHERE " + savedState + " IN (?, ?) OR id IN (SELECT job FROM edition_capacity_holds)"
 		args = []any{first, second}
 		if filter.State == "held" {
-			query += " OR id IN (SELECT job FROM review_list WHERE waiting IS NULL)" // the damaged records
+			query += " OR id IN (SELECT job FROM review_list WHERE waiting IS NULL)"
 		}
 	}
 	rows, err := s.db.QueryContext(ctx, query, args...)

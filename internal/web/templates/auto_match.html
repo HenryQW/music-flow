@@ -17,8 +17,6 @@
 
 {{define "matching-off-help"}}Start automatic matching in <a href="/settings">Settings</a> or match this song by hand.{{end}}
 
-{{/* Why this song waits: the reason, then each other fact, then the evidence and what a person can do.
-The buttons belong to the review form below. */}}
 {{define "why"}}{{$why := .Why}}{{$song := .AutoMatch.Song}}{{$decide := and $song .Job.CanLookup}}{{$again := and .AutoMatch.Stopped .Job.CanLookup}}
 <section class="panel why" aria-labelledby="auto-match-outcome">
   <div class="reason reason-{{$why.Name}}"><span class="node">{{template "sign" $why.Sign}}</span><div><h2 id="auto-match-outcome">{{$why.Headline}}</h2>{{with $why.Text}}<p>{{.}}</p>{{end}}</div></div>

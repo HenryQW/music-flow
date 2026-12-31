@@ -56,6 +56,5 @@
   <div class="item-actions"><a class="btn btn-sm btn-secondary" href="/link?id={{.Job}}&amp;target={{.ID}}">Compare<span class="visually-hidden"> with {{$title}}</span></a></div>
 </li>{{end}}
 
-{{/* A list of 100 records can be cut. */}}
 {{define "damaged-records"}}<strong>{{if eq (len .) 1}}1 song has{{else}}{{if eq (len .) 100}}At least {{end}}{{len .}} songs have{{end}} a damaged record</strong>
 <ul>{{range .}}<li class="path">{{or .Source (printf "Saved job %d" .ID)}}</li>{{end}}</ul>{{end}}

@@ -8,10 +8,9 @@ import (
 	"github.com/HenryQW/music-flow/internal/flow"
 )
 
-// wait says on the page of a song why the song waits for a person.
 type wait struct {
 	Name, Sign, Headline, Text string
-	Also                       string // the state of the search when it does not give the headline
+	Also                       string
 }
 
 type waitKind struct {
@@ -20,9 +19,6 @@ type waitKind struct {
 	say        func(Page) (headline, text string)
 }
 
-// waitKinds are the reasons of a wait. The first one that holds gives the sign
-// and the headline. The page shows every other fact below it; for the state of
-// the search, Why adds it.
 var waitKinds = []waitKind{
 	{"identity", "icon-warning", func(p Page) bool { return p.undecidedSource() && !p.Job.WrongMatch },
 		says("The source file changed after you approved this song", "Decide first: is it still the same recording and edition?")},
@@ -51,7 +47,7 @@ var waitKinds = []waitKind{
 		return "The search stopped after three attempts", "No match is known."
 	}},
 	{"off", "icon-search", func(p Page) bool { return p.AutoMatch.Status == "retry" && p.AutoMatchOff },
-		says("The search was interrupted", "")}, // The line about automatic matching gives the help.
+		says("The search was interrupted", "")},
 	{"later", "status-searching", func(p Page) bool { return p.AutoMatch.Status == "retry" }, says("The search will run again by itself", "")},
 	{"waiting", "status-searching", func(p Page) bool { return p.AutoMatch.Waiting }, says("The search waits or runs now", "")},
 	{"chosen", "icon-match", Page.HasChoice, says("You chose a match. Check the values, then approve.", "")},
@@ -75,9 +71,8 @@ func says(headline, text string) func(Page) (string, string) {
 	return func(Page) (string, string) { return headline, text }
 }
 
-// Why gives the reason of the wait for the head of the page.
 func (p Page) Why() wait {
-	if p.AutoMatchUnavailable { // The page says so, and knows nothing about a match.
+	if p.AutoMatchUnavailable {
 		p.AutoMatch, p.AutoChoices, p.MatchWarning, p.MatchRefused = flow.AutoMatchResult{}, nil, "", false
 	}
 	first := slices.IndexFunc(waitKinds, func(k waitKind) bool { return k.holds(p) })
@@ -93,34 +88,24 @@ func (p Page) Why() wait {
 	return w
 }
 
-// undecidedSource reports an approved song whose file changed, without a decision
-// about the identity of the new file.
 func (p Page) undecidedSource() bool { return p.Job.SourceChanged() && !p.Job.Fresh() }
 
-// OtherIdentity reports a review of a file as another recording or edition than
-// the approved one.
 func (p Page) OtherIdentity() bool { return p.Job.Approved != nil && p.Job.Fresh() }
 
-// Editor reports that this page has the values and the approval.
 func (p Page) Editor() bool {
 	return p.Job.State == "review" && (!p.Job.WrongMatch || p.Job.Fresh())
 }
 
-// HasChoice reports that a person chose a candidate.
 func (p Page) HasChoice() bool {
 	return p.Job.Selection() != nil || p.Job.RecordingObservation() != nil
 }
 
 func (p Page) SavedForBatch() bool { return p.Job.HasSavedInitialReview() }
 
-// SearchFirst reports that the search by hand is the next step, before the values.
 func (p Page) SearchFirst() bool {
 	return p.Job.CanLookup() && !p.HasMatch() && !p.HasChoice() && len(p.AutoChoices) == 0 && !p.AutoMatch.Stopped
 }
 
-// severalMatches reports candidates that leave the recording open. A search finds
-// a match only when one candidate of each provider names the same recording, so
-// two such candidates are one answer and no question.
 func (p Page) severalMatches() bool {
 	if !p.HasMatch() {
 		return len(p.AutoChoices) > 0
@@ -134,7 +119,6 @@ func (p Page) severalMatches() bool {
 	})
 }
 
-// FileLine names the file beside its candidates.
 func (p Page) FileLine() string {
 	tag := func(key, missing string) string {
 		if v := strings.Join(p.Job.Proposed.Tags[key], " / "); v != "" {
@@ -152,11 +136,8 @@ func (p Page) FileLine() string {
 	return fmt.Sprintf("Your file: %s, %s, %s.", tag("TITLE", "title missing"), length, album)
 }
 
-// Place is the song on the small path, as on Songs.
 func (p Page) Place() jobRow { return jobRow{State: p.Job.State} }
 
-// IdentifierConflict reports conflicting evidence without a decision. The page
-// then shows the identifiers before the approval, because a choice is required.
 func (p Page) IdentifierConflict() bool {
 	return slices.ContainsFunc(p.Job.IdentifierTags(), func(t flow.IdentifierTag) bool {
 		return t.Designated == "" && t.Conflict != "" && p.Decisions[t.Key] == ""
@@ -165,20 +146,16 @@ func (p Page) IdentifierConflict() bool {
 	})
 }
 
-// DateMissing reports a first release date that a person can still add.
 func (p Page) DateMissing() bool {
 	return p.Job.CanReviewFirstDate() && p.Job.DraftDate == nil && len(p.Job.FirstDateTags()) == 0
 }
 
-// openPoint is a fact that a person must look at before the approval.
 type openPoint struct{ Name, Text, Link, Do, After string }
 
-// ReadyToApprove decides whether the page highlights the approval. A song with an
-// open point can still be approved, but the page does not lead there.
 func (p Page) ReadyToApprove() bool { return len(p.OpenPoints()) == 0 }
 
-// OpenPoints lists what is open before the approval, each with a link to it. In
-// doubt a point is open.
+// OpenPoints lists what is open before the approval. In doubt a point is open. A
+// song with an open point can still be approved, but the page does not lead there.
 func (p Page) OpenPoints() (open []openPoint) {
 	const first = " before you approve."
 	const match = "#auto-match-outcome"
@@ -239,7 +216,6 @@ func (p Page) OpenPoints() (open []openPoint) {
 	return open
 }
 
-// choicePoints compares the chosen candidates with the file and with the values.
 func (p Page) choicePoints(add func(holds bool, name, text, link, do, after string)) {
 	const first = " before you approve."
 	const check = "Check that this is the same recording and edit"
@@ -273,7 +249,6 @@ func (p Page) choicePoints(add func(holds bool, name, text, link, do, after stri
 	}
 }
 
-// ExtraState names the optional decisions that this review already has.
 func (p Page) ExtraState() string {
 	j := p.Job
 	var set []string
@@ -294,13 +269,11 @@ func (p Page) ExtraState() string {
 	return "saved, not approved: " + strings.Join(set, ", ")
 }
 
-// Where a value of the page comes from.
 const (
 	originFile = "From the file"
 	originHand = "By hand"
 )
 
-// originSign is the sign beside an origin or a provider, as in app.js.
 func originSign(origin string) string {
 	switch {
 	case strings.Contains(origin, "MusicBrainz"):
@@ -315,7 +288,6 @@ func originSign(origin string) string {
 	return "saved"
 }
 
-// reviewGroup is one group of the Review list.
 type reviewGroup struct {
 	Reason, ID, Title string
 	Rows              []jobRow
@@ -329,7 +301,6 @@ var reviewGroupNames = map[string][2]string{
 	flow.ReasonBatch:   {"batch-review", "Saved for the batch selection"},
 }
 
-// ReviewGroups groups the songs of the Review list by their reason.
 func (p Page) ReviewGroups() (groups []reviewGroup) {
 	for _, reason := range flow.ReviewReasons {
 		g := reviewGroup{Reason: reason, ID: reviewGroupNames[reason][0], Title: reviewGroupNames[reason][1]}
@@ -345,8 +316,6 @@ func (p Page) ReviewGroups() (groups []reviewGroup) {
 	return groups
 }
 
-// ReviewAction is the one next action of a row in the Review list. A saved batch
-// review also keeps the link to its own page.
 func (r jobRow) ReviewAction() songAction {
 	if r.SavedInitial {
 		return songAction{jobRow: r, Action: "select-batch"}

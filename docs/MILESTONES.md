@@ -648,3 +648,13 @@ Tests cover the next action for each state and reason, that no action gets lost,
 With 20,000 synthetic songs in a container, Songs took about 70 ms and Settings about 18 ms, the same as before within the noise of the measurement.
 A browser check with synthetic songs covered 1440, 1024, 768, 390 and 320 pixels, text at 200 percent, keyboard, focus and open details after a refresh, a changed source order, reduced motion and contrast.
 NOT CHECKED: Assistive technology, browsers other than Chromium, a real touch screen, and a real library.
+
+## Review: the reason, the evidence and the choices before the values
+
+VERIFIED: The page of a song in Review starts with one reason why the song waits, the evidence for it and the choices. The six values, the approval and named groups with all other functions follow. All old addresses and form fields stay.
+**Approve and open next** is the main button only when no point is open. No warning, evidence text, consent or default was removed, and what the app decides did not change.
+Tests cover the reason for each state, the open points that keep the approval from being the main button, that Enter never approves or decides, and the next song without an approval.
+A record that the app cannot read no longer stops Review, Songs or the page for a published song. The page names the song, shows the rest and offers no action for that record.
+With 20,000 synthetic songs in a container with 4 processors, the page of one song took about 5 to 24 ms; before, it took 1.0 to 2.1 seconds, because it listed all published songs. That list is now a page of its own with a search (about 35 to 71 ms, with a search text up to about 350 ms). The first page after a start still takes 2 to 4 seconds.
+A browser check with synthetic songs covered 1440, 1024, 768, 390 and 320 pixels, text at 200 percent, keyboard, reduced motion and contrast.
+NOT CHECKED: Assistive technology, browsers other than Chromium, a real touch screen, and a real library.

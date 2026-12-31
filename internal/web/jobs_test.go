@@ -235,8 +235,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 	if _, e := db.Exec("UPDATE edition_capacity_holds SET body_hash=? WHERE job=101", fmt.Sprintf("%x", digest)); e != nil {
 		t.Fatal(e)
 	}
-	// Corrupt the oldest record. The page names it without an action and keeps
-	// all other rows. Non-display fields count.
+	// Corrupt the oldest record. Non-display fields count.
 	for _, corrupt := range []string{"{", `{"State":"skipped","Attempt":"invalid"}`, `{"State":"replaced","Retry":{"Due":"invalid"}}`} {
 		if _, e := db.Exec("UPDATE jobs SET body=? WHERE id=1", corrupt); e != nil {
 			t.Fatal(e)
@@ -400,7 +399,7 @@ INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Re
 		t.Fatal(err)
 	}
 	check("/jobs", 100, 206)
-	check("/jobs?reports=2&at=6", 3, 6) // The page names a damaged record.
+	check("/jobs?reports=2&at=6", 3, 6)
 
 	// A NULL projection catches reading the body into a string.
 	if _, err = db.Exec(`ALTER TABLE jobs RENAME TO saved_jobs;

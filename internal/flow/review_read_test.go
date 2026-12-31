@@ -382,7 +382,6 @@ func TestReviewListInstallYieldsToHeldWriterLock(t *testing.T) {
 	}
 }
 
-// The order for a person who skips songs: the older ones, then the newest again.
 func TestSkipReviewOrder(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
@@ -420,7 +419,6 @@ func TestSkipReviewOrder(t *testing.T) {
 	}
 }
 
-// Old and new records keep the saved text. The pages show another one.
 func TestChangedSourceMessageOnThePages(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()

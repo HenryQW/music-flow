@@ -466,7 +466,6 @@ if (policyEditor) {
 
 // Keep the displayed proposal origin and details aligned with unsaved edits.
 const reviewFields = document.querySelectorAll('[data-review-field]');
-// The same rule as originSign in review_page.go.
 function originSign(origin) {
   if (origin.includes('MusicBrainz')) return 'musicbrainz';
   if (origin.includes('iTunes')) return 'itunes';

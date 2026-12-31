@@ -604,8 +604,6 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 		`{"ID":5,"Source":"old/empty-approved.flac","State":"published","Approved":{},"Proposed":{"Tags":{"TITLE":["Do not use proposed"]}}}`,
 		`{"ID":6,"Source":"pending.flac","State":"published","Approved":{},"Pending":{}}`,
 		`{"ID":7,"Source":"skipped.flac","State":"skipped"}`,
-		// A record with the identifier of another song is damaged. A link to it
-		// would open the other song.
 		`{"ID":1,"Source":"self.flac","State":"published","Approved":{}}`,
 		`{"ID":9,"Source":"other.flac","State":"review","Proposed":{"Tags":{"TITLE":["Other review"]}}}`,
 	}
@@ -682,7 +680,7 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 			setBody(5, bodies[4][:len(bodies[4])-1]+`,"SourceHash":"different current source","ApprovedSourceHash":`+strconv.Quote(tc.approvedHash)+`}`)
 			setBody(2, bodies[1][:len(bodies[1])-1]+`,"SourceHash":`+strconv.Quote(tc.sourceHash)+`,"ApprovedSourceHash":"different approved source"}`)
 			expected := want
-			if tc.match { // The song also stands above the list.
+			if tc.match {
 				expected = append([]string{"5"}, want...)
 			}
 			if status, page, list := targets(); status != 200 || !slices.Equal(list, expected) || strings.Contains(page, "Same saved bytes") != tc.match {

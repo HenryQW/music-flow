@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// One record that the app cannot read takes no other song from a page.
 func TestDamagedRecordHidesNoOtherSong(t *testing.T) {
 	for name, body := range map[string]string{
 		"not JSON":   `{`,
@@ -16,7 +15,7 @@ func TestDamagedRecordHidesNoOtherSong(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := recordingIdentityWebFixture(t)
-			if err := f.store.SetAutoMatchEnabled(false, 0); err != nil { // Song 1 waits in Review.
+			if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := f.db.Exec("INSERT INTO jobs(id,source,body) VALUES(2,'Folder/Broken.flac',?)", body); err != nil {
@@ -35,7 +34,6 @@ func TestDamagedRecordHidesNoOtherSong(t *testing.T) {
 					t.Errorf("%s: status %d, names the song %t, shows the other %t", path, w.Code, strings.Contains(page, "Broken"), strings.Contains(page, other))
 				}
 			}
-			// No action fits a record that the app cannot read.
 			row := regexp.MustCompile(`(?s)<li class="song" id="job-2">.*?</li>`).FindString(f.request("GET", "/jobs", "", "").Body.String())
 			if row == "" || strings.Contains(row, "<form") || strings.Contains(row, "<button") {
 				t.Errorf("the row of the damaged record: %q", row)

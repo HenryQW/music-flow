@@ -1,4 +1,3 @@
-{{/* The Review list and the page of one song. */}}
 {{define "review"}}{{if .Job.ID}}{{if eq .Job.State "review"}}{{template "review-song" .}}{{else}}{{template "reviewed-song" .}}{{end}}{{else}}
 <p><a href="/initial">Reviewed initial library</a></p>
 <p class="lede">Open a song to check its evidence and approve it. While automatic matching is on, a song that the app can search comes here when its search ends or needs attention.</p>
@@ -76,7 +75,6 @@
   {{template "source-cover" .Job}}
 </section>{{end}}
 
-{{/* A song that does not wait for a person. */}}
 {{define "reviewed-song"}}
 {{template "song-head" .}}
 {{template "track-correction-evidence" .Job}}
@@ -137,7 +135,6 @@
 {{- if and (not .Job.CanLookup) (or .ClassificationNote .ClassificationReference)}}<section class="panel"><h2>Submitted classification evidence — not saved</h2><p class="value">{{.ClassificationResult}}</p><p class="value">{{.ClassificationReference}}</p><p class="value">{{.ClassificationNote}}</p></section>{{end}}
 {{- if and .RelationshipNote (not .Job.CanLookup)}}<section class="panel"><h2>Submitted relationship evidence — not saved</h2><p class="value">{{.RelationshipNote}}</p></section>{{end}}{{end}}
 
-{{/* Records of the past in one place. None of them approves the present file. */}}
 {{define "earlier-records"}}
 {{template "first-chinese-genre-records" .Job}}
 {{template "first-album-title-conversion-records" .Job}}
@@ -273,7 +270,6 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   <p class="val-source" id="origin-{{.Key}}">{{template "source" .Origin}} <span class="source-changed" {{if not .Changed}}hidden{{end}}>Changed from file</span> <span class="val-locked" data-locked="{{.Key}}" {{if not .Policy.Locked}}hidden{{end}}>{{template "icon" "lock"}}Locked</span></p>
 </div>{{end}}
 
-{{/* A script changes the sign with the text, so the signs stand once on the page. */}}
 {{define "source"}}<span class="source"><svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><use href="#source-{{originSign .}}"/></svg><span class="origin">{{.}}</span></span>{{end}}
 
 {{define "source-signs"}}<svg hidden width="0" height="0" aria-hidden="true" focusable="false">

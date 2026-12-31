@@ -74,8 +74,6 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 	}
 }
 
-// Each page of targets names the songs with the same bytes and the damaged
-// records, so that a text or a cursor hides neither.
 func TestLinkTargetsPages(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
@@ -131,7 +129,6 @@ func TestLinkTargetsPages(t *testing.T) {
 			t.Errorf("text %q: %d songs on %d pages, want %d", text, len(found), pages, len(want))
 		}
 	}
-	// A source without a complete digest has no song with the same bytes.
 	source.SourceHash = ""
 	if page, e := s.LinkTargets(t.Context(), source, "", 0); e != nil || page.Same != nil {
 		t.Errorf("no digest: %v, %v", ids(page.Same), e)

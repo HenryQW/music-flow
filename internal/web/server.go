@@ -408,7 +408,7 @@ type Page struct {
 	// Target is the one compared on the link page.
 	LinkTargets flow.LinkTargetPage
 	Target      flow.Job
-	DamagedRows []jobRow // saved records that the app cannot read
+	DamagedRows []jobRow
 	// Identity compares the saved approval with a changed source; Corrections
 	// are the saved manual corrections that can carry to a different identity,
 	// and Carry the ones selected in a rejected request.
@@ -1926,7 +1926,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, receipt, 200, "recording-identity-approved")
 		return
 	}
-	notice := fmt.Sprintf("Approved and queued track %d.", n)
+	notice := fmt.Sprintf("Approved and queued song %d.", n)
 	if reviewNext {
 		next, err := s.store.NextReviewID(r.Context(), n)
 		s.redirectToReview(w, r, n, next, err, notice)
@@ -1950,10 +1950,9 @@ func (s *Server) nextReview(w http.ResponseWriter, r *http.Request, csrf string)
 	s.redirectToReview(w, r, n, next, err, "")
 }
 
-// redirectToReview opens the next song after job n, or n in Songs without one.
 func (s *Server) redirectToReview(w http.ResponseWriter, r *http.Request, n, next int64, err error, notice string) {
 	if err != nil || next == 0 {
-		message := "No further track is available for ordinary review."
+		message := "No other song can be opened for review now."
 		if err != nil {
 			message = "Could not read the next review."
 		}
@@ -3057,10 +3056,8 @@ func (s *Server) releaseOutputs(w http.ResponseWriter, r *http.Request, csrf str
 	http.Redirect(w, r, jobURLWithNotice(n, "Ownership released. The files remain in place."), http.StatusSeeOther)
 }
 
-// CanLink reports that this song can take over a published song.
 func (p Page) CanLink() bool { return p.Job.CanLinkSource() == nil }
 
-// linkChoosePage lists the published songs that a reviewed song can take over.
 func (s *Server) linkChoosePage(w http.ResponseWriter, r *http.Request, csrf string) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	n, idErr := id(r)

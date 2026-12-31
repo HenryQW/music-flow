@@ -36,7 +36,6 @@ func TestManualDateLinkPageBlocks(t *testing.T) {
 	}
 }
 
-// A person goes from Review to the comparison with one of many published songs.
 func TestLinkChoosePage(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
 	for id := int64(2); id <= 104; id++ {
@@ -66,7 +65,6 @@ func TestLinkChoosePage(t *testing.T) {
 	if !strings.Contains(review, `href="/link/choose?id=1"`) || strings.Contains(review, "Published 104") || targets != nil {
 		t.Error("Review does not lead to the list, or has the list itself")
 	}
-	// The song with the same bytes and the damaged record stand on each page.
 	for path, want := range map[string]struct {
 		n                 int
 		first, last, link string

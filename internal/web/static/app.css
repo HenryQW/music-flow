@@ -714,7 +714,6 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .review-group .song-next { display: grid; gap: 6px; }
 .review-group + .form-actions { margin-block-start: var(--section-gap); }
 
-/* Why a song waits: the reason, its facts, then the evidence and the choices as limbs of one line. */
 .why { padding: var(--panel-inset); }
 .reason { display: flex; align-items: flex-start; gap: 12px; }
 .reason .node { position: static; flex: none; border-color: var(--held); color: var(--held); }
@@ -1080,7 +1079,6 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .source-table .value { white-space: pre-wrap; overflow-wrap: anywhere; }
 .source-exception { color: var(--held); }
 
-/* One row for each value of the copy: name, field, source. */
 .vals { display: grid; padding: 0 var(--panel-inset); }
 .val { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 16px; padding: 12px 0; border-top: 1px solid var(--hairline); }
 .val:first-child { border-top: 0; }

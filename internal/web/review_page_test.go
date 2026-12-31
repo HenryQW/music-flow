@@ -11,7 +11,6 @@ import (
 	"github.com/HenryQW/music-flow/internal/flow"
 )
 
-// readyPage is a song with a match that agrees and with nothing open.
 func readyPage() Page {
 	j := flow.Job{ID: 7, State: "review", Source: "Synthetic.flac", SourceHash: "present", Duration: 60,
 		Proposed: flow.Metadata{Tags: map[string][]string{"TITLE": {"Song"}, "ARTIST": {"Singer"}, "ALBUM": {"Album"}, "ALBUMARTIST": {"Singer"}, "DISCNUMBER": {"1/1"}, "TRACKNUMBER": {"1/3"}}}}
@@ -27,7 +26,6 @@ func chooseITunes(p *Page) *flow.Selection {
 	return p.Job.Selected
 }
 
-// The page leads to the approval only when nothing is open.
 func TestApprovalIsHighlightedOnlyWithoutOpenPoints(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -97,8 +95,6 @@ func TestApprovalIsHighlightedOnlyWithoutOpenPoints(t *testing.T) {
 	}
 }
 
-// The first reason that holds gives the headline, and a state of the search does
-// not get lost behind it.
 func TestPageSaysWhyTheSongWaits(t *testing.T) {
 	stopped := flow.AutoMatchResult{Status: "retry", Stopped: true}
 	for _, c := range []struct {
@@ -150,7 +146,7 @@ func TestEnterNeverApprovesOrDecides(t *testing.T) {
 		name  string
 		set   func(*recordingIdentityWeb)
 		saves bool
-		shows string // proves the state of the page
+		shows string
 	}{
 		{"match differs", func(f *recordingIdentityWeb) { f.saveAutoMatch(t, differs) }, true, `value="singers:`},
 		{"no match", func(f *recordingIdentityWeb) {
@@ -218,8 +214,6 @@ func defaultButton(page, form string) map[string]string {
 	return nil
 }
 
-// Go to the next song leaves the present one in Review and returns to the newest
-// song after the oldest one.
 func TestGoToTheNextSong(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
 	if err := f.store.SetAutoMatchEnabled(false, 0); err != nil {

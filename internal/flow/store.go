@@ -36,7 +36,7 @@ type Job struct {
 	observedBody                                               string                 // Worker-only exact last committed job bytes.
 	reservedFrom                                               string                 // Exact row bytes from which this attempt was reserved.
 	CapacityHold                                               bool                   `json:"-"` // Display only; the saved body remains authoritative.
-	Damaged                                                    bool                   `json:"-"` // Display only: the app cannot read the saved body.
+	Damaged                                                    bool                   `json:"-"`
 	ID                                                         int64
 	Revision                                                   int
 	Source, SourceHash, State, Message, Warning, PublishedStem string
@@ -1630,20 +1630,23 @@ type LinkTarget struct {
 
 // MatchesSavedSource is display-only evidence from the two saved digests.
 func (t LinkTarget) MatchesSavedSource(sourceHash string) bool {
-	return len(sourceHash) == 64 && sourceHash == t.ApprovedSourceHash && strings.Trim(sourceHash, "0123456789abcdefABCDEF") == ""
+	return isDigest(sourceHash) && sourceHash == t.ApprovedSourceHash
 }
 
-// LinkTargetPage lists published songs with saved approval and no pending work.
+func isDigest(hash string) bool {
+	return len(hash) == 64 && strings.Trim(hash, "0123456789abcdefABCDEF") == ""
+}
+
 type LinkTargetPage struct {
-	Same    []LinkTarget // the ones with the saved bytes of the job, complete on each page
-	Found   []LinkTarget // the ones with the text, up to 100, the newest first
-	Next    int64        // the first song of the next page of Found, or 0
-	Damaged []LinkTarget // published records that the app cannot read, by row key and source column
+	Same    []LinkTarget
+	Found   []LinkTarget
+	Next    int64
+	Damaged []LinkTarget
 }
 
-// LinkTargets lists the songs that job can take over, from the row key at down
-// or from the newest one. It holds no lock: a link checks both songs again. The
-// caller must check job.
+// LinkTargets lists the published songs that job can take over, from row key at
+// down or from the newest one. It holds no lock, because a link checks both songs
+// again. The caller must check that job can link.
 func (s *Store) LinkTargets(ctx context.Context, job Job, text string, at int64) (page LinkTargetPage, err error) {
 	if _, err = s.refreshReviewList(); err != nil {
 		return page, err
@@ -1668,7 +1671,6 @@ func (s *Store) LinkTargets(ctx context.Context, job Job, text string, at int64)
 		return page, err
 	}
 	defer tx.Rollback()
-	// read stops after limit targets. No limit is -1.
 	read := func(limit int, where string, args ...any) (targets, damaged []LinkTarget, err error) {
 		rows, err := tx.QueryContext(ctx, "SELECT id, source, body FROM jobs WHERE "+savedState+"='published' AND "+where+" ORDER BY id DESC", args...)
 		if err != nil {
@@ -1692,12 +1694,11 @@ func (s *Store) LinkTargets(ctx context.Context, job Job, text string, at int64)
 	if _, page.Damaged, err = read(-1, "id IN (SELECT job FROM review_list WHERE waiting IS NULL)"); err != nil {
 		return page, err
 	}
-	differs := func(t LinkTarget) bool { return !t.MatchesSavedSource(job.SourceHash) }
-	if !differs(LinkTarget{ApprovedSourceHash: job.SourceHash}) { // The digest is valid, so it holds no wildcard.
+	if isDigest(job.SourceHash) {
 		if page.Same, _, err = read(-1, "body LIKE '%'||?||'%'", job.SourceHash); err != nil {
 			return page, err
 		}
-		page.Same = slices.DeleteFunc(page.Same, differs)
+		page.Same = slices.DeleteFunc(page.Same, func(t LinkTarget) bool { return !t.MatchesSavedSource(job.SourceHash) })
 	}
 	if page.Found, _, err = read(101, found, args...); err != nil {
 		return page, err
@@ -1745,8 +1746,7 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) 
 }
 
 // visitJobsUsing visits only the jobs in the JSON list, or all jobs without a
-// list. showDamaged is only for a list that a person reads: it visits a record
-// that the app cannot read as a job on hold. Hold s.mu.
+// list. Hold s.mu.
 func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, showDamaged bool, visit func(Job, string, string)) (int64, error) {
 	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness,
  CASE WHEN COALESCE(policy.enabled,0)=0 THEN ` + savedMatchInputs + ` END

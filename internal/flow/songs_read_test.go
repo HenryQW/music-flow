@@ -102,11 +102,8 @@ func songLibrary(t *testing.T, s *Store) {
 	}
 }
 
-// damagedRecords are saved records that the app cannot read: one in review, one
-// published with the identifier of another song, and one without any state.
 var damagedRecords = []string{`{"ID":%d,"State":"review","Attempt":"invalid"}`, `{"ID":9%d,"State":"published"}`, `{`}
 
-// damage saves the record as another program would, without a hold.
 func damage(t *testing.T, s *Store, j Job, body string) {
 	t.Helper()
 	if strings.Contains(body, "%d") {
@@ -185,7 +182,7 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 		// The Review page counts by its own rules.
 		groups := map[string]int{}
 		_, total, matching, warned, err := s.VisitReviewWarnings(0, false, func(item ReviewListItem) {
-			if !item.Damaged { // No number counts it.
+			if !item.Damaged {
 				groups[item.Reason]++
 			}
 		})
@@ -231,8 +228,6 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 	check(false)
 }
 
-// A damaged record is a song on hold for the pages. The readers that decide
-// about more than a list still refuse it.
 func TestDamagedRecordIsOnHoldForThePages(t *testing.T) {
 	s, _ := testStore(t)
 	defer s.Close()
