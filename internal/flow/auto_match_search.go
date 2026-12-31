@@ -44,13 +44,20 @@ func (r AutoMatchResult) shortened() AutoMatchResult {
 		}
 		return out
 	}
+	// A part of a list, or a part of a name, would answer a warning that stays true.
+	whole := func(values []string) []string {
+		if len(values) > autoMatchArtistLimit || !slices.Equal(first(values, len(values)), values) {
+			return nil
+		}
+		return values
+	}
 	r.Summary, r.Kept, r.Failed = clip(r.Summary), clip(r.Kept), clip(r.Failed)
 	r.Attempts = first(r.Attempts, maxAutoMatchAttempts)
 	if r.Song != nil {
 		song := AutoMatchSong{ID: r.Song.ID, Rules: r.Song.Rules, Partial: clip(r.Song.Partial)}
 		for _, f := range r.Song.Fields {
 			f.File, f.Match, f.Kind, f.Note = clip(f.File), clip(f.Match), clip(f.Kind), clip(f.Note)
-			f.Other, f.Missing = clip(f.Other), first(f.Missing, autoMatchArtistLimit)
+			f.Other, f.Missing, f.Values = clip(f.Other), whole(f.Missing), whole(f.Values)
 			song.Fields = append(song.Fields, f)
 		}
 		r.Song = &song

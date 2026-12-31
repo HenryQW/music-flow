@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.senan.xyz/taglib"
 )
 
 // The checked release can give the song another title than the recording has. One
@@ -209,6 +211,82 @@ func TestReviewListShowsAnEarlierMatchWhileMatchingIsOff(t *testing.T) {
 	}
 	requireKept(t, s, j, false, "", "kept")
 	requireKept(t, s, j, false, "", "kept") // now from the saved list
+}
+
+// A new check can change only the title that the release gives the song. The
+// saved comparison used the old title, so the match is compared again.
+func TestAutoMatchComparesANewReleaseTitle(t *testing.T) {
+	s, _ := testStore(t)
+	defer s.Close()
+	mb := newFakeMusicBrainz(t)
+	s.MusicBrainz.Base, s.MusicBrainz.interval = mb.URL, 0
+	src := source(t, s, "mp3")
+	ids := map[string][]string{"MUSICBRAINZ_ALBUMID": {mbReleaseID}, "MUSICBRAINZ_RELEASETRACKID": {mbTrack}, "MUSICBRAINZ_TRACKID": {mbRecording}}
+	if err := taglib.WriteTags(src, ids, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(title string) {
+		t.Helper()
+		mb.set("title", title)
+		j := mustJob(t, s)
+		if err := s.CheckMusicBrainz(t.Context(), j.ID, j.Revision, nil, true); err != nil {
+			t.Fatal(err)
+		}
+		if j = mustJob(t, s); j.MusicBrainz.TrackTitle != title {
+			t.Fatalf("checked title %q", j.MusicBrainz.TrackTitle)
+		}
+	}
+	check("First title")
+	id, searches := mustJob(t, s).ID, 0
+	s.autoMatchSearch = func(context.Context, Job) (AutoMatchResult, error) {
+		searches++
+		return AutoMatchResult{Status: "matched", Song: &AutoMatchSong{ID: mbRecording, Rules: songRules}}, nil
+	}
+	if err := s.SetAutoMatchEnabled(true, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		title, status string
+		searches      int
+	}{{"First title", "matched", 1}, {"Second title", "kept", 2}} {
+		runQueue(t, s, 1)
+		check(step.title)
+		if got := autoQueueStatus(t, s, id); got.Status != step.status {
+			t.Fatalf("after %q: %+v", step.title, got)
+		}
+		runQueue(t, s, 1)
+		if got := autoQueueStatus(t, s, id); got.Status != "matched" || searches != step.searches {
+			t.Fatalf("after %q: %d searches, %+v", step.title, searches, got)
+		}
+	}
+}
+
+// A shortened list of singers must not answer the warning about all of them.
+func TestAutoMatchKeepsOnlyWholeLists(t *testing.T) {
+	list := make([]string, autoMatchArtistLimit+1)
+	for i := range list {
+		list[i] = fmt.Sprint("Singer ", i)
+	}
+	field := func(names []string) AutoMatchField {
+		r := AutoMatchResult{Song: &AutoMatchSong{ID: mbRecording, Fields: []AutoMatchField{{Name: "Artist", Match: "All", State: matchFieldSimilar, Note: "Not in the file", Missing: names, Values: names}}}}
+		return r.shortened().Song.Fields[0]
+	}
+	if f := field(list); f.Missing != nil || f.Values != nil {
+		t.Fatalf("%+v", f)
+	}
+	if f := field([]string{"Alpha", strings.Repeat("long ", 1000)}); f.Missing != nil {
+		t.Fatal("a cut name can be added")
+	}
+	if f := field(list[1:]); len(f.Missing) != autoMatchArtistLimit {
+		t.Fatalf("%+v", f)
+	}
+	song := &AutoMatchSong{ID: mbRecording, Fields: []AutoMatchField{field(list)}}
+	if j := (Job{Draft: map[string]string{"ARTIST": strings.Join(list[:16], "\n")}}); j.MatchWarning(song) == "" {
+		t.Fatal("a part of the singers answers the warning")
+	}
 }
 
 // The fields can hold the singers one by one, or the other title of the match.

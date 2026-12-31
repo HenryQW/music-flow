@@ -376,7 +376,7 @@ A saved match and its warnings stay until a new search succeeds. A search succee
 | Line | Cause |
 | --- | --- |
 | The state of the file changed | The time, inode or device is new, for example after a copy or a restore. Matching reads the content again. The same bytes make the saved match current again, without a search. |
-| The evidence, the tags or the matching rules of this track changed | You checked MusicBrainz or the fingerprint again, a scan read other tags, or an app version has other matching rules. |
+| The evidence, the tags or the matching rules of this track changed | You checked MusicBrainz or the fingerprint again, the release has another title for the song now, a scan read other tags, or an app version has other matching rules. |
 | This version of the app compares a match in another way | The track gets its new comparison after the update. |
 | The last search failed | The line gives the failure, and the track is under **Interrupted catalogue searches**. Matching makes three attempts. When the state of the file is new after that, open the track: matching starts again. |
 | The file has other content than this match knew | The bytes are different. The match is no proof for the present file, also when the names agree. The approval panel says so too. |

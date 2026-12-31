@@ -63,6 +63,19 @@ const (
 var staleSongs = keepMatch(keptForRules) + fmt.Sprintf(`
  AND json_extract(CAST(body AS TEXT),'$.Song.Rules') IS NOT %d AND (SELECT enabled FROM auto_match_policy WHERE id=1)=1;`, songRules)
 
+// compareMatchAgain starts a new comparison of a saved match, because the release
+// gives the song another title now. The search inputs do not hold that title.
+// Hold s.mu.
+func (s *Store) compareMatchAgain(id int64) error {
+	if _, err := s.db.Exec(keepMatch(keptForInput)+" AND job=?", id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE auto_match_results SET attempts=0,due=unixepoch(),stopped=0,body=CAST(json_set(CAST(body AS TEXT),'$.Song.Rules',0) AS BLOB)
+ WHERE status='kept' AND json_valid(CAST(body AS TEXT)) AND job=?`, id)
+	s.wakeAutoMatch()
+	return err
+}
+
 const (
 	matchFieldSame    = "same"
 	matchFieldSimilar = "similar" // the same song or singer, written in another way
