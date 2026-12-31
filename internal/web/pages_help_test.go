@@ -33,9 +33,9 @@ func TestRefusalIsAPageWithAWayBack(t *testing.T) {
 	}
 	const two = "/release?track=1&track=2"
 	for referer, back := range map[string]string{
-		"http://localhost:8080/releases?page=1": `href="/releases?page=1"`,
-		"http://localhost:8080" + two:           `href="/jobs"`,
-		"https://example.org/away":              `href="/jobs"`,
+		"http://localhost:8080/releases?page=1": `href="/releases?page=1&amp;track=1&amp;track=2"`,
+		"http://localhost:8080" + two:           `href="/releases?track=1&amp;track=2"`,
+		"https://example.org/away":              `href="/releases?track=1&amp;track=2"`,
 	} {
 		w := f.browse("GET", two, nil, referer)
 		body := w.Body.String()
@@ -85,5 +85,54 @@ func TestJobsFilterStaysInEachLink(t *testing.T) {
 	}
 	if w := f.request("GET", "/jobs?state=other", "", ""); w.Code != http.StatusBadRequest {
 		t.Error("unknown state", w.Code)
+	}
+}
+
+// An address without a page needs a way back too. The sign-in stays in front.
+func TestUnknownAddressIsAPage(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	for _, path := range []string{"/no-such-page", "/review/lookup"} { // The second one only takes a form.
+		w := f.browse("GET", path, nil, "http://localhost:8080/also-missing")
+		if body := w.Body.String(); w.Code != http.StatusNotFound || !strings.Contains(body, "does not exist") || !strings.Contains(body, `href="/jobs">Back</a>`) || !strings.Contains(body, `href="/settings"`) {
+			t.Fatalf("%s: %d %.300s", path, w.Code, body)
+		}
+	}
+	if w := f.request("GET", "/no-such-page", "", ""); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "<html") {
+		t.Fatalf("script: %d", w.Code)
+	}
+	f.cookies = nil
+	if w := f.browse("GET", "/no-such-page", nil, ""); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
+		t.Fatalf("signed out: %d %s", w.Code, w.Header().Get("Location"))
+	}
+}
+
+// Jobs must lead to the repair of lyrics that an earlier version read as plain.
+func TestJobsLeadToTimedLyrics(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	j := f.job
+	approved := j.Proposed
+	approved.Tags = map[string][]string{"TITLE": {"Song"}, "ARTIST": {"Alpha"}, "LYRICS": {"[ver:v1.0]\n[00:01.00]one <b>"}}
+	j.State, j.Approved, j.ApprovedSourceHash, j.RecordingSearch = "published", &approved, j.SourceHash, nil
+	saveArrivalWebJob(t, f, j, false)
+	page := func(path string) string { return f.request("GET", path, "", "").Body.String() }
+	for path, want := range map[string]string{
+		"/jobs":              `id="job-1-timed-lyrics"`,
+		"/jobs?lyrics=timed": `<input type="hidden" name="lyrics" value="timed">`,
+		"/lyrics?id=1":       `<span class="path">` + strings.TrimSuffix(j.Source, ".flac") + `.lrc</span>`,
+	} {
+		if body := page(path); !strings.Contains(body, want) || !strings.Contains(body, "Timed lyrics") {
+			t.Errorf("%s has no %s", path, want)
+		}
+	}
+	if body := page("/lyrics?id=1"); !strings.Contains(body, "[ver:v1.0]\n[00:01.00]one &lt;b&gt;") {
+		t.Error("the page does not show the approved text")
+	}
+	j.Approved.TimedLyrics = true
+	saveArrivalWebJob(t, f, j, false)
+	if body := page("/jobs"); strings.Contains(body, "job-1-timed-lyrics") {
+		t.Error("timed lyrics are offered again")
+	}
+	if w := f.request("GET", "/jobs?lyrics=other", "", ""); w.Code != http.StatusBadRequest {
+		t.Error("unknown lyrics filter", w.Code)
 	}
 }

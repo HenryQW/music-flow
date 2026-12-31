@@ -10,8 +10,12 @@ import (
 	"strings"
 )
 
-// JobFilter limits the Jobs list to one state, to a text, or to both.
-type JobFilter struct{ State, Text string }
+// JobFilter limits the Jobs list to one state, to a text, or to both. Lyrics
+// keeps only the published tracks that can get timed lyrics.
+type JobFilter struct {
+	State, Text string
+	Lyrics      bool
+}
 
 // savedState reads the state of a saved job. The index jobs_state holds it, so
 // that a count does not read each job. SQLite uses the index only for this
@@ -75,7 +79,11 @@ func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, er
 	if term != "" {
 		tags = "json_extract(CASE WHEN json_valid(body) THEN body END, '$.Proposed.Tags', '$.Draft', '$.Approved.Tags')"
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id, source, "+tags+" FROM jobs WHERE ?1='' OR "+jobState+"=?1", filter.State)
+	lyrics := "NULL"
+	if filter.Lyrics { // Few plain lyrics start with a bracket, so few tracks are decoded.
+		lyrics = "CASE WHEN " + jobState + "='published' AND ltrim(json_extract(CASE WHEN json_valid(body) THEN body END, '$.Approved.Tags.LYRICS[0]'), char(65279,32,9,10,13)) LIKE '[%' THEN body END"
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT id, source, "+tags+", "+lyrics+" FROM jobs WHERE ?1='' OR "+jobState+"=?1", filter.State)
 	if err != nil {
 		return nil, err
 	}
@@ -87,8 +95,15 @@ func (s *Store) matchingJobs(ctx context.Context, filter JobFilter) ([]int64, er
 		var id int64
 		var source string
 		var body sql.NullString
-		if err = rows.Scan(&id, &source, &body); err != nil {
+		var timed []byte
+		if err = rows.Scan(&id, &source, &body, &timed); err != nil {
 			return nil, err
+		}
+		if filter.Lyrics {
+			var j Job
+			if timed == nil || unmarshalJob(timed, &j) != nil || !j.TimedLyricsPossible() {
+				continue
+			}
 		}
 		ids = append(ids, id)
 		values := []string{source}

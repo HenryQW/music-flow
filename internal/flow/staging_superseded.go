@@ -259,7 +259,8 @@ func (s *Store) StagedCopies() (list []StagedCopy, total int64, err error) {
 	return list, total, nil
 }
 
-// originalNote reads no file content: each scan already compares it.
+// originalNote reads no file content: each scan already compares it. A file that
+// the scan refused keeps its saved hash, so only the refusal shows the damage.
 func (s *Store) originalNote(j Job) string {
 	f, err := openRegular(s.input, j.Source)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -268,6 +269,12 @@ func (s *Store) originalNote(j Job) string {
 		return "not readable"
 	}
 	f.Close()
+	var refused int
+	if err = s.db.QueryRow("SELECT count(*) FROM scan_refusals WHERE path=?", []byte(j.Source)).Scan(&refused); err != nil {
+		log.Printf("private copy of job %d: refusal check: %v", j.ID, err)
+	} else if refused != 0 {
+		return "one that the last scan refused or could not check"
+	}
 	if j.ApprovedSourceHash != "" && j.SourceHash != j.ApprovedSourceHash {
 		return "changed"
 	}

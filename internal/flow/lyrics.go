@@ -316,6 +316,17 @@ func (j *Job) readLyricsAgain() bool {
 	return true
 }
 
+// TimedLyricsPossible reports a published track whose approved lyrics an earlier
+// version read as plain, although the text has a time code in each line. Only a
+// person corrects them, with a lyric refresh.
+func (j Job) TimedLyricsPossible() bool {
+	if j.State != "published" || j.Pending != nil || j.Instrumental != nil || j.CapacityHold || j.Approved == nil || j.Approved.TimedLyrics {
+		return false
+	}
+	_, timed := plainLyrics(j.Approved.Value("LYRICS"))
+	return timed
+}
+
 // Competing names the lyrics that choosing the file with extension ext would
 // replace: lyrics imported with the source and, for a plain file, a timed file
 // that could be chosen, because timed lyrics are preferred. A lyric refresh
@@ -367,10 +378,10 @@ func (s *Store) LyricFiles(id int64) (Job, []LyricFile, error) {
 // refresh preview instead, which ApplyLyrics approves separately. seen holds
 // each file's type, exact path, content hash and problem as shown, in order;
 // any difference refuses the choice, as does
-// a changed review or source. The administrator must confirm that the text
-// matches the recording and that it replaces any competing lyrics. Nothing is
-// approved and no file changes.
-func (s *Store) ChooseLyrics(id int64, rev int, ext string, seen []string, matches, replace bool) error {
+// a changed review or source. The page asks to check the text against the
+// recording and names the lyrics that the file replaces, but it records no answer.
+// Nothing is approved and no file changes.
+func (s *Store) ChooseLyrics(id int64, rev int, ext string, seen []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, body, e := s.getWithBody(id)
@@ -420,13 +431,8 @@ func (s *Store) ChooseLyrics(id int64, rev int, ext string, seen []string, match
 		return fmt.Errorf("lyric file %s cannot be chosen: %s", f.Path, f.Problem)
 	case f.Text == "":
 		return fmt.Errorf("no lyric file %s exists beside the source", f.Path)
-	case !matches:
-		return errors.New("confirm that you checked the lyric text against the recording; a matching filename is not evidence")
 	}
 	competing := j.Competing(files, ext)
-	if len(competing) > 0 && !replace {
-		return fmt.Errorf("confirm that %s replaces %s", f.Path, strings.Join(competing, " and "))
-	}
 	kind := map[string]string{".lrc": "timed", ".txt": "plain"}[ext]
 	if !j.Fresh() {
 		next := *j.Approved
@@ -441,7 +447,7 @@ func (s *Store) ChooseLyrics(id int64, rev int, ext string, seen []string, match
 			return e
 		}
 		j.LyricRefresh = &LyricChoice{LyricFile: f, SourceHash: j.SourceHash, At: time.Now().UTC(), Replaced: competing, Seen: seen}
-		j.Message = fmt.Sprintf("Lyric refresh preview: file %s (version %s) as the %s lyrics, after you confirmed that it matches the recording.", f.Path, f.Hash[:12], kind)
+		j.Message = fmt.Sprintf("Lyric refresh preview: file %s (version %s) as the %s lyrics.", f.Path, f.Hash[:12], kind)
 		if competing != nil {
 			j.Message += " It would replace " + strings.Join(competing, " and ") + "."
 		}
@@ -456,7 +462,7 @@ func (s *Store) ChooseLyrics(id int64, rev int, ext string, seen []string, match
 		return errors.New("source changed; scan and review it again")
 	}
 	j.ChosenLyrics = &LyricChoice{LyricFile: f, SourceHash: j.SourceHash, At: time.Now().UTC(), Replaced: competing}
-	j.Message = fmt.Sprintf("Lyric file %s (version %s) chosen as the %s lyrics after you confirmed that it matches the recording.", f.Path, f.Hash[:12], kind)
+	j.Message = fmt.Sprintf("Lyric file %s (version %s) chosen as the %s lyrics.", f.Path, f.Hash[:12], kind)
 	if competing != nil {
 		j.Message += " It replaces " + strings.Join(competing, " and ") + "."
 	}

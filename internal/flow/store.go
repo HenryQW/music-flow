@@ -3049,7 +3049,9 @@ func (s *Store) act(ctx context.Context, id int64, rev int, action string) error
 				return e
 			}
 			h, e := rootHashContext(ctx, s.input, j.Source)
-			if e != nil {
+			if errors.Is(e, fs.ErrNotExist) {
+				return fmt.Errorf("%s Nothing was queued. The saved approval and the published copy stay as they are", missingSource(j.Source))
+			} else if e != nil {
 				return e
 			}
 			if h != j.SourceHash {
@@ -3741,6 +3743,11 @@ type shownError struct {
 func (e shownError) Error() string { return e.text }
 func (e shownError) Unwrap() error { return e.error }
 
+// missingSource says what to do when no source file is at its path.
+func missingSource(source string) string {
+	return "The source file is missing: " + source + ". Put it back at this path, or check that the input folder is mounted, then try again."
+}
+
 // process shares each entered stage between live display and failure labels.
 func (s *Store) process(ctx context.Context, j *Job) (err error) {
 	attempt := j.Attempt
@@ -3804,7 +3811,9 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 		// Failed and interrupted stages are retained for inspection, never exposed.
 		src := filepath.Join(dir, "source"+strings.ToLower(filepath.Ext(j.Source)))
 		hash, e := copySourceContext(ctx, s.input, j.Source, src)
-		if e != nil {
+		if errors.As(e, new(safetyHold)) && errors.Is(e, fs.ErrNotExist) {
+			return safetyHold{fmt.Errorf("%s The saved approval stays. Details: %w", missingSource(j.Source), e)}
+		} else if e != nil {
 			return e
 		}
 		if hash != j.ApprovedSourceHash {

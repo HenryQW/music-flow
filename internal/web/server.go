@@ -482,7 +482,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "fileSize": fileSize, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel,
+	}, "humanize": humanize, "fileSize": fileSize, "lyricFileName": lyricFileName, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel,
 		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
@@ -720,6 +720,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /settings/auto-match", s.auth(s.saveAutoMatch))
 	mux.HandleFunc("POST /settings/automation", s.auth(s.saveAutomation))
 	mux.HandleFunc("POST /logout", s.auth(s.logout))
+	mux.HandleFunc(unknownPage, s.unknown)
 	return startupGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -3082,7 +3083,7 @@ func (s *Server) chooseLyrics(w http.ResponseWriter, r *http.Request, csrf strin
 	if rev, err := strconv.Atoi(r.FormValue("revision")); err != nil {
 		e = errors.New("invalid review version")
 	} else {
-		e = s.store.ChooseLyrics(n, rev, r.FormValue("file"), r.PostForm["seen"], true, true)
+		e = s.store.ChooseLyrics(n, rev, r.FormValue("file"), r.PostForm["seen"])
 	}
 	if e != nil {
 		p, err := s.lyricsView(csrf, n)

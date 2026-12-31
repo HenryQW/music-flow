@@ -3800,8 +3800,8 @@ func TestMetadataRefreshNeedsExplicitApproval(t *testing.T) {
 }
 
 // A same-stem lyric file replaces the imported lyrics only when the
-// administrator chooses the version they inspected, confirms that it matches
-// the recording and resolves competing lyrics. Approval saves its text, so a
+// administrator chooses the version they inspected. The saved message names the
+// lyrics that it replaces, and no confirmation. Approval saves its text, so a
 // rebuild ignores later changes to the input file. A different identity can
 // choose the other type, which retires the earlier sidecar.
 func TestLyricFileChoice(t *testing.T) {
@@ -3838,9 +3838,9 @@ func TestLyricFileChoice(t *testing.T) {
 		}
 		return seen
 	}
-	refuse := func(why string, rev int, ext string, seen []string, matches, replace bool) error {
+	refuse := func(why string, rev int, ext string, seen []string) error {
 		t.Helper()
-		e := s.ChooseLyrics(j.ID, rev, ext, seen, matches, replace)
+		e := s.ChooseLyrics(j.ID, rev, ext, seen)
 		if e == nil {
 			t.Fatal(why)
 		}
@@ -3857,7 +3857,7 @@ func TestLyricFileChoice(t *testing.T) {
 	if e := os.Rename(stem+".saved", stem+".LRC"); e != nil {
 		t.Fatal(e)
 	}
-	refuse("case-only rename accepted", j.Revision, ".lrc", seen, true, true)
+	refuse("case-only rename accepted", j.Revision, ".lrc", seen)
 	if e := os.Rename(stem+".LRC", stem+".saved"); e != nil {
 		t.Fatal(e)
 	}
@@ -3867,8 +3867,8 @@ func TestLyricFileChoice(t *testing.T) {
 	// Equal-content name conflicts require a case-sensitive source directory.
 	if _, e := os.Stat(stem + ".lrc"); os.IsNotExist(e) {
 		write(".lrc", timed)
-		refuse("new equal-content conflict accepted", j.Revision, ".txt", seen, true, true)
-		refuse("plain choice bypassed timed conflict", j.Revision, ".txt", inspect(), true, true)
+		refuse("new equal-content conflict accepted", j.Revision, ".txt", seen)
+		refuse("plain choice bypassed timed conflict", j.Revision, ".txt", inspect())
 		if e := os.Remove(stem + ".lrc"); e != nil {
 			t.Fatal(e)
 		}
@@ -3884,21 +3884,16 @@ func TestLyricFileChoice(t *testing.T) {
 	if e := os.Symlink(filepath.Base(stem)+".saved", stem+".LrC"); e != nil {
 		t.Fatal(e)
 	}
-	refuse("unreadable timed state accepted", j.Revision, ".txt", missing, true, true)
+	refuse("unreadable timed state accepted", j.Revision, ".txt", missing)
 	if e := os.Remove(stem + ".LrC"); e != nil {
 		t.Fatal(e)
 	}
 	if e := os.Rename(stem+".saved", stem+".LrC"); e != nil {
 		t.Fatal(e)
 	}
-	refuse("matching filename accepted without confirmation", j.Revision, ".lrc", seen, false, true)
-	refuse("imported lyrics replaced without resolution", j.Revision, ".lrc", seen, true, false)
-	refuse("stale review accepted", j.Revision-1, ".lrc", seen, true, true)
-	if e := refuse("plain text replaced the timed file silently", j.Revision, ".txt", seen, true, false); !strings.Contains(e.Error(), "timed lyric file") {
-		t.Fatalf("timed competitor not named: %v", e)
-	}
+	refuse("stale review accepted", j.Revision-1, ".lrc", seen)
 	write(".LrC", timed+"[00:01.00]改\n")
-	refuse("file changed after inspection accepted", j.Revision, ".lrc", seen, true, true)
+	refuse("file changed after inspection accepted", j.Revision, ".lrc", seen)
 	write(".LrC", timed)
 	// Malformed, oversized, non-UTF-8 and symbolic-link files are reported, never offered.
 	for _, c := range [][2]string{{".lrc", "plain words\n[00:01.00]half timed"}, {".txt", "[00:01.00]timed text"}, {".txt", "\xff\xfe"}, {".txt", "tab\there"}, {".txt", strings.Repeat("a\n", 40000)}, {".lrc", "link"}} {
@@ -3917,19 +3912,22 @@ func TestLyricFileChoice(t *testing.T) {
 		if f := files[slices.IndexFunc(files, func(f LyricFile) bool { return f.Ext == c[0] })]; f.Problem == "" || f.Text != "" {
 			t.Fatalf("%s %q offered", c[0], c[1])
 		}
-		refuse(c[0]+" problem file accepted", j.Revision, c[0], inspect(), true, true)
+		refuse(c[0]+" problem file accepted", j.Revision, c[0], inspect())
 		write(".TxT", "plain line")
 	}
 	if e := os.Remove(stem + ".LrC"); e != nil {
 		t.Fatal(e)
 	}
 	write(".LrC", timed)
-	if e := s.ChooseLyrics(j.ID, j.Revision, ".lrc", inspect(), true, true); e != nil {
+	if e := s.ChooseLyrics(j.ID, j.Revision, ".lrc", inspect()); e != nil {
 		t.Fatal(e)
 	}
 	j = mustJob(t, s)
 	if c := j.LyricChoice(); c == nil || c.Text != timed || len(c.Replaced) != 1 {
 		t.Fatalf("choice not saved exactly: %+v", j.ChosenLyrics)
+	}
+	if !strings.Contains(j.Message, "chosen as the timed lyrics. It replaces ") || strings.Contains(j.Message, "confirmed") {
+		t.Fatalf("History would not say what happened: %q", j.Message)
 	}
 	// Approval uses the saved text, not the file as it is now.
 	write(".LrC", "[00:00.10]changed after the choice")
@@ -3965,7 +3963,7 @@ func TestLyricFileChoice(t *testing.T) {
 	j = runJob(t, s)
 	check(".lrc", raw, plain)
 	// For an approved track a choice only previews a lyric refresh.
-	if e = s.ChooseLyrics(j.ID, j.Revision, ".txt", inspect(), true, true); e != nil {
+	if e = s.ChooseLyrics(j.ID, j.Revision, ".txt", inspect()); e != nil {
 		t.Fatal(e)
 	}
 	if j = mustJob(t, s); j.State != "published" || !j.Approved.TimedLyrics || j.LyricPreview() == nil {
@@ -3990,7 +3988,7 @@ func TestLyricFileChoice(t *testing.T) {
 		t.Fatal(e)
 	}
 	j = mustJob(t, s)
-	if e = s.ChooseLyrics(j.ID, j.Revision, ".txt", inspect(), true, true); e != nil {
+	if e = s.ChooseLyrics(j.ID, j.Revision, ".txt", inspect()); e != nil {
 		t.Fatal(e)
 	}
 	j = mustJob(t, s)
@@ -4066,21 +4064,20 @@ func TestLyricRefreshNeedsSeparateApproval(t *testing.T) {
 		}
 		return j
 	}
-	// Preview refusals: a stale page, a file changed after inspection, no
-	// confirmation of the recording, the approved text itself and a symbolic link.
+	// Preview refusals: a stale page, a file changed after inspection, the approved
+	// text itself and a symbolic link.
 	files := seen()
 	write(stem+".LrC", timed+"[00:01.00]改\n")
 	for why, err := range map[string]error{
-		"stale page":      s.ChooseLyrics(j.ID, j.Revision-1, ".lrc", seen(), true, false),
-		"changed file":    s.ChooseLyrics(j.ID, j.Revision, ".lrc", files, true, false),
-		"no confirmation": s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen(), false, false),
-		"no preview":      s.ApplyLyrics(j.ID, j.Revision),
+		"stale page":   s.ChooseLyrics(j.ID, j.Revision-1, ".lrc", seen()),
+		"changed file": s.ChooseLyrics(j.ID, j.Revision, ".lrc", files),
+		"no preview":   s.ApplyLyrics(j.ID, j.Revision),
 	} {
 		if err == nil {
 			t.Fatalf("%s accepted", why)
 		}
 	}
-	if e := s.ChooseLyrics(j.ID, j.Revision, ".txt", seen(), true, true); e == nil || !strings.Contains(e.Error(), "nothing to refresh") {
+	if e := s.ChooseLyrics(j.ID, j.Revision, ".txt", seen()); e == nil || !strings.Contains(e.Error(), "nothing to refresh") {
 		t.Fatalf("approved text previewed: %v", e)
 	}
 	if e := os.Remove(stem + ".LrC"); e != nil {
@@ -4089,13 +4086,13 @@ func TestLyricRefreshNeedsSeparateApproval(t *testing.T) {
 	if e := os.Symlink(filepath.Base(stem)+".TxT", stem+".LrC"); e != nil {
 		t.Fatal(e)
 	}
-	if s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen(), true, false) == nil {
+	if s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen()) == nil {
 		t.Fatal("symbolic link previewed")
 	}
 	os.Remove(stem + ".LrC")
 	write(stem+".LrC", timed)
 	// The preview is saved without changing the approval or the published copy.
-	if e := s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen(), true, false); e != nil {
+	if e := s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen()); e != nil {
 		t.Fatal(e)
 	}
 	j = unchanged("a preview")
@@ -4122,7 +4119,7 @@ func TestLyricRefreshNeedsSeparateApproval(t *testing.T) {
 			t.Fatal("refusing an old saved preview changed the job")
 		}
 	}
-	if e := s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen(), true, false); e != nil {
+	if e := s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen()); e != nil {
 		t.Fatal(e)
 	}
 	j = unchanged("a new preview after an old saved preview")
@@ -4161,7 +4158,7 @@ func TestLyricRefreshNeedsSeparateApproval(t *testing.T) {
 	if e := os.Rename(stem+".TxT", stem+".saved"); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen(), true, false); e != nil {
+	if e := s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen()); e != nil {
 		t.Fatal(e)
 	}
 	j = unchanged("a preview with no plain file")
@@ -4178,7 +4175,7 @@ func TestLyricRefreshNeedsSeparateApproval(t *testing.T) {
 	if e := os.Rename(stem+".saved", stem+".TxT"); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen(), true, false); e != nil {
+	if e := s.ChooseLyrics(j.ID, j.Revision, ".lrc", seen()); e != nil {
 		t.Fatal(e)
 	}
 	j = unchanged("a new complete preview")
@@ -4251,17 +4248,17 @@ func TestLyricRefreshNeedsSeparateApproval(t *testing.T) {
 	}
 	j = runJob(t, s)
 	check(".lrc", "[00:00.10]新一\n[00:00.60]新二", "新一\n新二")
-	// Plain text needs the explicit rejection of the approved timed lyrics and
-	// the timed file; its approval retires the .lrc sidecar.
+	// A preview of plain text names the timed lyrics that it replaces; its approval
+	// retires the .lrc sidecar.
 	write(stem+".TxT", "plain line")
 	lrcOut := filepath.Join(s.OutputPath, j.Owned[1].Path)
-	if e := s.ChooseLyrics(j.ID, j.Revision, ".txt", seen(), true, false); e == nil || !strings.Contains(e.Error(), "approved timed lyrics") || !strings.Contains(e.Error(), "timed lyric file") {
-		t.Fatalf("plain text replaced timed lyrics silently: %v", e)
-	}
-	if e := s.ChooseLyrics(j.ID, j.Revision, ".txt", seen(), true, true); e != nil {
+	if e := s.ChooseLyrics(j.ID, j.Revision, ".txt", seen()); e != nil {
 		t.Fatal(e)
 	}
 	j = mustJob(t, s)
+	if !strings.Contains(j.Message, "It would replace the approved timed lyrics and the timed lyric file") || strings.Contains(j.Message, "confirmed") {
+		t.Fatalf("the preview does not say what it replaces, or names a confirmation that nobody gave: %q", j.Message)
+	}
 	if e := s.ApplyLyrics(j.ID, j.Revision); e != nil {
 		t.Fatal(e)
 	}

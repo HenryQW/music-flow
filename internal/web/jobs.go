@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -35,6 +36,7 @@ type jobRow struct {
 	InstrumentalAction, Lyrics     bool
 	CorrectTrack, Verifiable       bool
 	EditFieldPolicies              bool
+	TimedLyrics                    bool // the approved plain lyrics have time codes
 	Refreshable, LyricPolicy       bool
 }
 
@@ -51,6 +53,7 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 		Rebuild:           j.State == "published", InstrumentalAction: j.State == "published" && j.Pending == nil,
 		Lyrics:       j.State == "published" && j.Pending == nil && j.Instrumental == nil,
 		CorrectTrack: j.CanCorrectTrack() == nil, Verifiable: j.Verifiable(), Refreshable: j.Refreshable() || j.PublishedCoverArtRefreshable(), LyricPolicy: j.LyricPolicyConflict() != "",
+		TimedLyrics: j.TimedLyricsPossible(),
 	}
 	if j.CapacityHold && j.Source == "" {
 		r.Track.Title = fmt.Sprintf("Saved job %d", j.ID)
@@ -85,8 +88,8 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 }
 
 func jobFilter(query url.Values) (flow.JobFilter, error) {
-	f := flow.JobFilter{State: query.Get("state"), Text: strings.TrimSpace(query.Get("q"))}
-	if len(query["state"]) > 1 || len(query["q"]) > 1 || f.State != "" && !slices.Contains(stateOrder, f.State) {
+	f := flow.JobFilter{State: query.Get("state"), Text: strings.TrimSpace(query.Get("q")), Lyrics: query.Get("lyrics") == "timed"}
+	if len(query["state"]) > 1 || len(query["q"]) > 1 || len(query["lyrics"]) > 1 || query.Get("lyrics") != "" && !f.Lyrics || f.State != "" && !slices.Contains(stateOrder, f.State) {
 		return flow.JobFilter{}, errors.New("Invalid Jobs filter.")
 	}
 	if len(f.Text) > 256 || !utf8.ValidString(f.Text) {
@@ -103,6 +106,9 @@ func (p Page) FilterQuery() template.URL {
 	}
 	if p.JobFilter.Text != "" {
 		query += "&q=" + url.QueryEscape(p.JobFilter.Text)
+	}
+	if p.JobFilter.Lyrics {
+		query += "&lyrics=timed"
 	}
 	return template.URL(query)
 }
@@ -128,6 +134,12 @@ func (p Page) TotalJobs() (n int) {
 		n += count
 	}
 	return n
+}
+
+// lyricFileName is the name of the timed lyric file that belongs to a source.
+func lyricFileName(source string) string {
+	name := path.Base(source)
+	return strings.TrimSuffix(name, path.Ext(name)) + ".lrc"
 }
 
 // fileSize is a size for a person, such as "38.2 MiB".
