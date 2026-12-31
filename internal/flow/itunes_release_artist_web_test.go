@@ -81,7 +81,7 @@ func TestITunesReleaseArtistAuthenticatedForms(t *testing.T) {
 			t.Fatal("refused preview lost typed evidence", typed)
 		}
 	}
-	if strings.Contains(refused, "checked") {
+	if !strings.Contains(refused, `name="credit_consent"`) || regexp.MustCompile(`<input[^>]*\schecked`).MatchString(refused) {
 		t.Fatal("refused preview retained consent")
 	}
 	preview.Set("applicability_consent", "yes")

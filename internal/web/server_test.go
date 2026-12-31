@@ -1333,7 +1333,7 @@ func TestReleaseAssociationNeedsConsent(t *testing.T) {
 		t.Fatal("sign-in failed")
 	}
 	page = request("GET", "/releases", nil).Body.String()
-	if !strings.Contains(page, `value="1" id="choose-1">`) || !strings.Contains(page, `value="2" id="choose-2">`) || strings.Contains(page, `" checked`) {
+	if !strings.Contains(page, `value="1" id="choose-1">`) || !strings.Contains(page, `value="2" id="choose-2">`) || regexp.MustCompile(`<input[^>]*\schecked`).MatchString(page) {
 		t.Fatal("tracks not offered, or a track was preselected")
 	}
 	csrf := csrfPattern.FindStringSubmatch(page)[1]
