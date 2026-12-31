@@ -280,11 +280,17 @@ func (s *Store) recheckAutoMatchJob(ctx context.Context, id int64) error {
 			return nil
 		}
 		return s.restoreAutoMatch(id, token, witness, current, earlier)
-	case hashErr == nil && known != hash && status == "exhausted" && result.Inputs != "":
-		return s.retireCandidates(id, token, witness, current, result)
 	case hashErr == nil && known != hash:
-		if err = s.retireAutoMatch(id, token, witness); err == nil {
+		if status == "exhausted" && result.Inputs != "" {
+			result = AutoMatchResult{Status: "retry", Changed: true, Saved: result.lists()}
+			err = s.retireCandidates(id, token, witness, current, result)
+		} else if err = s.retireAutoMatch(id, token, witness); err == nil {
+			result.Changed = true
 			_, err = s.db.Exec("UPDATE auto_match_results SET witness=?,body=CAST(json_set(CAST(body AS TEXT),'$.Changed',json('true')) AS BLOB) WHERE job=? AND token=? AND witness=? AND status='kept'", current, id, token, witness)
+		}
+		// The other bytes can be those of a saved list.
+		if back, ok := result.returned(j, token); err == nil && ok && hash == j.SourceHash {
+			err = s.restoreAutoMatch(id, token, current, current, back)
 		}
 		return err
 	case hashErr != nil && status == "matched":
@@ -659,7 +665,11 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	var lists []AutoMatchResult
 	if json.Unmarshal(old, &kept) == nil {
 		lists, otherContent = kept.named(j, oldToken.String).lists(), kept.Changed
-		kept, hasKept = kept.earlier(j, oldToken.String, "")
+		if match, ok := kept.savedMatch(j); ok {
+			kept, hasKept = match, true
+		} else {
+			kept, hasKept = kept.earlier(j, oldToken.String, "")
+		}
 	}
 	witness, err := s.automationFileWitness(j.Source)
 	if err == nil {
@@ -709,7 +719,7 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 	if same {
 		result = kept
 		result.Status, result.Kept, result.Failed = "matched", "", ""
-	} else if i := slices.IndexFunc(lists, func(v AutoMatchResult) bool { return v.Status == "exhausted" && v.MatchingToken == token }); err == nil && !hasKept && i >= 0 {
+	} else if i := slices.IndexFunc(lists, func(v AutoMatchResult) bool { return v.Status == "exhausted" && v.MatchingToken == token }); err == nil && (!hasKept || kept.Changed) && i >= 0 {
 		result, same = lists[i], true
 	} else if err == nil {
 		requestCtx = context.WithValue(requestCtx, providerRequestCheckKey{}, func() error {
@@ -780,6 +790,8 @@ func (s *Store) autoMatchOne(ctx context.Context) error {
 		result.Kept, result.Failed = "", failed
 	} else if result.Status == "retry" {
 		result.Saved, result.Changed = lists, otherContent
+	} else {
+		result.Saved = result.others(lists)
 	}
 	due := time.Now().Add([]time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}[min(tries-1, 2)]).Unix()
 	encoded, err := json.Marshal(result)

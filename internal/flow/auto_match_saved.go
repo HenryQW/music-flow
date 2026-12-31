@@ -8,7 +8,8 @@ import (
 
 // A search can end without a match and give candidates. These stay as a match
 // does, see earlier: while a new search fails, and while the file has other
-// content. AutoMatchResult.Saved holds them in a row with the status "retry".
+// content. AutoMatchResult.Saved holds the results that a row does not show itself,
+// with a match of other content too.
 
 // savedLists is the number of file contents whose candidates a row keeps.
 const savedLists = 3
@@ -24,15 +25,20 @@ func (r AutoMatchResult) named(j Job, token string) AutoMatchResult {
 // replaces reports a list that stays when a failed search gave the list r for the
 // same inputs. A finished search read all answers, a failed one only a part.
 func (v AutoMatchResult) replaces(r AutoMatchResult) bool {
-	return v.Status == "exhausted" || len(v.Candidates) > len(r.Candidates)
+	return v.Status != "retry" || len(v.Candidates) > len(r.Candidates)
 }
 
-// lists returns the saved candidates of a row, the newest first, with one list
-// for the same inputs.
+// lists returns the saved results of a row, the newest first, with one for the
+// same inputs.
 func (r AutoMatchResult) lists() []AutoMatchResult {
 	saved := r.Saved
 	r.Saved, r.Changed = nil, false
-	if r.Inputs == "" || r.Status != "exhausted" && (r.Status != "retry" || len(r.Candidates) == 0) {
+	if r.Song != nil && (r.Status == "matched" || r.Status == "kept") {
+		r.Status, r.Kept, r.Failed = "matched", "", ""
+	} else if r.Status != "exhausted" && (r.Status != "retry" || len(r.Candidates) == 0) {
+		return saved
+	}
+	if r.Inputs == "" {
 		return saved
 	}
 	same := func(v AutoMatchResult) bool { return v.Inputs == r.Inputs }
@@ -43,6 +49,11 @@ func (r AutoMatchResult) lists() []AutoMatchResult {
 	return saved[:min(len(saved), savedLists)]
 }
 
+// others returns the lists that do not belong to the inputs of r.
+func (r AutoMatchResult) others(lists []AutoMatchResult) []AutoMatchResult {
+	return slices.DeleteFunc(slices.Clone(lists), func(v AutoMatchResult) bool { return v.Inputs == r.Inputs })
+}
+
 // withSaved shows the candidates of an earlier search in a search that did not
 // finish. Candidates of other content of the file are no help, so they stay hidden.
 func (r AutoMatchResult) withSaved(j Job) AutoMatchResult {
@@ -51,7 +62,7 @@ func (r AutoMatchResult) withSaved(j Job) AutoMatchResult {
 		r.Candidates, r.Names, r.NotOffered, r.Attempts = nil, nil, nil, nil
 	}
 	if i := slices.IndexFunc(r.Saved, func(v AutoMatchResult) bool { return v.Inputs == inputs }); i >= 0 && !r.Changed {
-		if v := r.Saved[i]; len(v.Candidates) > 0 && v.replaces(r) {
+		if v := r.Saved[i]; v.Status != "matched" && len(v.Candidates) > 0 && v.replaces(r) {
 			r.Candidates, r.Names, r.NotOffered, r.Earlier = v.Candidates, v.Names, v.NotOffered, true
 		}
 	}
@@ -59,16 +70,31 @@ func (r AutoMatchResult) withSaved(j Job) AutoMatchResult {
 	return r
 }
 
+// savedMatch returns the match of the present content that a row keeps behind the
+// result of other content, as the earlier match of that row.
+func (r AutoMatchResult) savedMatch(j Job) (AutoMatchResult, bool) {
+	inputs := autoMatchInputs(j)
+	i := slices.IndexFunc(r.Saved, func(v AutoMatchResult) bool { return v.Status == "matched" && v.Inputs == inputs })
+	if i < 0 {
+		return r, false
+	}
+	match, ok := r.Saved[i].earlier(j, r.Saved[i].MatchingToken, keptForInput)
+	match.Saved = match.others(r.lists())
+	return match, ok
+}
+
 // returned gives the saved result of a row that belongs to the present content of
 // the file again. The caller compares the bytes with those of the job.
 func (r AutoMatchResult) returned(j Job, token string) (AutoMatchResult, bool) {
 	want := autoMatchToken(j)
-	if r.Status == "kept" {
-		match, ok := r.earlier(j, token, "")
-		switch {
-		case !ok || match.SourceHash != j.SourceHash:
-			return r, false
-		case match.MatchingToken == want && match.Song.Rules == songRules:
+	match, ok := r.savedMatch(j)
+	if ok {
+		r.Changed = true
+	} else {
+		match, ok = r.earlier(j, token, "")
+	}
+	if ok && match.SourceHash == j.SourceHash {
+		if match.MatchingToken == want && match.Song.Rules == songRules {
 			match.Status, match.Kept, match.Failed, match.Changed = "matched", "", "", false
 			return match, true
 		}
@@ -77,11 +103,15 @@ func (r AutoMatchResult) returned(j Job, token string) (AutoMatchResult, bool) {
 	}
 	inputs := autoMatchInputs(j)
 	i := slices.IndexFunc(r.Saved, func(v AutoMatchResult) bool { return v.Inputs == inputs })
-	if r.Status != "retry" || i < 0 {
+	if i < 0 {
 		return r, false
 	}
 	if v := r.Saved[i]; v.Status == "exhausted" && (v.MatchingToken == want || r.Changed) {
+		v.Saved = v.others(r.lists())
 		return v, true
+	}
+	if r.Status != "retry" {
+		return r, false
 	}
 	changed := r.Changed
 	r.Changed, r.Summary = false, ""
@@ -104,10 +134,10 @@ func (s *Store) restoreAutoMatch(id int64, token, witness, current string, r Aut
 	return err
 }
 
-// retireCandidates keeps the candidates of a search without a match for the
-// earlier content of the file, and starts a new search. Hold s.mu.
+// retireCandidates replaces a search without a match by the waiting row r, which
+// keeps its candidates, and starts a new search. Hold s.mu.
 func (s *Store) retireCandidates(id int64, token, witness, current string, r AutoMatchResult) error {
-	body, err := json.Marshal(AutoMatchResult{Status: "retry", Changed: true, Saved: r.lists()})
+	body, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}

@@ -111,6 +111,73 @@ func TestAutoMatchIsCurrentWhenTheContentIsBack(t *testing.T) {
 	}
 }
 
+// A search of the other content that finishes, with a match or without one, ends
+// nothing for the earlier content.
+func TestAutoMatchKeepsCandidatesOfOtherContent(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		for _, status := range []string{"exhausted", "matched"} {
+			s, j, network, _ := candidateQueue(t, false)
+			search := s.autoMatchSearch
+			s.autoMatchSearch = func(ctx context.Context, k Job) (AutoMatchResult, error) {
+				if k.SourceHash == j.SourceHash {
+					return search(ctx, k)
+				}
+				return AutoMatchResult{Status: status, Song: map[string]*AutoMatchSong{"matched": {ID: mbOther, Rules: songRules}}[status]}, nil
+			}
+			k := j
+			scanned(t, s, &k, []byte("other content"))
+			if got := autoQueueStatus(t, s, j.ID); got.Status != status || len(got.Candidates) != 0 {
+				t.Fatalf("%+v", got)
+			}
+			*network = false
+			if !on {
+				if err := s.SetAutoMatchEnabled(false, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			scanned(t, s, &k, []byte("synthetic sample.flac"))
+			requireCandidate(t, s, k, "exhausted")
+			// The other way round, also when a search runs and fails.
+			s.autoMatchSearch = func(context.Context, Job) (AutoMatchResult, error) {
+				return AutoMatchResult{}, errors.New("provider unavailable")
+			}
+			for range 2 {
+				scanned(t, s, &k, []byte("other content"))
+				if got := autoQueueStatus(t, s, j.ID); got.Status != status || (got.Song != nil) != (status == "matched") || len(got.Candidates) != 0 || got.Changed {
+					t.Fatalf("matching %v, %s: %+v", on, status, got)
+				}
+				scanned(t, s, &k, []byte("synthetic sample.flac"))
+				requireCandidate(t, s, k, "exhausted")
+			}
+		}
+	}
+}
+
+// Many later searches that did not finish must not make a shown candidate useless.
+func TestAutoMatchCanUseCandidatesAfterManyFailures(t *testing.T) {
+	for _, found := range []int{0, 1} {
+		s, j, _, _ := candidateQueue(t, false)
+		j.MusicBrainz = &Evidence{SourceHash: j.SourceHash, At: time.Now(), ReleaseID: "release"}
+		if err := s.save(&j); err != nil {
+			t.Fatal(err)
+		}
+		s.autoMatchSearch = func(context.Context, Job) (AutoMatchResult, error) {
+			r := AutoMatchResult{Searches: []AutoMatchSearch{{Provider: "iTunes"}, {Provider: "MusicBrainz", Failure: "provider unavailable"}}}
+			if found > 0 {
+				r.Candidates = []string{"iTunes:US:1:2"}
+			}
+			return r, errors.New("provider unavailable")
+		}
+		for range 10 {
+			if _, err := s.db.Exec("UPDATE auto_match_results SET stopped=0"); err != nil {
+				t.Fatal(err)
+			}
+			runQueue(t, s, 1)
+		}
+		requireCandidate(t, s, j, "retry")
+	}
+}
+
 // The scan can come after the check of the content, or not at all.
 func TestAutoMatchKeepsCandidatesWithoutAScan(t *testing.T) {
 	s, j, _, searches := candidateQueue(t, false)

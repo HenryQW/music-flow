@@ -3,6 +3,7 @@ package flow
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -205,49 +206,38 @@ type savedSearch struct {
 	at time.Time
 }
 
-// savedAttempts is the number of searches that savedAutoMatchSearches reads.
-const savedAttempts = 8
-
 // savedAutoMatchSearches returns the provider lists of this source version with
-// the present matching inputs, the newest first. It reads back to the last search
-// that finished, because a failed one replaces no candidates. Hold s.mu.
+// the present matching inputs. Review shows the candidates of the last search or
+// those that stayed, see replaces: of the last search that finished, or else of
+// the one with the most candidates. Hold s.mu.
 func (s *Store) savedAutoMatchSearches(j Job) (searches []savedSearch, err error) {
 	if j.SourceHash == "" {
 		return nil, nil
 	}
-	rows, err := s.db.Query(`SELECT at,CASE WHEN octet_length(body)<=? THEN body END FROM auto_match_history h
- WHERE lifetime=(SELECT id FROM job_lifetimes WHERE job=?) AND source_hash=?
- AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(CAST(h.body AS TEXT)) THEN CAST(h.body AS TEXT) ELSE '{}' END,'$.Searches') WHERE COALESCE(json_extract(value,'$.Failure'),'')='')
- ORDER BY id DESC LIMIT ?`, autoMatchHistoryBytes, j.ID, j.SourceHash, savedAttempts)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	token, inputs := autoMatchToken(j), autoMatchInputs(j)
-	for rows.Next() {
+	var last int64
+	for _, order := range []string{"", "json_extract(text,'$.Status')<>'retry' DESC,CASE WHEN json_extract(text,'$.Status')='retry' THEN json_array_length(text,'$.Candidates') END DESC,"} {
+		var id, at int64
 		var raw []byte
-		var at int64
-		if err = rows.Scan(&at, &raw); err != nil {
-			return nil, err
+		err := s.db.QueryRow(`SELECT id,at,text FROM (SELECT id,at,CASE WHEN json_valid(CAST(body AS TEXT)) THEN CAST(body AS TEXT) ELSE '{}' END AS text FROM auto_match_history
+ WHERE lifetime=(SELECT id FROM job_lifetimes WHERE job=?) AND source_hash=? AND octet_length(body)<=?)
+ WHERE json_array_length(text,'$.Candidates')>0 AND (json_extract(text,'$.MatchingToken')=? OR json_extract(text,'$.Status')<>'matched' AND json_extract(text,'$.Inputs')=?)
+ ORDER BY `+order+`id DESC LIMIT 1`, j.ID, j.SourceHash, autoMatchHistoryBytes, autoMatchToken(j), autoMatchInputs(j)).Scan(&id, &at, &raw)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && id == last {
+			break
 		}
-		if raw == nil {
-			continue
+		if err != nil {
+			return nil, err
 		}
 		var result AutoMatchResult
 		if err = json.Unmarshal(raw, &result); err != nil {
 			return nil, err
 		}
-		if result.MatchingToken == "" || result.MatchingToken != token && (result.Status == "matched" || result.Inputs != inputs) {
-			continue
-		}
+		last = id
 		for _, search := range result.Searches {
 			searches = append(searches, savedSearch{search, time.Unix(0, at).UTC()})
 		}
-		if result.Status != "retry" {
-			break
-		}
 	}
-	return searches, rows.Err()
+	return searches, nil
 }
 
 // UseAutoMatchCandidate chooses one candidate of the automatic search, as the
