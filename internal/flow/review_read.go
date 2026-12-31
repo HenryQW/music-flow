@@ -165,7 +165,8 @@ func readUnreadMatches(q interface {
 		return nil, err
 	}
 	defer rows.Close()
-	for rows.Next() {
+	size := 0
+	for (limit < 0 || size < reviewRefreshBytes) && rows.Next() {
 		var m unreadMatch
 		if err := rows.Scan(&m.id, &m.token, &m.body, &m.source, &m.job); err != nil {
 			return nil, err
@@ -175,6 +176,7 @@ func readUnreadMatches(q interface {
 			err := unmarshalJob(m.job, &j) // The list itself reports a damaged record.
 			return j, err == nil && j.ID == m.id && j.Source == m.source
 		})
+		size += len(m.body) + len(m.job)
 		if limit < 0 {
 			m.body, m.job = nil, nil // Nobody installs these.
 		}
@@ -290,7 +292,7 @@ const reviewListSchema = `
 func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.refreshReviewList(); err != nil {
+	if _, err := s.refreshReviewList(); err != nil {
 		return 0, err
 	}
 	enabled, err := autoMatchEnabledQuery(s.db)
@@ -366,11 +368,14 @@ func (s *Store) VisitReviewList(at int64, visit func(ReviewListItem)) (next int6
 func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListItem)) (next int64, total, matching, warned int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.refreshReviewList(); err != nil {
+	busy, err := s.refreshReviewList()
+	if err != nil {
 		return 0, 0, 0, 0, err
 	}
-	if err := s.refreshReviewWarnings(); err != nil {
-		return 0, 0, 0, 0, err
+	if !busy { // Wait only one time for another writer.
+		if err := s.refreshReviewWarnings(); err != nil {
+			return 0, 0, 0, 0, err
+		}
 	}
 	// One read snapshot supplies the page. It decodes entries that changed after
 	// the refresh, so a corrupt job without a hold still fails the list as List does.
@@ -603,23 +608,24 @@ type reviewProjection struct {
 // transaction. A projection is installed only while its job still has the
 // decoded body; other entries stay pending for the page snapshot. The cache is
 // optional: when another SQLite writer holds the lock, the page snapshot
-// decodes the remaining pending entries instead.
-func (s *Store) refreshReviewList() error {
+// decodes the remaining pending entries instead, and busy is true.
+func (s *Store) refreshReviewList() (busy bool, err error) {
 	cursor := int64(math.MaxInt64)
 	for {
 		batch, done, err := s.readReviewBatch(&cursor)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if len(batch) > 0 {
-			if err := s.installReviewBatch(batch); isSQLiteBusy(err) {
-				return nil
-			} else if err != nil {
-				return err
+			if err := s.installReviewBatch(batch); err != nil {
+				if isSQLiteBusy(err) {
+					return true, nil
+				}
+				return false, err
 			}
 		}
 		if done {
-			return nil
+			return false, nil
 		}
 	}
 }

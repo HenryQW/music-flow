@@ -68,12 +68,35 @@ func TestAutoMatchSongKeepsTheWarningAboutAnotherPart(t *testing.T) {
 		{"合成曲（下）", "合成曲（上）", "title"},
 		{"合成曲 上集", "合成曲 下集", "title"},
 		{"夜曲第一号", "Nocturne No. 2", "title"},
+		{"Song II", "Song (Album Version)", "title"},
+		{"Song, Part 2", "Song (2009 Remaster)", "title"},
+		{"Song 2", "Song - Remastered 2011", "title"},
+		{"Song II (Live)", "Song", "title"},
+		{"Suite No. 1: I. Prelude", "Suite No. 1: II. Prelude", "title"},
+		{"Suite: V. Finale", "Suite: I. Finale", "title"},
+		{"Song Part I Again", "Song Part V Again", "title"},
+		{"Song Pt. One", "Song Pt. Two", "title"},
+		{"Song Vol. A", "Song Vol. B", "title"},
+		{"Song Part Eleven", "Song Part Twelve", "title"},
+		{"Song Two", "Song One", "title"},
+		{"合成曲（其二）", "合成曲（其一）", "title"},
+		{"合成曲二", "合成曲一", "title"},
+		{"合成曲（贰）", "合成曲（壹）", "title"},
+		{"合成曲下", "合成曲上", "title"},
+		{"夜曲 作品9 第1号", "Nocturne Op. 9 No. 2", "title"},
 		// The same part, or no part to compare.
 		{"夜曲 第2号", "Nocturne No. 2", ""},
 		{"合成曲（二）", "Song II", ""},
 		{"合成曲（下）", "Song (Part 2)", ""},
 		{"交响曲 作品9 第2号", "Symphony Op. 9 No. 2", ""},
 		{"夜曲", "Nocturne", ""},
+		{"钢琴奏鸣曲第14号", "Piano Sonata Op. 27 No. 2", ""},
+		{"第一百零一次", "101st Time", ""},
+		{"10,000 Hours", "10000 Hours", ""},
+		{"Song (1999)", "Song", ""},
+		{"唯一", "Only 7", ""},
+		{"天下", "World 1", ""},
+		{"Song One", "Song 1", ""},
 		{"七年", "7 Years", ""},
 		{"你和我", "You and I", ""},
 		{"合成曲", "Song (2009 Remaster)", ""},
@@ -591,14 +614,13 @@ func TestReviewKeepsEachRefusal(t *testing.T) {
 	if !j.MatchRefused(first.Song) || j.MatchRefused(second.Song) || !stops() {
 		t.Fatalf("automatic intake can approve a track with a refused match: %v", j.RefusedRecordings())
 	}
-	// The first version of the app saved one refusal in another field.
-	j.RefusedMatch, j.RefusedMatches = &j.RefusedMatches[0], nil
-	if err := s.save(&j); err != nil {
-		t.Fatal(err)
+	// The first version of the app reads only the field of the newest one.
+	if j.RefusedMatch == nil || len(j.RefusedMatches) != 0 {
+		t.Fatalf("%+v %+v", j.RefusedMatch, j.RefusedMatches)
 	}
 	show(second)
 	decide(mbOther, true)
-	if !j.MatchRefused(first.Song) || !j.MatchRefused(second.Song) {
+	if !j.MatchRefused(first.Song) || !j.MatchRefused(second.Song) || j.RefusedMatch.Recording != mbOther {
 		t.Fatalf("a refusal of the earlier version is lost: %v", j.RefusedRecordings())
 	}
 	decide(mbRecording, false)

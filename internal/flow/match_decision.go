@@ -32,12 +32,31 @@ func (j Job) RefusedRecordings() (ids []string) {
 	return ids
 }
 
-// refusals returns each saved refusal. The first version saved only the last one.
+// refusals returns each saved refusal, oldest first.
 func (j Job) refusals() []RefusedMatch {
-	if j.RefusedMatch == nil {
-		return j.RefusedMatches
+	list := slices.Clone(j.RefusedMatches)
+	if j.RefusedMatch != nil {
+		list = append(list, *j.RefusedMatch)
 	}
-	return append([]RefusedMatch{*j.RefusedMatch}, j.RefusedMatches...)
+	return list
+}
+
+// setRefusal removes the refusal of one recording for this source version, and
+// adds it again as the last one on request.
+func (j *Job) setRefusal(recording string, refuse bool) {
+	list := slices.DeleteFunc(j.refusals(), func(r RefusedMatch) bool {
+		return r.Recording == recording && r.SourceHash == j.SourceHash
+	})
+	if refuse {
+		list = append(list, RefusedMatch{Recording: recording, SourceHash: j.SourceHash, At: time.Now().UTC()})
+	}
+	j.RefusedMatches, j.RefusedMatch = nil, nil
+	if n := len(list); n > 0 {
+		j.RefusedMatch = &list[n-1]
+		if n > 1 {
+			j.RefusedMatches = list[:n-1]
+		}
+	}
 }
 
 // FileIdentifiers names the MusicBrainz identifiers in the tags of the file. A
@@ -198,14 +217,6 @@ func (s *Store) UseMatchSingers(id int64, rev int, draft map[string]string, reco
 	return e
 }
 
-// dropRefusal forgets the refusal of one recording for this source version.
-func (j *Job) dropRefusal(recording string) {
-	j.RefusedMatches = slices.DeleteFunc(slices.Clone(j.refusals()), func(r RefusedMatch) bool {
-		return r.Recording == recording && r.SourceHash == j.SourceHash
-	})
-	j.RefusedMatch = nil
-}
-
 // RefuseMatch records that the match is another recording, or takes that back.
 // Other refusals stay: the matcher can find an earlier recording again.
 // It changes no field, identifier or file.
@@ -215,15 +226,14 @@ func (s *Store) RefuseMatch(id int64, rev int, draft map[string]string, recordin
 			if !slices.Contains(j.RefusedRecordings(), recording) {
 				return errors.New("this match is not refused; reload the review")
 			}
-			j.dropRefusal(recording)
+			j.setRefusal(recording, false)
 			j.decision = "Match with recording " + recording + " is no longer refused."
 			return nil
 		}
 		if _, e := s.currentMatch(*j, recording, false); e != nil {
 			return e
 		}
-		j.dropRefusal(recording)
-		j.RefusedMatches = append(j.RefusedMatches, RefusedMatch{Recording: recording, SourceHash: j.SourceHash, At: time.Now().UTC()})
+		j.setRefusal(recording, true)
 		j.decision = "Match with recording " + recording + " refused in Review. No field, identifier or file changed."
 		return nil
 	})

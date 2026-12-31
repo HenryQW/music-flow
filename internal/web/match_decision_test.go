@@ -73,11 +73,21 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	other.ID = "88888888-8888-4888-8888-888888888888"
 	result.Song = &other
 	f.saveAutoMatch(t, result)
-	has(page("/review?id=1"), "Refuse this match", "You also refused this recording", `value="accept:`+mbRecording+`"`)
+	has(page("/review?id=1"), "Refuse this match", "You refused this recording for the present content of the file", `value="accept:`+mbRecording+`"`)
+	// Without a saved search, only this list can give the reason.
+	if enabled, revision, err := f.store.AutoMatchPolicy(); err != nil {
+		t.Fatal(err)
+	} else if err := f.store.SetAutoMatchEnabled(false, revision); enabled && err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec("DELETE FROM auto_match_results"); err != nil {
+		t.Fatal(err)
+	}
+	has(page("/review?id=1"), "Refused matches", `value="accept:`+mbRecording+`"`)
 	result.Song = &song
 	f.saveAutoMatch(t, result)
 	decide("accept")
-	if body = page("/review?id=1"); strings.Contains(body, "You also refused") {
+	if body = page("/review?id=1"); strings.Contains(body, "Take this refusal back") {
 		t.Fatal("the page names a refusal that was taken back")
 	}
 	decide("singers")

@@ -67,8 +67,8 @@ type Job struct {
 	Lookup   *Lookup           `json:",omitempty"`
 	Selected *Selection        `json:",omitempty"`
 	Draft    map[string]string `json:",omitempty"`
-	// RefusedMatches are the refused matches of each source version. RefusedMatch is
-	// the only one that an earlier version of the app saved, see refusals.
+	// RefusedMatch is the newest refused match, and RefusedMatches are the earlier
+	// ones, see refusals. The first version of the app knows only the newest.
 	RefusedMatches []RefusedMatch `json:",omitempty"`
 	RefusedMatch   *RefusedMatch  `json:",omitempty"`
 	// CollectionObservation is unapproved wire evidence, never field authority.
