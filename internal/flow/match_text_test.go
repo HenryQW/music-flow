@@ -87,3 +87,85 @@ func TestAutoMatchChoicesNameTheKindAndTheSingers(t *testing.T) {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
 }
+
+// Each pair stands for both directions: the file can have either title, and the
+// recording the other one. "warns" is what a person must see at the title.
+func TestMatchTitleParts(t *testing.T) {
+	for _, tc := range []struct {
+		a, b  string
+		warns bool
+	}{
+		// Another part or number, or one that only one title names.
+		{"Song Part 2", "Song", true},
+		{"Song (Part 2)", "Song", true},
+		{"Song [Part 2]", "Song", true},
+		{"Song (Pt. II)", "Song", true},
+		{"Song (No. 2)", "Song", true},
+		{"Song (II)", "Song", true},
+		{"Song (I)", "Song", true},
+		{"Song (2)", "Song", true},
+		{"Song (Side B)", "Song", true},
+		{"Song - Part 2", "Song", true},
+		{"Song: II", "Song", true},
+		{"Song (Part 2: The Return)", "Song", true},
+		{"Song (Parts 1 & 2)", "Song", true},
+		{"Song (Part 2) (Live)", "Song (Live)", true},
+		{"Song (Part 2) [2009 Remaster]", "Song", true},
+		{"Song (Part 2) feat. Alpha", "Song", true},
+		{"Song (Part 2)", "Song (Part 3)", true},
+		{"Song (Part 2)", "Song Part III", true},
+		{"Song, Part 2", "Song, Vol. 2", true},
+		{"Study Op. 9", "Study No. 9", true},
+		{"Song, Part 2 (Live)", "Song, Part II (Remix)", true},
+		{"Song, Part 2 - Live", "Song, Part II - Remix", true},
+		{"合成曲（下）", "合成曲", true},
+		{"合成曲（上）", "合成曲（下）", true},
+		{"合成曲（二）", "合成曲", true},
+		{"合成曲（其二）", "合成曲", true},
+		{"合成曲（下集）", "合成曲", true},
+		{"合成曲（下）", "合成曲（现场版）", true},
+		{"合成曲（第二部）", "合成曲", true},
+		{"合成曲二", "合成曲三", true},
+		// The same part, in another spelling.
+		{"Song, Part II", "Song, Part 2", false},
+		{"Song, Part Two", "Song (Pt. 2)", false},
+		{"Song (Part 2)", "Song Part 2", false},
+		{"Song (Part 2)", "Song II", false},
+		{"Song: Part 2", "Song - Pt. II", false},
+		{"Song Vol. 1", "Song Volume 1", false},
+		{"Song, Volume One", "Song Vol. I", false},
+		{"Study No. 2 in C", "Study Nr 2 in C", true}, // an unknown word stays a difference
+		{"Study, No. 2", "Study Number 2", false},
+		{"Study Op. 9 No. 2", "Study, Opus 9, No. 2", false},
+		{"Song, Part II (Live)", "Song, Part 2", false},
+		{"Song, Part II (Live)", "Song, Part 2 - Live", false},
+		{"Song, Part II (伴奏)", "Song, Part 2 (Instrumental)", false},
+		{"Song Ⅱ", "Song 2", false},
+		{"合成曲（下）", "合成曲 下集", false},
+		{"合成曲（二）", "合成曲2", false},
+		{"合成曲 第二號", "合成曲 第2号", false},
+		{"合成曲二", "合成曲 2", false},
+		// A bracket that names a version, a singer, a year or a source.
+		{"Song (Live)", "Song", false},
+		{"Song (Live 2001)", "Song (Live)", false},
+		{"Song (2009 Remaster)", "Song", false},
+		{"Song (DJ Mix 2)", "Song", false},
+		{"Song (1999)", "Song", false},
+		{"Song (feat. Crew 7)", "Song", false},
+		{"Song (From \"Film Part 2\")", "Song", false},
+		{"Song (Version 1)", "Song (Version 2)", true},
+		{"合成曲（現場版）", "合成曲", false},
+		{"合成曲（電影主題曲）", "合成曲", false},
+		{"天下", "天", true},
+	} {
+		for _, pair := range [][2]string{{tc.a, tc.b}, {tc.b, tc.a}} {
+			m, err := newMatchText(t.Context(), pair[:]...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := m.title(pair[0], pair[1]); got == matchFieldUnknown || (got == matchFieldDiffers) != tc.warns {
+				t.Errorf("file %q, match %q: %s, want a warning: %v", pair[0], pair[1], got, tc.warns)
+			}
+		}
+	}
+}

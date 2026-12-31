@@ -532,6 +532,8 @@ type Store struct {
 	autoMatchWake         chan struct{}
 	autoMatchSearch       func(context.Context, Job) (AutoMatchResult, error)
 	autoMatchCursor       int64
+	autoMatchChanged      bool    // a list saw a file with another state than at its search
+	autoMatchRechecks     []int64 // tracks whose content the matcher compares with their saved search
 	scanMu                sync.Mutex
 	retryFailedMu         sync.Mutex             // Admits one RetryFailed at a time.
 	service               context.Context        // Ends when Run must stop; nil before Run; protected by mu.

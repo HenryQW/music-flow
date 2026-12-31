@@ -44,7 +44,7 @@ type AutoMatchField struct {
 
 // songRules is the version of the comparison. A saved match with an earlier one
 // is compared again, see staleSongs.
-const songRules = 5
+const songRules = 6
 
 // keepMatch makes a saved match an earlier one, so that the matcher searches
 // again and a person can still read it. The row counts as new work.
@@ -72,7 +72,7 @@ func (s *Store) compareMatchAgain(id int64) error {
 	if _, err := s.db.Exec(keepMatch(keptForInput)+" AND job=?", id); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`UPDATE auto_match_results SET attempts=0,due=unixepoch(),stopped=0,body=CAST(json_set(CAST(body AS TEXT),'$.Song.Rules',0) AS BLOB)
+	_, err := s.db.Exec(`UPDATE auto_match_results SET attempts=0,due=0,stopped=0,body=CAST(json_set(CAST(body AS TEXT),'$.Song.Rules',0) AS BLOB)
  WHERE status='kept' AND json_valid(CAST(body AS TEXT)) AND job=?`, id)
 	s.wakeAutoMatch()
 	return err

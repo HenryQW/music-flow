@@ -33,6 +33,8 @@ type AutoMatchResult struct {
 	// ended. Changed means that the file has other content than the match knew.
 	Kept, Failed string `json:",omitempty"`
 	Changed      bool   `json:",omitempty"`
+	// Stopped says that no more attempt starts by itself. AutoMatchStatus sets it.
+	Stopped bool `json:"-"`
 }
 
 // shortened limits the number and the length of all texts. The searches stay.

@@ -20,13 +20,18 @@
   {{$song := .Song}}{{$decide := and $song $.Job.CanLookup}}
   <h2 id="auto-match-outcome">{{if $.MatchRefused}}Catalogue match refused{{else if .Changed}}Match of the earlier file content{{else if eq .Status "kept"}}Earlier catalogue match{{else if eq .Status "matched"}}{{if $.MatchWarning}}Catalogue match differs from the file{{else}}Catalogue match found{{end}}{{else if eq .Status "exhausted"}}Manual matching needed{{else if eq .Status "retry"}}Catalogue search interrupted{{else}}Waiting for automatic matching{{end}}</h2>
   {{if .Changed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The file has other content than this match knew.</strong> The match is no proof for the present file. It stays here only until a new search succeeds.</span></p>{{end}}
-  {{if .Failed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The last search failed.</strong> {{.Failed}} {{if not .Changed}}The earlier match and its warnings stay until a new search succeeds.{{end}}</span></p>
+  {{if .Failed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The last search failed.</strong> {{.Failed}} {{if not .Changed}}The earlier match and its warnings stay until a new search succeeds.{{end}}{{if not (or .Stopped $.AutoMatchOff)}} The search runs again by itself.{{end}}</span></p>
   {{else if and .Kept (not .Changed)}}<p>{{.Kept}} The earlier match and its warnings stay until a new search succeeds.</p>{{end}}
-  {{with $.MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The match has another {{.}} than the file.</strong> It can be another song, singer or version. It can also be another spelling or a wrong tag. Compare the values before you approve.</span></p>{{end}}
-  {{with $song}}{{template "match-song" .}}{{end}}
-  {{if or $decide $.OtherRefusals}}
+  {{$again := and .Stopped $.Job.CanLookup}}
+  {{if or $decide $.OtherRefusals $again}}
   {{/* Enter in a field must save a draft, not decide about the match. */}}
   <button hidden type="submit" form="review-form" name="save_primary" value="{{$.Job.SourceHash}}" formaction="/review/save-primary" formnovalidate>Save draft</button>{{end}}
+  {{if $again}}{{/* A match of a file with new content is no proof, so the page must name the next step. */}}<div class="match-decision">
+    <p id="search-again-help">Automatic matching made three attempts and does not start again by itself. If the file has new content, <a href="/jobs">scan the input folder in Jobs</a> first. Then choose <strong>Search again</strong>, or <a href="#manual-match">match manually</a>.</p>
+    <div class="form-actions"><button class="btn btn-sm btn-primary" type="submit" form="review-form" name="match_decision" value="again:" formaction="/review/match" formnovalidate aria-describedby="search-again-help">Search again</button></div>
+  </div>{{end}}
+  {{with $.MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The match has another {{.}} than the file.</strong> It can be another song, singer or version. It can also be another spelling or a wrong tag. Compare the values before you approve.</span></p>{{end}}
+  {{with $song}}{{template "match-song" .}}{{end}}
   {{if $decide}}<div class="match-decision">
     {{if $.MatchRefused}}<p>You refused this match. It gives no warning now, and no field changed. <a href="#manual-match">Match manually</a>, or <a href="#metadata">edit the fields</a>.</p>
     {{if $.FileIdentifiers}}<p>The tags of the file already had these identifiers: {{join $.FileIdentifiers ", "}}. They do not come from the match, so the refusal keeps them in the saved record.{{if $.NamesRefused}} <strong>The recording identifier names the recording that you refused.</strong>{{end}} The listening copy gets an identifier only when you choose <a href="#identifiers">Verify and embed</a> for it.</p>{{else}}<p>The file has no MusicBrainz identifiers for the release or the recording, and a match adds none.</p>{{end}}

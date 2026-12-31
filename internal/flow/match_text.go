@@ -125,7 +125,10 @@ func (m matchText) title(file, match string) string {
 	for _, kind := range recordingKinds { // "伴奏" and "Instrumental" are one kind.
 		a, b = kind.text.ReplaceAllString(a, kind.name), kind.text.ReplaceAllString(b, kind.name)
 	}
-	if autoTitlePlausible(a, b) && !bracketsDiffer(a, b) || kindSigns.Replace(a) == kindSigns.Replace(b) {
+	if m.otherPart(file, match) {
+		return matchFieldDiffers
+	}
+	if m.samePart(a, b) || autoTitlePlausible(a, b) && !bracketsDiffer(a, b) || kindSigns.Replace(a) == kindSigns.Replace(b) {
 		return matchFieldSimilar
 	}
 	return matchFieldDiffers

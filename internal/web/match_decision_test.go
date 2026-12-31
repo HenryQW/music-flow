@@ -12,7 +12,7 @@ import (
 // match. A date in the future must lead to the control that repairs it.
 func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	f := recordingIdentityWebFixture(t)
-	result := flow.AutoMatchResult{Status: "matched", Song: &flow.AutoMatchSong{ID: mbRecording, Rules: 5, Fields: []flow.AutoMatchField{
+	result := flow.AutoMatchResult{Status: "matched", Song: &flow.AutoMatchSong{ID: mbRecording, Rules: 6, Fields: []flow.AutoMatchField{
 		{Name: "Title", File: "Imported", Match: "Imported", Other: "The checked release has the title Chanson <x>", State: "same"},
 		{Name: "Artist", File: "Artist", Match: "Artist feat. Beta <b>", State: "similar", Note: "Not in the file: Beta <b>", Missing: []string{"Beta <b>"}}}}}
 	f.job.Proposed.Tags["DATE"] = []string{"2999-01-01"}
@@ -95,6 +95,7 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	if err != nil || j.Draft["ARTIST"] != "Artist\nBeta <b>" || j.Draft["TITLE"] != "Typed by hand" || j.State != "review" || j.Approved != nil {
 		t.Fatalf("%+v %v", j.Draft, err)
 	}
+	has(page("/review?id=1&added=singers"), "The missing singers are in the artist field now")
 	if body = page("/review?id=1"); strings.Contains(body, "The match has another") || strings.Contains(body, "to the artist field") {
 		t.Fatal("the answered warning stays")
 	}
@@ -106,6 +107,25 @@ func TestReviewWarningsLeadToTheirRepair(t *testing.T) {
 	has(body, "Match of the earlier file content", "The match is no proof for the present file.", "provider &lt;unavailable&gt;", "It is no proof for the present file.")
 	if strings.Contains(body, "Add Beta") {
 		t.Fatal("the page takes a singer from a match of other content")
+	}
+	// The attempts are over, so the page says how to search again.
+	if strings.Contains(body, "Search again</button>") {
+		t.Fatal("the page offers a new search while attempts are left")
+	}
+	if _, revision, err := f.store.AutoMatchPolicy(); err != nil {
+		t.Fatal(err)
+	} else if err := f.store.SetAutoMatchEnabled(true, revision); err != nil {
+		t.Fatal(err)
+	}
+	has(page("/review?id=1"), "The search runs again by itself.")
+	if _, err := f.db.Exec("UPDATE auto_match_results SET attempts=3,stopped=1"); err != nil {
+		t.Fatal(err)
+	}
+	has(page("/review?id=1"), "does not start again by itself", "scan the input folder in Jobs", `value="again:"`, "Search again</button>")
+	decide("again")
+	var attempts, stopped int
+	if err := f.db.QueryRow("SELECT attempts,stopped FROM auto_match_results WHERE job=1").Scan(&attempts, &stopped); err != nil || attempts+stopped != 0 {
+		t.Fatal("the search did not start again", attempts, stopped, err)
 	}
 }
 

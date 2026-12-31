@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"math"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -353,6 +355,7 @@ type Page struct {
 	HintPage, HintPrevious, HintNext                                                          int
 	JobCursor, JobNext                                                                        int64
 	JobFilter                                                                                 flow.JobFilter
+	SingersAdded                                                                              bool // the redirect after "Add ... to the artist field"
 	JobCounts                                                                                 map[string]int
 	StagedCopies                                                                              []flow.StagedCopy
 	StagedBytes                                                                               int64
@@ -623,6 +626,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("POST /instrumental", s.auth(s.instrumentalPage))
 	mux.HandleFunc("GET /lyrics", s.auth(s.lyricsPage))
 	mux.HandleFunc("POST /lyrics", s.auth(s.chooseLyrics))
+	mux.HandleFunc("GET /lyrics/timed", s.auth(s.timedLyrics))
 	mux.HandleFunc("POST /lyrics/apply", s.auth(s.applyLyrics))
 	mux.HandleFunc("POST /lyrics/lrclib", s.auth(s.publishedLRCLIBLyrics))
 	mux.HandleFunc("GET /identifiers", s.auth(s.identifiersPage))
@@ -1116,9 +1120,10 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request, csrf string) {
 		return
 	}
 	p.Notice = query.Get("notice")
-	if aroundID != 0 && p.Notice != "" {
+	// The link goes to the track of the action, so its message stands there too.
+	if acted := cmp.Or(aroundID, at); acted != 0 && p.Notice != "" {
 		for i := range p.JobRows {
-			if p.JobRows[i].ID == aroundID {
+			if p.JobRows[i].ID == acted {
 				p.JobRows[i].Notice, p.Notice = p.Notice, ""
 				break
 			}
@@ -1750,6 +1755,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		if p.Job.SearchVariantPreview != nil {
 			previewDraft = p.Job.SearchVariantPreview.Draft
 		}
+		p.SingersAdded = r.URL.Query().Get("added") == "singers"
 		p = s.reviewPage(p, previewDraft)
 		if p.Job.CanLookup() && previewDraft == nil {
 			prefillReviewEvidence(&p)
@@ -2169,7 +2175,7 @@ func (s *Server) decideMatch(w http.ResponseWriter, r *http.Request, csrf string
 	action, recording, _ := strings.Cut(r.PostForm.Get("match_decision"), ":")
 	next := "/review?id=%d#auto-match-outcome"
 	if action == "singers" {
-		next = "/review?id=%d#metadata"
+		next = "/review?id=%d&added=singers#metadata"
 	}
 	s.reviewStep(w, r, csrf, next, func(id int64, rev int, draft map[string]string) error {
 		if err := recordingObservationFields(r, "match_decision"); err != nil {
@@ -2178,6 +2184,8 @@ func (s *Server) decideMatch(w http.ResponseWriter, r *http.Request, csrf string
 		switch action {
 		case "singers":
 			return s.store.UseMatchSingers(id, rev, draft, recording)
+		case "again":
+			return s.store.SearchMatchAgain(id, rev, draft)
 		case "refuse", "accept":
 			return s.store.RefuseMatch(id, rev, draft, recording, action == "refuse")
 		}
@@ -3080,6 +3088,28 @@ func (s *Server) lyricsPage(w http.ResponseWriter, r *http.Request, csrf string)
 		return
 	}
 	s.render(w, p, 200, "")
+}
+
+// timedLyrics downloads approved lyrics with time codes that were published as
+// plain text, as the .lrc file that a lyric refresh can read.
+func (s *Server) timedLyrics(w http.ResponseWriter, r *http.Request, _ string) {
+	n, e := id(r)
+	if e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
+	j, e := s.store.Get(n)
+	if e != nil {
+		jobReadError(w, r, e)
+		return
+	}
+	if !j.TimedLyricsPossible() {
+		http.Error(w, "The approved lyrics of this track have no time codes, or they are timed lyrics already.", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": lyricFileName(j.Source)}))
+	io.WriteString(w, strings.TrimRight(j.Approved.Value("LYRICS"), "\r\n")+"\n")
 }
 
 // chooseLyrics saves the chosen lyric file, or discards the choice, for the

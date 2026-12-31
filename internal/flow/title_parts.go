@@ -8,17 +8,19 @@ import (
 )
 
 const (
-	partNames = `(?:(?:part|pt|side|vol|volume|chapter|act|book|episode|number)\b\.? ?|\bno\. ?)`
-	smallHan  = `[一二两三四五六七八九十百零〇壹贰叁]+`
+	partNames = `(?:(?:parts?|pt|side|vol|volume|chapter|act|book|episode|number)\b\.? ?|\bno\. ?)`
+	hanDigits = `一二两三四五六七八九十百零〇壹贰叁`
+	smallHan  = `[` + hanDigits + `]+`
 	smallWord = `one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve`
 	// firmParts are clear in each title: "No. 2", "II", "V. Finale", "Part Two",
-	// "第二", "之二", "其二", "(二)", "(下)" and "下集". A Roman number of one letter
-	// counts only at the end of a name, before a dot or after a word such as "Part".
-	firmParts = `(?P<digits>\p{Nd}+)` +
+	// "第二", "之二", "其二", "(二)", "(下)", "下集", "故事 二" and "故事二". A Roman number
+	// of one letter counts only at the end of a name, before a dot or after a word
+	// such as "Part". A name ends before a bracket and " - " too, see partTexts.
+	firmParts = `(?m)(?P<digits>\p{Nd}+)` +
 		`|\b` + partNames + `(?:(?P<named>[ivx]+)\b|(?P<word>` + smallWord + `|[a-h])\b)` +
 		`|\b(?P<roman>[ivx]{2,}\b|[ivx](?:[ .!?)\]]*$|\. | ?[()\[\]:,/]| - ))` +
 		`|第(?P<ordinal>` + smallHan + `)|[之其](?P<last>` + smallHan + `)(?:$|[ )\]-])|[(\[](?P<bracket>` + smallHan + `|[上中下])[)\]]` +
-		`|(?P<volume>[上中下前后])[集篇编部卷]|\s(?P<end>[上中下])$`
+		`|(?P<volume>[上中下前后])[集篇编部卷]|\s(?P<end>` + smallHan + `|[上中下])$|(?P<keep>[^\s` + hanDigits + `])(?P<count>[二两三四五六七八九十贰叁]` + `[` + hanDigits + `]*)$`
 	// looseParts can also be a word of the name: "Only One", "唯一", "天下".
 	looseParts = firmParts + `|\b(?P<small>` + smallWord + `)\b|(?P<tail>` + smallHan + `|[上中下])$`
 )
@@ -26,13 +28,16 @@ const (
 var (
 	firmPart, loosePart = regexp.MustCompile(firmParts), regexp.MustCompile(looseParts)
 	// partWord is a word that only names the number beside it.
-	partWord = regexp.MustCompile(`\b(?:part|pt|side|vol|volume|chapter|act|book|episode|number|no|nos|op|opus)\b|[第之其号部集篇编章首番卷]`)
+	partWord = regexp.MustCompile(`\b(?:parts?|pt|side|vol|volume|chapter|act|book|episode|number|no|nos|op|opus)\b|[第之其号部集篇编章首番卷]`)
 	opusWord = regexp.MustCompile(`\b(?:op|opus|bwv|kv?|hob|woo)\b\.? ?\p{Nd}|作品`)
 	// A version, such as "(2009 Remaster)", names no part with its year.
 	versionWords = regexp.MustCompile(`remaster|version|\bver\b|\bmix\b|\bedit\b|recorded|\bmono\b|\bstereo\b|版`)
 	versionYear  = regexp.MustCompile(`\b(?:19|20)\p{Nd}{2}\b`)
 	onlyYear     = regexp.MustCompile(`[(\[](?:19|20)\p{Nd}{2}[)\]]`)
-	thousands    = regexp.MustCompile(`(\p{Nd}),(\p{Nd}{3})\b`)
+	// partBracket is a bracket that begins with a part: "(Part 2: The Return)".
+	partBracket = regexp.MustCompile(`([(\[]` + partNames + `(?:\p{Nd}+|[ivx]+\b|(?:` + smallWord + `|[a-h])\b))[^()\[\]]*`)
+	nameEnd     = regexp.MustCompile(` *([(\[]| - )`)
+	thousands   = regexp.MustCompile(`(\p{Nd}),(\p{Nd}{3})\b`)
 )
 
 const lastPart = "last" // 下: the second of two parts, or the third of three
@@ -61,14 +66,42 @@ func partTexts(text string) (whole, name string) {
 	if before, after, ok := strings.Cut(name, " - "); ok && version(after) {
 		name = before
 	}
-	return whole, name
+	ends := func(text string) string { return strings.TrimSpace(nameEnd.ReplaceAllString(text, "\n$1")) }
+	return ends(whole), ends(name)
+}
+
+// partName is the word beside a number in one spelling: a volume is no part, and
+// the number of an opus is not that of a piece in it.
+func partName(word string) string {
+	switch word {
+	case "parts", "pt":
+		return "part"
+	case "vol":
+		return "volume"
+	case "no", "nos", "号":
+		return "number"
+	case "opus":
+		return "op"
+	}
+	return word
+}
+
+// restOf returns the words of a title without its parts, and the names of these.
+func restOf(text string) (rest string, names []string) {
+	text = loosePart.ReplaceAllString(text, "${keep} ")
+	for _, word := range partWord.FindAllString(text, -1) {
+		if !strings.Contains("第之其", word) {
+			names = append(names, partName(word))
+		}
+	}
+	return strings.Join(strings.FieldsFunc(partWord.ReplaceAllString(text, " "), func(r rune) bool { return strings.ContainsRune(" \n.,:;-()[]#&/", r) }), " "), names
 }
 
 // partsIn returns the numbers and parts of a text in their order.
 func partsIn(pattern *regexp.Regexp, text string) (parts []string) {
 	for _, found := range pattern.FindAllStringSubmatch(text, -1) {
 		for i, name := range pattern.SubexpNames() {
-			if name != "" && found[i] != "" {
+			if name != "" && name != "keep" && found[i] != "" {
 				parts = append(parts, partNumber(name, found[i]))
 			}
 		}
@@ -118,7 +151,7 @@ func partNumber(kind, value string) string {
 		case '百':
 			n, digit = n+max(digit, 1)*100, 0
 		default:
-			digit = map[rune]int{'一': 1, '壹': 1, '二': 2, '贰': 2, '两': 2, '三': 3, '叁': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}[r]
+			digit = digit*10 + map[rune]int{'一': 1, '壹': 1, '二': 2, '贰': 2, '两': 2, '三': 3, '叁': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}[r]
 		}
 	}
 	return strconv.Itoa(n + digit)
@@ -128,10 +161,8 @@ func partNumber(kind, value string) string {
 var romanSigns = strings.NewReplacer("ⅰ", "i", "ⅱ", "ii", "ⅲ", "iii", "ⅳ", "iv", "ⅴ", "v", "ⅵ", "vi", "ⅶ", "vii", "ⅷ", "viii", "ⅸ", "ix", "ⅹ", "x",
 	"①", "1", "②", "2", "③", "3", "④", "4", "⑤", "5", "⑥", "6", "⑦", "7", "⑧", "8", "⑨", "9")
 
-// partsDiffer reports two titles of one song that name another number or part. In
-// the same words, each difference counts. In other words, such as another
-// language, both must name a number that the other one does not have.
-func (m matchText) partsDiffer(a, b string) bool {
+// partPair prepares two titles for a comparison of their parts.
+func (m matchText) partPair(a, b string) (string, string) {
 	// The plain text folds 後 and 編 only with the converter.
 	folded := func(v string) string {
 		return strings.NewReplacer("後", "后", "編", "编", "號", "号", "兩", "两", "貳", "贰", "參", "叁").Replace(romanSigns.Replace(m.of(v)))
@@ -141,14 +172,64 @@ func (m matchText) partsDiffer(a, b string) bool {
 	if onlyYear.MatchString(a) != onlyYear.MatchString(b) {
 		a, b = onlyYear.ReplaceAllString(a, ""), onlyYear.ReplaceAllString(b, "")
 	}
+	return a, b
+}
+
+// sameWords reports two names that differ at most in their parts, and whether
+// the parts of the texts a and b differ then.
+func sameWords(nameA, nameB, a, b string) (same, differ bool) {
+	one, names := restOf(nameA)
+	two, others := restOf(nameB)
+	if one != two || one == "" {
+		return false, false
+	}
+	return true, !slices.Equal(partsIn(loosePart, a), partsIn(loosePart, b)) || len(names) > 0 && len(others) > 0 && !slices.Equal(names, others)
+}
+
+// otherPart reports two titles of the same words with another number or part:
+// "Song (Part 2)" and "Song". Versions do not count here.
+func (m matchText) otherPart(a, b string) bool {
+	a, b = m.partPair(a, b)
+	_, a = partTexts(partBracket.ReplaceAllString(a, "$1"))
+	_, b = partTexts(partBracket.ReplaceAllString(b, "$1"))
+	_, differ := sameWords(a, b, a, b)
+	return differ
+}
+
+// samePart reports two titles that write the same part in two ways: "Song, Part
+// II" and "Song (Part 2)". Their versions must agree as in other titles.
+func (m matchText) samePart(a, b string) bool {
+	a, b = m.partPair(a, b)
 	left, one := partTexts(a)
 	right, two := partTexts(b)
-	rest := func(text string) string {
-		text = partWord.ReplaceAllString(loosePart.ReplaceAllString(text, " "), " ")
-		return strings.Join(strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(" .,:;-()[]#", r) }), " ")
+	same, differ := sameWords(one, two, one, two)
+	if !same || differ || len(partsIn(loosePart, one)) == 0 {
+		return false
 	}
-	if one, two = rest(one), rest(two); one == two && one != "" {
-		return !slices.Equal(partsIn(loosePart, left), partsIn(loosePart, right))
+	version := func(whole, name string) string {
+		text := "("
+		for _, m := range bracketText.FindAllStringSubmatch(whole, -1) {
+			if !strings.Contains(name, m[0]) {
+				text += m[1] + " "
+			}
+		}
+		if _, after, ok := strings.Cut(whole, "\n - "); ok && !strings.Contains(name, after) {
+			text += after
+		}
+		return text + ")"
+	}
+	return !bracketsDiffer(version(left, one), version(right, two))
+}
+
+// partsDiffer reports two titles of one song that name another number or part. In
+// the same words, each difference counts. In other words, such as another
+// language, both must name a number that the other one does not have.
+func (m matchText) partsDiffer(a, b string) bool {
+	a, b = m.partPair(a, b)
+	left, one := partTexts(a)
+	right, two := partTexts(b)
+	if same, differ := sameWords(one, two, left, right); same {
+		return differ
 	}
 	// Number 14 of all sonatas can be number 2 of its opus.
 	if opusWord.MatchString(left) != opusWord.MatchString(right) {

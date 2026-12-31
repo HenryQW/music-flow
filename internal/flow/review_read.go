@@ -299,7 +299,7 @@ func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.job, r.waiting, CASE WHEN r.waiting IS NULL THEN j.body END, a.token, a.status, a.stopped, p.eligible, p.token, j.source, a.witness
+	rows, err := s.db.QueryContext(ctx, `SELECT r.job, r.waiting, CASE WHEN r.waiting IS NULL THEN j.body END, a.token, a.status, a.stopped, p.eligible, p.token
  FROM (SELECT job,waiting FROM review_list WHERE waiting IN (1,2) UNION ALL SELECT job,waiting FROM review_list WHERE waiting IS NULL) r
  JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_results a ON a.job=r.job LEFT JOIN auto_match_projection p ON p.job=r.job WHERE r.job<>? AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job)
  ORDER BY r.job DESC`, afterApproval)
@@ -313,9 +313,8 @@ func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, e
 		var body []byte
 		var token, status sql.NullString
 		var stopped, eligible sql.NullBool
-		var projectionToken, witness sql.NullString
-		var source string
-		if err := rows.Scan(&id, &waiting, &body, &token, &status, &stopped, &eligible, &projectionToken, &source, &witness); err != nil {
+		var projectionToken sql.NullString
+		if err := rows.Scan(&id, &waiting, &body, &token, &status, &stopped, &eligible, &projectionToken); err != nil {
 			return 0, err
 		}
 		if !waiting.Valid {
@@ -334,16 +333,7 @@ func (s *Store) NextReviewID(ctx context.Context, afterApproval int64) (int64, e
 				continue
 			}
 		}
-		// A stale terminal result opens ordinary review after retiring its result.
-		if enabled && !s.autoMatchWitnessCurrent(source, witness.String, status.String) {
-			if err := rows.Close(); err != nil {
-				return 0, err
-			}
-			if err := s.retireAutoMatch(id, token.String, witness.String); err != nil {
-				return 0, err
-			}
-		}
-		return id, nil
+		return id, nil // The page itself checks the state of the file.
 	}
 	return 0, rows.Err()
 }
