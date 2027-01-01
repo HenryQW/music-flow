@@ -34,6 +34,9 @@ func (s *Store) ReviewJob(id int64) (Job, error) {
 		return Job{}, err
 	}
 	j, err := decodeJob(id, body)
+	if err == nil && source.Valid {
+		j, err = listedRecord(id, source.String, body)
+	}
 	if err != nil {
 		return Job{}, err
 	}
@@ -409,7 +412,7 @@ func (s *Store) nextReviewID(ctx context.Context, except, before int64) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.job, r.waiting, CASE WHEN r.waiting IS NULL THEN j.body END, a.token, a.status, a.stopped, p.eligible, p.token
+	rows, err := s.db.QueryContext(ctx, `SELECT r.job, r.waiting, CASE WHEN r.waiting IS NULL THEN j.body END, j.source, a.token, a.status, a.stopped, p.eligible, p.token
  FROM (SELECT job,waiting FROM review_list WHERE waiting IN (1,2) UNION ALL SELECT job,waiting FROM review_list WHERE waiting IS NULL) r
  JOIN jobs j ON j.id=r.job LEFT JOIN auto_match_results a ON a.job=r.job LEFT JOIN auto_match_projection p ON p.job=r.job WHERE r.job<>? AND NOT EXISTS (SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job)
  ORDER BY r.job<? DESC, r.job DESC`, except, before)
@@ -421,14 +424,15 @@ func (s *Store) nextReviewID(ctx context.Context, except, before int64) (int64, 
 		var id int64
 		var waiting sql.NullInt64
 		var body []byte
+		var source string
 		var token, status sql.NullString
 		var stopped, eligible sql.NullBool
 		var projectionToken sql.NullString
-		if err := rows.Scan(&id, &waiting, &body, &token, &status, &stopped, &eligible, &projectionToken); err != nil {
+		if err := rows.Scan(&id, &waiting, &body, &source, &token, &status, &stopped, &eligible, &projectionToken); err != nil {
 			return 0, err
 		}
 		if !waiting.Valid {
-			j, err := decodeJob(id, string(body))
+			j, err := listedRecord(id, source, string(body))
 			if err != nil || j.State != "review" {
 				continue
 			}
@@ -572,7 +576,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 		if err := rows.Scan(&id, &body, &m.token, &m.status, &m.stopped, &source, &m.witness, &held, &m.body, &m.inputs); err != nil {
 			return 0, 0, 0, 0, err
 		}
-		j, err := decodeJob(id, string(body))
+		j, err := listedRecord(id, source, string(body))
 		if err != nil { // Songs shows it. A wrong saved ID would open another job here.
 			if !held && at == 0 && damaged < 100 {
 				damaged++
@@ -589,7 +593,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 			}
 			continue
 		}
-		w := matchWarning(m.token.String, m.body, func() (Job, bool) { return j, j.Source == source })
+		w := matchWarning(m.token.String, m.body, func() (Job, bool) { return j, true })
 		if w.warning != "" {
 			warned++
 		} else if only {
@@ -598,7 +602,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 		total++
 		if (at == 0 || id <= at) && len(changed) <= 100 {
 			item := reviewListItem(&j)
-			if autoMatchEligible(j) && j.Source == source {
+			if autoMatchEligible(j) {
 				item.MatchState, item.SearchCandidates = s.matchState(&j, enabled, source, m), listedCandidates(m.body)
 			}
 			compared(&item, w)
@@ -781,12 +785,12 @@ func (s *Store) readReviewBatch(cursor *int64) (batch []reviewProjection, done b
 			return nil, false, err
 		}
 		*cursor = p.id
-		var j Job
-		if unmarshalJob(p.body, &j) != nil || j.ID != p.id {
+		j, err := listedRecord(p.id, p.source, string(p.body))
+		if err != nil {
 			// The page snapshot decides about the current record.
 			continue
 		}
-		p.eligible = j.ID == p.id && j.Source == p.source && autoMatchEligible(j)
+		p.eligible = autoMatchEligible(j)
 		p.token = autoMatchToken(j)
 		if j.State == "review" {
 			p.waiting = 1

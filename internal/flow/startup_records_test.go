@@ -233,3 +233,51 @@ func TestFailedDatabaseReadIsNoUnusableRecord(t *testing.T) {
 		t.Fatalf("a failed read marks a good record as unusable: %v %v", unusable, err)
 	}
 }
+
+// The record of song 2 is a copy of song 1, with its ID. Work that starts at the row
+// of song 2 must not save over song 1.
+func TestRecordOfAnotherSongIsNeverSavedOverIt(t *testing.T) {
+	s, reopen := testStore(t)
+	defer func() { s.Close() }()
+	path := source(t, s, "flac")
+	if n, err := s.Scan(t.Context()); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	audio, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(filepath.Dir(path), "04 Other.flac"), audio, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Another saved hash makes the scan see a changed file. An active job makes the start recover it.
+	if _, err = s.db.Exec("INSERT INTO jobs(id,source,body) SELECT 2,'Artist/Album/04 Other.flac',json_set(body,'$.SourceHash',?,'$.State','active') FROM jobs WHERE id=1", strings.Repeat("0", 64)); err != nil {
+		t.Fatal(err)
+	}
+	one, two := recoveryBody(t, s, 1), recoveryBody(t, s, 2)
+	unchanged := func(t *testing.T, work string) {
+		t.Helper()
+		if recoveryBody(t, s, 1) != one || recoveryBody(t, s, 2) != two {
+			t.Fatalf("%s saved a record: song 1 %t, song 2 %t", work, recoveryBody(t, s, 1) != one, recoveryBody(t, s, 2) != two)
+		}
+	}
+	t.Run("scan", func(t *testing.T) {
+		if _, err := s.db.Exec("UPDATE jobs SET body=json_set(body,'$.State','review') WHERE id=2"); err != nil {
+			t.Fatal(err)
+		}
+		was := two
+		two = recoveryBody(t, s, 2)
+		s.Scan(t.Context()) // It can report the record.
+		unchanged(t, "the scan")
+		two = was
+		if _, err := s.db.Exec("UPDATE jobs SET body=? WHERE id=2", two); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("start", func(t *testing.T) {
+		s.Close()
+		s = reopen()
+		unchanged(t, "the start")
+		requireRecordHeld(t, s, 2)
+	})
+}

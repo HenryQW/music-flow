@@ -785,16 +785,16 @@ func scanHashOpened(ctx context.Context, f *os.File) (hash string, witness fs.Fi
 }
 
 func (s *Store) sourceJob(rel string) (Job, error) {
+	var id int64
 	var raw string
-	var j Job
-	e := s.db.QueryRow("SELECT body FROM jobs WHERE source=?", rel).Scan(&raw)
+	e := s.db.QueryRow("SELECT id, body FROM jobs WHERE source=?", rel).Scan(&id, &raw)
 	if errors.Is(e, sql.ErrNoRows) {
-		return j, nil
+		return Job{}, nil
 	}
-	if e == nil {
-		e = unmarshalJob([]byte(raw), &j)
+	if e != nil {
+		return Job{}, e
 	}
-	return j, e
+	return decodeJob(id, raw)
 }
 
 func scanBusy(j Job) bool { return j.State == "active" || j.State == "queued" || j.Pending != nil }

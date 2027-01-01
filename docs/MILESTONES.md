@@ -660,3 +660,12 @@ The page asks before a link, a reload or another form loses text that is not sav
 With 20,000 synthetic songs in a container with 4 processors, the page of one song took about 5 to 24 ms; before, it took 1.0 to 2.1 seconds, because it listed all published songs. That list is now a page of its own with a search (about 35 to 71 ms, with a search text up to about 350 ms). The first page after a start still takes 2 to 4 seconds.
 A browser check with synthetic songs covered 1440, 1024, 768, 390 and 320 pixels, text at 200 percent, keyboard, reduced motion and contrast.
 NOT CHECKED: Assistive technology, browsers other than Chromium, a real touch screen, and a real library.
+
+## Consent texts in plain words, and records of another song
+
+VERIFIED: The two consent texts of automatic approval use plain words. Each fact, limit and warning stays. The rules, the rules version and the mode did not change, and an earlier confirmation keeps its earlier text.
+A saved record with the number of another song is now refused at each address, by a scan and by the start. Before, **Skip** from an old tab, a scan or the start could save over the other song. One test calls each address of the app for such a record; another test covers the scan and the start. Both fail on the version before.
+A record that names another file counts as damaged, as it already did for the worker. Review names it before the approval.
+The line of **Lock a value, or keep it out of the search** changes with each click. The button in a list names what the page of the song asks for. A chosen match no longer stands beside "The search found no match". After **Save these values** the focus is on the result.
+With 20,000 synthetic songs, the times of Review and Songs stayed the same within the noise of the measurement.
+NOT CHECKED: Assistive technology, browsers other than Chromium, and a real library.

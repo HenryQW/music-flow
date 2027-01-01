@@ -2,7 +2,7 @@
 <p><a href="/initial">Reviewed initial library</a></p>
 <p class="lede">Open a song to check its evidence and approve it. While automatic matching is on, a song that the app can search comes here when its search ends or needs attention.</p>
 {{with .DamagedRows}}<div class="callout callout-warn" id="review-damaged" role="status">{{template "icon" "warning"}}<div>{{template "damaged-records" .}}
-<p>The app cannot read the saved record of {{if eq (len .) 1}}this song{{else}}each of these songs{{end}}. It changed nothing. The other songs stay in the list, but the app refuses to approve any of them until you repair or replace {{if eq (len .) 1}}this record{{else}}these records{{end}}. Keep a copy of the database first. <a href="/jobs?state=held">Show songs on hold</a></p></div></div>{{end}}
+<p>The app cannot use the saved record of {{if eq (len .) 1}}this song{{else}}each of these songs{{end}}. It changed nothing. The other songs stay in the list, but the app refuses to approve any of them until you repair or replace {{if eq (len .) 1}}this record{{else}}these records{{end}}. Keep a copy of the database first. <a href="/jobs?state=held">Show songs on hold</a></p></div></div>{{end}}
 {{with .ReviewMatching}}<div class="callout" id="review-matching" role="status">{{template "icon" "info"}}<div><p><strong>Songs that automatic matching still checks: {{.}}.</strong> They are not in Review until their check ends. After an update of the app, waiting songs can be checked again. The limits of the services make this slow: 150 songs need about 8 to 30 minutes. Reload the page to see the number that is left.</p></div></div>{{end}}
 {{if or .ReviewWarned .OnlyWarnings}}<nav class="state-filter" aria-label="Songs by match">
   <a class="state-link" href="/review"{{if not .OnlyWarnings}} aria-current="true"{{end}}>All{{if not .OnlyWarnings}} <span class="count">{{.ReviewTotal}}</span>{{end}}</a>
@@ -36,7 +36,7 @@
 </div></section>
 <section class="panel approve-panel" aria-labelledby="unread-title">
   {{if .Job.Damaged}}<h2 id="unread-title">The saved record of this song is damaged</h2>
-  <p>The app cannot read the record in its database, so it cannot show the values, the matches or the history of this song. You cannot approve the song here.</p>
+  <p>The app cannot use the record in its database: it cannot read it, or the record names another song or another file. So the app cannot show the values, the matches or the history of this song. You cannot approve the song here.</p>
   <p>The app changed nothing in the record, and nothing in your music file. The other songs stay as they are, but the app refuses to approve any of them until you repair or replace this record: it must read every record to know which songs belong to the same release.</p>
   <h3>What you can do</h3>
   <p>Keep a copy of the database before you repair or replace the record.</p>
@@ -407,7 +407,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 
 {{define "value-controls"}}{{if .CanEditFieldPolicies}}
 <details class="review-tools" id="field-controls">
-  <summary id="field-controls-title">Lock a value, or keep it out of the search <span class="hint">{{.ControlsSet}}</span></summary>
+  <summary id="field-controls-title">Lock a value, or keep it out of the search <span class="hint" data-controls-set>{{.ControlsSet}}</span></summary>
   <section class="panel" aria-labelledby="field-controls-title">
     <div class="panel-head">{{template "field-policy-help" .}}</div>
     {{range .Fields}}<div class="policy-row"><span>{{.Label}}</span>{{template "field-policy-controls" .}}</div>{{end}}

@@ -29,9 +29,15 @@ func TestFieldPolicyReview(t *testing.T) {
 	save := func() flow.Job {
 		t.Helper()
 		w := f.request("POST", "/review/field-policy", v.Encode(), "")
-		var result struct{ Revision int }
+		var result struct {
+			Revision int
+			Set      string
+		}
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil {
 			t.Fatal(w.Code, w.Body.String())
+		}
+		if line := between(f.request("GET", "/review?id=1", "", "").Body.String(), "data-controls-set>", "<"); result.Set == "" || line != result.Set {
+			t.Fatalf("the answer says %q, a new page says %q", result.Set, line)
 		}
 		j, err := f.store.Get(1)
 		if err != nil || j.Revision != result.Revision || j.DraftNote != "Saved evidence" || j.Draft["ALBUM"] != "Saved album edit" {

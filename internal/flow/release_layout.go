@@ -426,8 +426,8 @@ func (s *Store) saveLayout(release, anchor int64, p LayoutRecord, message string
 	if !body.Valid {
 		return errors.New("release layout audit member exceeds 524288 saved bytes; request-start record and earlier preview are unchanged")
 	}
-	var j Job
-	if err := unmarshalJob([]byte(body.String), &j); err != nil {
+	j, err := decodeJob(anchor, body.String)
+	if err != nil {
 		return err
 	}
 	j.decision = fmt.Sprintf("Release %d layout request %d: %s No approval, metadata, files or queue changed.", release, p.Number, message)

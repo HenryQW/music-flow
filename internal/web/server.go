@@ -1613,11 +1613,7 @@ func (s *Server) reviewFields(p Page, submitted map[string]string) Page {
 	p.sourceSummary()
 	p.CanEditFieldPolicies = canEditFieldPolicies(j)
 	if p.CanEditFieldPolicies {
-		for _, key := range j.PolicyFields() {
-			if !slices.Contains(flow.Core, key) {
-				p.ExtraPolicyFields = append(p.ExtraPolicyFields, Field{Key: key, Label: key, Policy: j.FieldPolicies[key]})
-			}
-		}
+		p.ExtraPolicyFields = extraPolicyFields(j)
 	}
 	for _, f := range p.Fields {
 		if f.Proposed == "" {
@@ -2693,6 +2689,9 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, csrf string) {
 	if e != nil {
 		p, _ := s.jobPageFiltered(r.Context(), csrf, at, filter)
 		p.Error = e.Error()
+		if song, err := s.store.ListedSong(n); err == nil && song.Damaged {
+			p.Error = flow.DamagedMessage
+		}
 		s.render(w, p, 400, "")
 		return
 	}

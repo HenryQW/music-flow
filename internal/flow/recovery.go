@@ -296,8 +296,8 @@ func (s *Store) ArchiveJournal(id int64, rev int, consent bool) error {
 	if e := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&raw); e != nil {
 		return e
 	}
-	var j Job
-	if e := unmarshalJob([]byte(raw), &j); e != nil {
+	j, e := decodeJob(id, raw)
+	if e != nil {
 		return e
 	}
 	if !consent {

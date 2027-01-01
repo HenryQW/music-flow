@@ -83,7 +83,7 @@ func TestReviewPagesKeepOlderTracksReachable(t *testing.T) {
 	page = f.request("GET", "/review?at=4", "", "")
 	body = page.Body.String()
 	if page.Code != 200 || !strings.Contains(body, ">102 waiting<") || strings.Count(body, `href="/review?id=`) != 2 || !strings.Contains(body, `href="/review?id=2"`) ||
-		!strings.Contains(body, `href="/review?id=1"`) || !strings.Contains(body, "Newest reviews") || strings.Contains(body, "Older reviews") {
+		!strings.Contains(body, `href="/review?id=1#`) || !strings.Contains(body, "Newest reviews") || strings.Contains(body, "Older reviews") {
 		t.Fatalf("last Review page after a state change returned status %d with the wrong links", page.Code)
 	}
 	for _, path := range []string{"/review?at=0", "/review?at=4&at=2", "/review?at=%ZZ"} {

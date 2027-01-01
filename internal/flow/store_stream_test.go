@@ -19,7 +19,7 @@ func TestLinkTargetsKeepListDecodingAndOrder(t *testing.T) {
 		`{"ID":20,"Source":"approved-second.flac","State":"published","Approved":{"Tags":{"TITLE":["Saved","Second"]}},"Unknown":"accepted"}`,
 		`{"ID":30,"State":"published","Approved":{},"Pending":{}}`,
 		`{"ID":40,"State":"review"}`,
-		`{}`,
+		`{"ID":50}`,
 		`{"ID":60,"Source":"empty.flac","State":"published","Proposed":{"Tags":{"TITLE":["not the approved title"]}},"Approved":{}}`,
 		`{"ID":70,"Source":"unapproved.flac","State":"published","Proposed":{"Tags":{"TITLE":["Imported"]}}}`,
 		`{"ID":80,"Source":"null-approval.flac","State":"published","Approved":null}`,
