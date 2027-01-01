@@ -141,7 +141,8 @@ func (b *browser) eval(script string, value any) error {
 // leave does something that opens another page, and waits for that page.
 func (b *browser) leave(do func()) {
 	b.t.Helper()
-	if err := b.eval("window.before = true", nil); err != nil {
+	// After Back, Chrome can show the kept page again instead of a new one.
+	if err := b.eval("window.before = true; addEventListener('pageshow', () => { window.before = false; }, {once: true})", nil); err != nil {
 		b.t.Fatal(err)
 	}
 	do()
