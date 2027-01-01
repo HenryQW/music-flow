@@ -128,7 +128,7 @@ func (b *browser) eval(script string, value any) error {
 		Result           struct{ Value json.RawMessage }
 		ExceptionDetails *struct{ Text string }
 	}
-	if err := b.call("Runtime.evaluate", map[string]any{"expression": script, "returnByValue": true, "userGesture": true}, &answer); err != nil {
+	if err := b.call("Runtime.evaluate", map[string]any{"expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true}, &answer); err != nil {
 		return err
 	}
 	if answer.ExceptionDetails != nil {
@@ -349,13 +349,14 @@ func TestBrowserKeepsTypedValuesAfterARefusal(t *testing.T) {
 		enter("ALBUM", "Other Album")
 		points("with another album", "ALBUM")
 		approve()
+		disc := "1/2"
 		kept := func(when string) {
 			t.Helper()
 			var shown struct{ Refusal, Album, Disc string }
 			if err := b.eval(`({Refusal: document.querySelector('.alert-danger[role="alert"] p')?.innerText, Album: document.querySelector('#field-ALBUM')?.value, Disc: document.querySelector('#field-DISCNUMBER')?.value})`, &shown); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.HasPrefix(shown.Refusal, "Album must agree with approved track Song 3.flac") || shown.Album != "Other Album" || shown.Disc != "1/2" {
+			if !strings.HasPrefix(shown.Refusal, "Album must agree with approved track Song 3.flac") || shown.Album != "Other Album" || shown.Disc != disc {
 				t.Errorf("%s the page shows %+v", when, shown)
 			}
 		}
@@ -365,6 +366,15 @@ func TestBrowserKeepsTypedValuesAfterARefusal(t *testing.T) {
 		b.leave(func() { b.must("Page.reload", nil, nil) })
 		kept("after a reload,")
 		points("after a reload", "ALBUM")
+		disc = "1/3"
+		enter("DISCNUMBER", disc)
+		b.leave(func() { b.must("Page.reload", nil, nil) })
+		kept("after another edit and a reload,")
+		disc = "1/4"
+		enter("DISCNUMBER", disc)
+		b.eval("new Promise(done => { addEventListener('hashchange', done, {once: true}); history.back(); })", nil)
+		b.leave(func() { b.must("Page.reload", nil, nil) })
+		kept("after another edit, Back in the page and a reload,")
 		b.leave(func() { b.click(`.track-links a[href^="/history"]`) })
 		b.leave(func() { b.eval("history.back()", nil) })
 		kept("after Back,")
@@ -374,7 +384,7 @@ func TestBrowserKeepsTypedValuesAfterARefusal(t *testing.T) {
 		enter("ALBUM", "Album")
 		points("with the right album")
 		approve()
-		if now, err := f.store.Get(2); err != nil || now.Approved == nil || now.Approved.Value("DISCNUMBER") != "1/2" {
+		if now, err := f.store.Get(2); err != nil || now.Approved == nil || now.Approved.Value("DISCNUMBER") != disc {
 			t.Errorf("the song is not approved: %+v, %v", now, err)
 		}
 	})

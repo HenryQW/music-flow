@@ -593,26 +593,33 @@ const approval = document.getElementById('review-form');
 if (approval) {
   const revision = approval.elements.revision.value;
   const typed = function (control) { return control && /^(textarea|text|url|search)$/.test(control.type); };
-  let kept = history.state;
+  const kept = history.state;
+  let refusal = '';
+  const keep = function (address) {
+    const texts = Array.from(approval.elements).filter(function (control) { return control.name && typed(control); })
+      .map(function (control) { return [control.name, control.value]; });
+    history.replaceState({refusal: refusal, revision: revision, texts: texts}, '', address);
+  };
   if (location.pathname === '/approve' || location.pathname === '/approve/next') {
-    kept = {
-      refusal: document.querySelector('.alert-danger p').textContent, revision: revision,
-      texts: Array.from(approval.elements).filter(function (control) { return control.name && typed(control); })
-        .map(function (control) { return [control.name, control.value]; })
-    };
-    history.replaceState(kept, '', '/review?id=' + approval.elements.id.value);
+    refusal = document.querySelector('.alert-danger p').textContent;
+    keep('/review?id=' + approval.elements.id.value);
   } else if (kept?.refusal && kept.revision === revision) {
+    refusal = kept.refusal;
     for (const [name, text] of kept.texts) {
       const control = approval.elements[name];
       if (typed(control)) control.value = text;
     }
     const alert = document.getElementById('kept-refusal');
-    alert.querySelector('p').textContent = kept.refusal;
+    alert.querySelector('p').textContent = refusal;
     alert.setAttribute('role', 'alert');
     alert.hidden = false;
   }
-  // A link inside the page makes a new entry without the text.
-  if (kept?.refusal) window.addEventListener('hashchange', function () { if (!history.state) history.replaceState(kept, ''); });
+  // Later edits count too. A link inside the page makes a new entry without the
+  // text, and Back from it leads to an entry with an older one.
+  if (refusal) {
+    document.addEventListener('input', function () { keep(); });
+    window.addEventListener('hashchange', function () { keep(); });
+  }
 }
 
 // Reveal fragment targets inside collapsed review disclosures.
