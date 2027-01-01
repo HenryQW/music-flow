@@ -1854,16 +1854,13 @@ func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, sh
 		}
 		matchState := ""
 		if (enabled || autoMatchFinished(status.String)) && autoMatchEligible(j) {
-			if enabled {
-				matchState = "pending"
+			saved := token.Valid && j.ID == id && j.Source == source
+			if saved { // The same rule as Review.
+				matchState = s.matchState(&j, enabled, source, listedMatch{token: token, status: status, witness: witness, inputs: inputs, stopped: stopped, body: match})
+				j.SearchCandidates = listedCandidates(match)
 			}
-			if token.Valid && j.ID == id && j.Source == source && savedMatchFits(j, enabled, token.String, status.String, inputs.String) {
-				if s.autoMatchWitnessCurrent(source, witness.String, status.String) {
-					matchState = autoMatchActionState(status.String, stopped.Bool)
-					j.SearchCandidates = listedCandidates(match)
-				} else {
-					matchState = ""
-				}
+			if enabled && !(saved && savedMatchFits(j, enabled, token.String, status.String, inputs.String)) {
+				matchState = "pending"
 			}
 		}
 		visit(j, stage, matchState)
@@ -4160,6 +4157,63 @@ func (s *Store) process(ctx context.Context, j *Job) (err error) {
 	return e
 }
 
+// folderKeys are the fields in which the approved songs of a folder must agree
+// while they are in no release.
+var folderKeys = []string{"ALBUM", "ALBUMARTIST"}
+
+// sharesFolder reports that the approval of other binds j. A track reviewed as a
+// different identity still counts: its published copy keeps the saved approval
+// until its own replacement is validated.
+func sharesFolder(j, other Job) bool {
+	return j.Release == nil && other.Release == nil && other.ID != j.ID && other.Approved != nil && other.State != "replaced" && filepath.Dir(other.Source) == filepath.Dir(j.Source)
+}
+
+// FolderValue is a value that the approval of a song needs, because Source, an
+// approved song in the same folder, has it.
+type FolderValue struct{ Key, Value, Source string }
+
+// maxFolderSongs bounds the folder that the page of a song compares.
+const maxFolderSongs = 200
+
+// FolderValues are the values that checkApprovalGroup asks of an approval of j. It
+// gives nothing for a folder with more songs than a page can read at once.
+func (s *Store) FolderValues(j Job) (values []FolderValue, err error) {
+	if j.Release != nil {
+		return nil, nil
+	}
+	from, to := "", "\U0010ffff"
+	if dir := filepath.Dir(j.Source); dir != "." {
+		from, to = dir+"/", dir+"0" // "0" follows "/".
+	}
+	rows, err := s.db.Query(`WITH folder AS MATERIALIZED (SELECT id FROM jobs WHERE source>=?1 AND source<?2 AND instr(substr(source,length(?1)+1),'/')=0 LIMIT ?3)
+ SELECT id, body FROM jobs WHERE id IN folder AND (SELECT count(*) FROM folder)<?3 AND json_type(CASE WHEN json_valid(body) THEN body END,'$.Approved')='object' ORDER BY id DESC`, from, to, maxFolderSongs+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var body string
+		if err = rows.Scan(&id, &body); err != nil {
+			return nil, err
+		}
+		other, err := decodeJob(id, body)
+		if err != nil {
+			return nil, err
+		}
+		if !sharesFolder(j, other) {
+			continue
+		}
+		for _, k := range folderKeys {
+			v := other.Approved.Value(k)
+			if !slices.ContainsFunc(values, func(f FolderValue) bool { return f.Key == k && f.Value == v }) {
+				values = append(values, FolderValue{k, v, other.Source})
+			}
+		}
+	}
+	return values, rows.Err()
+}
+
 // checkApprovalGroup also checks a complete proposed set before any save.
 func checkApprovalGroup(jobs []Job, j Job, base Metadata) error {
 	if j.Approved == nil && len(base.VerifiedIDs("MusicBrainz release")) > 1 {
@@ -4180,11 +4234,9 @@ func checkApprovalGroup(jobs []Job, j Job, base Metadata) error {
 			return err
 		}
 	}
-	// A track reviewed as a different identity still counts: its published
-	// copy keeps the saved approval until its own replacement is validated.
 	for _, other := range jobs {
-		if j.Release == nil && other.Release == nil && other.ID != j.ID && other.Approved != nil && other.State != "replaced" && filepath.Dir(other.Source) == filepath.Dir(j.Source) {
-			for _, k := range []string{"ALBUM", "ALBUMARTIST"} {
+		if sharesFolder(j, other) {
+			for _, k := range folderKeys {
 				// A confirmed same identity keeps its unchanged saved value;
 				// only a changed value must agree with the folder.
 				if !j.Fresh() && reflect.DeepEqual(base.Tags[k], j.Approved.Tags[k]) {

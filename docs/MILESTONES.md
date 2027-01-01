@@ -680,3 +680,12 @@ Tests cover the rule, equal numbers and lists, the next song of a group and the 
 A test in a headless browser at 390 and 1440 pixels covers the opening view of a song, also after an approval, and the typed text after Back.
 With 20,000 synthetic songs, the times of Review and Songs stayed the same within the noise of the measurement.
 NOT CHECKED: Assistive technology, browsers other than Chromium, and a real library.
+
+## Review: four small faults after a test with real music
+
+VERIFIED: Songs and Review take the state of a match from one rule, so they say the same when a source file cannot be read.
+Each song opens at its top from Songs and Review. A link to a field shows its name too.
+A refused approval keeps the typed text and the refusal after a reload and Back, and saves nothing. Before, the answer to the form was at an address that no reload could open.
+The page names the album or the album artists that the approved songs of the folder ask for, before the approval. The approval uses the same rule about which songs count. The rule itself did not change.
+Tests in a headless browser at 390 and 1440 pixels cover these views, and they fail on the version before.
+NOT CHECKED: Assistive technology, browsers other than Chromium, and a real library. A song that only this folder rule stops is still under **Ready to approve**.

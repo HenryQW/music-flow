@@ -132,7 +132,7 @@ func (p Page) MissingLine() string {
 
 // OthersOpen reports open points that a value does not close.
 func (p Page) OthersOpen() bool {
-	return slices.ContainsFunc(p.OpenPoints(), func(o openPoint) bool { return o.Key == "" })
+	return slices.ContainsFunc(p.OpenPoints(), func(o openPoint) bool { return o.Name != "missing" })
 }
 
 // FirstMissing is the field that the link beside the missing values opens.
@@ -328,8 +328,9 @@ func (p Page) DateMissing() bool {
 
 type openPoint struct {
 	Name, Text, Link, Do, After string
-	Key                         string // the field of a missing value
-	Closed                      bool   // The value is there. The page keeps the point for when a person clears it.
+	Key                         string   // the field of a value
+	Agrees                      []string // the values of the field that close the point
+	Closed                      bool     // The value is right. The page keeps the point for when a person changes it.
 }
 
 // approvalRefusal says in plain words which damaged record stops an approval.
@@ -395,6 +396,17 @@ func (p Page) ApprovalPoints() (open []openPoint) {
 	add(j.ReviewSteps.InspectRelease, "steps", "The release inspection was cleared.", "#recording-search", "Inspect the release again", first)
 	for _, f := range p.Fields {
 		open = append(open, openPoint{Name: "missing", Text: f.Label + " is missing.", Link: "#field-" + f.Key, Do: "Enter the value", After: first, Key: f.Key, Closed: !f.missing()})
+		for _, v := range p.FolderValues {
+			if v.Key != f.Key {
+				continue
+			}
+			agrees := []string{v.Value}
+			if !j.Fresh() { // An approved value can stay.
+				agrees = append(agrees, j.Approved.Value(f.Key))
+			}
+			open = append(open, openPoint{Name: "folder", Text: fmt.Sprintf("%s must be %q, as in the approved song %q in this folder.", f.Label, strings.ReplaceAll(v.Value, "\n", " / "), v.Source),
+				Link: "#field-" + f.Key, Do: "Check the value", After: first, Key: f.Key, Agrees: agrees, Closed: slices.Contains(agrees, f.Proposed)})
+		}
 	}
 	add(p.IdentifierConflict(), "identifiers", "The evidence for an identifier conflicts.", "#identifiers", "Decide about it", first)
 	if p.FutureDate != "" {

@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,7 +128,7 @@ func (b *browser) eval(script string, value any) error {
 		Result           struct{ Value json.RawMessage }
 		ExceptionDetails *struct{ Text string }
 	}
-	if err := b.call("Runtime.evaluate", map[string]any{"expression": script, "returnByValue": true, "userGesture": true}, &answer); err != nil {
+	if err := b.call("Runtime.evaluate", map[string]any{"expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true}, &answer); err != nil {
 		return err
 	}
 	if answer.ExceptionDetails != nil {
@@ -183,6 +185,7 @@ func (b *browser) enter() {
 type view struct {
 	Scroll                          float64
 	Title, Headline, Notice, Action string // the texts that are fully in the window
+	Field                           string // the name of the field with the focus, when both are in the window
 	Focus                           string
 	Points                          []string
 }
@@ -190,18 +193,21 @@ type view struct {
 func (b *browser) view() (v view) {
 	b.t.Helper()
 	if err := b.eval(`(() => {
- const seen = s => { const e = document.querySelector(s), r = e?.getBoundingClientRect(); return e && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight ? e.innerText.trim() : ''; };
+ const inside = e => { const r = e?.getBoundingClientRect(); return r && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; };
+ const seen = s => { const e = document.querySelector(s); return inside(e) ? e.innerText.trim() : ''; };
+ const label = document.activeElement.labels?.[0];
  return {Scroll: scrollY, Title: seen('#track-title'), Headline: seen('#auto-match-outcome'), Notice: seen('.alert-notice'), Action: seen('[data-first-action]'),
-  Focus: document.activeElement.id || document.activeElement.innerText.trim().slice(0, 40), Points: Array.from(document.querySelectorAll('.open-points li')).filter(e => e.offsetHeight).map(e => e.dataset.missing || 'other')};
+  Field: inside(label) && inside(document.activeElement) ? label.textContent : '',
+  Focus: document.activeElement.id || document.activeElement.innerText.trim().slice(0, 40), Points: Array.from(document.querySelectorAll('.open-points li')).filter(e => e.offsetHeight).map(e => e.dataset.missing || e.dataset.field || 'other')};
 })()`, &v); err != nil {
 		b.t.Fatal(err)
 	}
 	return v
 }
 
-// A song opens at its title, its reason and the notice about the song before. The
-// empty field is one key away, and its focus must not move the page.
-func TestBrowserOpensEachSongAtItsTop(t *testing.T) {
+// browserSongs opens a browser at the widths of a phone and a desktop on three songs
+// of one folder. Song 1 has no match. Songs 2 and 3 have one, and need only the disc.
+func browserSongs(t *testing.T, test func(t *testing.T, b *browser, f *recordingIdentityWeb, site string)) {
 	for _, size := range []struct {
 		width, height int
 		mobile        bool
@@ -215,7 +221,6 @@ func TestBrowserOpensEachSongAtItsTop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Song 1 has no match. Songs 2 and 3 need only the disc.
 			f.job.RecordingSearch = nil
 			saveArrivalWebJob(t, f, f.job, false)
 			f.saveAutoMatch(t, flow.AutoMatchResult{Status: "exhausted"})
@@ -239,48 +244,148 @@ func TestBrowserOpensEachSongAtItsTop(t *testing.T) {
 				f.handler.ServeHTTP(w, r)
 			}))
 			t.Cleanup(server.Close)
-
-			atTop := func(when, title, headline, notice, action string) {
-				t.Helper()
-				v := b.view()
-				if v.Scroll != 0 || v.Title != title || v.Headline != headline || v.Notice != notice || v.Action != action || action != "" && v.Focus != action {
-					t.Errorf("%s the page shows %+v", when, v)
-				}
-			}
-			b.open(server.URL + "/review?id=3")
-			atTop("after a link,", "Song 3", "Disc is missing", "", "Enter Disc")
-			b.open(server.URL + "/review")
-			b.leave(func() { b.click("#job-3-review") })
-			atTop("after the list,", "Song 3", "Disc is missing", "", "Enter Disc")
-
-			typeDisc := func() {
-				t.Helper()
-				b.enter()
-				if v := b.view(); v.Focus != "field-DISCNUMBER" {
-					t.Fatalf("Enter does not lead to the empty field: %+v", v)
-				}
-				b.must("Input.insertText", map[string]any{"text": "1/1"}, nil)
-				if v := b.view(); len(v.Points) > 0 {
-					t.Fatalf("the disc stays missing: %+v", v)
-				}
-			}
-			typeDisc()
-			b.leave(func() { b.click(`.track-links a[href^="/history"]`) })
-			b.leave(func() { b.eval("history.back()", nil) })
-			var disc string
-			if err := b.eval("document.querySelector('#field-DISCNUMBER').value", &disc); err != nil || disc != "1/1" {
-				t.Fatalf("the browser did not keep the typed disc: %q, %v", disc, err)
-			}
-			if v := b.view(); len(v.Points) > 0 {
-				t.Errorf("after Back the disc is missing again: %+v", v)
-			}
-
-			approve := func() { b.leave(func() { b.click(`[formaction="/approve/next"]`) }) }
-			approve()
-			atTop("after the approval of song 3,", "Song 2", "Disc is missing", "Approved and queued song 3.", "Enter Disc")
-			typeDisc()
-			approve()
-			atTop("after the approval of song 2,", "Imported", "The search found no match", "Approved and queued song 2. Next group: Needs a match or a check by hand.", "")
+			test(t, b, f, server.URL)
 		})
 	}
+}
+
+// A song opens at its title, its reason and the notice about the song before. The
+// empty field is one key away, and its focus must not move the page.
+func TestBrowserOpensEachSongAtItsTop(t *testing.T) {
+	browserSongs(t, func(t *testing.T, b *browser, f *recordingIdentityWeb, site string) {
+		atTop := func(when, title, headline, notice, action string) {
+			t.Helper()
+			v := b.view()
+			if v.Scroll != 0 || v.Title != title || v.Headline != headline || v.Notice != notice || v.Action != action || action != "" && v.Focus != action {
+				t.Errorf("%s the page shows %+v", when, v)
+			}
+		}
+		b.open(site + "/review?id=3")
+		atTop("after a link,", "Song 3", "Disc is missing", "", "Enter Disc")
+		b.open(site + "/review")
+		b.leave(func() { b.click("#job-3-review") })
+		atTop("after the list,", "Song 3", "Disc is missing", "", "Enter Disc")
+
+		typeDisc := func() {
+			t.Helper()
+			b.enter()
+			if v := b.view(); v.Focus != "field-DISCNUMBER" || v.Field != "Disc, proposed" {
+				t.Fatalf("Enter does not lead to the empty field and its name: %+v", v)
+			}
+			b.must("Input.insertText", map[string]any{"text": "1/1"}, nil)
+			if v := b.view(); len(v.Points) > 0 {
+				t.Fatalf("the disc stays missing: %+v", v)
+			}
+		}
+		typeDisc()
+		b.leave(func() { b.click(`.track-links a[href^="/history"]`) })
+		b.leave(func() { b.eval("history.back()", nil) })
+		var disc string
+		if err := b.eval("document.querySelector('#field-DISCNUMBER').value", &disc); err != nil || disc != "1/1" {
+			t.Fatalf("the browser did not keep the typed disc: %q, %v", disc, err)
+		}
+		if v := b.view(); len(v.Points) > 0 {
+			t.Errorf("after Back the disc is missing again: %+v", v)
+		}
+
+		approve := func() { b.leave(func() { b.click(`[formaction="/approve/next"]`) }) }
+		approve()
+		atTop("after the approval of song 3,", "Song 2", "Disc is missing", "Approved and queued song 3.", "Enter Disc")
+		typeDisc()
+		approve()
+		atTop("after the approval of song 2,", "Imported", "The search found no match", "Approved and queued song 2. Next group: Needs a match or a check by hand.", "")
+	})
+}
+
+// The links of the lists open a song at its top too, also a finished one.
+func TestBrowserOpensASongOfTheListsAtItsTop(t *testing.T) {
+	browserSongs(t, func(t *testing.T, b *browser, f *recordingIdentityWeb, site string) {
+		f.job.Proposed.Tags["DISCNUMBER"] = []string{"1/1"}
+		saveArrivalWebJob(t, f, f.job, false)
+		f.saveAutoMatch(t, flow.AutoMatchResult{Status: "matched", Song: &flow.AutoMatchSong{ID: mbRecording, Fields: []flow.AutoMatchField{{Name: "Title", File: "Same", Match: "Same", State: "same"}}}})
+		for _, from := range []struct{ list, link, title, headline string }{
+			{"/jobs?state=review&reason=ready", "#job-3-review", "Song 3", "A match was found, without a warning"},
+			{"/review", "#job-3-review", "Song 3", "A match was found, without a warning"},
+			{"/jobs?state=review&reason=manual", "#job-1-review", "Imported", "The search found no match"},
+		} {
+			b.open(site + from.list)
+			b.leave(func() { b.click(from.link) })
+			if v := b.view(); v.Scroll != 0 || v.Title != from.title || v.Headline != from.headline {
+				t.Errorf("from %s the song opens at %+v", from.list, v)
+			}
+		}
+	})
+}
+
+// The folder has an approved song with another album, so the approval is refused. The
+// page says so before. It keeps the typed values after the refusal, a reload and Back,
+// and the app saves none of them.
+func TestBrowserKeepsTypedValuesAfterARefusal(t *testing.T) {
+	browserSongs(t, func(t *testing.T, b *browser, f *recordingIdentityWeb, site string) {
+		enter := func(key, text string) {
+			t.Helper()
+			if err := b.eval("document.querySelector('#field-"+key+"').select()", nil); err != nil {
+				t.Fatal(err)
+			}
+			b.must("Input.insertText", map[string]any{"text": text}, nil)
+		}
+		approve := func() { b.leave(func() { b.click(`[formaction="/approve/next"]`) }) }
+		points := func(when string, want ...string) {
+			t.Helper()
+			if v := b.view(); !slices.Equal(v.Points, want) {
+				t.Errorf("%s the open points are %q, not %q", when, v.Points, want)
+			}
+		}
+		b.open(site + "/review?id=3")
+		enter("DISCNUMBER", "1/1")
+		approve()
+		b.open(site + "/review?id=2")
+		before, err := f.store.Get(2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		enter("DISCNUMBER", "1/2")
+		points("with the album of the folder")
+		enter("ALBUM", "Other Album")
+		points("with another album", "ALBUM")
+		approve()
+		disc := "1/2"
+		kept := func(when string) {
+			t.Helper()
+			var shown struct{ Refusal, Album, Disc string }
+			if err := b.eval(`({Refusal: document.querySelector('.alert-danger[role="alert"] p')?.innerText, Album: document.querySelector('#field-ALBUM')?.value, Disc: document.querySelector('#field-DISCNUMBER')?.value})`, &shown); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(shown.Refusal, "Album must agree with approved track Song 3.flac") || shown.Album != "Other Album" || shown.Disc != disc {
+				t.Errorf("%s the page shows %+v", when, shown)
+			}
+		}
+		kept("after the refusal,")
+		b.eval(`document.querySelector('.alert-danger a[href="#field-ALBUM"]').click()`, nil)
+		kept("after the link to the album,")
+		b.leave(func() { b.must("Page.reload", nil, nil) })
+		kept("after a reload,")
+		points("after a reload", "ALBUM")
+		disc = "1/3"
+		enter("DISCNUMBER", disc)
+		b.leave(func() { b.must("Page.reload", nil, nil) })
+		kept("after another edit and a reload,")
+		disc = "1/4"
+		enter("DISCNUMBER", disc)
+		b.eval("new Promise(done => { addEventListener('hashchange', done, {once: true}); history.back(); })", nil)
+		b.leave(func() { b.must("Page.reload", nil, nil) })
+		kept("after another edit, Back in the page and a reload,")
+		b.leave(func() { b.click(`.track-links a[href^="/history"]`) })
+		b.leave(func() { b.eval("history.back()", nil) })
+		kept("after Back,")
+		if now, err := f.store.Get(2); err != nil || !reflect.DeepEqual(now, before) {
+			t.Errorf("the refusal changed the saved song: %+v, %v", now, err)
+		}
+		enter("ALBUM", "Album")
+		points("with the right album")
+		approve()
+		if now, err := f.store.Get(2); err != nil || now.Approved == nil || now.Approved.Value("DISCNUMBER") != disc {
+			t.Errorf("the song is not approved: %+v, %v", now, err)
+		}
+	})
 }

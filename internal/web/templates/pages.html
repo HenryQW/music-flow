@@ -103,6 +103,9 @@
         {{- if and .Job.CanLookup (fieldError .Error "title evidence")}}<p><a href="#title-note">Go to title evidence</a></p>{{end}}
         {{- if eq .Title "Refresh"}}{{$refreshControls := false}}{{range .Job.RefreshFields}}{{if and .Offered (ne .Key "ARTIST")}}{{$refreshControls = true}}{{end}}{{end}}{{if fieldError .Error "record the original-credit"}}<p><a href="{{if $refreshControls}}#note{{else}}#submitted-refresh-note{{end}}">Go to original-credit evidence</a></p>{{end}}{{if and $refreshControls (fieldError .Error "choose at least")}}<p><a href="#preview-title">Go to offered values</a></p>{{end}}{{end}}</div></div>
       {{- end}}
+      {{- if and (not .Error) .Editor (eq .Title "Review")}}
+      <div class="alert alert-danger" id="kept-refusal" hidden>{{template "icon" "warning"}}<div><h2>Action not completed</h2><p></p><p>The text that you typed is in the form again. It is not saved. Check your other choices again.</p></div></div>
+      {{- end}}
       {{- if .Notice}}
       <div class="alert alert-notice" role="status">{{template "icon" "check"}}<p>{{.Notice}}</p></div>
       {{- end}}
@@ -359,7 +362,7 @@
 {{- if eq .Action "select-batch"}}
 <a class="btn btn-sm btn-secondary" href="/initial#initial-member-{{.ID}}">Select for batch<span class="visually-hidden"> {{$t.Title}}</span></a>
 {{- else if eq .Action "review"}}
-<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{with .Open.Part}}#{{.}}{{end}}">{{.Open.Do}}<span class="visually-hidden"> {{$t.Title}}</span></a>
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}">{{.Open}}<span class="visually-hidden"> {{$t.Title}}</span></a>
 {{- else if eq .Action "retry"}}
 <form method="post" action="/action">{{template "song-form" .}}<input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
 {{- else if eq .Action "lyric-policy"}}

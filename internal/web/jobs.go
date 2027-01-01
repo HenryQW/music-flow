@@ -185,35 +185,33 @@ func (r jobRow) Dots() (dots [5]string) {
 	return dots
 }
 
-// Open says what the page of the song asks for, and names the part of the page that
-// opens. It follows the sentence of Why.
-func (r jobRow) Open() opens {
+// Open says what the page of the song asks for. It follows the sentence of Why. The
+// page opens at its top, with the title and the reason.
+func (r jobRow) Open() string {
 	waits, _ := r.candidates().headline()
 	switch {
 	case r.SavedInitial:
-		return opens{"Review individually", ""}
+		return "Review individually"
 	case r.Reason == flow.ReasonDiffers:
-		return opens{"Check the difference", "auto-match-outcome"}
+		return "Check the difference"
 	case r.Reason == flow.ReasonValue && len(r.Missing) > 1:
-		return opens{"Enter the values", ""}
+		return "Enter the values"
 	case r.Reason == flow.ReasonValue:
-		return opens{"Enter the value", ""}
+		return "Enter the value"
 	case r.Reason == flow.ReasonStopped, r.MatchState == "interrupted":
-		return opens{"Check the stopped search", "auto-match-outcome"}
+		return "Check the stopped search"
 	case waits == "chosen":
-		return opens{"Check your choice", "auto-match-outcome"}
+		return "Check your choice"
 	case waits == "choose":
-		return opens{"Choose a match", "match"}
+		return "Choose a match"
 	case waits == "none":
-		return opens{"Match by hand", "match"}
+		return "Match by hand"
 	case r.MatchState == "pending", r.MatchState == "retry":
-		return opens{"View matching progress", ""}
+		return "View matching progress"
 	case r.pointOpen():
-		return opens{"Check the open point", ""}
-	case r.MatchState == "matched", r.MatchState == "kept", r.MatchState == "changed":
-		return opens{"Review", "auto-match-outcome"}
+		return "Check the open point"
 	}
-	return opens{"Review", ""}
+	return "Review"
 }
 
 // agrees reports a match without a difference.
@@ -226,9 +224,6 @@ func (r jobRow) pointOpen() bool {
 	waits, _ := r.candidates().headline()
 	return r.agrees() && r.Reason == flow.ReasonManual && waits == ""
 }
-
-// opens is a link to the page of a song: what to do there, and at which part.
-type opens struct{ Do, Part string }
 
 // Why says in one sentence why the song is where it is. A saved message stands
 // after it, so a state that always has one needs no sentence here.
