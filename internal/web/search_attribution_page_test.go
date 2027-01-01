@@ -37,7 +37,7 @@ func TestSearchVariantDoesNotLabelAnOlderAttemptAsLatest(t *testing.T) {
 	}
 	save()
 	page := f.request("GET", "/review?id=1", "", "")
-	for _, expected := range []string{"OLD-SEARCH-TERMS", "Other searches may have happened after this record.", "These are the saved search candidates.", "This saved lookup or selection message is not verified against the retained candidates.", "Original saved lookup failure", "Lookup in the iTunes HK storefront by title and artist failed: HTTP 403.", "Lookup in the iTunes HK storefront by title and album failed: HTTP 503."} {
+	for _, expected := range []string{"OLD-SEARCH-TERMS", "Other searches may have happened after this record.", "These are the saved search candidates.", "Original saved lookup failure", "Lookup in the iTunes HK storefront by title and artist failed: HTTP 403.", "Lookup in the iTunes HK storefront by title and album failed: HTTP 503."} {
 		if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), expected) {
 			t.Fatalf("saved search evidence or its qualification missing: %q, status %d", expected, page.Code)
 		}

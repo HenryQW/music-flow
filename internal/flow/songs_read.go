@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"time"
 )
 
 // The Overview and the Songs list show a song in review in one of two states. It
@@ -21,10 +22,11 @@ const (
 const DamagedMessage = "The app cannot use the saved record of this song. It changed nothing in the record. Keep a copy of the database before you repair or replace the record."
 
 // ReviewReasons says why a song waits for a person, in the order of the pages.
-var ReviewReasons = []string{ReasonReady, ReasonDiffers, ReasonManual, ReasonStopped, ReasonBatch}
+var ReviewReasons = []string{ReasonReady, ReasonValue, ReasonDiffers, ReasonManual, ReasonStopped, ReasonBatch}
 
 const (
-	ReasonReady   = "ready"   // a match without a difference waits for approval
+	ReasonReady   = "ready"   // a match without a difference waits for approval, and no point is open
+	ReasonValue   = "value"   // as ready, but a value is missing
 	ReasonDiffers = "differs" // the match has other values than the file
 	ReasonManual  = "manual"  // no usable match: a person must match or check it
 	ReasonStopped = "stopped" // the search stopped without an answer
@@ -36,8 +38,7 @@ const (
 type SongCounts struct {
 	Total           int
 	States, Reasons map[string]int
-	// Review is the number of songs on the Review page. That page also shows a
-	// song whose saved record is on hold.
+	// Review is the number of songs on the Review page.
 	Review int
 	// NextReview is the newest song that waits for a person, or 0. Newest is the
 	// newest song in each state.
@@ -238,12 +239,12 @@ func readSongPlaces(q songQuery) ([]songPlace, error) {
 			return nil, err
 		}
 		p.state = state
-		f, known := reviews[p.id]
+		f := reviews[p.id]
 		if state == "review" {
 			if p.reason = f.reason(enabled); p.reason == "" {
 				p.state = StateSearching
 			}
-			p.onReview = p.reason != "" && !f.damaged && (known || !held[p.id])
+			p.onReview = p.reason != "" && !f.damaged && !held[p.id]
 		}
 		if held[p.id] || f.damaged {
 			p.state, p.reason = "held", ""
@@ -263,6 +264,7 @@ type reviewFacts struct {
 	failed, changed  bool // The last search failed; the file has other content.
 	lost             bool // An earlier match does not fit the track any more.
 	damaged          bool
+	needs            openNeeds
 }
 
 // reason follows the groups of the Review page. It is empty while automatic
@@ -281,13 +283,16 @@ func (f reviewFacts) reason(enabled bool) string {
 	case !f.eligible, f.refused, f.lost, !f.current && !match:
 		return ReasonManual
 	case !enabled:
+		if match && !f.changed && f.failed {
+			return ReasonStopped
+		}
 		if match && !f.changed {
-			return ReasonReady
+			return f.needs.reason()
 		}
 	case f.status == "kept" && (f.failed || f.changed), f.status == "retry" && f.stopped:
 		return ReasonStopped
 	case match:
-		return ReasonReady
+		return f.needs.reason()
 	}
 	return ReasonManual
 }
@@ -301,7 +306,7 @@ func readReviewPlaces(q songQuery, enabled bool) (map[int64]reviewFacts, error) 
 	const decode = `(r.waiting IS NULL OR r.item IS NULL OR a.status IN ('matched','kept') AND (r.warning IS NULL OR p.eligible=1 AND p.token IS NOT a.token AND ?1=0))`
 	rows, err := q.Query(`SELECT r.job, COALESCE(r.waiting,0)=2, COALESCE(p.eligible,0), COALESCE(p.token=a.token,0), COALESCE(a.status,''), COALESCE(a.stopped,0),
  COALESCE(r.warning,'')<>'', CASE WHEN `+refused+` THEN r.item END, COALESCE(r.song,''), CASE WHEN `+kept+` THEN a.body END,
- CASE WHEN `+decode+` THEN (SELECT body FROM jobs WHERE id=r.job) END, CASE WHEN `+decode+` THEN a.body END, CASE WHEN `+decode+` THEN a.token END, CASE WHEN `+decode+` THEN (SELECT source FROM jobs WHERE id=r.job) END
+ CASE WHEN `+decode+` THEN (SELECT body FROM jobs WHERE id=r.job) END, CASE WHEN `+decode+` THEN a.body END, CASE WHEN `+decode+` THEN a.token END, CASE WHEN `+decode+` THEN (SELECT source FROM jobs WHERE id=r.job) END, COALESCE(r.several,0), COALESCE(r.needs,0)
  FROM review_list r LEFT JOIN auto_match_projection p ON p.job=r.job LEFT JOIN auto_match_results a ON a.job=r.job
  WHERE r.waiting IN (1,2) OR r.waiting IS NULL`, enabled)
 	if err != nil {
@@ -314,10 +319,12 @@ func readReviewPlaces(q songQuery, enabled bool) (map[int64]reviewFacts, error) 
 		var f reviewFacts
 		var item, result, body, match sql.RawBytes
 		var song string
+		var needs int
 		var token, source sql.NullString
-		if err = rows.Scan(&id, &f.saved, &f.eligible, &f.current, &f.status, &f.stopped, &f.differs, &item, &song, &result, &body, &match, &token, &source); err != nil {
+		if err = rows.Scan(&id, &f.saved, &f.eligible, &f.current, &f.status, &f.stopped, &f.differs, &item, &song, &result, &body, &match, &token, &source, &f.needs.several, &needs); err != nil {
 			return nil, err
 		}
+		f.needs.setBits(needs)
 		if item != nil {
 			var saved struct{ Refused []string }
 			f.refused = json.Unmarshal(item, &saved) == nil && slices.Contains(saved.Refused, song)
@@ -354,6 +361,7 @@ func decodedFacts(j Job, enabled bool, token string, body []byte, f reviewFacts)
 	f.current = token != "" && token == autoMatchToken(j)
 	w := matchWarning(token, body, func() (Job, bool) { return j, true })
 	f.differs, f.refused = w.warning != "", w.song != "" && slices.Contains(j.RefusedRecordings(), w.song)
+	f.needs = openNeeds{j.ReviewChoice() != ReviewChoice{}, w.several, len(j.MissingValues()) > 0, j.NeedsCheck(time.Now())}
 	if f.status != "matched" && f.status != "kept" {
 		return f
 	}

@@ -66,7 +66,7 @@
     {{- end}}{{end}}
     {{- if eq .MatchState "changed"}}
     <p class="song-why">{{template "matching-off-help"}}</p>
-    {{- else if and (eq .MatchState "kept") (ne .Reason "ready")}}
+    {{- else if and (eq .MatchState "kept") (or (eq .Reason "differs") (eq .Reason "batch"))}}
     <p class="song-why">Earlier match. No new search has replaced it yet.</p>
     {{- end}}
     {{- if .ShowMessage}}
@@ -281,7 +281,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 
 {{define "primary-field"}}<div class="val" data-review-field data-key="{{.Key}}" data-saved-value="{{.SavedValue}}" data-saved-origin="{{.SavedOrigin}}" data-default-value="{{.DefaultValue}}" data-default-origin="{{.DefaultOrigin}}" data-file-value="{{.Current}}">
   <label class="form-label" for="field-{{.Key}}">{{.Label}}<span class="visually-hidden">, proposed</span></label>
-  <div class="val-field"><textarea class="form-control" id="field-{{.Key}}" name="{{.Key}}" rows="{{.Rows}}" maxlength="{{.MaxLength}}" aria-describedby="origin-{{.Key}}{{if .Comparison}} compare-{{.Key}}{{end}}{{if .Hint}} hint-{{.Key}}{{end}} error-{{.Key}}" {{if or (fieldError .Page.Error .Key) (and (fieldError .Page.Error "recording search needs") (or (eq .Key "TITLE") (eq .Key "ARTIST")))}}aria-invalid="true"{{end}} required>{{.Proposed}}</textarea>
+  <div class="val-field"><textarea class="form-control" id="field-{{.Key}}" name="{{.Key}}" rows="{{.Rows}}" maxlength="{{.MaxLength}}" aria-describedby="origin-{{.Key}}{{if .Comparison}} compare-{{.Key}}{{end}}{{if .Hint}} hint-{{.Key}}{{end}} error-{{.Key}}"{{if eq .Key .Page.TypeFirst}} data-type-first{{end}} {{if or (fieldError .Page.Error .Key) (and (fieldError .Page.Error "recording search needs") (or (eq .Key "TITLE") (eq .Key "ARTIST")))}}aria-invalid="true"{{end}} required>{{.Proposed}}</textarea>
   {{if .Comparison}}<p class="hint source-exception" id="compare-{{.Key}}">{{.Comparison}}{{with .Catalogue}} · iTunes: <span class="value">{{.}}</span>{{end}}</p>{{end}}
   {{if and .Page.Job.CanLookup .Catalogue (or (eq .Key "TITLE") (eq .Key "ARTIST"))}}<p class="hint" data-itunes-review data-catalogue-value="{{.Catalogue}}" {{if eq .Proposed .Catalogue}}hidden{{end}}>{{if not .Comparison}}iTunes: <span class="value">{{.Catalogue}}</span> · {{end}}<a href="#itunes-{{if eq .Key "TITLE"}}title{{else}}artist{{end}}-review">Review iTunes {{if eq .Key "TITLE"}}title{{else}}artist{{end}}</a></p>{{end}}
   {{if .Hint}}<p class="hint" id="hint-{{.Key}}">{{.Hint}}</p>{{end}}
@@ -296,13 +296,14 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   <symbol id="source-hand" viewBox="0 0 16 16"><path d="M10.6 2.9l2.5 2.5-7.4 7.4-3.2.7.7-3.2zM9 4.5L11.5 7"/></symbol>
   <symbol id="source-musicbrainz" viewBox="0 0 16 16"><path d="M8 1.75l5.5 3.1v6.3L8 14.25l-5.5-3.1v-6.3zM8 1.75v12.5"/></symbol>
   <symbol id="source-itunes" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M7 10.25V5.5l3.25-.6v4.35"/><circle cx="5.9" cy="10.25" r="1.1"/><circle cx="9.15" cy="9.3" r="1.1"/></symbol>
+  <symbol id="source-none" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke-dasharray="2.36 2.36"/></symbol>
   <symbol id="source-saved" viewBox="0 0 16 16"><path d="M3.25 8.5l3 3 6.5-7"/></symbol>
 </svg>{{end}}
 
 {{define "approval"}}{{$other := .OtherIdentity}}
 <section class="panel approve-panel" id="approval" aria-labelledby="approval-title" tabindex="-1">
   <h2 id="approval-title">Approve this song</h2>
-  {{with .OpenPoints}}<ul class="open-points" aria-label="Open points">{{range .}}<li class="match-warning">{{template "icon" "warning"}}<span>{{.Text}} <a href="{{.Link}}">{{.Do}}</a>{{.After}}</span></li>{{end}}</ul>{{end}}
+  {{with .ApprovalPoints}}<ul class="open-points" aria-label="Open points"{{if $.ReadyToApprove}} hidden{{end}}>{{range .}}<li class="match-warning"{{with .Key}} data-missing="{{.}}"{{end}}{{if .Closed}} hidden{{end}}>{{template "icon" "warning"}}<span>{{.Text}} <a href="{{.Link}}">{{.Do}}</a>{{.After}}</span></li>{{end}}</ul>{{end}}
   {{if .Job.CanLookup}}{{template "chosen-candidates" .Job}}{{end}}
   {{with .Job.DraftCoverArt}}{{if and (eq .Source $.Job.Source) (eq .SourceHash $.Job.SourceHash) $.Job.Fresh}}<div class="cover-review">{{if eq .Status "staged"}}<div class="cover-choice">{{if $.Job.Proposed.ArtworkBytes}}<figure class="source-cover"><img src="/review/cover?id={{$.Job.ID}}" alt="Cover in the source file" width="128" height="128" data-cover><p class="cover-missing" data-cover-missing hidden>The source file changed, or a browser cannot show this format.</p><figcaption>In the file</figcaption></figure>{{end}}<figure class="source-cover"><img src="/review/recordings/cover-art/image?id={{$.Job.ID}}" alt="Selected Cover Art Archive image" width="128" height="128"><figcaption>Selected image</figcaption></figure></div>{{end}}
     <p>Selected Cover Art Archive image {{.ImageID}} for release {{.Release}}: {{.Status}}. <a href="/review/recordings/cover-art?id={{$.Job.ID}}">Review image and evidence</a>.</p>{{if eq .Status "staged"}}<p>{{if eq .EmbedSHA256 .SHA256}}Approval uses this image. Embedding rights basis: {{.EmbedBasis}}. {{end}}Edition evidence: {{.EditionEvidence}}. Retention rights basis: {{.RightsBasis}}.</p>{{end}}</div>{{end}}{{end}}

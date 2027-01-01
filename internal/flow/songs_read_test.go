@@ -64,6 +64,13 @@ func songLibrary(t *testing.T, s *Store) {
 	make(2, "new", nil)
 	make(1, "retry", result("retry", false, AutoMatchResult{Summary: "Again later."}))
 	make(3, "ready", result("matched", false, AutoMatchResult{Song: plain}))
+	blank := change(func(j *Job) { j.Proposed.Tags["DISCNUMBER"] = nil })
+	make(2, "value", func(j *Job) { blank(j); result("matched", false, AutoMatchResult{Song: plain})(j) })
+	make(1, "check", func(j *Job) {
+		change(func(j *Job) { j.ReviewSteps.InspectRelease = true })(j)
+		result("matched", false, AutoMatchResult{Song: plain})(j)
+	})
+	make(1, "several", result("matched", false, AutoMatchResult{Song: plain, Candidates: []string{"iTunes:US:7:1", "iTunes:US:7:2"}}))
 	make(1, "kept", result("kept", false, AutoMatchResult{Song: plain, Kept: "a new search"}))
 	make(2, "differs", result("matched", false, AutoMatchResult{Song: other}))
 	make(4, "none", result("exhausted", false, AutoMatchResult{}))
@@ -139,11 +146,11 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 	defer func() { s.Close() }()
 	songLibrary(t, s)
 	want := map[bool]SongCounts{
-		true: {Total: 54, States: map[string]int{"held": 5, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, StateSearching: 4, "review": 18},
-			Reasons: map[string]int{ReasonReady: 4, ReasonDiffers: 3, ReasonManual: 6, ReasonStopped: 4, ReasonBatch: 1}},
+		true: {Total: 58, States: map[string]int{"held": 5, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, StateSearching: 4, "review": 22},
+			Reasons: map[string]int{ReasonReady: 4, ReasonValue: 2, ReasonDiffers: 3, ReasonManual: 8, ReasonStopped: 4, ReasonBatch: 1}},
 		// Nothing searches now, and a search that did not finish has no result.
-		false: {Total: 54, States: map[string]int{"held": 5, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, "review": 22},
-			Reasons: map[string]int{ReasonReady: 6, ReasonDiffers: 3, ReasonManual: 12, ReasonBatch: 1}},
+		false: {Total: 58, States: map[string]int{"held": 5, "failed": 2, "active": 3, "queued": 4, "published": 5, "skipped": 6, "replaced": 7, "review": 26},
+			Reasons: map[string]int{ReasonReady: 5, ReasonValue: 2, ReasonDiffers: 3, ReasonManual: 14, ReasonStopped: 1, ReasonBatch: 1}},
 	}
 	check := func(enabled bool) {
 		t.Helper()
@@ -186,10 +193,10 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 				groups[item.Reason]++
 			}
 		})
-		if err != nil || total != counts.Review || warned != counts.Reasons[ReasonDiffers] || matching != counts.States[StateSearching] {
+		if err != nil || total != counts.Review || total != counts.States["review"] || warned != counts.Reasons[ReasonDiffers] || matching != counts.States[StateSearching] {
 			t.Errorf("matching %t: Review shows %d, searches %d, warns %d, %v; the counts are %+v", enabled, total, matching, warned, err, counts)
 		}
-		if groups[ReasonManual] -= counts.Review - counts.States["review"]; !maps.Equal(groups, counts.Reasons) {
+		if !maps.Equal(groups, counts.Reasons) {
 			t.Errorf("matching %t: Review groups %v, reasons %v", enabled, groups, counts.Reasons)
 		}
 		if n, err := s.ReviewTotal(); err != nil || n != counts.Review {
@@ -209,7 +216,7 @@ func TestSongCountsAreTheListsBehindThem(t *testing.T) {
 	}
 	check(false)
 	// The same numbers come from the records themselves, without the cache.
-	if _, err = s.db.Exec("UPDATE review_list SET waiting=NULL, item=NULL, warning=NULL, song=NULL"); err != nil {
+	if _, err = s.db.Exec("UPDATE review_list SET waiting=NULL, item=NULL, warning=NULL, song=NULL, several=NULL, needs=NULL"); err != nil {
 		t.Fatal(err)
 	}
 	if _, unread, err := s.cachedReviewTotal(); err != nil || !unread {

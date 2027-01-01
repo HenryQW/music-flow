@@ -251,10 +251,17 @@ func TestReviewListLegacyHoldAndReplacement(t *testing.T) {
 	s = reopen()
 	var items []ReviewListItem
 	next, total, err := s.VisitReviewPage(0, func(item ReviewListItem) { items = append(items, item) })
+	if err != nil || next != 0 || total != 0 || len(items) != 0 {
+		t.Fatalf("Review lists a song on hold: count=%d total=%d next=%d error=%v", len(items), total, next, err)
+	}
+	assertHeldEvidence(t, s, j.ID, raw, editionBodyDigest(raw), "")
+	if _, err = s.db.Exec("DELETE FROM edition_capacity_holds"); err != nil {
+		t.Fatal(err)
+	}
+	next, total, err = s.VisitReviewPage(0, func(item ReviewListItem) { items = append(items, item) })
 	if err != nil || next != 0 || total != 1 || len(items) != 1 || items[0].ID != j.ID || items[0].Title != title || items[0].Artists != "甲, 乙" {
 		t.Fatalf("legacy page count=%d total=%d next=%d error=%v", len(items), total, next, err)
 	}
-	assertHeldEvidence(t, s, j.ID, raw, editionBodyDigest(raw), "")
 	// REPLACE on the unique source can delete the old key implicitly.
 	if _, err := s.db.Exec(`INSERT OR REPLACE INTO jobs(id,source,body) VALUES(7,?1,json_object('ID',7,'State','review','Source',?1))`, j.Source); err != nil {
 		t.Fatal(err)

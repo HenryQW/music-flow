@@ -509,11 +509,12 @@ function originSign(origin) {
   if (origin.includes('MusicBrainz')) return 'musicbrainz';
   if (origin.includes('iTunes')) return 'itunes';
   if (origin === 'By hand') return 'hand';
+  if (origin === 'Missing') return 'none';
   return origin.includes('file') ? 'file' : 'saved';
 }
 function updateReviewOrigins(row, initialValue, initialOrigin) {
   const input = row.querySelector('textarea');
-  const origin = input.value === initialValue ? initialOrigin :
+  const origin = !input.value.trim() ? 'Missing' : input.value === initialValue ? initialOrigin :
     input.value === row.dataset.savedValue ? row.dataset.savedOrigin :
     input.value === row.dataset.defaultValue ? row.dataset.defaultOrigin : 'By hand';
   const label = row.querySelector('.origin');
@@ -535,11 +536,38 @@ function updateReviewOrigins(row, initialValue, initialOrigin) {
     summary.textContent = origin && origin !== 'From the file' ? ' · ' + origin : '';
   }
 }
+// Name only the values that are still missing. See missingWords in review_page.go.
+function updateMissing() {
+  const points = document.querySelector('.open-points');
+  if (!points) return;
+  const names = [];
+  for (const row of reviewFields) {
+    const point = points.querySelector('[data-missing="' + row.dataset.key + '"]');
+    const missing = !row.querySelector('textarea').value.trim();
+    if (point) point.hidden = !missing;
+    if (missing) names.push(row.querySelector('label').firstChild.textContent);
+  }
+  const open = points.querySelector('li:not([hidden])') !== null;
+  points.hidden = !open;
+  const approve = document.querySelector('[formaction="/approve/next"]');
+  approve.classList.toggle('btn-primary', !open);
+  approve.classList.toggle('btn-secondary', open);
+  for (const line of document.querySelectorAll('[data-missing-line]')) {
+    line.textContent = names.length < 2 ? names.join('') + ' is missing' :
+      names.slice(0, -1).join(', ') + ' and ' + names.at(-1) + ' are missing';
+    if (line.parentElement.tagName === 'H2') line.hidden = !names.length;
+  }
+  for (const part of document.querySelectorAll('[data-missing-some]')) part.hidden = !names.length;
+  for (const part of document.querySelectorAll('[data-missing-none]')) part.hidden = names.length > 0;
+}
 reviewFields.forEach(function (row) {
   const input = row.querySelector('textarea');
   const initialValue = input.value;
   const initialOrigin = row.querySelector('.origin').textContent;
-  input.addEventListener('input', function () { updateReviewOrigins(row, initialValue, initialOrigin); });
+  input.addEventListener('input', function () {
+    updateReviewOrigins(row, initialValue, initialOrigin);
+    updateMissing();
+  });
 });
 
 // Reveal fragment targets inside collapsed review disclosures.
@@ -554,9 +582,11 @@ function revealFragment(hash) {
 }
 revealFragment(location.hash);
 // A page that opens at one of its parts, with an error, or with the result of an
-// action on a review, has its focus there.
+// action on a review, has its focus there. A song that needs only a value has it
+// in the field of that value.
 const opened = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) :
-  document.querySelector('.alert-danger[role="alert"]') || location.pathname.startsWith('/review/') && document.querySelector('.alert-notice[role="status"]');
+  document.querySelector('.alert-danger[role="alert"]') || location.pathname.startsWith('/review/') && document.querySelector('.alert-notice[role="status"]') ||
+  document.querySelector('[data-type-first]');
 if (opened && document.activeElement === document.body && !document.querySelector('[autofocus]')) {
   if (opened.tabIndex < 0) opened.tabIndex = -1;
   opened.focus();

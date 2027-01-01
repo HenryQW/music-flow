@@ -17,8 +17,9 @@
 
 {{define "why"}}{{$why := .Why}}{{$song := .AutoMatch.Song}}{{$decide := and $song .Job.CanLookup}}{{$again := and .AutoMatch.Stopped .Job.CanLookup}}
 <section class="panel why" aria-labelledby="auto-match-outcome">
-  <div class="reason reason-{{$why.Name}}"{{if and .CandidateAction (not .Error)}} id="candidate-result"{{end}}><span class="node">{{template "sign" $why.Sign}}</span><div><h2 id="auto-match-outcome">{{$why.Headline}}</h2>{{with $why.Text}}<p>{{.}}</p>{{end}}</div></div>
+  <div class="reason reason-{{$why.Name}}"{{if and .CandidateAction (not .Error)}} id="candidate-result"{{end}}><span class="node">{{template "sign" $why.Sign}}</span><div>{{if eq $why.Name "value"}}<h2 id="auto-match-outcome"><span data-missing-line>{{$why.Headline}}</span><span data-missing-none hidden>No value is missing now</span></h2><p>{{$why.Text}} <span data-missing-some>Enter each missing value, compare the others, then {{if .OthersOpen}}look at the open points beside Approve{{else}}approve{{end}}.</span><span data-missing-none hidden>{{if .OthersOpen}}Look at the open points beside Approve first.{{else}}Compare the values, then approve.{{end}}</span></p>{{else}}<h2 id="auto-match-outcome">{{$why.Headline}}</h2>{{with $why.Text}}<p>{{.}}</p>{{end}}{{end}}</div></div>
   <div class="trunk">
+  {{if and .Editor (ne $why.Name "value")}}<p class="match-warning" data-missing-some{{if not .MissingLine}} hidden{{end}}>{{template "icon" "warning"}}<span><strong data-missing-line>{{.MissingLine}}</strong>. Enter each missing value before you approve.</span></p>{{end}}
   {{with $why.Chosen}}<p>{{.}}</p>{{end}}
   {{if .HasChoice}}<p><a href="#metadata">Compare the values</a>{{with .Job.RecordingObservation}}{{if not .IdentityDraft}}, or <a href="#recording-observation">review the identity of the MusicBrainz match</a>{{end}}{{end}}.</p>{{end}}
   {{if .AutoMatchUnavailable}}<p role="alert">Cannot read automatic matching results for this song.</p>{{else}}{{with .AutoMatch}}

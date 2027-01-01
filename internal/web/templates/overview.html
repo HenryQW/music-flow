@@ -116,6 +116,7 @@
 {{define "sign"}}
 {{- if eq . "icon-warning"}}<span class="sign-warning">{{template "icon" "warning"}}</span>
 {{- else if eq . "icon-match"}}<span class="sign-review">{{template "icon" "match"}}</span>
+{{- else if eq . "icon-edit"}}<span class="sign-review">{{template "icon" "edit"}}</span>
 {{- else if eq . "icon-search"}}<span class="sign-warning">{{template "icon" "search"}}</span>
 {{- else if eq . "icon-settings"}}{{template "icon" "settings"}}
 {{- else if eq . "status-review"}}{{template "status-icon" "review"}}

@@ -669,3 +669,13 @@ A record that names another file counts as damaged, as it already did for the wo
 The line of **Lock a value, or keep it out of the search** changes with each click. The button in a list names what the page of the song asks for. A chosen match no longer stands beside "The search found no match". After **Save these values** the focus is on the result.
 With 20,000 synthetic songs, the times of Review and Songs stayed the same within the noise of the measurement.
 NOT CHECKED: Assistive technology, browsers other than Chromium, and a real library.
+
+## Review: songs that need a value
+
+VERIFIED: A song with an empty value is no longer under **Ready to approve**. It is under **Needs a value** in Overview, Songs and Review. One rule gives the group, and a song with an open point is never ready.
+The top of the song names the missing values. The names, the list beside Approve and the sign of the field follow the input. The focus starts in the first empty field, and **Approve and open next** stays in the group.
+A song on hold is no longer in Review or in its number. The note in the list of held songs names only the actions that these songs have.
+What an approval saves did not change. The derived list of reviews has two more columns. Each start builds this list again, so the saved data did not change.
+Tests cover the rule, equal numbers and lists, the next song of a group and the texts of the lists and the page.
+With 20,000 synthetic songs, the times of Review and Songs stayed the same within the noise of the measurement.
+NOT CHECKED: Assistive technology, browsers other than Chromium, and a real library.

@@ -105,6 +105,14 @@ type jobGroup struct {
 	Jobs  []jobRow
 }
 
+func (g jobGroup) CanRetry() bool {
+	return slices.ContainsFunc(g.Jobs, func(r jobRow) bool { return r.CanRetry })
+}
+
+func (g jobGroup) CapacityHold() bool {
+	return slices.ContainsFunc(g.Jobs, func(r jobRow) bool { return r.CapacityHold })
+}
+
 // Jobs that need a decision come first. Unknown states still appear, last.
 func groups(jobs []jobRow) []jobGroup {
 	byState := map[string][]jobRow{}
@@ -1346,6 +1354,9 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 				f.Origin = originHand
 			}
 		}
+		if f.missing() {
+			f.Origin = originMissing
+		}
 	}
 	return out
 }
@@ -1474,8 +1485,8 @@ func reviewFieldValues(j flow.Job, submitted map[string]string) []Field {
 		if (!j.Fresh() && hasDraft && shown == drafted) || (ok && shown != j.Shown(k)) {
 			f.Origin = originHand
 		}
-		if f.Origin == "" {
-			f.Origin = "Missing"
+		if f.Origin == "" || f.missing() {
+			f.Origin = originMissing
 		}
 		out = append(out, f)
 	}
@@ -1761,7 +1772,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			row := jobRow{
 				ID: item.ID, State: "review", Reason: item.Reason, Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
 				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album}, MatchDiffers: item.MatchDiffers,
-				SearchCandidates: item.SearchCandidates, Choice: item.Choice,
+				SearchCandidates: item.SearchCandidates, Choice: item.Choice, Missing: item.Missing,
 			}
 			if item.Message != nil {
 				row.Message = *item.Message
@@ -1891,6 +1902,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 			p.RelationshipInputs["recording_release"] = releases
 		}
 	}
+	reviewNext, group := r.URL.Path == "/approve/next", ""
 	if revErr != nil {
 		e = fmt.Errorf("invalid review version")
 	} else if profileErr != nil || len(r.PostForm["profile"]) != 1 {
@@ -1902,6 +1914,11 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 	} else if idErr != nil {
 		e = idErr
 	} else {
+		if reviewNext { // The approval takes the song out of its group.
+			if group, e = s.store.ReviewReason(n); e != nil {
+				log.Printf("cannot read the group of song %d: %v", n, e)
+			}
+		}
 		e = s.store.Approve(n, rev, m, p.Note, !j.Fresh(), p.KeepEvidence, p.KeepFingerprint, p.ImportComplete, profile)
 	}
 	if e != nil {
@@ -1916,7 +1933,6 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, p, 400, "")
 		return
 	}
-	reviewNext := r.URL.Path == "/approve/next"
 	if pendingRelease || recordingIdentityPending(r, j) {
 		inputs := map[string][]string{}
 		for _, key := range recordingPendingTextFields() {
@@ -1931,7 +1947,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		// restoring consent or suggesting that processing approval failed.
 		receipt := Page{Job: j, RelationshipInputs: inputs}
 		if reviewNext {
-			receipt.ReviewNext = fmt.Sprintf("/review/next?id=%d", n)
+			receipt.ReviewNext = fmt.Sprintf("/review/next?id=%d&group=%s", n, group)
 		} else {
 			receipt.ReviewNext = jobContextURL(n, "")
 		}
@@ -1940,7 +1956,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	notice := fmt.Sprintf("Approved and queued song %d.", n)
 	if reviewNext {
-		next, err := s.store.NextReviewID(r.Context(), n)
+		next, err := s.store.NextInGroup(r.Context(), n, group, false)
 		s.redirectToReview(w, r, n, next, err, notice)
 		return
 	}
@@ -1954,11 +1970,14 @@ func (s *Server) nextReview(w http.ResponseWriter, r *http.Request, csrf string)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	find := s.store.NextReviewID
-	if r.URL.Query().Get("skip") == "1" {
-		find = s.store.SkipReviewID
+	group, skip := r.URL.Query().Get("group"), r.URL.Query().Get("skip") == "1"
+	if skip {
+		group, err = s.store.ReviewReason(n)
 	}
-	next, err := find(r.Context(), n)
+	var next int64
+	if err == nil {
+		next, err = s.store.NextInGroup(r.Context(), n, group, skip)
+	}
 	s.redirectToReview(w, r, n, next, err, "")
 }
 

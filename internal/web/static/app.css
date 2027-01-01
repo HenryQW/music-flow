@@ -717,7 +717,7 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .why { padding: var(--panel-inset); }
 .reason { display: flex; align-items: flex-start; gap: 12px; }
 .reason .node { position: static; flex: none; border-color: var(--held); color: var(--held); }
-.reason:is(.reason-different, .reason-refused, .reason-chosen, .reason-choose, .reason-none, .reason-match, .reason-batch, .reason-manual) .node { border-color: var(--review); color: var(--review); }
+.reason:is(.reason-different, .reason-refused, .reason-chosen, .reason-choose, .reason-none, .reason-value, .reason-match, .reason-batch, .reason-manual) .node { border-color: var(--review); color: var(--review); }
 .reason:is(.reason-later, .reason-waiting) .node { border-color: var(--working); color: var(--working); }
 .reason > div { min-width: 0; }
 .reason h2 { margin: 0 0 2px; font-size: 20px; font-weight: 600; line-height: 1.3; }
