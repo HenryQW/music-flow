@@ -1,12 +1,14 @@
 package web
 
 import (
+	"fmt"
 	"html"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HenryQW/music-flow/internal/flow"
 )
@@ -24,6 +26,16 @@ func approve(p *Page) {
 func chooseITunes(p *Page) *flow.Selection {
 	p.Job.Selected = &flow.Selection{SourceHash: p.Job.SourceHash, Listed: 3, Total: 3, Candidate: flow.Candidate{Millis: 60000}}
 	return p.Job.Selected
+}
+
+func chooseMusicBrainz(p *Page, reviewed bool) {
+	result := flow.RecordingSearchResult{ID: mbRecording, Title: "Song"}
+	search := &flow.RecordingSearch{Source: p.Job.Source, SourceHash: p.Job.SourceHash, ResultAt: time.Unix(1, 0), Results: []flow.RecordingSearchResult{result}}
+	search.Selected = &flow.RecordingObservation{Source: p.Job.Source, SourceHash: p.Job.SourceHash, ListToken: search.ResultToken(), Result: result}
+	if reviewed {
+		search.Selected.IdentityDraft = &flow.RecordingIdentityDraft{}
+	}
+	p.Job.RecordingSearch = search
 }
 
 func TestApprovalIsHighlightedOnlyWithoutOpenPoints(t *testing.T) {
@@ -58,6 +70,9 @@ func TestApprovalIsHighlightedOnlyWithoutOpenPoints(t *testing.T) {
 			chooseITunes(p)
 			p.AutoChoices = []flow.AutoMatchChoice{{Key: "iTunes:US:7:42", Provider: "iTunes US", Chosen: true, Kind: "The file does not say: live"}}
 		}, []string{"choice"}},
+		{"a MusicBrainz choice that the approval does not use", func(p *Page) { chooseMusicBrainz(p, false) }, []string{"identity"}},
+		{"a MusicBrainz choice with a reviewed identity", func(p *Page) { chooseMusicBrainz(p, true) }, nil},
+		{"a choice of each service", func(p *Page) { chooseITunes(p); chooseMusicBrainz(p, false) }, []string{"identity", "both"}},
 		{"a date in the future", func(p *Page) { p.FutureDate = "2999-01-01" }, []string{"date"}},
 		{"a missing value", func(p *Page) { p.Job.Proposed.Tags["ALBUM"] = nil; p.Fields = fields(p.Job, nil) }, []string{"missing"}},
 		{"an identifier with two values", func(p *Page) { p.Job.Proposed.Tags["MUSICBRAINZ_TRACKID"] = []string{mbRecording, mbRelease} }, []string{"identifiers"}},
@@ -115,7 +130,10 @@ func TestPageSaysWhyTheSongWaits(t *testing.T) {
 		{"The search was interrupted", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "retry"}; p.AutoMatchOff = true }},
 		{"The search will run again by itself", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "retry"} }},
 		{"The search waits or runs now", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "pending", Waiting: true} }},
-		{"You chose a match. Check the values, then approve.", "The search found no match.", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "exhausted"}; chooseITunes(p) }},
+		{"You chose an iTunes match. It changes no value.", "The search found no match.", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "exhausted"}; chooseITunes(p) }},
+		{"You chose a MusicBrainz match. The approval does not use it.", "", func(p *Page) { chooseMusicBrainz(p, false) }},
+		{"You chose a MusicBrainz match and reviewed its identity.", "", func(p *Page) { chooseMusicBrainz(p, true) }},
+		{"You chose an iTunes match and a MusicBrainz match.", "", func(p *Page) { chooseITunes(p); chooseMusicBrainz(p, false) }},
 		{"One match is possible. Is it your file?", "", func(p *Page) {
 			p.AutoMatch, p.AutoChoices = flow.AutoMatchResult{Status: "exhausted"}, make([]flow.AutoMatchChoice, 1)
 		}},
@@ -235,5 +253,102 @@ func TestGoToTheNextSong(t *testing.T) {
 	}
 	if j, err := f.store.Get(1); err != nil || j.State != "review" || j.Revision != f.job.Revision {
 		t.Fatal("the skipped song changed", err)
+	}
+}
+
+// The lists name the same state as the page of the song.
+func TestListsSayWhatThePageOfTheSongSays(t *testing.T) {
+	many := func(n int) (result flow.AutoMatchResult) {
+		result.Status, result.Names = "exhausted", map[string]string{}
+		for i := range n {
+			key := fmt.Sprintf("iTunes:US:7:%d", 40+i)
+			result.Candidates, result.Names[key] = append(result.Candidates, key), "Song"
+		}
+		return result
+	}
+	matched := func(n int) flow.AutoMatchResult {
+		result := many(n)
+		result.Status, result.Song = "matched", &flow.AutoMatchSong{ID: mbRecording, Fields: []flow.AutoMatchField{{Name: "Title", File: "Imported", Match: "Imported", State: "same"}}}
+		return result
+	}
+	iTunes := func(j *flow.Job) {
+		j.Selected = &flow.Selection{SourceHash: j.SourceHash, At: time.Now().UTC(), UniqueTrack: true, Candidate: flow.Candidate{Store: "US", CollectionID: 7, TrackID: 40, Title: "Song", Millis: 1000}}
+	}
+	for _, c := range []struct {
+		name   string
+		result flow.AutoMatchResult
+		choose func(*flow.Job)
+		page   string // the headline
+		list   string // the whole sentence of the row
+	}{
+		{"none", many(0), nil, "The search found no match", "The search found no match. Match it by hand."},
+		{"one", many(1), nil, "One match is possible. Is it your file?", "One match is possible. Is it your file?"},
+		{"many", many(24), nil, "24 matches are possible. Which one is your file?", "24 matches are possible. Which one is your file?"},
+		{"a match", matched(1), nil, "A match was found, without a warning", "The match agrees with the file. It waits for your approval."},
+		{"many beside a match", matched(3), nil, "3 matches are possible. Which one is your file?", "The match agrees with the file. 3 matches are possible. Which one is your file?"},
+		{"iTunes chosen of many", many(24), iTunes, "You chose an iTunes match. It changes no value.", "You chose an iTunes match. It changes no value."},
+		{"iTunes chosen beside a match", matched(1), iTunes, "You chose an iTunes match. It changes no value.", "You chose an iTunes match. It changes no value."},
+		{"MusicBrainz chosen", many(24), func(*flow.Job) {}, "You chose a MusicBrainz match. The approval does not use it.", "You chose a MusicBrainz match. The approval does not use it."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := recordingIdentityWebFixture(t)
+			if c.name != "MusicBrainz chosen" {
+				f.job.RecordingSearch = nil
+			}
+			if c.choose != nil {
+				c.choose(&f.job)
+			}
+			saveArrivalWebJob(t, f, f.job, false)
+			f.saveAutoMatch(t, c.result)
+			if page := f.request("GET", "/review?id=1", "", "").Body.String(); !strings.Contains(page, `id="auto-match-outcome">`+c.page+`</h2>`) {
+				t.Errorf("the page has the headline %q", between(page, `id="auto-match-outcome">`, `</h2>`))
+			}
+			for _, path := range []string{"/review", "/jobs"} {
+				page := f.request("GET", path, "", "").Body.String()
+				if got := between(page, `<p class="song-why">`, `</p>`); got != c.list {
+					t.Errorf("%s says %q", path, got)
+				}
+			}
+		})
+	}
+}
+
+func between(page, start, end string) string {
+	_, rest, _ := strings.Cut(page, start)
+	text, _, _ := strings.Cut(rest, end)
+	return html.UnescapeString(text)
+}
+
+// The browser asks before it leaves a form with this mark. Without an edit there
+// is no mark, also after an action that failed.
+func TestPageMarksTextThatIsNotSaved(t *testing.T) {
+	f := recordingIdentityWebFixture(t)
+	marked := func(page string) bool {
+		tag := regexp.MustCompile(`<form[^>]* id="review-form"[^>]*>`).FindString(page)
+		if tag == "" {
+			t.Fatal("the page has no review form")
+		}
+		return strings.Contains(tag, "data-unsaved")
+	}
+	page := f.request("GET", "/review?id=1", "", "").Body.String()
+	if marked(page) {
+		t.Fatal("a page without an edit has the mark")
+	}
+	for _, c := range []struct {
+		name, key, value string
+		want             bool
+	}{{"no edit", "", "", false}, {"a title", "TITLE", "Typed <title>", true}, {"a note", "note", "Typed note\r\nof two lines", true}, {"title evidence", "title_note", "Typed evidence", true}} {
+		values := classicalApprovalForm(t, page)
+		values.Set("profile", "") // refused: no format
+		if c.key != "" {
+			values.Set(c.key, c.value)
+		}
+		w := f.request("POST", "/approve", values.Encode(), "")
+		if w.Code != http.StatusBadRequest || marked(w.Body.String()) != c.want {
+			t.Errorf("%s: status %d, mark %t", c.name, w.Code, !c.want)
+		}
+	}
+	if j, err := f.store.Get(1); err != nil || j.Revision != f.job.Revision {
+		t.Fatal("a refused action saved a value", err)
 	}
 }

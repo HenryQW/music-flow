@@ -22,6 +22,8 @@ type jobRow struct {
 	OutputOverride, MatchState     string
 	Reason                         string // why the song waits, see flow.ReviewReasons
 	MatchDiffers                   string
+	SearchCandidates               []string
+	Choice                         flow.ReviewChoice
 	SavedInitial                   bool
 	Track                          Track
 	HasRelease                     bool
@@ -54,7 +56,10 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 		Rebuild:           j.State == "published", InstrumentalAction: j.State == "published" && j.Pending == nil,
 		Lyrics:       j.State == "published" && j.Pending == nil && j.Instrumental == nil,
 		CorrectTrack: j.CanCorrectTrack() == nil, Verifiable: j.Verifiable(), Refreshable: j.Refreshable() || j.PublishedCoverArtRefreshable(), LyricPolicy: j.LyricPolicyConflict() != "",
-		TimedLyrics: j.TimedLyricsPossible(),
+		TimedLyrics: j.TimedLyricsPossible(), SearchCandidates: j.SearchCandidates,
+	}
+	if j.State == "review" {
+		r.Choice = j.ReviewChoice()
 	}
 	if r.Review {
 		r.Message = j.ReviewMessage(true)
@@ -207,18 +212,31 @@ func (r jobRow) Why() string {
 		switch {
 		case r.Reason == flow.ReasonDiffers:
 			return "The match differs from the file. Compare the values before you approve."
-		case r.Reason == flow.ReasonReady && r.MatchState == "kept":
-			return "An earlier match agrees with the file. No new search has replaced it yet. It waits for your approval."
-		case r.Reason == flow.ReasonReady:
-			return "The match agrees with the file. It waits for your approval."
 		case r.Reason == flow.ReasonStopped:
 			return "The search stopped without an answer. Check the source or provider first, then search again."
 		case r.Reason == flow.ReasonBatch:
 			return "Its review is saved for the batch selection."
+		case r.MatchState == "refused":
+			return "You refused the match."
 		case r.MatchState == "changed":
 			return "The match is for earlier file content. Automatic matching is off."
-		case r.MatchState == "exhausted":
-			return "The search found no match. Match it by hand."
+		}
+		agrees := ""
+		switch {
+		case r.Reason == flow.ReasonReady && r.MatchState == "kept":
+			agrees = "An earlier match agrees with the file. No new search has replaced it yet."
+		case r.Reason == flow.ReasonReady:
+			agrees = "The match agrees with the file."
+		}
+		switch state, headline := r.candidates().headline(); {
+		case state == "chosen":
+			return headline
+		case state == "choose":
+			return strings.TrimSpace(agrees + " " + headline)
+		case state == "none":
+			return headline + ". Match it by hand."
+		case agrees != "":
+			return agrees + " It waits for your approval."
 		case r.ShowMessage: // the saved message says what to check
 			return ""
 		}

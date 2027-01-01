@@ -1,3 +1,40 @@
+// Ask before the page leaves with changes that are not saved. A control changed when
+// it differs from what the page came with. The server marks a form with data-unsaved
+// when that is not saved either, as after an action that failed. Lock and Exclude save
+// themselves, and htmx forms do not leave the page.
+const lostText = 'You changed something on this page that is not saved. Leave the page and lose it?';
+let leaving = false;
+function changed(control) {
+  if (control.disabled || control.matches('[data-policy-flag], [type="hidden"], [type="password"], button')) return false;
+  if (control.type === 'checkbox' || control.type === 'radio') return control.checked !== control.defaultChecked;
+  if (control.type === 'select-one') return control.selectedIndex !== Math.max(0, Array.from(control.options).findLastIndex(function (option) { return option.defaultSelected; }));
+  return 'defaultValue' in control && control.value !== control.defaultValue;
+}
+function unsaved(except) {
+  return Array.from(document.querySelectorAll('form[method="post"]:not([hx-post])')).some(function (form) {
+    return form !== except && (form.hasAttribute('data-unsaved') || Array.from(form.elements).some(changed));
+  });
+}
+function leave(event) {
+  leaving = confirm(lostText);
+  if (!leaving) { event.preventDefault(); event.stopPropagation(); }
+}
+document.addEventListener('click', function (event) {
+  const link = event.target.closest('a[href]');
+  if (!link || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.target && link.target !== '_self' || link.hasAttribute('download')) return;
+  const here = link.hash && link.href.split('#')[0] === location.href.split('#')[0];
+  if (!here && unsaved()) leave(event);
+}, true);
+// A form takes its own changes with it, and the QQ Music form those of the review.
+document.addEventListener('submit', function (event) {
+  const form = event.target;
+  const own = form.id === 'qqmusic-selection' ? document.getElementById('review-form') : form;
+  if (!form.hasAttribute('hx-post') && unsaved(own)) leave(event);
+}, true);
+window.addEventListener('submit', function (event) { if (!event.defaultPrevented) leaving = true; });
+window.addEventListener('pageshow', function () { leaving = false; });
+window.addEventListener('beforeunload', function (event) { if (!leaving && unsaved()) event.preventDefault(); });
+
 // Show controls that need this script, such as drag handles.
 document.documentElement.classList.add('js');
 
@@ -514,6 +551,12 @@ function revealFragment(hash) {
   }
 }
 revealFragment(location.hash);
+// A page that opens at one of its parts, or with an error, has its focus there.
+const opened = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : document.querySelector('.alert-danger[role="alert"]');
+if (opened && document.activeElement === document.body && !document.querySelector('[autofocus]')) {
+  if (opened.tabIndex < 0) opened.tabIndex = -1;
+  opened.focus();
+}
 window.addEventListener('hashchange', function () { revealFragment(location.hash); });
 document.addEventListener('click', function (event) {
   const link = event.target.closest('a[href^="#"]');

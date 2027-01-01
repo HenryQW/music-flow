@@ -271,7 +271,7 @@ func TestReviewDistinguishesMissingJobFromSnapshotErrors(t *testing.T) {
 	if w := request("2"); w.Code != http.StatusNotFound {
 		t.Fatalf("missing job: %d %s", w.Code, w.Body.String())
 	}
-	if w := request("1"); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read review job") {
+	if w := request("1"); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "cannot read this song") {
 		t.Fatalf("missing snapshot: %d %s", w.Code, w.Body.String())
 	}
 	for name, page := range map[string]func(http.ResponseWriter, *http.Request, string){
@@ -306,7 +306,7 @@ func TestReviewDistinguishesMissingJobFromSnapshotErrors(t *testing.T) {
 	if _, err = db.Exec("INSERT INTO chinese_album_snapshots(id,body) VALUES(1,'null')"); err != nil {
 		t.Fatal(err)
 	}
-	if w := request("1"); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Cannot read review job") {
+	if w := request("1"); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "cannot read this song") {
 		t.Fatalf("invalid snapshot: %d %s", w.Code, w.Body.String())
 	}
 	history := func(id string) *httptest.ResponseRecorder {

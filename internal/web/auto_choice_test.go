@@ -291,7 +291,7 @@ func TestMusicBrainzChoiceLeavesITunesFailureInPast(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := f.request("GET", "/review?id=1", "", "").Body.String()
-	if !strings.Contains(body, "Earlier recorded iTunes failure: "+f.job.Message) || !strings.Contains(body, "MusicBrainz recording chosen") {
+	if !strings.Contains(body, "Earlier recorded iTunes failure: "+f.job.Message) || !strings.Contains(body, "You chose a MusicBrainz match") {
 		t.Error("the current choice and the earlier failure are not distinct")
 	}
 }

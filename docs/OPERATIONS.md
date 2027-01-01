@@ -22,7 +22,7 @@ Use `bash .github/ci/test-group.sh other 1 1` for the formatting, static analysi
 Open the separate numeric collection page from unapproved Review.
 Choose one listed storefront and enter only a positive canonical decimal collection identifier.
 Give separate lookup consent; use the retry button only to bypass cache.
-Save unsaved main-form edits separately before leaving Review.
+Save unsaved main-form edits separately before leaving Review. The page asks before a link, a reload or another form loses them.
 Read the latest attempt separately from retained candidates and the earlier selection.
 Both approval paths retain the protected numeric outcome, including failures, in separate approved provenance.
 Use separate native revalidation when candidate metadata changes, even if its identifiers are unchanged.
@@ -1969,6 +1969,8 @@ A restart resumes a saved journal by checking both staged and published integrit
 A job with edition, recording or saved Chinese search evidence has a 524,288-byte stored-size limit. If its next update would exceed that limit, the service keeps the saved record and creates a separate hold. The hold also applies to protected evidence that this version cannot safely decode or preserve. Songs shows the reason. The worker skips the held record and can process other queued jobs. Some actions that need every saved record can remain unavailable when a record cannot be decoded.
 
 The hold preserves the saved job and any journal. Duplicate root `Classical` or `Release` fields also cause a hold. This prevents a later value from hiding an accepted mapping or membership. Review and approval also refuse an ambiguous peer so it cannot hide a conflicting release position. A journal-free hold can permit unrelated work when the service can check its identity, journal and protected evidence. Mixed unsupported evidence or an oversized genre diagnostic can still block unrelated publication.
+
+A damaged record is a saved song that the app cannot decode, or that has the number of another song. Review and Songs name it, and its own page says what is known. The app changes nothing in it, and the worker puts it on hold. While one exists, **Approve** refuses every song, because the app must know which songs belong to the same release. Review says this before you approve, with the path of the damaged song; the service log has the cause. Keep a copy of the database, then repair or replace the record. Other songs can be approved again as soon as the record is readable.
 
 To resolve a capacity hold when Songs is available, open **Songs > Review capacity hold**. Review the saved reason. Pause external file writers before checking the source and output. Keep them paused until any publication or recovery for this job finishes. Enter why release is safe and confirm consent. The service rechecks the exact hold under a database writer lock. It checks whether the next save fits and verifies current source and file integrity where it applies. History retains the saved reason, job digest and rationale. Release keeps the exact job, journal and files. Restart the service after release if the job was active.
 

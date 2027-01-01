@@ -1,7 +1,9 @@
 package web
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 
@@ -11,6 +13,7 @@ import (
 type wait struct {
 	Name, Sign, Headline, Text string
 	Also                       string
+	Chosen                     string // what a choice does, when the headline says another thing
 }
 
 type waitKind struct {
@@ -21,7 +24,7 @@ type waitKind struct {
 
 var waitKinds = []waitKind{
 	{"identity", "icon-warning", func(p Page) bool { return p.undecidedSource() && !p.Job.WrongMatch },
-		says("The source file changed after you approved this song", "Decide first: is it still the same recording and edition?")},
+		says("The source file changed after you approved this song", "Decide first: is it still the same recording and edition? The published copy stays unchanged until you approve a replacement and the app has checked it.")},
 	{"wrong", "icon-warning", Page.undecidedSource,
 		says("You said that the approved match is wrong", "Compare the rejected approval with the tags of the file, and record the evidence for the right one.")},
 	{"different", "icon-match", Page.OtherIdentity,
@@ -50,17 +53,13 @@ var waitKinds = []waitKind{
 		says("The search was interrupted", "")},
 	{"later", "status-searching", func(p Page) bool { return p.AutoMatch.Status == "retry" }, says("The search will run again by itself", "")},
 	{"waiting", "status-searching", func(p Page) bool { return p.AutoMatch.Waiting }, says("The search waits or runs now", "")},
-	{"chosen", "icon-match", Page.HasChoice, says("You chose a match. Check the values, then approve.", "")},
-	{"choose", "icon-match", Page.severalMatches, func(p Page) (string, string) {
-		text := p.FileLine() + " The app cannot tell which recording it is. Listen, or compare the album."
-		if len(p.AutoChoices) == 1 {
-			return "One match is possible. Is it your file?", text
-		}
-		return fmt.Sprintf("%d matches are possible. Which one is your file?", len(p.AutoChoices)), text
+	{"chosen", "icon-match", Page.HasChoice, func(p Page) (string, string) { return choiceWords(p.Job.ReviewChoice()) }},
+	{"choose", "icon-match", func(p Page) bool { return p.candidatesAre("choose") }, func(p Page) (string, string) {
+		_, headline := p.candidates().headline()
+		return headline, p.FileLine() + " The app cannot tell which recording it is. Listen, or compare the album."
 	}},
-	{"none", "icon-match", func(p Page) bool { return p.AutoMatch.Status == "exhausted" && len(p.AutoChoices) == 0 },
-		says("The search found no match", "Search with other words, or enter the values by hand.")},
-	{"match", "status-review", Page.HasMatch, says("A match was found, without a warning", "Compare the values, then approve. The edition is not verified.")},
+	{"none", "icon-match", func(p Page) bool { return p.AutoMatch.Status == "exhausted" && len(p.AutoChoices) == 0 }, says(noMatch, "")},
+	{"match", "status-review", Page.HasMatch, says("A match was found, without a warning", "Compare the values, then approve.")},
 	{"batch", "status-queued", Page.SavedForBatch, says("Its review is saved for the batch selection", "")},
 	{"manual", "icon-match", func(Page) bool { return true }, says("This song needs a match or a check by hand", "")},
 }
@@ -85,6 +84,10 @@ func (p Page) Why() wait {
 		headline, _ := waitKinds[state].say(p)
 		w.Also = headline + "."
 	}
+	if w.Name != "chosen" && p.HasChoice() {
+		headline, text := choiceWords(p.Job.ReviewChoice())
+		w.Chosen = headline + " " + text
+	}
 	return w
 }
 
@@ -96,8 +99,152 @@ func (p Page) Editor() bool {
 	return p.Job.State == "review" && (!p.Job.WrongMatch || p.Job.Fresh())
 }
 
-func (p Page) HasChoice() bool {
-	return p.Job.Selection() != nil || p.Job.RecordingObservation() != nil
+func (p Page) HasChoice() bool { return p.Job.ReviewChoice() != flow.ReviewChoice{} }
+
+// candidates is what a song has to choose from. The page of the song and its row
+// in a list take the words from here, so that they cannot say different things.
+type candidates struct {
+	choice   flow.ReviewChoice
+	keys     []string
+	match    bool // The search has a match that can belong to the file.
+	finished bool // The search ended without one.
+}
+
+func (p Page) candidates() candidates {
+	c := candidates{choice: p.Job.ReviewChoice(), match: p.HasMatch(), finished: p.AutoMatch.Status == "exhausted"}
+	for _, choice := range p.AutoChoices {
+		c.keys = append(c.keys, choice.Key)
+	}
+	return c
+}
+
+func (r jobRow) candidates() candidates {
+	c := candidates{choice: r.Choice, match: r.MatchState == "matched" || r.MatchState == "kept", finished: r.MatchState == "exhausted"}
+	if c.match || c.finished {
+		c.keys = r.SearchCandidates
+	}
+	return c
+}
+
+const noMatch = "The search found no match"
+
+// headline names the state "chosen", "choose" or "none", or nothing when the
+// candidates are not what the song waits for.
+func (c candidates) headline() (state, headline string) {
+	switch {
+	case c.choice != flow.ReviewChoice{}:
+		headline, _ = choiceWords(c.choice)
+		return "chosen", headline
+	case c.several() && len(c.keys) == 1:
+		return "choose", "One match is possible. Is it your file?"
+	case c.several():
+		return "choose", fmt.Sprintf("%d matches are possible. Which one is your file?", len(c.keys))
+	case c.finished:
+		return "none", noMatch
+	}
+	return "", ""
+}
+
+// several reports that a person must choose. Beside a match, one candidate of
+// each service is no question.
+func (c candidates) several() bool {
+	if !c.match {
+		return len(c.keys) > 0
+	}
+	seen := map[string]bool{}
+	return slices.ContainsFunc(c.keys, func(key string) bool {
+		provider, _, _ := strings.Cut(key, ":")
+		again := seen[provider]
+		seen[provider] = true
+		return again
+	})
+}
+
+// choiceWords says what a choice does now and at the approval.
+func choiceWords(c flow.ReviewChoice) (headline, text string) {
+	switch {
+	case c.ITunes && c.Identity:
+		return "You chose an iTunes match and a MusicBrainz match.", "They change no value. Approve saves the iTunes choice as evidence, and the reviewed identity of the MusicBrainz match."
+	case c.ITunes && c.MusicBrainz:
+		return "You chose an iTunes match and a MusicBrainz match.", "They change no value. Approve saves the iTunes choice as evidence. It does not use the MusicBrainz match, because its identity is not reviewed."
+	case c.ITunes:
+		return "You chose an iTunes match. It changes no value.", "Approve saves this choice as evidence, and publishes the values in the fields. Compare them first."
+	case c.Identity:
+		return "You chose a MusicBrainz match and reviewed its identity.", "It changes no value. Approve saves this identity, and publishes the values in the fields. Compare them first."
+	}
+	return "You chose a MusicBrainz match. The approval does not use it.", "Its identity is not reviewed, and it changes no value. Review its identity, or approve the values in the fields without it."
+}
+
+// SearchSummary is the saved sentence about the search, without the parts that the
+// page says at the headline and beside the link to the match.
+func (p Page) SearchSummary() string {
+	summary, edition := strings.CutSuffix(p.AutoMatch.Summary, "; the edition remains unverified.")
+	if !edition {
+		return strings.TrimSpace(strings.TrimPrefix(summary, "Search alternatives exhausted; review the candidate evidence."))
+	}
+	if p.AutoMatch.Song != nil || p.AutoMatch.Status == "exhausted" {
+		return ""
+	}
+	return summary + "."
+}
+
+// EditionNamed reports that the comparison with the match already says that nobody
+// checked the edition.
+func (p Page) EditionNamed() bool { return p.AutoMatch.Song != nil && !p.AutoMatchUnavailable }
+
+// UnsavedInput reports that this page shows text of a person that is not saved, as
+// after an action that failed. Without it, only the browser knows of changes.
+func (p Page) UnsavedInput() bool {
+	if p.UnsavedEdits {
+		return true
+	}
+	saved := Page{Job: p.Job, Fields: fields(p.Job, nil), Note: currentReviewNote(p.Job)}
+	if o := p.Job.RecordingObservation(); o != nil {
+		saved.RecordingRelease = o.Inspection.Release
+	}
+	savedInitialInputs(p.Job, &saved)
+	if p.Job.CanLookup() {
+		prefillReviewEvidence(&saved)
+	}
+	inputs := func(p Page) (texts []string) {
+		for _, f := range p.Fields {
+			texts = append(texts, f.Proposed)
+		}
+		texts = append(texts, p.Note, p.TitleNote, p.ITunesTitleNote, p.ITunesArtistNote, p.ClassificationReference, p.ClassificationNote, p.RelationshipNote,
+			p.EvidenceNote, p.RecordingRelease, p.RecordingIdentityNote, p.RecordingEditionReference, p.RecordingInventoryNote)
+		for i, text := range texts {
+			texts[i] = strings.ReplaceAll(text, "\r\n", "\n")
+		}
+		return texts
+	}
+	if preview := p.Job.SearchVariantPreview; preview != nil && p.Error == "" {
+		return false // The preview keeps the text.
+	}
+	return !slices.Equal(inputs(p), inputs(saved))
+}
+
+// ControlsSet names the values of this song that are locked or out of the search.
+func (p Page) ControlsSet() string {
+	var locked, out []string
+	for _, f := range slices.Concat(p.Fields, p.ExtraPolicyFields) {
+		if f.Policy.Locked {
+			locked = append(locked, f.Label)
+		}
+		if f.Policy.ExcludeMatch {
+			out = append(out, f.Label)
+		}
+	}
+	var set []string
+	if len(locked) > 0 {
+		set = append(set, "locked: "+strings.Join(locked, ", "))
+	}
+	if len(out) > 0 {
+		set = append(set, "out of the search: "+strings.Join(out, ", "))
+	}
+	if len(set) == 0 {
+		return "nothing set for this song"
+	}
+	return strings.Join(set, "; ")
 }
 
 func (p Page) SavedForBatch() bool { return p.Job.HasSavedInitialReview() }
@@ -106,17 +253,9 @@ func (p Page) SearchFirst() bool {
 	return p.Job.CanLookup() && !p.HasMatch() && !p.HasChoice() && len(p.AutoChoices) == 0 && !p.AutoMatch.Stopped
 }
 
-func (p Page) severalMatches() bool {
-	if !p.HasMatch() {
-		return len(p.AutoChoices) > 0
-	}
-	seen := map[string]bool{}
-	return slices.ContainsFunc(p.AutoChoices, func(c flow.AutoMatchChoice) bool {
-		provider, _, _ := strings.Cut(c.Key, ":")
-		again := seen[provider]
-		seen[provider] = true
-		return again
-	})
+func (p Page) candidatesAre(state string) bool {
+	found, _ := p.candidates().headline()
+	return found == state
 }
 
 func (p Page) FileLine() string {
@@ -152,6 +291,16 @@ func (p Page) DateMissing() bool {
 
 type openPoint struct{ Name, Text, Link, Do, After string }
 
+// approvalRefusal says in plain words which damaged record stops an approval.
+func approvalRefusal(err error) string {
+	var record *flow.UnreadableRecordError
+	if !errors.As(err, &record) {
+		return err.Error()
+	}
+	log.Printf("approval refused: saved job %d: %v", record.ID, record.Err)
+	return fmt.Sprintf("This song is not approved, and nothing changed. The app cannot use the saved record of %q (saved job %d). It must read the record of every song to know which songs belong to the same release. Keep a copy of the database before you repair or replace that record. Then approve this song again. The service log names the cause.", record.Source, record.ID)
+}
+
 func (p Page) ReadyToApprove() bool { return len(p.OpenPoints()) == 0 }
 
 // OpenPoints lists what is open before the approval. In doubt a point is open. A
@@ -167,9 +316,17 @@ func (p Page) OpenPoints() (open []openPoint) {
 	}
 	undecided, other, chosen := p.undecidedSource(), p.OtherIdentity(), p.HasChoice()
 	add(p.Error != "", "error", "The last action was not completed.", "#main", "Read the message at the top", first)
-	add(undecided, "source", "The source file changed after you approved this song.", "#identity", "Decide whether it is still the same recording and edition", first)
+	add(undecided, "source", "When you approve, you confirm that the file is still the same recording and edition.", "#identity", "Record another recording or edition", " instead if it is not.")
 	add(other, "other", "You review this file as another recording or edition.", "#metadata", "Compare the values with the release", first)
 	add(p.AutoMatchUnavailable, "unavailable", "The app cannot read the matching results for this song.", match, "Look at what is known", first)
+
+	if damaged := p.BlockingRecords; len(damaged) > 0 {
+		songs := fmt.Sprintf("%q", damaged[0].Source)
+		if len(damaged) > 1 {
+			songs = fmt.Sprintf("%d songs, for example %s", len(damaged), songs)
+		}
+		add(true, "damaged", "The app will refuse this approval, because it cannot read the saved record of "+songs+".", fmt.Sprintf("/review?id=%d", damaged[0].ID), "See what you can do", first)
+	}
 
 	compare := "Compare them or refuse the match"
 	if len(p.MissingSingers) > 0 {
@@ -180,12 +337,12 @@ func (p Page) OpenPoints() (open []openPoint) {
 	add(p.MatchRefused && !chosen, "refused", "You refused the match. No match confirms these values.", "#metadata", "Compare them with the release", first)
 	add(m.Changed && !p.MatchRefused, "content", "The match on this page belongs to earlier content of the file. It is no proof for the present file.", match, "Look at the match", first)
 	add(m.Failed != "" || m.Stopped && p.HasMatch(), "failed", "The last search failed, so the match on this page is an earlier one.", match, "Look at the search", first)
-	add(m.Waiting, "waiting", "A search for this song waits or runs now. It can change the match.", fmt.Sprintf("/review?id=%d", j.ID), "Load this page again", " to see its result.")
+	add(m.Waiting, "waiting", "The search has no result yet. It can change the match.", match, "Wait for it", first)
 
 	unmatched := !p.HasMatch() && !chosen && !p.MatchRefused && !m.Changed && !undecided && !other
 	add(unmatched && j.Approved == nil, "unmatched", "No match confirms these values.", "#metadata", "Compare them with the release", first)
 	add(unmatched && j.Approved != nil, "unmatched", "You approved this song before, and this page shows no match for it.", "#metadata", "Compare the values with the release", first)
-	add(p.HasMatch() && !chosen && p.severalMatches(), "several", fmt.Sprintf("%d matches are possible, and you chose none.", len(p.AutoChoices)), "#match", "Compare them with your file", first)
+	add(p.HasMatch() && p.candidatesAre("choose"), "several", fmt.Sprintf("%d matches are possible, and you chose none.", len(p.AutoChoices)), "#match", "Compare them with your file", first)
 	p.choicePoints(add)
 
 	add(j.ReviewSteps.ChooseITunes, "steps", "The iTunes choice was cleared.", "#lookup", "Choose the iTunes candidate again", first)
@@ -228,6 +385,7 @@ func (p Page) choicePoints(add func(holds bool, name, text, link, do, after stri
 	if recording != nil && recording.Result.Millis != nil {
 		add(gap(*recording.Result.Millis, p.Job.Duration) != "", "length", "The chosen MusicBrainz recording has another length than your file.", "#chosen-candidates", check, first)
 	}
+	add(recording != nil && recording.IdentityDraft == nil, "identity", "The approval does not use the MusicBrainz match that you chose. Its identity is not reviewed.", "#recording-observation", "Review its identity", ", or approve the values without it.")
 	add(itunes != nil && recording != nil, "both", "Two candidates are chosen.", "#chosen-candidates", "Make sure that both are the recording in the file", first)
 	for _, c := range p.AutoChoices {
 		if !c.Chosen {

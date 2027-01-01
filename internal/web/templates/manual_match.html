@@ -1,7 +1,7 @@
 {{define "manual-match"}}{{$l := .Job.Lookup}}{{$sel := .Job.Selection}}
 <section class="panel lookup" id="manual-match" aria-labelledby="match-heading" data-match-result="{{.MatchResult}}">{{if not .AutoChoices}}<span id="match"></span>{{end}}
   <div class="panel-head"><h2 id="match-heading">Search with other words</h2>
-    <p>Search for a title and an artist, or <a href="#metadata">enter the values by hand</a>.</p>
+    <p>Enter the title and the artist that a service can know.</p>
   </div>
   <div class="lookup-body">
     <div class="match-fields">{{range .Fields}}{{if or (eq .Key "TITLE") (eq .Key "ARTIST") (eq .Key "ALBUM")}}

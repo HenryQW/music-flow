@@ -1,7 +1,7 @@
 {{define "recording-observation"}}
 {{with .Job.RecordingObservation}}{{$selection := .}}
 <section class="panel lookup" id="recording-observation" aria-labelledby="recording-observation-title">
-  <div class="panel-head"{{if and $.CandidateAction (not $.Error)}} id="candidate-result"{{end}}>
+  <div class="panel-head">
     <h2 id="recording-observation-title">Selected recording and release observation: UNAPPROVED</h2>
     <p>Selected saved recording: <strong>{{.Result.Title}}</strong>. Identifier: <span class="path">{{.Result.ID}}</span>.</p>
     {{with .Result.Artist}}<p>Supplied recording artist credit: {{.}}.</p>{{end}}

@@ -183,6 +183,9 @@ The pages use a plain word where the exact term above does not help the reader. 
 | Match warning | Match differs |
 | Interrupted search | Search stopped |
 | Primary metadata fields | The six values, under "What goes into the copy" |
+| Selected candidate, before its review | Match that you chose |
+| Lock and Exclude from matching, for a field | Lock a value, or keep it out of the search |
+| Saved record that does not decode | Damaged record |
 | Imported value | From the file |
 | Manual edit | By hand |
 | Complete first-approval review, saved | Saved for the batch selection |

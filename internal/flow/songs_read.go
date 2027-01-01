@@ -153,8 +153,18 @@ func (s *Store) VisitSongs(ctx context.Context, at int64, filter JobFilter, visi
 func (s *Store) ListedSong(id int64) (j Job, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err = s.visitJobsUsing(s.db, 0, 0, fmt.Sprintf("[%d]", id), true, func(found Job, _, _ string) { j = found })
-	return j, err
+	if _, err = s.visitJobsUsing(s.db, 0, 0, fmt.Sprintf("[%d]", id), true, func(found Job, _, _ string) { j = found }); err != nil || !j.CapacityHold {
+		return j, err
+	}
+	// A damaged record gets a hold soon, and stays damaged behind it.
+	var body, source string
+	if err = s.db.QueryRow("SELECT body,source FROM jobs WHERE id=?", id).Scan(&body, &source); err != nil {
+		return j, err
+	}
+	if _, damage := decodeJob(id, body); damage != nil {
+		j = Job{ID: id, Source: source, State: "held", Message: j.Message, CapacityHold: true, Damaged: true}
+	}
+	return j, nil
 }
 
 // refreshSongPlaces fills the derived Review cache in the same bounded batches as

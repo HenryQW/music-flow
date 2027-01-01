@@ -1,8 +1,8 @@
-{{define "review"}}{{if .Job.ID}}{{if eq .Job.State "review"}}{{template "review-song" .}}{{else}}{{template "reviewed-song" .}}{{end}}{{else}}
+{{define "review"}}{{if or .Job.Damaged .Job.CapacityHold}}{{template "unread-song" .}}{{else if .Job.ID}}{{if eq .Job.State "review"}}{{template "review-song" .}}{{else}}{{template "reviewed-song" .}}{{end}}{{else}}
 <p><a href="/initial">Reviewed initial library</a></p>
 <p class="lede">Open a song to check its evidence and approve it. While automatic matching is on, a song that the app can search comes here when its search ends or needs attention.</p>
 {{with .DamagedRows}}<div class="callout callout-warn" id="review-damaged" role="status">{{template "icon" "warning"}}<div>{{template "damaged-records" .}}
-<p>The app cannot read the saved record of {{if eq (len .) 1}}this song{{else}}each of these songs{{end}}. It changed nothing. All other songs are shown. Keep a copy of the database before you repair or replace the record. <a href="/jobs?state=held">Show songs on hold</a></p></div></div>{{end}}
+<p>The app cannot read the saved record of {{if eq (len .) 1}}this song{{else}}each of these songs{{end}}. It changed nothing. The other songs stay in the list, but the app refuses to approve any of them until you repair or replace {{if eq (len .) 1}}this record{{else}}these records{{end}}. Keep a copy of the database first. <a href="/jobs?state=held">Show songs on hold</a></p></div></div>{{end}}
 {{with .ReviewMatching}}<div class="callout" id="review-matching" role="status">{{template "icon" "info"}}<div><p><strong>Songs that automatic matching still checks: {{.}}.</strong> They are not in Review until their check ends. After an update of the app, waiting songs can be checked again. The limits of the services make this slow: 150 songs need about 8 to 30 minutes. Reload the page to see the number that is left.</p></div></div>{{end}}
 {{if or .ReviewWarned .OnlyWarnings}}<nav class="state-filter" aria-label="Songs by match">
   <a class="state-link" href="/review"{{if not .OnlyWarnings}} aria-current="true"{{end}}>All{{if not .OnlyWarnings}} <span class="count">{{.ReviewTotal}}</span>{{end}}</a>
@@ -28,6 +28,26 @@
 </nav>{{end}}
 {{end}}{{end}}
 
+{{define "unread-song"}}
+<section class="track-head" aria-labelledby="track-title"><div class="track-head-text">
+  <p class="track-state">{{template "status-icon" "held"}}On hold</p>
+  <h1 id="track-title">{{(track .Job).Title}}</h1>
+  <p class="path">{{.Job.Source}}</p>
+</div></section>
+<section class="panel approve-panel" aria-labelledby="unread-title">
+  {{if .Job.Damaged}}<h2 id="unread-title">The saved record of this song is damaged</h2>
+  <p>The app cannot read the record in its database, so it cannot show the values, the matches or the history of this song. You cannot approve the song here.</p>
+  <p>The app changed nothing in the record, and nothing in your music file. The other songs stay as they are, but the app refuses to approve any of them until you repair or replace this record: it must read every record to know which songs belong to the same release.</p>
+  <h3>What you can do</h3>
+  <p>Keep a copy of the database before you repair or replace the record.</p>
+  {{if .Job.CapacityHold}}<p>{{.Job.Message}}</p>{{end}}
+  {{else}}<h2 id="unread-title">The app keeps this song on hold</h2>
+  <p>{{.Job.Message}}</p>
+  <h3>What you can do</h3>
+  <p>Read the reason of the hold, and decide there. You cannot review the values of this song before that.</p>{{end}}
+  <div class="form-actions">{{if .Job.CapacityHold}}<a class="btn btn-secondary" href="/jobs/capacity-hold?id={{.Job.ID}}">Review capacity hold</a>{{end}}<a class="btn btn-secondary" href="/jobs?state=held">Show songs on hold</a><a class="btn btn-ghost" href="/review">Back to Review</a></div>
+</section>{{end}}
+
 {{define "review-row"}}{{$t := .Track}}
 <li class="song">
   <div class="song-name">
@@ -46,8 +66,6 @@
     {{- end}}{{end}}
     {{- if eq .MatchState "changed"}}
     <p class="song-why">{{template "matching-off-help"}}</p>
-    {{- else if eq .MatchState "refused"}}
-    <p class="song-why">You refused the match.</p>
     {{- else if and (eq .MatchState "kept") (ne .Reason "ready")}}
     <p class="song-why">Earlier match. No new search has replaced it yet.</p>
     {{- end}}
@@ -98,7 +116,7 @@
 <div class="callout callout-end">{{template "icon" "info"}}<p>This song is not waiting for review. <a href="{{jobURL .Job.ID}}">Open Songs</a> for its available actions.</p></div>
 {{end}}
 
-{{define "tags-prove-nothing"}}{{if .Selection}}The iTunes candidate and imported tags alone do not confirm identity.{{else}}Imported file tags and filenames alone do not confirm identity.{{end}}{{end}}
+{{define "tags-prove-nothing"}}{{if .Selection}}An iTunes match, file tags{{else}}File tags{{end}} and file names alone do not prove which recording this is.{{end}}
 
 {{define "approved-instrumental"}}{{if .Job.Approved}}{{template "instrumental-status" .Job}}
 <p class="track-links"><a href="/instrumental?id={{.Job.ID}}">Inspect or change instrumental status</a></p>{{end}}{{end}}
@@ -189,7 +207,7 @@ decide about a match, so this one comes before all others: it saves the draft, o
 {{if .Editor}}
 {{/* One form holds the fields, so a lookup, a candidate choice or opening the
 lyric files sends the current edits with it. Those buttons use formaction and skip approval checks. */}}
-<form method="post" action="/approve" class="approve" id="review-form" {{if .CanEditFieldPolicies}}data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}"{{end}}>
+<form method="post" action="/approve" class="approve" id="review-form" {{if .UnsavedInput}}data-unsaved {{end}}{{if .CanEditFieldPolicies}}data-policy-editor data-job="{{.Job.ID}}" data-revision="{{.Job.Revision}}" data-csrf="{{.CSRF}}"{{end}}>
   <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}">
   {{if .Job.CanLookup}}<input type="hidden" name="title_order" value="{{join .Settings.Priority "|"}}">{{end}}
   {{if .SearchFirst}}{{template "manual-match" .}}{{end}}
@@ -199,6 +217,7 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   <div class="tools">
   {{template "extra-values" .}}
   {{template "other-search" .}}
+  {{template "value-controls" .}}
   {{if .Job.CanLookup}}<details class="review-tools" {{if or .Error .Job.MusicBrainz .Job.AcoustID .Job.DraftTitle .Job.DraftITunesTitle .Job.DraftITunesArtist .Job.DraftResolution .Job.DraftArtistResolution}}open{{end}}>
     <summary>Check identifiers and original credits <span class="hint">MusicBrainz {{if .Job.MusicBrainz}}checked{{else}}not checked{{end}}, AcoustID {{if .Job.AcoustID}}checked{{else}}not checked{{end}}</span></summary>
     {{template "musicbrainz" .}}{{template "title-review" .}}{{template "itunes-title-review" .}}{{template "itunes-artist-review" .}}{{template "track-artist-review" .}}<p>Source order for titles and artists: {{join .Settings.Priority " → "}}. After changing the order or evidence, resolve the affected field again.</p>
@@ -231,10 +250,10 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
 <section class="panel" id="metadata" aria-labelledby="compare-title">
   <div class="panel-head">
     <h2 id="compare-title">What goes into the copy</h2>
-    <p>You see where each value comes from. A match changes nothing until you choose it. The copy needs all six values.</p>
+    <p>You see where each value comes from. A match changes no value by itself, and neither does your choice of a match. The copy needs all six values.</p>
   </div>
   {{- if and .SingersAdded (not .MissingSingers)}}
-  <div class="selection" role="status"><p>The missing singers are in the artist field now, as a draft. Nothing is approved. Compare the field with the recording, then approve.</p></div>
+  <div class="selection" id="singers-added" role="status"><p>The missing singers are in the artist field now, as a draft. Nothing is approved. Compare the field with the recording, then approve.</p></div>
   {{- end}}
   {{- with $sel}}
   {{$gap := gap .Millis $.Job.Duration}}{{if or $gap (lt .Listed .Total)}}<div class="selection" id="candidate-check">
@@ -291,10 +310,10 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   {{with .Job.DraftRecordingGenre}}<p>Saved unapproved MusicBrainz genre: {{.Genre.Name}}. Evidence: {{.Note}}. {{with $.Job.DraftGenreResolution}}Reviewed genre source: {{.Winner}}.{{end}}</p>{{end}}
   {{with .Job.DraftDate}}<p>Saved unapproved manual release date: {{range .Correction.Values}}<span class="value">{{.}}</span>{{end}}. Approval sets DATE to this value.</p><p>Evidence: <span class="value">{{.Correction.Note}}</span></p>{{end}}
   <div>
-    <p>When you approve, you confirm these points:</p>
+    <p>The app has no proof that the import of this file is complete. When you approve, you confirm these points:</p>
     <ul>
       <li>The import is complete, and no other program still writes this file.</li>
-      <li>It is the right recording and the right edition.</li>
+      <li>It is the right recording and the right edition.{{if not (or .EditionNamed .Job.RecordingIdentityDraft)}} The app did not check which edition your file is from.{{end}}</li>
       <li>The original credits and the track position are correct.</li>
     </ul>
   </div>
@@ -333,7 +352,6 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   {{- end}}{{end}}
   {{- if and .Job.Approved (not .Job.Fresh)}}
   <p class="hint">This approval carries forward saved metadata, artwork and manual corrections for the same recording and edition.</p>
-  {{- if .Identity}}<p class="hint" id="same-identity-help">If this file is a different recording or edition, <a href="#identity">record that</a> instead.</p>{{end}}
   {{- end}}
   {{- if and $other .Job.Release}}
   <p class="match-warning">{{template "icon" "warning"}}<span>This approval removes the song from release {{.Job.Release.ID}}: a different recording or edition is not assumed to be on the same release. Associate it again afterwards if it is.</span></p>
@@ -377,19 +395,22 @@ lyric files sends the current edits with it. Those buttons use formaction and sk
   {{if not .IdentifierConflict}}{{if or .Job.IdentifierTags .Job.OptionalTags .EvidenceNote}}{{template "identifiers" .}}{{else}}<input type="hidden" name="identifier_note" value="">{{end}}{{end}}
 </details>{{end}}
 
-{{define "other-search"}}{{if or .Job.CanLookup .CanEditFieldPolicies}}
-<details class="review-tools" {{if or .Error .MatchResult .Job.Lookup .Job.Selection .Job.SearchAttempt .Job.CollectionObservation .Job.RecordingSearch .Job.FingerprintRecordingIDs .Job.LRCLIBSearch .Job.QQMusicSearch (and .Job.CanLookup (not .SearchFirst) (not .HasMatch))}}open{{end}}>
-  <summary>{{if .Job.CanLookup}}Search for another recording <span class="hint">iTunes, MusicBrainz{{if not .Job.Approved}}, LRCLIB, QQ Music{{end}}</span>{{else}}Lock or exclude a value <span class="hint">for this song</span>{{end}}</summary>
-  {{if .Job.CanLookup}}
+{{define "other-search"}}{{if .Job.CanLookup}}
+<details class="review-tools" {{if or .Error .MatchResult .Job.Lookup .Job.Selection .Job.SearchAttempt .Job.CollectionObservation .Job.RecordingSearch .Job.FingerprintRecordingIDs .Job.LRCLIBSearch .Job.QQMusicSearch (and (not .SearchFirst) (not .HasMatch))}}open{{end}}>
+  <summary>Search for another recording <span class="hint">iTunes, MusicBrainz{{if not .Job.Approved}}, LRCLIB, QQ Music{{end}}</span></summary>
   {{if not .SearchFirst}}{{template "manual-match" .}}{{end}}
   {{if or .Job.Lookup .Job.Selection .Job.SearchAttempt .Job.CollectionObservation .Missing}}{{template "lookup" .}}{{else}}<details class="panel"><summary>iTunes candidates</summary>{{template "lookup" .}}</details>{{end}}
   {{if or .Job.RecordingSearch .Job.FingerprintRecordingIDs .Job.ImportedRecordingID .Job.AcoustID}}{{template "recording-search" .}}{{else}}<details class="panel"><summary>Discover MusicBrainz recordings</summary>{{template "recording-search" .}}</details>{{end}}
   {{if .Job.LRCLIBSearch}}{{template "lrclib-search" .}}{{else if not .Job.Approved}}<details class="panel"><summary>Search LRCLIB summaries</summary>{{template "lrclib-search" .}}</details>{{end}}
   {{if .Job.QQMusicSearch}}{{template "qqmusic-search" .}}{{else if not .Job.Approved}}<details class="panel"><summary>Search QQ Music candidates</summary>{{template "qqmusic-search" .}}</details>{{end}}
-  {{end}}
-  {{if .CanEditFieldPolicies}}<section class="panel" id="field-controls" aria-labelledby="field-controls-title">
-    <div class="panel-head"><h2 id="field-controls-title">Lock a value, or keep it out of the search</h2>{{template "field-policy-help" .}}</div>
+</details>{{end}}{{end}}
+
+{{define "value-controls"}}{{if .CanEditFieldPolicies}}
+<details class="review-tools" id="field-controls">
+  <summary id="field-controls-title">Lock a value, or keep it out of the search <span class="hint">{{.ControlsSet}}</span></summary>
+  <section class="panel" aria-labelledby="field-controls-title">
+    <div class="panel-head">{{template "field-policy-help" .}}</div>
     {{range .Fields}}<div class="policy-row"><span>{{.Label}}</span>{{template "field-policy-controls" .}}</div>{{end}}
     {{template "other-field-policies" .}}
-  </section>{{end}}
+  </section>
 </details>{{end}}{{end}}

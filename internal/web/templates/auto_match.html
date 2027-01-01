@@ -19,18 +19,20 @@
 
 {{define "why"}}{{$why := .Why}}{{$song := .AutoMatch.Song}}{{$decide := and $song .Job.CanLookup}}{{$again := and .AutoMatch.Stopped .Job.CanLookup}}
 <section class="panel why" aria-labelledby="auto-match-outcome">
-  <div class="reason reason-{{$why.Name}}"><span class="node">{{template "sign" $why.Sign}}</span><div><h2 id="auto-match-outcome">{{$why.Headline}}</h2>{{with $why.Text}}<p>{{.}}</p>{{end}}</div></div>
+  <div class="reason reason-{{$why.Name}}"{{if and .CandidateAction (not .Error)}} id="candidate-result"{{end}}><span class="node">{{template "sign" $why.Sign}}</span><div><h2 id="auto-match-outcome">{{$why.Headline}}</h2>{{with $why.Text}}<p>{{.}}</p>{{end}}</div></div>
   <div class="trunk">
+  {{with $why.Chosen}}<p>{{.}}</p>{{end}}
+  {{if .HasChoice}}<p><a href="#metadata">Compare the values</a>{{with .Job.RecordingObservation}}{{if not .IdentityDraft}}, or <a href="#recording-observation">review the identity of the MusicBrainz match</a>{{end}}{{end}}.</p>{{end}}
   {{if .AutoMatchUnavailable}}<p role="alert">Cannot read automatic matching results for this song.</p>{{else}}{{with .AutoMatch}}
   {{if and .EarlierContent (not .Changed)}}<p role="status">Automatic matching is off. The earlier search is saved for the earlier file content. {{template "matching-off-help"}}</p>{{end}}
   {{if and .Changed (ne $why.Name "content")}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The file has other content than this match knew.</strong> The match is no proof for the present file. It stays here only until a new search succeeds.</span></p>{{end}}
   {{if .Failed}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The last search failed.</strong> {{.Failed}} {{if not .Changed}}The earlier match and its warnings stay until a new search succeeds.{{end}}{{if not (or .Stopped $.AutoMatchOff)}} The search runs again by itself.{{end}}</span></p>
   {{else if and .Kept (not .Changed)}}<p>{{.Kept}} The earlier match and its warnings stay until a new search succeeds.</p>{{end}}
-  {{if .Waiting}}<p role="status">A search for this song waits or runs now. <a href="/review?id={{$.Job.ID}}">Load this page again</a> to see its result.</p>{{end}}
+  {{if .Waiting}}<p role="status">{{if ne $why.Name "waiting"}}A search for this song waits or runs now. {{end}}<a href="/review?id={{$.Job.ID}}">Load this page again</a> to see its result.</p>{{end}}
   {{if ne $why.Name "differs"}}{{with $.MatchWarning}}<p class="match-warning">{{template "icon" "warning"}}<span><strong>The match has another {{.}} than the file.</strong> It can be another song, singer or version. It can also be another spelling or a wrong tag. Compare the values before you approve.</span></p>{{end}}{{end}}
   {{if and $.MatchRefused $decide}}{{if $.FileIdentifiers}}<p>The tags of the file already had these identifiers: {{join $.FileIdentifiers ", "}}. They do not come from the match, so the refusal keeps them in the saved record.{{if $.NamesRefused}} <strong>The recording identifier names the recording that you refused.</strong>{{end}} The copy gets an identifier only when you choose <a href="#identifiers">Verify and embed</a> for it.</p>{{else}}<p>The file has no MusicBrainz identifiers for the release or the recording, and a match adds none.</p>{{end}}{{end}}
   {{with $why.Also}}<p>{{.}}</p>{{end}}
-  {{if and .Summary (not $.MatchRefused) (not .Changed)}}<p>{{.Summary}}</p>{{end}}
+  {{if and (not $.MatchRefused) (not .Changed)}}{{with $.SearchSummary}}<p>{{.}}</p>{{end}}{{end}}
   {{if .Earlier}}<p>The candidates below come from an earlier search of this file. They stay until a new search finishes.</p>{{end}}
   {{if and $.AutoMatchOff .Status (or .Changed (not .EarlierContent))}}<p>Automatic matching is off. {{if not .Changed}}This is the saved result of the last search. {{end}}{{template "matching-off-help"}}</p>{{end}}
   {{end}}{{end}}
@@ -47,7 +49,7 @@
   {{if .AutoMatch.Stopped}}{{template "services" .}}{{end}}
   {{if $again}}<div class="limb"><h3>What you can do</h3><div class="choices">
     {{/* A match of a file with new content is no proof, so the page must name the next step. */}}
-    <div class="choice"><h4>Search again</h4><p id="search-again-help">Automatic matching made three attempts and stopped. If the file has new content, <a href="/">scan the source folder in Overview</a>: the search then starts by itself. Otherwise search again here, or <a href="#manual-match">match by hand</a>. The app saves your draft first.</p>
+    <div class="choice"><h4>Search again</h4><p id="search-again-help">Automatic matching made three attempts and stopped. If the file has new content, <a href="/">scan the source folder in Overview</a>: the search then starts by itself. Otherwise search again here{{if not .AutoChoices}}, or <a href="#manual-match">match by hand</a>{{end}}. The app saves your draft first.</p>
     <button class="btn btn-sm btn-primary" type="submit" form="review-form" name="match_decision" value="again:" formaction="/review/match" formnovalidate aria-describedby="search-again-help">Search again</button></div>
     {{if not $song}}<div class="choice"><h4>Work without a match</h4><p>Check the values from the file below. Approve them when they are correct.</p><a class="btn btn-sm btn-secondary" href="#metadata">Check the values</a></div>
     <div class="choice"><h4>Leave it for later</h4><p>Nothing changes. The song stays in Review.</p>{{template "skip-song" .Job}}</div>{{end}}
@@ -62,13 +64,14 @@
 
 {{define "match-decision"}}{{$song := .AutoMatch.Song}}<div class="limb">
   {{if .MatchRefused}}<h3>Is it the right recording after all?</h3>
-  <p>No value changed. <a href="#manual-match">Search with other words</a>, <a href="#metadata">enter the values by hand</a>, or take the refusal back.</p>
+  <p>{{if .AutoChoices}}Compare the other candidates below, or take the refusal back.{{else}}<a href="#manual-match">Search with other words</a>, <a href="#metadata">enter the values by hand</a>, or take the refusal back.{{end}}</p>
   <div class="form-actions"><button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="match_decision" value="accept:{{$song.ID}}" formaction="/review/match" formnovalidate>Take the refusal back</button>{{template "skip-song" .Job}}</div>
   {{else}}<h3>Listen to the file. What do you hear?</h3>
   <p id="match-decision-help">Approve publishes the <a href="#metadata">values below</a>. They come from the file and from your edits, not from this match.</p>
   <div class="choices">
     {{with .MissingSingers}}<div class="choice"><h4>All singers of the match</h4><p>The app adds the missing singer{{if gt (len .) 1}}s{{end}} to the artist field, as a draft. It approves nothing.</p>
     <button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="match_decision" value="singers:{{$song.ID}}" formaction="/review/match" formnovalidate aria-describedby="match-decision-help">Add {{join . ", "}} to the artist field</button></div>{{end}}
+    <div class="choice"><h4>The right recording</h4><p>{{if .MissingSingers}}The artist field stays without the missing singer{{if gt (len .MissingSingers) 1}}s{{end}}.{{else if .MatchWarning}}The difference can be another spelling or a wrong tag.{{end}} Nothing changes, and nothing is approved. Compare the values next.</p><a class="btn btn-sm btn-secondary" href="#metadata">Compare the values</a></div>
     <div class="choice"><h4>Another recording</h4><p>{{if .MatchWarning}}Its warning goes away, and no value changes.{{else}}No value changes.{{end}} Automatic approval does not approve this song while the refusal stays.</p>
     <button class="btn btn-sm btn-secondary" type="submit" form="review-form" name="match_decision" value="refuse:{{$song.ID}}" formaction="/review/match" formnovalidate aria-describedby="match-decision-help">Refuse this match</button></div>
     <div class="choice"><h4>I am not sure</h4><p>Nothing is approved. The song stays in Review.</p>{{template "skip-song" .Job}}</div>
@@ -90,7 +93,7 @@
   <h3>Which one is it? Candidates ({{len .AutoChoices}})</h3>
   {{if ne .Why.Name "choose"}}<p>{{.FileLine}}</p>{{end}}
   {{with .Job}}{{if and .Selection .RecordingObservation}}<p>One iTunes candidate and one MusicBrainz candidate are chosen. <a href="#chosen-candidates">See what the approval uses</a>.</p>{{end}}{{end}}
-  <p class="hint" id="auto-choice-help">The nearest length to the file comes first. For a live file, live versions come before the others. The order proves nothing: listen, or compare the album. <strong>Use this</strong> saves the values and the identity note, opens the list of the candidate and clears choices from another list. It approves nothing.</p>
+  <p class="hint" id="auto-choice-help">The nearest length to the file comes first. For a live file, live versions come before the others. The order proves nothing: listen, or compare the album. <strong>Use this</strong> saves the values and the identity note, opens the list of the candidate and clears choices from another list. It changes no value and approves nothing.</p>
   <ol class="candidates" role="list">{{range $first}}{{template "auto-choice" (autoChoice $ .)}}{{end}}</ol>
   {{if $more}}<details class="more"{{if .FailedCandidate}} open{{end}}><summary>Show {{len $more}} more</summary><ol class="candidates" role="list">{{range $more}}{{template "auto-choice" (autoChoice $ .)}}{{end}}</ol></details>{{end}}
 </div>
@@ -119,7 +122,7 @@ corrections; it approves nothing and changes no file. */}}
   <div class="form-actions"><a class="btn btn-sm btn-secondary" href="#approval">Go to the approval</a></div>
 </div>{{end}}
 <div class="limb"><h3 id="identity-title">{{if .Job.WrongMatch}}Record the right recording or edition{{else}}It is another recording or edition{{end}}</h3>
-  <form method="post" action="/review/identity" class="approve-form">
+  <form method="post" action="/review/identity" class="approve-form"{{if .IdentityNote}} data-unsaved{{end}}>
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Job.ID}}"><input type="hidden" name="revision" value="{{.Job.Revision}}"><input type="hidden" name="decision" value="different">
     {{- if .Corrections}}
     <fieldset aria-describedby="carry-help">
@@ -183,4 +186,4 @@ corrections; it approves nothing and changes no file. */}}
   <thead><tr><th scope="col">Field</th><th scope="col">File</th><th scope="col">Match</th><th scope="col">Result</th></tr></thead>
   <tbody>{{range .Fields}}<tr{{if or (eq .State "differs") .Kind .Note}} class="is-different"{{end}}><th scope="row">{{.Name}}</th><td class="value" data-label="File">{{or .File "Missing"}}</td><td class="value" data-label="Match">{{or .Match "Not listed"}}{{with .Other}}<span class="match-other">{{.}}</span>{{end}}</td><td class="match-state" data-label="Result">{{if eq .State "same"}}Same{{else if eq .State "similar"}}Similar{{else if eq .State "differs"}}Different{{else}}Not compared{{end}}{{with .Kind}}<span class="match-note">{{.}}</span>{{end}}{{with .Note}}<span class="match-note">{{.}}</span>{{end}}</td></tr>{{end}}</tbody></table>
 {{with .Partial}}<p>MusicBrainz did not answer for the recording itself: {{.}} The names above come from the release in the tags of the file. Other spellings of the artist and other albums were not compared.</p>{{end}}
-<p class="hint"><a href="https://musicbrainz.org/recording/{{.ID}}" rel="noreferrer">See the recording in MusicBrainz</a>. The edition is not verified.</p>{{end}}
+<p class="hint"><a href="https://musicbrainz.org/recording/{{.ID}}" rel="noreferrer">{{if .Partial}}See the recording in MusicBrainz{{else}}MusicBrainz has this recording{{end}}</a>. The app did not check which edition your file is from.</p>{{end}}

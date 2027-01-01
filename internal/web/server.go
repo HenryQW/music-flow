@@ -409,6 +409,8 @@ type Page struct {
 	LinkTargets flow.LinkTargetPage
 	Target      flow.Job
 	DamagedRows []jobRow
+	// BlockingRecords are the damaged records that make the app refuse an approval.
+	BlockingRecords []flow.LinkTarget
 	// Identity compares the saved approval with a changed source; Corrections
 	// are the saved manual corrections that can carry to a different identity,
 	// and Carry the ones selected in a rejected request.
@@ -462,10 +464,10 @@ type Page struct {
 }
 
 func optionalWarning(message string) string {
-	const old = "Provider and language checks have not run."
-	const current = "This warning does not establish provider or language eligibility."
-	if strings.HasPrefix(message, "No optional fields are missing. "+old) || strings.HasPrefix(message, "Optional fields missing: ") && strings.Contains(message, ". "+old) {
-		return strings.Replace(message, old, current, 1)
+	for _, saved := range []string{"Provider and language checks have not run.", "This warning does not establish provider or language eligibility."} {
+		if strings.HasPrefix(message, "No optional fields are missing. "+saved) || strings.HasPrefix(message, "Optional fields missing: ") && strings.Contains(message, ". "+saved) {
+			return strings.Replace(message, saved, "This note does not say if a service or a language is suitable for this song.", 1)
+		}
 	}
 	return message
 }
@@ -1034,6 +1036,9 @@ func (s *Server) jobPageFiltered(ctx context.Context, csrf string, at int64, fil
 	next, matching, counts, e := s.store.VisitSongs(ctx, at, filter, func(j flow.Job, stage, matchState, state, reason string) {
 		row := compactJob(j, settings.Profile)
 		row.MatchState, row.State, row.Reason = matchState, state, reason
+		if reason == flow.ReasonManual && (matchState == "matched" || matchState == "kept") && len(j.RefusedRecordings()) > 0 {
+			row.MatchState = "refused"
+		}
 		if row.State == "active" && stage != "" {
 			row.Message = stage
 		}
@@ -1529,6 +1534,12 @@ func submitted(r *http.Request) map[string]string {
 // the kept candidates name their own storefront separately.
 func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 	j := p.Job
+	if j.State == "review" {
+		var err error
+		if p.BlockingRecords, err = s.store.DamagedRecords(); err != nil {
+			log.Printf("read damaged records: %v", err) // The approval itself refuses.
+		}
+	}
 	if j.State == "review" && j.Approved == nil && j.Pending == nil {
 		var err error
 		p.AutoMatch, err = s.store.AutoMatchStatus(j.ID)
@@ -1754,6 +1765,7 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 			row := jobRow{
 				ID: item.ID, State: "review", Reason: item.Reason, Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
 				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album}, MatchDiffers: item.MatchDiffers,
+				SearchCandidates: item.SearchCandidates, Choice: item.Choice,
 			}
 			if item.Message != nil {
 				row.Message = *item.Message
@@ -1777,9 +1789,13 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		if e != nil {
 			if errors.Is(e, sql.ErrNoRows) {
 				http.NotFound(w, r)
-			} else {
-				http.Error(w, "Cannot read review job or album conversion history.", http.StatusInternalServerError)
+				return
 			}
+			if p.Job, e = s.store.ListedSong(n); e == nil && (p.Job.Damaged || p.Job.CapacityHold) {
+				s.render(w, p, http.StatusInternalServerError, "")
+				return
+			}
+			http.Error(w, "The app cannot read this song or the history of its album conversions. It changed nothing. The service log can name the cause.", http.StatusInternalServerError)
 			return
 		}
 		var previewDraft map[string]string
@@ -1893,7 +1909,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		e = s.store.Approve(n, rev, m, p.Note, !j.Fresh(), p.KeepEvidence, p.KeepFingerprint, p.ImportComplete, profile)
 	}
 	if e != nil {
-		p.Error = e.Error()
+		p.Error = approvalRefusal(e)
 		if notes := r.PostForm["initial_note"]; len(notes) == 1 {
 			if len(r.PostForm["id"]) == 1 && len(r.PostForm["revision"]) == 1 && revErr == nil && rev == j.Revision && len(r.PostForm["initial_source"]) == 1 && r.PostForm.Get("initial_source") == j.SourceHash {
 				p.InitialNote = notes[0]
@@ -2167,7 +2183,7 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, "review field note is repeated", http.StatusBadRequest)
 		return
 	}
-	s.reviewStep(w, r, csrf, "/review?id=%d#metadata", func(n int64, rev int, draft map[string]string) error {
+	s.reviewStep(w, r, csrf, "/review?id=%d#auto-match-outcome", func(n int64, rev int, draft map[string]string) error {
 		track, e := strconv.ParseInt(r.PostForm.Get("candidate"), 10, 64)
 		if e != nil || track < 1 {
 			return errors.New("choose one of the listed candidates")
@@ -2186,7 +2202,7 @@ func recordingCandidate(r *http.Request) bool {
 // useAutoCandidate takes one candidate of the automatic search.
 func (s *Server) useAutoCandidate(w http.ResponseWriter, r *http.Request, csrf string) {
 	key := r.PostForm.Get("auto_candidate")
-	s.reviewRevisionStep(w, r, csrf, "/review?id=%d#metadata", func(id int64, rev int, draft map[string]string) (int, error) {
+	s.reviewRevisionStep(w, r, csrf, "/review?id=%d#auto-match-outcome", func(id int64, rev int, draft map[string]string) (int, error) {
 		if err := recordingObservationFields(r, "auto_candidate"); err != nil {
 			return rev, err
 		}
@@ -2200,7 +2216,7 @@ func (s *Server) decideMatch(w http.ResponseWriter, r *http.Request, csrf string
 	action, recording, _ := strings.Cut(r.PostForm.Get("match_decision"), ":")
 	next := "/review?id=%d#auto-match-outcome"
 	if action == "singers" {
-		next = "/review?id=%d&added=singers#metadata"
+		next = "/review?id=%d&added=singers#singers-added"
 	}
 	s.reviewStep(w, r, csrf, next, func(id int64, rev int, draft map[string]string) error {
 		if err := recordingObservationFields(r, "match_decision"); err != nil {
@@ -2487,6 +2503,9 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			}
 			if recordingObservationRequest(r.URL.Path) || recordingCandidate(r) {
 				p.Notice = "Recording observation action saved UNAPPROVED. No identity, metadata, files or queue changed. Other form choices remain unsaved below."
+			}
+			if recordingCandidate(r) {
+				p.Notice = "Your MusicBrainz choice is saved. Nothing is approved, and no value, file or queue changed. Other text that you entered on this page is not saved yet."
 			}
 			if r.URL.Path == "/review/recordings/artists" || r.URL.Path == "/review/artists/resolve" {
 				p.Notice = "Artist decision saved UNAPPROVED. Review the exact saved proposal and current order before separate final approval. Other pending inputs remain unsaved."

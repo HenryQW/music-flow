@@ -33,8 +33,8 @@ func (s *Store) ReviewJob(id int64) (Job, error) {
 	if err = tx.QueryRow("SELECT body, CASE WHEN octet_length(source)<=? THEN source END FROM jobs WHERE id=?", MaxInitialRecordBytes, id).Scan(&body, &source); err != nil {
 		return Job{}, err
 	}
-	var j Job
-	if err = unmarshalJob([]byte(body), &j); err != nil {
+	j, err := decodeJob(id, body)
+	if err != nil {
 		return Job{}, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -62,8 +62,8 @@ func autoMatchFinished(status string) bool {
 	return status == "matched" || status == "exhausted" || status == "kept"
 }
 
-// listedMatch is a saved search result as a Review list reads it. body is the
-// result of a match that can be an earlier one.
+// listedMatch is a saved search result as a Review list reads it. body is a
+// result that finished.
 type listedMatch struct {
 	token, status, witness, inputs sql.NullString
 	stopped                        sql.NullBool
@@ -73,9 +73,19 @@ type listedMatch struct {
 // listedMatchBody and listedMatchStatus read a listedMatch where p is the
 // projection. An earlier match stays readable after its inputs changed.
 const (
-	listedMatchBody   = `CASE WHEN a.status='kept' OR (a.status='matched' AND p.token IS NOT a.token) THEN a.body END`
+	listedMatchBody   = `CASE WHEN a.status IN ('exhausted','matched','kept') THEN a.body END`
 	listedMatchStatus = `CASE WHEN p.eligible=1 AND (p.token=a.token OR a.status IN ('exhausted','matched','kept')) THEN a.status END`
 )
+
+// listedCandidates names the candidates of a saved result for a list, without the
+// searches and without the job. AutoMatchChoices describes the same ones.
+func listedCandidates(body []byte) []string {
+	var saved struct{ Candidates []string }
+	if len(body) == 0 || json.Unmarshal(body, &saved) != nil {
+		return nil
+	}
+	return saved.Candidates
+}
 
 // matchState is the state of a saved result in the Review list, by the rules of
 // AutoMatchStatus. A match whose file has another state now stays, but it waits
@@ -227,13 +237,24 @@ func (s *Store) installReviewWarnings(batch []unreadMatch) error {
 type ReviewListItem struct {
 	ID                            int64
 	Source, Title, Artists, Album string
-	MatchState                    string   `json:"-"`
-	MatchDiffers                  string   `json:"-"` // what the match has other than the file, see AutoMatchSong.Warnings
-	SavedInitial                  bool     `json:",omitempty"`
-	Refused                       []string `json:",omitempty"` // the recordings that a person refused as the match
-	Message                       *string  `json:",omitempty"`
-	Damaged                       bool     `json:"-"`
-	Reason                        string   `json:"-"`
+	MatchState                    string       `json:"-"`
+	MatchDiffers                  string       `json:"-"` // what the match has other than the file, see AutoMatchSong.Warnings
+	SavedInitial                  bool         `json:",omitempty"`
+	Refused                       []string     `json:",omitempty"` // the recordings that a person refused as the match
+	Message                       *string      `json:",omitempty"`
+	Damaged                       bool         `json:"-"`
+	Reason                        string       `json:"-"`
+	SearchCandidates              []string     `json:"-"`
+	Choice                        ReviewChoice `json:",omitzero"`
+}
+
+// ReviewChoice says which candidates a person chose, and if the identity of the
+// MusicBrainz one is reviewed. The approval uses it only then.
+type ReviewChoice struct{ ITunes, MusicBrainz, Identity bool }
+
+func (j Job) ReviewChoice() ReviewChoice {
+	o := j.RecordingObservation()
+	return ReviewChoice{ITunes: j.Selection() != nil, MusicBrainz: o != nil, Identity: o != nil && o.IdentityDraft != nil}
 }
 
 func (item ReviewListItem) reason() string {
@@ -266,8 +287,17 @@ func (j Job) ReviewMessage(compact bool) string {
 
 const changedSourceShown = "The source file changed after you approved this song. If it is still the same recording and edition, confirm that, and the saved values go with it. If it is a different recording or edition, record that, and choose which of your saved corrections to keep. The published copy stays unchanged until you approve a replacement and the app has checked it."
 
+// ReviewNotice is the saved message without the sentences that the page of the song
+// says itself: at its headline, or beside the decision.
 func (j Job) ReviewNotice() string {
-	return strings.TrimSpace(strings.TrimPrefix(j.ReviewMessage(false), importReviewMessage))
+	notice := strings.TrimPrefix(j.ReviewMessage(false), importReviewMessage)
+	if j.RecordingObservation() != nil {
+		notice = strings.TrimPrefix(notice, recordingChosenMessage)
+	}
+	if j.SourceChanged() && !j.Fresh() && !j.WrongMatch {
+		notice = strings.TrimPrefix(notice, changedSourceShown)
+	}
+	return strings.TrimSpace(notice)
 }
 
 func (j Job) reviewResult(compact bool) string {
@@ -311,7 +341,7 @@ func reviewListItem(j *Job) ReviewListItem {
 		ID: j.ID, SavedInitial: j.HasSavedInitialReview(), Source: j.Source, Title: strings.Join(m.Tags["TITLE"], " / "),
 		Artists: strings.Join(m.Tags["ARTIST"], ", "), Album: strings.Join(m.Tags["ALBUM"], " / "),
 	}
-	item.Refused = j.RefusedRecordings()
+	item.Refused, item.Choice = j.RefusedRecordings(), j.ReviewChoice()
 	if message := j.ReviewMessage(true); message != "" {
 		item.Message = &message
 	}
@@ -523,7 +553,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 	}
 	var changed []entry
 	damaged := 0
-	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job), CASE WHEN a.status IN ('matched','kept') THEN a.body END, ` + savedMatchInputs + ` FROM jobs j JOIN review_list r ON r.job=j.id
+	rows, err := tx.Query(`SELECT r.job, j.body, a.token, a.status, a.stopped, j.source, a.witness, EXISTS(SELECT 1 FROM edition_capacity_holds h WHERE h.job=r.job), ` + listedMatchBody + `, ` + savedMatchInputs + ` FROM jobs j JOIN review_list r ON r.job=j.id
  LEFT JOIN auto_match_results a ON a.job=r.job WHERE r.waiting IS NULL ORDER BY r.job DESC`)
 	if err != nil {
 		return 0, 0, 0, 0, err
@@ -569,7 +599,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 		if (at == 0 || id <= at) && len(changed) <= 100 {
 			item := reviewListItem(&j)
 			if autoMatchEligible(j) && j.Source == source {
-				item.MatchState = s.matchState(&j, enabled, source, m)
+				item.MatchState, item.SearchCandidates = s.matchState(&j, enabled, source, m), listedCandidates(m.body)
 			}
 			compared(&item, w)
 			changed = append(changed, entry{id, &item})
@@ -679,7 +709,7 @@ func (s *Store) VisitReviewWarnings(at int64, only bool, visit func(ReviewListIt
 				return 0, 0, 0, 0, err
 			}
 		}
-		item.MatchState = s.matchState(j, enabled, source, m)
+		item.MatchState, item.SearchCandidates = s.matchState(j, enabled, source, m), listedCandidates(m.body)
 		if found, ok := unread[e.id]; ok {
 			w = found
 		}

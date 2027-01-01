@@ -37,6 +37,7 @@ type Job struct {
 	reservedFrom                                               string                 // Exact row bytes from which this attempt was reserved.
 	CapacityHold                                               bool                   `json:"-"` // Display only; the saved body remains authoritative.
 	Damaged                                                    bool                   `json:"-"`
+	SearchCandidates                                           []string               `json:"-"` // Display only, in a list: see listedCandidates.
 	ID                                                         int64
 	Revision                                                   int
 	Source, SourceHash, State, Message, Warning, PublishedStem string
@@ -1506,6 +1507,20 @@ func reviewGroup(j Job, release int64, folder string) bool {
 		release == 0 && folder != "" && j.Release == nil && filepath.Dir(j.Source) == folder
 }
 
+// UnreadableRecordError names the saved record that stops an action, because the
+// action must know the release of every song.
+type UnreadableRecordError struct {
+	ID     int64
+	Source string
+	Err    error
+}
+
+func (e *UnreadableRecordError) Error() string {
+	return fmt.Sprintf("job %d source %q: %v", e.ID, e.Source, e.Err)
+}
+
+func (e *UnreadableRecordError) Unwrap() error { return e.Err }
+
 type reviewJobBody struct {
 	hash   [sha256.Size]byte
 	source string
@@ -1539,14 +1554,14 @@ func listWithGroupBodiesQuery(q interface {
 		}
 		var j Job
 		if err := unmarshalJob([]byte(b), &j); err != nil {
-			return nil, nil, fmt.Errorf("job %d source %q: %w", id, source, err)
+			return nil, nil, &UnreadableRecordError{id, source, err}
 		}
 		// Keep scanning this same snapshot for List decode errors before returning
 		// the first membership error, without retaining unrelated raw bodies.
 		j, err := reviewJob(id, source, b, j, release, slices.Contains(affected, id))
 		if err != nil {
 			if membershipErr == nil {
-				membershipErr = fmt.Errorf("job %d source %q: %w", id, source, err)
+				membershipErr = &UnreadableRecordError{id, source, err}
 			}
 			continue
 		}
@@ -1602,11 +1617,11 @@ func checkGroupBodies(tx *sql.Tx, expected map[int64]reviewJobBody, release int6
 		}
 		var j Job
 		if err := unmarshalJob([]byte(body), &j); err != nil {
-			return fmt.Errorf("job %d source %q: %w", id, source, err)
+			return &UnreadableRecordError{id, source, err}
 		}
 		j, err = reviewJob(id, source, body, j, release, false)
 		if err != nil {
-			return fmt.Errorf("job %d source %q: %w", id, source, err)
+			return &UnreadableRecordError{id, source, err}
 		}
 		if reviewGroup(j, release, folder) || includeFolder && reviewGroup(j, 0, folder) {
 			return errors.New("a track changed during review; reload and try again")
@@ -1709,6 +1724,31 @@ func (s *Store) LinkTargets(ctx context.Context, job Job, text string, at int64)
 	return page, tx.Commit()
 }
 
+// DamagedRecords names up to 100 songs, in any state and also on hold, whose saved
+// record does not decode. Approve refuses every song while there is one. It names
+// none while another writer holds the database.
+func (s *Store) DamagedRecords() (damaged []LinkTarget, err error) {
+	if busy, err := s.refreshReviewList(); err != nil || busy {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT id, source, body FROM jobs WHERE id IN (SELECT job FROM review_list WHERE waiting IS NULL) ORDER BY id DESC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for len(damaged) < 100 && rows.Next() {
+		var id int64
+		var source, body string
+		if err = rows.Scan(&id, &source, &body); err != nil {
+			return nil, err
+		}
+		if _, err := decodeJob(id, body); err != nil {
+			damaged = append(damaged, LinkTarget{ID: id, Source: source})
+		}
+	}
+	return damaged, rows.Err()
+}
+
 // VisitJobs decodes complete saved jobs in List order without retaining them.
 // It supplies a separate live stage only for the matching active attempt.
 // The locked visitor must not call Store methods or retain jobs. A later decode
@@ -1749,7 +1789,7 @@ func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) 
 // list. Hold s.mu.
 func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, showDamaged bool, visit func(Job, string, string)) (int64, error) {
 	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness,
- CASE WHEN COALESCE(policy.enabled,0)=0 THEN ` + savedMatchInputs + ` END
+ CASE WHEN COALESCE(policy.enabled,0)=0 THEN ` + savedMatchInputs + ` END, ` + listedMatchBody + `
  FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
  LEFT JOIN auto_match_policy policy ON policy.id=1
  LEFT JOIN auto_match_results a ON a.job=j.id`
@@ -1782,7 +1822,8 @@ func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, sh
 		var token, status, witness, inputs sql.NullString
 		var source string
 		var stopped sql.NullBool
-		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness, &inputs); e != nil {
+		var match []byte
+		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness, &inputs, &match); e != nil {
 			return 0, e
 		}
 		if hold.Valid && !holdIntact(b, hold, cause) {
@@ -1817,6 +1858,7 @@ func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, sh
 			if token.Valid && j.ID == id && j.Source == source && savedMatchFits(j, enabled, token.String, status.String, inputs.String) {
 				if s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 					matchState = autoMatchActionState(status.String, stopped.Bool)
+					j.SearchCandidates = listedCandidates(match)
 				} else {
 					matchState = ""
 				}
