@@ -130,7 +130,7 @@ func TestPageSaysWhyTheSongWaits(t *testing.T) {
 		{"The search was interrupted", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "retry"}; p.AutoMatchOff = true }},
 		{"The search will run again by itself", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "retry"} }},
 		{"The search waits or runs now", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "pending", Waiting: true} }},
-		{"You chose an iTunes match. It changes no value.", "The search found no match.", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "exhausted"}; chooseITunes(p) }},
+		{"You chose an iTunes match. It changes no value.", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "exhausted"}; chooseITunes(p) }},
 		{"You chose a MusicBrainz match. The approval does not use it.", "", func(p *Page) { chooseMusicBrainz(p, false) }},
 		{"You chose a MusicBrainz match and reviewed its identity.", "", func(p *Page) { chooseMusicBrainz(p, true) }},
 		{"You chose an iTunes match and a MusicBrainz match.", "", func(p *Page) { chooseITunes(p); chooseMusicBrainz(p, false) }},
@@ -280,15 +280,16 @@ func TestListsSayWhatThePageOfTheSongSays(t *testing.T) {
 		choose func(*flow.Job)
 		page   string // the headline
 		list   string // the whole sentence of the row
+		button string
 	}{
-		{"none", many(0), nil, "The search found no match", "The search found no match. Match it by hand."},
-		{"one", many(1), nil, "One match is possible. Is it your file?", "One match is possible. Is it your file?"},
-		{"many", many(24), nil, "24 matches are possible. Which one is your file?", "24 matches are possible. Which one is your file?"},
-		{"a match", matched(1), nil, "A match was found, without a warning", "The match agrees with the file. It waits for your approval."},
-		{"many beside a match", matched(3), nil, "3 matches are possible. Which one is your file?", "The match agrees with the file. 3 matches are possible. Which one is your file?"},
-		{"iTunes chosen of many", many(24), iTunes, "You chose an iTunes match. It changes no value.", "You chose an iTunes match. It changes no value."},
-		{"iTunes chosen beside a match", matched(1), iTunes, "You chose an iTunes match. It changes no value.", "You chose an iTunes match. It changes no value."},
-		{"MusicBrainz chosen", many(24), func(*flow.Job) {}, "You chose a MusicBrainz match. The approval does not use it.", "You chose a MusicBrainz match. The approval does not use it."},
+		{"none", many(0), nil, "The search found no match", "The search found no match. Match it by hand.", "Match by hand"},
+		{"one", many(1), nil, "One match is possible. Is it your file?", "One match is possible. Is it your file?", "Choose a match"},
+		{"many", many(24), nil, "24 matches are possible. Which one is your file?", "24 matches are possible. Which one is your file?", "Choose a match"},
+		{"a match", matched(1), nil, "A match was found, without a warning", "The match agrees with the file. It waits for your approval.", "Review"},
+		{"many beside a match", matched(3), nil, "3 matches are possible. Which one is your file?", "The match agrees with the file. 3 matches are possible. Which one is your file?", "Choose a match"},
+		{"iTunes chosen of many", many(24), iTunes, "You chose an iTunes match. It changes no value.", "You chose an iTunes match. It changes no value.", "Check your choice"},
+		{"iTunes chosen beside a match", matched(1), iTunes, "You chose an iTunes match. It changes no value.", "You chose an iTunes match. It changes no value.", "Check your choice"},
+		{"MusicBrainz chosen", many(24), func(*flow.Job) {}, "You chose a MusicBrainz match. The approval does not use it.", "You chose a MusicBrainz match. The approval does not use it.", "Check your choice"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := recordingIdentityWebFixture(t)
@@ -307,6 +308,9 @@ func TestListsSayWhatThePageOfTheSongSays(t *testing.T) {
 				page := f.request("GET", path, "", "").Body.String()
 				if got := between(page, `<p class="song-why">`, `</p>`); got != c.list {
 					t.Errorf("%s says %q", path, got)
+				}
+				if got := between(page, `-review" href="/review?id=1`, `<`); !strings.HasSuffix(got, ">"+c.button) {
+					t.Errorf("%s has the button %q", path, got)
 				}
 			}
 		})

@@ -184,6 +184,34 @@ func (r jobRow) Dots() (dots [5]string) {
 	return dots
 }
 
+// Open says what the page of the song asks for, and names the part of the page that
+// opens. It follows the sentence of Why.
+func (r jobRow) Open() opens {
+	waits, _ := r.candidates().headline()
+	switch {
+	case r.SavedInitial:
+		return opens{"Review individually", ""}
+	case r.Reason == flow.ReasonDiffers:
+		return opens{"Check the difference", "auto-match-outcome"}
+	case r.Reason == flow.ReasonStopped, r.MatchState == "interrupted":
+		return opens{"Check the stopped search", "auto-match-outcome"}
+	case waits == "chosen":
+		return opens{"Check your choice", "auto-match-outcome"}
+	case waits == "choose":
+		return opens{"Choose a match", "match"}
+	case waits == "none":
+		return opens{"Match by hand", "match"}
+	case r.MatchState == "pending", r.MatchState == "retry":
+		return opens{"View matching progress", ""}
+	case r.MatchState == "matched", r.MatchState == "kept", r.MatchState == "changed":
+		return opens{"Review", "auto-match-outcome"}
+	}
+	return opens{"Review", ""}
+}
+
+// opens is a link to the page of a song: what to do there, and at which part.
+type opens struct{ Do, Part string }
+
 // Why says in one sentence why the song is where it is. A saved message stands
 // after it, so a state that always has one needs no sentence here.
 func (r jobRow) Why() string {

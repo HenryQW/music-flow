@@ -114,7 +114,7 @@ func TestReviewReadConcurrentOversizedJob(t *testing.T) {
 					if view == "list" {
 						// The writer inflated an undisplayed message. A later update to
 						// another job must not transfer this unchanged body again.
-						if _, err := writer.Exec(`INSERT INTO jobs(source,body) VALUES('second','{"ID":2,"State":"review"}')`); err != nil {
+						if _, err := writer.Exec(`INSERT INTO jobs(source,body) VALUES('second','{"ID":2,"Source":"second","State":"review"}')`); err != nil {
 							t.Fatal(err)
 						}
 						transferred = false
@@ -256,12 +256,12 @@ func TestReviewListLegacyHoldAndReplacement(t *testing.T) {
 	}
 	assertHeldEvidence(t, s, j.ID, raw, editionBodyDigest(raw), "")
 	// REPLACE on the unique source can delete the old key implicitly.
-	if _, err := s.db.Exec(`INSERT OR REPLACE INTO jobs(id,source,body) VALUES(7,?,'{"ID":7,"State":"review","Source":"replacement"}')`, j.Source); err != nil {
+	if _, err := s.db.Exec(`INSERT OR REPLACE INTO jobs(id,source,body) VALUES(7,?1,json_object('ID',7,'State','review','Source',?1))`, j.Source); err != nil {
 		t.Fatal(err)
 	}
 	items = nil
 	_, total, err = s.VisitReviewPage(0, func(item ReviewListItem) { items = append(items, item) })
-	if err != nil || total != 1 || len(items) != 1 || items[0].ID != 7 || items[0].Source != "replacement" {
+	if err != nil || total != 1 || len(items) != 1 || items[0].ID != 7 || items[0].Title != "" {
 		t.Fatalf("replacement page=%v total=%d error=%v", items, total, err)
 	}
 }

@@ -78,7 +78,7 @@ func (p Page) Why() wait {
 	w := wait{Name: waitKinds[first].name, Sign: waitKinds[first].sign}
 	w.Headline, w.Text = waitKinds[first].say(p)
 	state := slices.IndexFunc(waitKinds, func(k waitKind) bool {
-		return slices.Contains([]string{"stopped", "off", "later", "none"}, k.name) && k.holds(p)
+		return slices.Contains([]string{"stopped", "off", "later", "none"}, k.name) && k.holds(p) && (k.name != "none" || !p.HasChoice())
 	})
 	if state > first {
 		headline, _ := waitKinds[state].say(p)
@@ -325,7 +325,7 @@ func (p Page) OpenPoints() (open []openPoint) {
 		if len(damaged) > 1 {
 			songs = fmt.Sprintf("%d songs, for example %s", len(damaged), songs)
 		}
-		add(true, "damaged", "The app will refuse this approval, because it cannot read the saved record of "+songs+".", fmt.Sprintf("/review?id=%d", damaged[0].ID), "See what you can do", first)
+		add(true, "damaged", "The app will refuse this approval, because it cannot use the saved record of "+songs+".", fmt.Sprintf("/review?id=%d", damaged[0].ID), "See what you can do", first)
 	}
 
 	compare := "Compare them or refuse the match"

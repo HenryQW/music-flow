@@ -1,5 +1,3 @@
-{{define "auto-match-action"}}{{if eq . "interrupted"}}Check the stopped search{{else if eq . "exhausted"}}Match by hand{{else if or (eq . "pending") (eq . "retry")}}View matching progress{{else}}Review{{end}}{{end}}
-
 {{define "auto-match-settings"}}
 <section class="set" aria-labelledby="auto-match-title">
   <h3 id="auto-match-title">Automatic matching</h3>

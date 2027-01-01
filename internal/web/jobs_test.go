@@ -72,7 +72,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 	}
 	for i, body := range bodies {
 		body = fmt.Sprintf(`{"ID":%d,"Revision":7,"Source":"folder/<track-%d>.flac","Message":"message <%d>","Proposed":{"Tags":{"TITLE":["Imported"],"ARTIST":["Imported artist"],"ALBUM":["Imported album"]}},%s}`, i+1, i, i, body)
-		if _, e := db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", i+1, strconv.Itoa(i), body); e != nil {
+		if _, e := db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", i+1, fmt.Sprintf("folder/<track-%d>.flac", i), body); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -250,7 +250,7 @@ func TestJobsCompactRowsKeepFullRecordDisplay(t *testing.T) {
 				t.Fatalf("damaged record: status %d, %d rows, want %d", w.Code, len(rows), len(jobs)+1)
 			}
 			for _, row := range rows {
-				if damaged := strings.Contains(row[2], "cannot read the saved record"); damaged != (row[1] == "1") || damaged && regexp.MustCompile(`id="job-1-(?:history|outputs|retry|archive|skip|review)"`).MatchString(row[2]) {
+				if damaged := strings.Contains(row[2], "cannot use the saved record"); damaged != (row[1] == "1") || damaged && regexp.MustCompile(`id="job-1-(?:history|outputs|retry|archive|skip|review)"`).MatchString(row[2]) {
 					t.Fatalf("job %s: damaged %t, or it has an action", row[1], damaged)
 				}
 			}
@@ -295,7 +295,7 @@ func TestJobsCursorKeepsOlderTracksReachable(t *testing.T) {
 	defer db.Close()
 	// Sparse keys ensure the cursor comes from the database order.
 	if _, err = db.Exec(`WITH RECURSIVE ids(id) AS (VALUES(2) UNION ALL SELECT id+2 FROM ids WHERE id<204)
-INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Revision',1,'State','review') FROM ids`); err != nil {
+INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Source',id||'.flac','Revision',1,'State','review') FROM ids`); err != nil {
 		t.Fatal(err)
 	}
 	handler, err := New(store, "synthetic-password-for-tests", "http://localhost:8080", LidarrConfig{})
@@ -343,7 +343,7 @@ INSERT INTO jobs(id,source,body) SELECT id, id||'.flac', json_object('ID',id,'Re
 	if !strings.Contains(first, `href="/jobs?reports=1&amp;at=4#jobs-title"`) {
 		t.Fatal("first page has no link to the next row key")
 	}
-	if _, err = db.Exec(`INSERT INTO jobs(id,source,body) VALUES(206,'206.flac','{"ID":206,"State":"review"}')`); err != nil {
+	if _, err = db.Exec(`INSERT INTO jobs(id,source,body) VALUES(206,'206.flac','{"ID":206,"Source":"206.flac","State":"review"}')`); err != nil {
 		t.Fatal(err)
 	}
 	older := check("/jobs?reports=1&at=4", 2, 4)

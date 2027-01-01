@@ -359,7 +359,7 @@
 {{- if eq .Action "select-batch"}}
 <a class="btn btn-sm btn-secondary" href="/initial#initial-member-{{.ID}}">Select for batch<span class="visually-hidden"> {{$t.Title}}</span></a>
 {{- else if eq .Action "review"}}
-<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{if not .SavedInitial}}{{if or (eq .MatchState "matched") (eq .MatchState "kept") (eq .MatchState "interrupted") (eq .MatchState "changed")}}#auto-match-outcome{{else if eq .MatchState "exhausted"}}#match{{end}}{{end}}">{{if .SavedInitial}}Review individually{{else if eq .Reason "differs"}}Check the difference{{else if eq .Reason "stopped"}}Check the stopped search{{else}}{{template "auto-match-action" .MatchState}}{{end}}<span class="visually-hidden"> {{$t.Title}}</span></a>
+<a class="btn btn-sm btn-secondary" id="job-{{.ID}}-review" href="/review?id={{.ID}}{{with .Open.Part}}#{{.}}{{end}}">{{.Open.Do}}<span class="visually-hidden"> {{$t.Title}}</span></a>
 {{- else if eq .Action "retry"}}
 <form method="post" action="/action">{{template "song-form" .}}<input type="hidden" name="action" value="retry"><button id="job-{{.ID}}-retry" class="btn btn-sm btn-secondary">Check and retry<span class="visually-hidden"> {{$t.Title}}</span></button></form>
 {{- else if eq .Action "lyric-policy"}}

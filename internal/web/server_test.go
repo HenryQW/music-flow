@@ -607,8 +607,12 @@ func TestReviewLinkTargetOptionsAndReadErrors(t *testing.T) {
 		`{"ID":1,"Source":"self.flac","State":"published","Approved":{}}`,
 		`{"ID":9,"Source":"other.flac","State":"review","Proposed":{"Tags":{"TITLE":["Other review"]}}}`,
 	}
+	// Each review is in the list only while nothing searches it.
+	if e := store.SetAutoMatchEnabled(false, 0); e != nil {
+		t.Fatal(e)
+	}
 	for i, body := range bodies {
-		if _, e := db.Exec("INSERT INTO jobs(id,source,body) VALUES(?,?,?)", i+1, strconv.Itoa(i+1), body); e != nil {
+		if _, e := db.Exec("INSERT INTO jobs(id,source,body) VALUES(?1,json_extract(?2,'$.Source'),?2)", i+1, body); e != nil {
 			t.Fatal(e)
 		}
 	}

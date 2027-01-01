@@ -15,6 +15,7 @@ func TestDamagedRecordHidesNoOtherSong(t *testing.T) {
 		"not JSON":   `{`,
 		"wrong type": `{"ID":2,"State":"review","Attempt":"invalid"}`,
 		"other song": `{"ID":1,"State":"published","Source":"Synthetic.flac"}`,
+		"other file": `{"ID":2,"Revision":1,"State":"review","Source":"Synthetic.flac"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := recordingIdentityWebFixture(t)
@@ -33,7 +34,7 @@ func TestDamagedRecordHidesNoOtherSong(t *testing.T) {
 			} {
 				w := f.request("GET", path, "", "")
 				page := w.Body.String()
-				if w.Code != http.StatusOK || !strings.Contains(page, "Broken") || !strings.Contains(page, other) || !strings.Contains(page, "cannot read the saved record") {
+				if w.Code != http.StatusOK || !strings.Contains(page, "Broken") || !strings.Contains(page, other) || !strings.Contains(page, "cannot use the saved record") {
 					t.Errorf("%s: status %d, names the song %t, shows the other %t", path, w.Code, strings.Contains(page, "Broken"), strings.Contains(page, other))
 				}
 			}
@@ -56,7 +57,7 @@ func TestDamagedRecordHidesNoOtherSong(t *testing.T) {
 			refuses := func() {
 				t.Helper()
 				page := f.request("GET", "/review?id=1", "", "").Body.String()
-				if points := between(page, `class="open-points"`, "</ul>"); !strings.Contains(points, `cannot read the saved record of "Folder/Broken.flac"`) || !strings.Contains(points, `href="/review?id=2"`) {
+				if points := between(page, `class="open-points"`, "</ul>"); !strings.Contains(points, `cannot use the saved record of "Folder/Broken.flac"`) || !strings.Contains(points, `href="/review?id=2"`) {
 					t.Errorf("before the approval the page says %q", points)
 				}
 				before, err := f.store.Get(1)

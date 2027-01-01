@@ -478,6 +478,8 @@ if (policyEditor) {
         if (saved.revision !== Number(params.get('revision')) + 1) throw new Error('Unexpected revision. Copy unsaved edits before reloading.');
         policyEditor.dataset.revision = String(saved.revision);
         if (revision && revision.value === params.get('revision')) revision.value = String(saved.revision);
+        const set = policyEditor.querySelector('[data-controls-set]');
+        if (set) set.textContent = saved.set;
         const locked = flag === 'lock' && document.querySelector('[data-locked="' + key + '"]');
         if (locked) locked.hidden = !enabled;
         if (flag === 'exclude') {
@@ -551,8 +553,10 @@ function revealFragment(hash) {
   }
 }
 revealFragment(location.hash);
-// A page that opens at one of its parts, or with an error, has its focus there.
-const opened = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : document.querySelector('.alert-danger[role="alert"]');
+// A page that opens at one of its parts, with an error, or with the result of an
+// action on a review, has its focus there.
+const opened = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) :
+  document.querySelector('.alert-danger[role="alert"]') || location.pathname.startsWith('/review/') && document.querySelector('.alert-notice[role="status"]');
 if (opened && document.activeElement === document.body && !document.querySelector('[autofocus]')) {
   if (opened.tabIndex < 0) opened.tabIndex = -1;
   opened.focus();

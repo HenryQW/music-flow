@@ -254,8 +254,7 @@ func editionRecipientJobFrom(q holdQuery, id int64, editionAction bool, snapshot
 		return Job{}, err
 	}
 	if raw.Valid {
-		var j Job
-		err := unmarshalJob([]byte(raw.String), &j)
+		j, err := decodeJob(id, raw.String)
 		if err == nil {
 			if !editionAction && snapshot == nil && len(raw.String) <= MaxInitialRecordBytes && len(source) <= MaxInitialRecordBytes {
 				j.reviewObservation = &reviewObservation{body: raw.String, source: source}
@@ -284,8 +283,8 @@ func editionRecipientJobFrom(q holdQuery, id int64, editionAction bool, snapshot
 		if err := q.QueryRow("SELECT source, body FROM jobs WHERE id=?", id).Scan(&source, &body); err != nil {
 			return Job{}, err
 		}
-		var j Job
-		if err := unmarshalJob([]byte(body), &j); err != nil {
+		j, err := decodeJob(id, body)
+		if err != nil {
 			return Job{}, err
 		}
 		if !editionAction && snapshot == nil && len(body) <= MaxInitialRecordBytes && len(source) <= MaxInitialRecordBytes {
@@ -695,8 +694,8 @@ func (s *Store) DiscardEditionReuse(id int64, rev int, source, token string, con
 		if !validJSONUnicode([]byte(raw.String)) {
 			return errors.New("remaining recovery record has invalid Unicode; no field was changed")
 		}
-		var j Job
-		if err = unmarshalJob([]byte(raw.String), &j); err != nil {
+		j, err := decodeJob(id, raw.String)
+		if err != nil {
 			return err
 		}
 		// Only the bounded post-removal record is decoded. Unknown fields stay

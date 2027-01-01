@@ -948,6 +948,9 @@ func (s *Store) recoverStartupJobs() error {
 		if e = unmarshalJob([]byte(raw), &j); e != nil {
 			return e
 		}
+		if j.ID != id {
+			continue // A save would replace another song. The worker holds this record.
+		}
 		original := j
 		capacityHeld := false
 		recoverySave := func() error {
@@ -1431,29 +1434,28 @@ func readJobWithBody(q holdQuery, id int64) (Job, string, error) {
 	if err := checkNoEditionHold(q, id); err != nil {
 		return Job{}, "", err
 	}
-	var j Job
 	var b string
-	e := q.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&b)
-	if e != nil {
-		return j, "", e
+	if e := q.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&b); e != nil {
+		return Job{}, "", e
 	}
-	e = unmarshalJob([]byte(b), &j)
+	j, e := decodeJob(id, b)
 	return j, b, e
 }
 func (s *Store) list() ([]Job, error) {
-	rows, e := s.db.Query("SELECT body FROM jobs ORDER BY id DESC")
+	rows, e := s.db.Query("SELECT id, body FROM jobs ORDER BY id DESC")
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
 	var jobs []Job
 	for rows.Next() {
+		var id int64
 		var b string
-		if e = rows.Scan(&b); e != nil {
+		if e = rows.Scan(&id, &b); e != nil {
 			return nil, e
 		}
-		var j Job
-		if e = unmarshalJob([]byte(b), &j); e != nil {
+		j, e := decodeJob(id, b)
+		if e != nil {
 			return nil, e
 		}
 		jobs = append(jobs, j)
@@ -1725,7 +1727,7 @@ func (s *Store) LinkTargets(ctx context.Context, job Job, text string, at int64)
 }
 
 // DamagedRecords names up to 100 songs, in any state and also on hold, whose saved
-// record does not decode. Approve refuses every song while there is one. It names
+// record does not decode or names another file. Approve refuses every song while there is one. It names
 // none while another writer holds the database.
 func (s *Store) DamagedRecords() (damaged []LinkTarget, err error) {
 	if busy, err := s.refreshReviewList(); err != nil || busy {
@@ -1742,7 +1744,7 @@ func (s *Store) DamagedRecords() (damaged []LinkTarget, err error) {
 		if err = rows.Scan(&id, &source, &body); err != nil {
 			return nil, err
 		}
-		if _, err := decodeJob(id, body); err != nil {
+		if _, err := listedRecord(id, source, body); err != nil {
 			damaged = append(damaged, LinkTarget{ID: id, Source: source})
 		}
 	}
@@ -1832,7 +1834,7 @@ func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, sh
 		}
 		var j Job
 		e = unmarshalJob([]byte(b), &j)
-		if !hold.Valid && showDamaged && (e != nil || j.ID != id) {
+		if !hold.Valid && showDamaged && (e != nil || j.ID != id || j.Source != source) {
 			visit(Job{ID: id, Source: source, State: "held", Message: DamagedMessage, Damaged: true}, "", "")
 			continue
 		}

@@ -15,6 +15,16 @@ func (p Page) PolicyField(key string) Field {
 	return Field{Key: key, Label: key, Policy: p.Job.FieldPolicies[key]}
 }
 
+// extraPolicyFields are the fields with controls that the values of the page do not show.
+func extraPolicyFields(j flow.Job) (list []Field) {
+	for _, key := range j.PolicyFields() {
+		if !slices.Contains(flow.Core, key) {
+			list = append(list, Field{Key: key, Label: key, Policy: j.FieldPolicies[key]})
+		}
+	}
+	return list
+}
+
 // Busy songs and replaced sources cannot change field policies.
 func canEditFieldPolicies(j flow.Job) bool {
 	return (j.State == "review" || j.Approved != nil) && j.State != "queued" && j.State != "active" && j.ReplacedBy == 0 && j.Pending == nil && !j.CapacityHold
@@ -109,7 +119,8 @@ func (s *Server) setFieldPolicy(w http.ResponseWriter, r *http.Request, _ string
 	// Return this write's revision. A fresh read could bind the open form to a later writer.
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
-		Revision int  `json:"revision"`
-		Excluded bool `json:"excluded"`
-	}{rev + 1, j.MatchExcluded(key)})
+		Revision int    `json:"revision"`
+		Excluded bool   `json:"excluded"`
+		Set      string `json:"set"`
+	}{rev + 1, j.MatchExcluded(key), Page{Fields: fields(j, nil), ExtraPolicyFields: extraPolicyFields(j)}.ControlsSet()})
 }

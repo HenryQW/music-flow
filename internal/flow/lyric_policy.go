@@ -114,7 +114,8 @@ func (s *Store) lyricPolicyPreview(id int64) (LyricPolicyPreview, string, error)
 	if e := s.db.QueryRow("SELECT body FROM jobs WHERE id=?", id).Scan(&raw); e != nil {
 		return p, raw, e
 	}
-	if e := unmarshalJob([]byte(raw), &p.Job); e != nil {
+	var e error
+	if p.Job, e = decodeJob(id, raw); e != nil {
 		return p, raw, e
 	}
 	// The digest identifies the exact preview, including fields unknown to

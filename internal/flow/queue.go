@@ -23,6 +23,16 @@ func decodeJob(id int64, raw string) (Job, error) {
 	return j, nil
 }
 
+// listedRecord decodes a record for a page. A record that names another file is as
+// bad as one that does not decode: the worker holds it, and each approval refuses it.
+func listedRecord(id int64, source, raw string) (Job, error) {
+	j, err := decodeJob(id, raw)
+	if err == nil && j.Source != source {
+		err = fmt.Errorf("the record names another file than its row: %w", errJobMembership)
+	}
+	return j, err
+}
+
 func incompatiblePublishedGenreType(err error) bool {
 	var typeErr *json.UnmarshalTypeError
 	if !errors.As(err, &typeErr) {

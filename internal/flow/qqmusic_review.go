@@ -265,7 +265,7 @@ func (s *Store) qqMusicGetWithBody(id int64, sourceLimit, bodyLimit int) (Job, s
 	if !body.Valid || !source.Valid {
 		return j, "", &qqDispatchBoundsError{errors.New("saved job body exceeds the safe QQ Music size or is missing; search refused before hold and journal checks")}
 	}
-	if err = unmarshalJob([]byte(body.String), &j); err != nil {
+	if j, err = decodeJob(id, body.String); err != nil {
 		return j, "", err
 	}
 	j.reviewObservation = &reviewObservation{body: body.String, source: source.String}

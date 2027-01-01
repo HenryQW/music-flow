@@ -18,7 +18,7 @@ const (
 	StateWork      = "work"
 )
 
-const DamagedMessage = "The app cannot read the saved record of this song. It changed nothing in the record. Keep a copy of the database before you repair or replace the record."
+const DamagedMessage = "The app cannot use the saved record of this song. It changed nothing in the record. Keep a copy of the database before you repair or replace the record."
 
 // ReviewReasons says why a song waits for a person, in the order of the pages.
 var ReviewReasons = []string{ReasonReady, ReasonDiffers, ReasonManual, ReasonStopped, ReasonBatch}
@@ -161,7 +161,7 @@ func (s *Store) ListedSong(id int64) (j Job, err error) {
 	if err = s.db.QueryRow("SELECT body,source FROM jobs WHERE id=?", id).Scan(&body, &source); err != nil {
 		return j, err
 	}
-	if _, damage := decodeJob(id, body); damage != nil {
+	if _, damage := listedRecord(id, source, body); damage != nil {
 		j = Job{ID: id, Source: source, State: "held", Message: j.Message, CapacityHold: true, Damaged: true}
 	}
 	return j, nil
@@ -326,12 +326,12 @@ func readReviewPlaces(q songQuery, enabled bool) (map[int64]reviewFacts, error) 
 			f.readKept(result)
 		}
 		if body != nil {
-			j, err := decodeJob(id, string(body))
+			j, err := listedRecord(id, source.String, string(body))
 			if err != nil {
 				places[id] = reviewFacts{damaged: true}
 				continue
 			}
-			f = decodedFacts(j, enabled, source.String, token.String, match, f)
+			f = decodedFacts(j, enabled, token.String, match, f)
 		}
 		places[id] = f
 	}
@@ -349,10 +349,10 @@ func (f *reviewFacts) readKept(body []byte) {
 
 // decodedFacts reads the facts from the saved records themselves, by the rules
 // that fill the cache.
-func decodedFacts(j Job, enabled bool, source, token string, body []byte, f reviewFacts) reviewFacts {
-	f.saved, f.eligible = j.HasSavedInitialReview(), j.Source == source && autoMatchEligible(j)
+func decodedFacts(j Job, enabled bool, token string, body []byte, f reviewFacts) reviewFacts {
+	f.saved, f.eligible = j.HasSavedInitialReview(), autoMatchEligible(j)
 	f.current = token != "" && token == autoMatchToken(j)
-	w := matchWarning(token, body, func() (Job, bool) { return j, j.Source == source })
+	w := matchWarning(token, body, func() (Job, bool) { return j, true })
 	f.differs, f.refused = w.warning != "", w.song != "" && slices.Contains(j.RefusedRecordings(), w.song)
 	if f.status != "matched" && f.status != "kept" {
 		return f
