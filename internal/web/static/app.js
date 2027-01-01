@@ -543,8 +543,12 @@ function updateMissing() {
   const names = [];
   for (const row of reviewFields) {
     const point = points.querySelector('[data-missing="' + row.dataset.key + '"]');
-    const missing = !row.querySelector('textarea').value.trim();
+    const value = row.querySelector('textarea').value.trim();
+    const missing = !value;
     if (point) point.hidden = !missing;
+    for (const agree of points.querySelectorAll('[data-field="' + row.dataset.key + '"]')) {
+      agree.hidden = value === agree.dataset.agrees || value === agree.dataset.kept;
+    }
     if (missing) {
       names.push(row.querySelector('label').firstChild.textContent);
       if (names.length === 1) {
@@ -581,6 +585,35 @@ window.addEventListener('pageshow', function () {
   for (const follow of followFields) follow();
   updateMissing();
 });
+
+// A refused approval is the answer to a form, so a reload or Back cannot show it
+// again. Keep its text in this entry of the tab, at the address of the song. Only
+// text: a consent or another choice needs a person again.
+const approval = document.getElementById('review-form');
+if (approval) {
+  const revision = approval.elements.revision.value;
+  const typed = function (control) { return control && /^(textarea|text|url|search)$/.test(control.type); };
+  let kept = history.state;
+  if (location.pathname === '/approve' || location.pathname === '/approve/next') {
+    kept = {
+      refusal: document.querySelector('.alert-danger p').textContent, revision: revision,
+      texts: Array.from(approval.elements).filter(function (control) { return control.name && typed(control); })
+        .map(function (control) { return [control.name, control.value]; })
+    };
+    history.replaceState(kept, '', '/review?id=' + approval.elements.id.value);
+  } else if (kept?.refusal && kept.revision === revision) {
+    for (const [name, text] of kept.texts) {
+      const control = approval.elements[name];
+      if (typed(control)) control.value = text;
+    }
+    const alert = document.getElementById('kept-refusal');
+    alert.querySelector('p').textContent = kept.refusal;
+    alert.setAttribute('role', 'alert');
+    alert.hidden = false;
+  }
+  // A link inside the page makes a new entry without the text.
+  if (kept?.refusal) window.addEventListener('hashchange', function () { if (!history.state) history.replaceState(kept, ''); });
+}
 
 // Reveal fragment targets inside collapsed review disclosures.
 function revealFragment(hash) {

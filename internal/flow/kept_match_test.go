@@ -309,6 +309,35 @@ func TestReviewListChecksRestoredFiles(t *testing.T) {
 	}
 }
 
+// Songs and Review say the same of a match, also when the file cannot be read, and
+// while matching is off.
+func TestSongsHasTheMatchStateOfReview(t *testing.T) {
+	s, j, _, _ := matchedQueue(t)
+	songs := func() (got string) {
+		t.Helper()
+		if _, _, _, err := s.VisitSongs(t.Context(), 0, JobFilter{}, func(_ Job, _, match, _, reason string) { got = match + " " + reason }); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	same := func(when, want string) {
+		t.Helper()
+		list := listedReview(t, s)
+		if len(list) != 1 || list[0].MatchState != want || songs() != want+" "+list[0].Reason {
+			t.Errorf("%s: Songs has %q, Review has %+v", when, songs(), list)
+		}
+	}
+	same("matched", "matched")
+	if err := os.Remove(filepath.Join(s.InputPath, j.Source)); err != nil {
+		t.Fatal(err)
+	}
+	same("without the file", "kept")
+	if err := s.SetAutoMatchEnabled(false, 1); err != nil {
+		t.Fatal(err)
+	}
+	same("without the file, matching off", "kept")
+}
+
 // A file without read permission keeps its match, also while matching is off.
 func TestAutoMatchIsCurrentWhenTheFileIsReadableAgain(t *testing.T) {
 	s, j, _, searches := matchedQueue(t)

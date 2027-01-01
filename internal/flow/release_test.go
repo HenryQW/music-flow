@@ -928,6 +928,11 @@ func TestReleaseFolderGuardScope(t *testing.T) {
 	if e := s.Approve(n.ID, n.Revision, n.Proposed, "Booklet", false, false, false, true, n.Profile); e == nil || !strings.Contains(e.Error(), "must agree with approved track "+a1.Source) {
 		t.Fatal("folder guard missing after the member left its release:", e)
 	}
+	// The page of the song knows it before the approval. It names the newest song first.
+	folder, e := s.FolderValues(n)
+	if e != nil || len(folder) != 3 || folder[0] != (FolderValue{"ALBUM", "Loose album", "Mixed/03.m4a"}) || folder[2] != (FolderValue{"ALBUM", "Live album", a1.Source}) {
+		t.Fatalf("%+v %v", folder, e)
+	}
 	// A same-identity source upgrade keeps its unchanged saved album, which
 	// differs from its neighbor in no release; a changed album must agree.
 	putSource(t, s, a1.Source, edition("Live album", "1", "1", "One, live, upgraded source"))

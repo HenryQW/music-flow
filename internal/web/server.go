@@ -419,6 +419,8 @@ type Page struct {
 	DamagedRows []jobRow
 	// BlockingRecords are the damaged records that make the app refuse an approval.
 	BlockingRecords []flow.LinkTarget
+	// FolderValues are what the approved songs beside this one ask of its approval.
+	FolderValues []flow.FolderValue
 	// Identity compares the saved approval with a changed source; Corrections
 	// are the saved manual corrections that can carry to a different identity,
 	// and Carry the ones selected in a rejected request.
@@ -1549,6 +1551,9 @@ func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 		var err error
 		if p.BlockingRecords, err = s.store.DamagedRecords(); err != nil {
 			log.Printf("read damaged records: %v", err) // The approval itself refuses.
+		}
+		if p.FolderValues, err = s.store.FolderValues(j); err != nil {
+			log.Printf("read the approved songs in the folder: %v", err) // So does this rule.
 		}
 	}
 	if j.State == "review" && j.Approved == nil && j.Pending == nil {

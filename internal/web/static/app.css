@@ -1106,6 +1106,7 @@ body > main:not(.auth) > * + * { margin-block-start: 16px; }
 .evidence .tag-remark { padding-block: 1px; border-radius: 10px; white-space: normal; overflow-wrap: anywhere; }
 #match .candidates { margin-top: 8px; }
 #candidate-result, #auto-match-outcome, #singers-added { scroll-margin-top: 24px; }
+.val textarea { scroll-margin-top: 4em; } /* A link to a field shows its name too. */
 .candidate #candidate-result { margin-bottom: 8px; }
 .match-warning { display: flex; gap: 8px; color: var(--ink); overflow-wrap: anywhere; }
 .match-warning .icon { flex: none; margin-top: 3px; color: var(--held); }
