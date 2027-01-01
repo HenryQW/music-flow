@@ -194,10 +194,10 @@ func (r jobRow) Open() opens {
 		return opens{"Review individually", ""}
 	case r.Reason == flow.ReasonDiffers:
 		return opens{"Check the difference", "auto-match-outcome"}
-	case r.Reason == flow.ReasonValue && len(r.Missing) == 1:
-		return opens{"Enter the value", "field-" + r.Missing[0]}
 	case r.Reason == flow.ReasonValue && len(r.Missing) > 1:
-		return opens{"Enter the values", "field-" + r.Missing[0]}
+		return opens{"Enter the values", ""}
+	case r.Reason == flow.ReasonValue:
+		return opens{"Enter the value", ""}
 	case r.Reason == flow.ReasonStopped, r.MatchState == "interrupted":
 		return opens{"Check the stopped search", "auto-match-outcome"}
 	case waits == "chosen":
@@ -209,7 +209,7 @@ func (r jobRow) Open() opens {
 	case r.MatchState == "pending", r.MatchState == "retry":
 		return opens{"View matching progress", ""}
 	case r.pointOpen():
-		return opens{"Check the open point", "approval"}
+		return opens{"Check the open point", ""}
 	case r.MatchState == "matched", r.MatchState == "kept", r.MatchState == "changed":
 		return opens{"Review", "auto-match-outcome"}
 	}

@@ -673,9 +673,10 @@ NOT CHECKED: Assistive technology, browsers other than Chromium, and a real libr
 ## Review: songs that need a value
 
 VERIFIED: A song with an empty value is no longer under **Ready to approve**. It is under **Needs a value** in Overview, Songs and Review. One rule gives the group, and a song with an open point is never ready.
-The top of the song names the missing values. The names, the list beside Approve and the sign of the field follow the input. The focus starts in the first empty field, and **Approve and open next** stays in the group.
+The top of the song names the missing values. The names, the list beside Approve and the sign of the field follow the input. Each song opens at its top, with the focus on the button to the first empty field. **Approve and open next** stays in the group, and a notice names the next group when the group is empty.
 A song on hold is no longer in Review or in its number. The note in the list of held songs names only the actions that these songs have.
 What an approval saves did not change. The derived list of reviews has two more columns. Each start builds this list again, so the saved data did not change.
 Tests cover the rule, equal numbers and lists, the next song of a group and the texts of the lists and the page.
+A test in a headless browser at 390 and 1440 pixels covers the opening view of a song, also after an approval, and the typed text after Back.
 With 20,000 synthetic songs, the times of Review and Songs stayed the same within the noise of the measurement.
 NOT CHECKED: Assistive technology, browsers other than Chromium, and a real library.

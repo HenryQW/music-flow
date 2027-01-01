@@ -101,7 +101,7 @@ func (f *recordingIdentityWeb) saveAutoMatch(t *testing.T, result flow.AutoMatch
 	if _, err := f.store.NextReviewID(t.Context(), 0); err != nil { // It notes the matching inputs.
 		t.Fatal(err)
 	}
-	if err := f.db.QueryRow("SELECT token FROM auto_match_projection WHERE job=1 AND eligible=1").Scan(&result.MatchingToken); err != nil {
+	if err := f.db.QueryRow("SELECT token FROM auto_match_projection WHERE job=? AND eligible=1", f.job.ID).Scan(&result.MatchingToken); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(f.input, f.job.Source))
@@ -114,13 +114,13 @@ func (f *recordingIdentityWeb) saveAutoMatch(t *testing.T, result flow.AutoMatch
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.db.Exec("INSERT OR REPLACE INTO auto_match_results(job,token,status,body,attempts,due,stopped,witness) VALUES(1,?,?,?,1,0,0,?)", result.MatchingToken, result.Status, raw, witness); err != nil {
+	if _, err = f.db.Exec("INSERT OR REPLACE INTO auto_match_results(job,token,status,body,attempts,due,stopped,witness) VALUES(?,?,?,?,1,0,0,?)", f.job.ID, result.MatchingToken, result.Status, raw, witness); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.db.Exec("INSERT OR IGNORE INTO job_lifetimes(job) VALUES(1)"); err != nil {
+	if _, err = f.db.Exec("INSERT OR IGNORE INTO job_lifetimes(job) VALUES(?)", f.job.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.db.Exec("INSERT INTO auto_match_history(lifetime,source_hash,revision,at,body) VALUES((SELECT id FROM job_lifetimes WHERE job=1),?,1,1,?)", f.job.SourceHash, raw); err != nil {
+	if _, err = f.db.Exec("INSERT INTO auto_match_history(lifetime,source_hash,revision,at,body) VALUES((SELECT id FROM job_lifetimes WHERE job=?),?,1,1,?)", f.job.ID, f.job.SourceHash, raw); err != nil {
 		t.Fatal(err)
 	}
 }

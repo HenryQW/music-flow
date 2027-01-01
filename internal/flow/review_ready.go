@@ -104,11 +104,12 @@ func (s *Store) ReviewReason(id int64) (string, error) {
 
 // NextInGroup returns the next older song that waits for the same reason as the
 // song id did, then the newest one of that group. Without one it follows
-// NextReviewID, or with skip the next group of the Review page.
-func (s *Store) NextInGroup(ctx context.Context, id int64, reason string, skip bool) (int64, error) {
+// NextReviewID, or with skip the next group of the Review page. group is the
+// reason of the song that it returns.
+func (s *Store) NextInGroup(ctx context.Context, id int64, reason string, skip bool) (next int64, group string, err error) {
 	places, err := s.reviewPlaces()
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	first := func(reason string, before int64) int64 {
 		for _, p := range places {
@@ -118,27 +119,32 @@ func (s *Store) NextInGroup(ctx context.Context, id int64, reason string, skip b
 		}
 		return 0
 	}
-	group := slices.Index(ReviewReasons, reason)
-	if group >= 0 {
-		if next := first(reason, id); next != 0 {
-			return next, nil
+	if at := slices.Index(ReviewReasons, reason); at >= 0 {
+		if next = first(reason, id); next != 0 {
+			return next, reason, nil
+		}
+		groups := []string{reason}
+		if skip {
+			groups = append(slices.Clone(ReviewReasons[at+1:]), ReviewReasons[:at+1]...)
+		}
+		for _, group := range groups {
+			if next = first(group, 0); next != 0 {
+				return next, group, nil
+			}
 		}
 		if skip {
-			for i := range ReviewReasons {
-				if next := first(ReviewReasons[(group+1+i)%len(ReviewReasons)], 0); next != 0 {
-					return next, nil
-				}
-			}
-			return 0, nil
-		}
-		if next := first(reason, 0); next != 0 {
-			return next, nil
+			return 0, "", nil
 		}
 	}
 	if skip {
-		return s.SkipReviewID(ctx, id)
+		next, err = s.SkipReviewID(ctx, id)
+	} else {
+		next, err = s.NextReviewID(ctx, id)
 	}
-	return s.NextReviewID(ctx, id)
+	if i := slices.IndexFunc(places, func(p songPlace) bool { return p.id == next }); i >= 0 {
+		group = places[i].reason
+	}
+	return next, group, err
 }
 
 func (s *Store) reviewPlaces() ([]songPlace, error) {

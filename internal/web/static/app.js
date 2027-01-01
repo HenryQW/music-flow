@@ -545,7 +545,15 @@ function updateMissing() {
     const point = points.querySelector('[data-missing="' + row.dataset.key + '"]');
     const missing = !row.querySelector('textarea').value.trim();
     if (point) point.hidden = !missing;
-    if (missing) names.push(row.querySelector('label').firstChild.textContent);
+    if (missing) {
+      names.push(row.querySelector('label').firstChild.textContent);
+      if (names.length === 1) {
+        for (const link of document.querySelectorAll('[data-missing-first]')) {
+          link.href = '#field-' + row.dataset.key;
+          link.textContent = 'Enter ' + names[0];
+        }
+      }
+    }
   }
   const open = points.querySelector('li:not([hidden])') !== null;
   points.hidden = !open;
@@ -560,14 +568,18 @@ function updateMissing() {
   for (const part of document.querySelectorAll('[data-missing-some]')) part.hidden = !names.length;
   for (const part of document.querySelectorAll('[data-missing-none]')) part.hidden = names.length > 0;
 }
-reviewFields.forEach(function (row) {
+const followFields = Array.from(reviewFields, function (row) {
   const input = row.querySelector('textarea');
-  const initialValue = input.value;
   const initialOrigin = row.querySelector('.origin').textContent;
-  input.addEventListener('input', function () {
-    updateReviewOrigins(row, initialValue, initialOrigin);
-    updateMissing();
-  });
+  const follow = function () { updateReviewOrigins(row, input.defaultValue, initialOrigin); };
+  input.addEventListener('input', function () { follow(); updateMissing(); });
+  return follow;
+});
+// After Back or a reload the browser puts the typed text in the fields without an
+// input event.
+window.addEventListener('pageshow', function () {
+  for (const follow of followFields) follow();
+  updateMissing();
 });
 
 // Reveal fragment targets inside collapsed review disclosures.
@@ -582,14 +594,17 @@ function revealFragment(hash) {
 }
 revealFragment(location.hash);
 // A page that opens at one of its parts, with an error, or with the result of an
-// action on a review, has its focus there. A song that needs only a value has it
-// in the field of that value.
+// action on a review, has its focus there. A song that needs only a value has it on
+// the link to the empty field. The field itself is below the title and the reason,
+// and on a phone its focus opens the keyboard.
 const opened = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) :
-  document.querySelector('.alert-danger[role="alert"]') || location.pathname.startsWith('/review/') && document.querySelector('.alert-notice[role="status"]') ||
-  document.querySelector('[data-type-first]');
+  document.querySelector('.alert-danger[role="alert"]') || location.pathname.startsWith('/review/') && document.querySelector('.alert-notice[role="status"]');
+const firstAction = location.hash.length > 1 ? null : document.querySelector('[data-first-action]');
 if (opened && document.activeElement === document.body && !document.querySelector('[autofocus]')) {
   if (opened.tabIndex < 0) opened.tabIndex = -1;
   opened.focus();
+} else if (firstAction && document.activeElement === document.body) {
+  firstAction.focus({ preventScroll: true });
 }
 window.addEventListener('hashchange', function () { revealFragment(location.hash); });
 document.addEventListener('click', function (event) {

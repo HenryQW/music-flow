@@ -1956,8 +1956,8 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 	}
 	notice := fmt.Sprintf("Approved and queued song %d.", n)
 	if reviewNext {
-		next, err := s.store.NextInGroup(r.Context(), n, group, false)
-		s.redirectToReview(w, r, n, next, err, notice)
+		next, now, err := s.store.NextInGroup(r.Context(), n, group, false)
+		s.redirectToReview(w, r, n, next, err, strings.TrimSpace(notice+" "+nextGroup(group, now)))
 		return
 	}
 	http.Redirect(w, r, jobContextURL(n, notice), http.StatusSeeOther)
@@ -1975,10 +1975,20 @@ func (s *Server) nextReview(w http.ResponseWriter, r *http.Request, csrf string)
 		group, err = s.store.ReviewReason(n)
 	}
 	var next int64
+	var now string
 	if err == nil {
-		next, err = s.store.NextInGroup(r.Context(), n, group, skip)
+		next, now, err = s.store.NextInGroup(r.Context(), n, group, skip)
 	}
-	s.redirectToReview(w, r, n, next, err, "")
+	s.redirectToReview(w, r, n, next, err, nextGroup(group, now))
+}
+
+// nextGroup says that the next song waits for another reason than the one before.
+func nextGroup(before, now string) string {
+	title := reviewGroupNames[now][1]
+	if before == now || title == "" || reviewGroupNames[before][1] == "" {
+		return ""
+	}
+	return "Next group: " + title + "."
 }
 
 func (s *Server) redirectToReview(w http.ResponseWriter, r *http.Request, n, next int64, err error, notice string) {

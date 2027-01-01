@@ -53,6 +53,8 @@ var waitKinds = []waitKind{
 		says("The search was interrupted", "")},
 	{"later", "status-searching", func(p Page) bool { return p.AutoMatch.Status == "retry" }, says("The search will run again by itself", "")},
 	{"waiting", "status-searching", func(p Page) bool { return p.AutoMatch.Waiting }, says("The search waits or runs now", "")},
+	{"failed", "icon-search", func(p Page) bool { return p.HasMatch() && p.AutoMatch.Failed != "" },
+		says("The last search failed", "The earlier match and its warnings stay until a new search succeeds.")},
 	{"chosen", "icon-match", Page.HasChoice, func(p Page) (string, string) { return choiceWords(p.Job.ReviewChoice()) }},
 	{"choose", "icon-match", func(p Page) bool { return p.candidatesAre("choose") }, func(p Page) (string, string) {
 		_, headline := p.candidates().headline()
@@ -133,12 +135,12 @@ func (p Page) OthersOpen() bool {
 	return slices.ContainsFunc(p.OpenPoints(), func(o openPoint) bool { return o.Key == "" })
 }
 
-// TypeFirst is the field that has the focus when the song waits only for a value.
-func (p Page) TypeFirst() string {
-	if i := slices.IndexFunc(p.Fields, Field.missing); i >= 0 && p.Error == "" && p.Why().Name == "value" {
-		return p.Fields[i].Key
+// FirstMissing is the field that the link beside the missing values opens.
+func (p Page) FirstMissing() Field {
+	if i := slices.IndexFunc(p.Fields, Field.missing); i >= 0 {
+		return p.Fields[i]
 	}
-	return ""
+	return Field{}
 }
 
 func (p Page) undecidedSource() bool { return p.Job.SourceChanged() && !p.Job.Fresh() }

@@ -34,17 +34,18 @@ func TestNextSongOfTheSameGroup(t *testing.T) {
 		reason string
 		skip   bool
 		want   int64
+		group  string
 	}{
-		{6, ReasonValue, false, 3}, {3, ReasonValue, false, 1},
-		{1, ReasonValue, false, 6},  // the group starts again
-		{5, ReasonManual, false, 6}, // the group is empty: the newest song
-		{5, "", false, 6}, {5, "other", false, 6},
-		{4, ReasonReady, true, 2},
-		{2, ReasonReady, true, 6}, // the next group
-		{1, ReasonValue, true, 5}, {5, ReasonManual, true, 4},
+		{6, ReasonValue, false, 3, ReasonValue}, {3, ReasonValue, false, 1, ReasonValue},
+		{1, ReasonValue, false, 6, ReasonValue},  // the group starts again
+		{5, ReasonManual, false, 6, ReasonValue}, // the group is empty: the newest song
+		{5, "", false, 6, ReasonValue}, {5, "other", false, 6, ReasonValue},
+		{4, ReasonReady, true, 2, ReasonReady},
+		{2, ReasonReady, true, 6, ReasonValue}, // the next group
+		{1, ReasonValue, true, 5, ReasonManual}, {5, ReasonManual, true, 4, ReasonReady},
 	} {
-		if next, err := s.NextInGroup(t.Context(), c.id, c.reason, c.skip); err != nil || next != c.want {
-			t.Errorf("after song %d in %q, skip %t: song %d, %v, want %d", c.id, c.reason, c.skip, next, err, c.want)
+		if next, group, err := s.NextInGroup(t.Context(), c.id, c.reason, c.skip); err != nil || next != c.want || group != c.group {
+			t.Errorf("after song %d in %q, skip %t: song %d in %q, %v, want %d in %q", c.id, c.reason, c.skip, next, group, err, c.want, c.group)
 		}
 	}
 }

@@ -131,6 +131,14 @@ func TestPageSaysWhyTheSongWaits(t *testing.T) {
 		{"The search was interrupted", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "retry"}; p.AutoMatchOff = true }},
 		{"The search will run again by itself", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "retry"} }},
 		{"The search waits or runs now", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "pending", Waiting: true} }},
+		{"The last search failed", "", func(p *Page) {
+			p.AutoMatch.Failed = "No answer."
+			p.Fields = fields(p.Job, map[string]string{"DISCNUMBER": ""})
+		}},
+		{"The search stopped after three attempts", "", func(p *Page) {
+			p.AutoMatch.Stopped = true
+			p.Fields = fields(p.Job, map[string]string{"DISCNUMBER": ""})
+		}},
 		{"You chose an iTunes match. It changes no value.", "", func(p *Page) { p.AutoMatch = flow.AutoMatchResult{Status: "exhausted"}; chooseITunes(p) }},
 		{"You chose a MusicBrainz match. The approval does not use it.", "", func(p *Page) { chooseMusicBrainz(p, false) }},
 		{"You chose a MusicBrainz match and reviewed its identity.", "", func(p *Page) { chooseMusicBrainz(p, true) }},
@@ -272,6 +280,8 @@ func TestListsSayWhatThePageOfTheSongSays(t *testing.T) {
 		result.Status, result.Song = "matched", &flow.AutoMatchSong{ID: mbRecording, Fields: []flow.AutoMatchField{{Name: "Title", File: "Imported", Match: "Imported", State: "same"}}}
 		return result
 	}
+	failed := matched(1)
+	failed.Status, failed.Failed = "kept", "No answer."
 	iTunes := func(j *flow.Job) {
 		j.Selected = &flow.Selection{SourceHash: j.SourceHash, At: time.Now().UTC(), UniqueTrack: true, Candidate: flow.Candidate{Store: "US", CollectionID: 7, TrackID: 40, Title: "Song", Millis: 1000}}
 	}
@@ -288,6 +298,7 @@ func TestListsSayWhatThePageOfTheSongSays(t *testing.T) {
 		{"many", many(24), nil, "24 matches are possible. Which one is your file?", "24 matches are possible. Which one is your file?", "Choose a match"},
 		{"a match", matched(1), nil, "A match was found, without a warning", "The match agrees with the file. It waits for your approval.", "Review"},
 		{"a match, disc missing", matched(1), func(j *flow.Job) { j.Proposed.Tags["DISCNUMBER"] = nil }, "Disc is missing", "The match agrees with the file. Disc is missing.", "Enter the value"},
+		{"a failed search, disc missing", failed, func(j *flow.Job) { j.Proposed.Tags["DISCNUMBER"] = nil }, "The last search failed", "The search stopped without an answer. Check the source or provider first, then search again.", "Check the stopped search"},
 		{"a match, two values missing", matched(1), func(j *flow.Job) { j.Draft = map[string]string{"TRACKNUMBER": "", "DISCNUMBER": " "} }, "Disc and Track are missing", "The match agrees with the file. Disc and Track are missing.", "Enter the values"},
 		{"a match, a point is open", matched(1), func(j *flow.Job) { j.Proposed.Tags["MUSICBRAINZ_TRACKID"] = []string{mbRecording, mbRelease} }, "A match was found, without a warning", "The match agrees with the file. A point is open. Check it before you approve.", "Check the open point"},
 		{"many beside a match", matched(3), nil, "3 matches are possible. Which one is your file?", "The match agrees with the file. 3 matches are possible. Which one is your file?", "Choose a match"},
@@ -315,8 +326,8 @@ func TestListsSayWhatThePageOfTheSongSays(t *testing.T) {
 			if open := strings.Contains(page, `btn-secondary" type="submit" name="complete" value="yes" formaction="/approve/next"`); err != nil || reason == flow.ReasonReady && open {
 				t.Errorf("the song is in the group %s, but its page has an open point, %v", reason, err)
 			}
-			if c.button == "Enter the value" && (reason != flow.ReasonValue || !regexp.MustCompile(`id="field-DISCNUMBER"[^>]* data-type-first`).MatchString(page)) {
-				t.Errorf("the group is %s, and the missing field is not first", reason)
+			if c.button == "Enter the value" && (reason != flow.ReasonValue || !strings.Contains(page, `href="#field-DISCNUMBER" data-missing-first data-first-action>Enter Disc</a>`)) {
+				t.Errorf("the group is %s, and the first action is not the missing field", reason)
 			}
 			for _, path := range []string{"/review", "/jobs"} {
 				page := f.request("GET", path, "", "").Body.String()

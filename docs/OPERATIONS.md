@@ -16,6 +16,7 @@ The longest local test group took 510 seconds, with module download and compile 
 
 To reproduce one group inside the Linux test environment, run `bash .github/ci/test-group.sh flow 1 4` or `bash .github/ci/test-group.sh web 1 1` from the repository root.
 Use `bash .github/ci/test-group.sh other 1 1` for the formatting, static analysis, and other package tests. The workflow builds the production image separately.
+The browser test (`TestBrowser...` in `internal/web`) needs Chrome or Chromium on Linux. Set `MUSIC_FLOW_TEST_BROWSER` to the path of the program and run `go test ./internal/web -run TestBrowser`. Without the variable the test is skipped. The workflow runs it with the Chrome of the runner, so that browser version is not pinned.
 
 ## Numeric iTunes collection discovery
 
@@ -416,10 +417,10 @@ Approve publishes the values in the fields. They come from the file and from you
 Overview, Songs and Review use the same groups:
 
 - **Ready to approve**: the match agrees with the file, and no point is open beside Approve.
-- **Needs a value**: as above, but one of the six values is empty. The top of the page names it, and the focus is in its field.
+- **Needs a value**: as above, but one of the six values is empty. The top of the page names it, with a button to its field. The button has the focus, so Enter opens the field.
 - **Needs a match or a check by hand**: there is no match, you chose a candidate or must choose one, or another point is open.
 
-**Approve and open next** opens the next older song of the same group, then the newest one of the group. When the group is empty, it opens the newest waiting song. A damaged record blocks each approval. It does not change the groups, because Review names it above the list.
+**Approve and open next** opens the next older song of the same group, then the newest one of the group. When the group is empty, it opens the newest waiting song, and the notice names the next group. A damaged record blocks each approval. It does not change the groups, because Review names it above the list.
 
 - **Add ... to the artist field** adds the singers of the match that the file does not name, each as its own value. It saves the draft and approves nothing. Listen first: the match is no proof that the singer is on this recording. The button is not there for a locked artist field or for a match of other file content.
 - **Refuse this match** says that the match is another recording. The warning goes away in Review and in the list. No field, identifier or file changes, and **Take the refusal back** undoes it. The song is then under **Needs a match or a check by hand**, and automatic intake does not approve it. The refusal belongs to this content of the file. Each refusal stays until you take that one back, also when the matcher finds another recording later; the page lists the other refused recordings below the match, also when no match is saved. The match never writes an identifier. The recording, release and release track identifiers that the track has were in the tags of the file before the match, and they can be the reason why the matcher found this recording. So a refusal keeps them in the saved record, and the page names them. The listening copy gets one only when you choose **Verify and embed** for it under **Identifiers**; **Omit** is the preselected choice. See [Identifier verification](#identifier-verification).
