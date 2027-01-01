@@ -140,7 +140,7 @@ func TestSavedOptionalWarningDisplayKeepsEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 		w := f.request("GET", "/review?id=1", "", "")
-		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "Provider and language checks have not run.") || !strings.Contains(w.Body.String(), "This warning does not establish provider or language eligibility.") {
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "Provider and language checks have not run.") || !strings.Contains(w.Body.String(), "This note does not say if a service or a language is suitable for this song.") {
 			t.Fatalf("saved warning misrepresented: %d", w.Code)
 		}
 		if strings.Contains(old, "ISRC") && !strings.Contains(w.Body.String(), "Identifiers without verification are omitted from the listening copy: ISRC.") {

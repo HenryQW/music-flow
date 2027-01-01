@@ -66,7 +66,7 @@ func TestInitialProtectedOrdinaryForms(t *testing.T) {
 	page = request("GET", "/review?id=1", nil).Body.String()
 	for _, control := range []string{
 		`name="complete" value="yes" formaction="/review/initial" formnovalidate>Save for batch</button>`,
-		`name="complete" value="yes" formaction="/approve/next">Approve &amp; next</button>`,
+		`name="complete" value="yes" formaction="/approve/next">Approve and open next</button>`,
 		`name="complete" value="yes" id="approve-button">Approve</button>`,
 	} {
 		if !strings.Contains(page, control) {

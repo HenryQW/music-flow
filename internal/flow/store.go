@@ -36,6 +36,8 @@ type Job struct {
 	observedBody                                               string                 // Worker-only exact last committed job bytes.
 	reservedFrom                                               string                 // Exact row bytes from which this attempt was reserved.
 	CapacityHold                                               bool                   `json:"-"` // Display only; the saved body remains authoritative.
+	Damaged                                                    bool                   `json:"-"`
+	SearchCandidates                                           []string               `json:"-"` // Display only, in a list: see listedCandidates.
 	ID                                                         int64
 	Revision                                                   int
 	Source, SourceHash, State, Message, Warning, PublishedStem string
@@ -1505,6 +1507,20 @@ func reviewGroup(j Job, release int64, folder string) bool {
 		release == 0 && folder != "" && j.Release == nil && filepath.Dir(j.Source) == folder
 }
 
+// UnreadableRecordError names the saved record that stops an action, because the
+// action must know the release of every song.
+type UnreadableRecordError struct {
+	ID     int64
+	Source string
+	Err    error
+}
+
+func (e *UnreadableRecordError) Error() string {
+	return fmt.Sprintf("job %d source %q: %v", e.ID, e.Source, e.Err)
+}
+
+func (e *UnreadableRecordError) Unwrap() error { return e.Err }
+
 type reviewJobBody struct {
 	hash   [sha256.Size]byte
 	source string
@@ -1538,14 +1554,14 @@ func listWithGroupBodiesQuery(q interface {
 		}
 		var j Job
 		if err := unmarshalJob([]byte(b), &j); err != nil {
-			return nil, nil, fmt.Errorf("job %d source %q: %w", id, source, err)
+			return nil, nil, &UnreadableRecordError{id, source, err}
 		}
 		// Keep scanning this same snapshot for List decode errors before returning
 		// the first membership error, without retaining unrelated raw bodies.
 		j, err := reviewJob(id, source, b, j, release, slices.Contains(affected, id))
 		if err != nil {
 			if membershipErr == nil {
-				membershipErr = fmt.Errorf("job %d source %q: %w", id, source, err)
+				membershipErr = &UnreadableRecordError{id, source, err}
 			}
 			continue
 		}
@@ -1601,11 +1617,11 @@ func checkGroupBodies(tx *sql.Tx, expected map[int64]reviewJobBody, release int6
 		}
 		var j Job
 		if err := unmarshalJob([]byte(body), &j); err != nil {
-			return fmt.Errorf("job %d source %q: %w", id, source, err)
+			return &UnreadableRecordError{id, source, err}
 		}
 		j, err = reviewJob(id, source, body, j, release, false)
 		if err != nil {
-			return fmt.Errorf("job %d source %q: %w", id, source, err)
+			return &UnreadableRecordError{id, source, err}
 		}
 		if reviewGroup(j, release, folder) || includeFolder && reviewGroup(j, 0, folder) {
 			return errors.New("a track changed during review; reload and try again")
@@ -1620,8 +1636,8 @@ func checkGroupBodies(tx *sql.Tx, expected map[int64]reviewJobBody, release int6
 	return nil
 }
 
-// LinkTarget contains only the saved values needed by the Review select.
-// Title uses the approved tags.
+// LinkTarget contains only the saved values that a list of published songs
+// needs. Title uses the approved tags.
 type LinkTarget struct {
 	ID                                int64
 	Source, Title, ApprovedSourceHash string
@@ -1629,34 +1645,108 @@ type LinkTarget struct {
 
 // MatchesSavedSource is display-only evidence from the two saved digests.
 func (t LinkTarget) MatchesSavedSource(sourceHash string) bool {
-	return len(sourceHash) == 64 && sourceHash == t.ApprovedSourceHash && strings.Trim(sourceHash, "0123456789abcdefABCDEF") == ""
+	return isDigest(sourceHash) && sourceHash == t.ApprovedSourceHash
 }
 
-// LinkTargets decodes every job in List order, but retains only published
-// targets with saved approval and no pending work. The caller must check the source and exclude it.
-func (s *Store) LinkTargets() ([]LinkTarget, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, e := s.db.Query("SELECT body FROM jobs ORDER BY id DESC")
-	if e != nil {
-		return nil, e
+func isDigest(hash string) bool {
+	return len(hash) == 64 && strings.Trim(hash, "0123456789abcdefABCDEF") == ""
+}
+
+type LinkTargetPage struct {
+	Same    []LinkTarget
+	Found   []LinkTarget
+	Next    int64
+	Damaged []LinkTarget
+}
+
+// LinkTargets lists the published songs that job can take over, from row key at
+// down or from the newest one. It holds no lock, because a link checks both songs
+// again. The caller must check that job can link.
+func (s *Store) LinkTargets(ctx context.Context, job Job, text string, at int64) (page LinkTargetPage, err error) {
+	if _, err = s.refreshReviewList(); err != nil {
+		return page, err
+	}
+	found, args := "TRUE", []any(nil)
+	if at != 0 {
+		found, args = "id<=?", []any{at}
+	}
+	if text != "" {
+		ids, err := s.matchingJobs(ctx, JobFilter{State: "published", Text: text})
+		if err != nil {
+			return page, err
+		}
+		only, err := json.Marshal(ids)
+		if err != nil {
+			return page, err
+		}
+		found, args = found+" AND id IN (SELECT value FROM json_each(?))", append(args, string(only))
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
+	read := func(limit int, where string, args ...any) (targets, damaged []LinkTarget, err error) {
+		rows, err := tx.QueryContext(ctx, "SELECT id, source, body FROM jobs WHERE "+savedState+"='published' AND "+where+" ORDER BY id DESC", args...)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer rows.Close()
+		for len(targets) != limit && rows.Next() {
+			var id int64
+			var source, body string
+			if err = rows.Scan(&id, &source, &body); err != nil {
+				return nil, nil, err
+			}
+			if j, err := decodeJob(id, body); err != nil {
+				damaged = append(damaged, LinkTarget{ID: id, Source: source})
+			} else if j.ID != job.ID && j.State == "published" && j.Pending == nil && j.Approved != nil {
+				targets = append(targets, LinkTarget{ID: j.ID, Source: j.Source, Title: strings.Join(j.Approved.Tags["TITLE"], " / "), ApprovedSourceHash: j.ApprovedSourceHash})
+			}
+		}
+		return targets, damaged, rows.Err()
+	}
+	if _, page.Damaged, err = read(-1, "id IN (SELECT job FROM review_list WHERE waiting IS NULL)"); err != nil {
+		return page, err
+	}
+	if isDigest(job.SourceHash) {
+		if page.Same, _, err = read(-1, "body LIKE '%'||?||'%'", job.SourceHash); err != nil {
+			return page, err
+		}
+		page.Same = slices.DeleteFunc(page.Same, func(t LinkTarget) bool { return !t.MatchesSavedSource(job.SourceHash) })
+	}
+	if page.Found, _, err = read(101, found, args...); err != nil {
+		return page, err
+	}
+	if len(page.Found) > 100 {
+		page.Found, page.Next = page.Found[:100], page.Found[100].ID
+	}
+	return page, tx.Commit()
+}
+
+// DamagedRecords names up to 100 songs, in any state and also on hold, whose saved
+// record does not decode. Approve refuses every song while there is one. It names
+// none while another writer holds the database.
+func (s *Store) DamagedRecords() (damaged []LinkTarget, err error) {
+	if busy, err := s.refreshReviewList(); err != nil || busy {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT id, source, body FROM jobs WHERE id IN (SELECT job FROM review_list WHERE waiting IS NULL) ORDER BY id DESC")
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
-	var targets []LinkTarget
-	for rows.Next() {
-		var b string
-		if e = rows.Scan(&b); e != nil {
-			return nil, e
+	for len(damaged) < 100 && rows.Next() {
+		var id int64
+		var source, body string
+		if err = rows.Scan(&id, &source, &body); err != nil {
+			return nil, err
 		}
-		var j Job
-		if e = unmarshalJob([]byte(b), &j); e != nil {
-			return nil, e
-		}
-		if j.State == "published" && j.Pending == nil && j.Approved != nil {
-			targets = append(targets, LinkTarget{ID: j.ID, Source: j.Source, Title: strings.Join(j.Approved.Tags["TITLE"], " / "), ApprovedSourceHash: j.ApprovedSourceHash})
+		if _, err := decodeJob(id, body); err != nil {
+			damaged = append(damaged, LinkTarget{ID: id, Source: source})
 		}
 	}
-	return targets, rows.Err()
+	return damaged, rows.Err()
 }
 
 // VisitJobs decodes complete saved jobs in List order without retaining them.
@@ -1692,14 +1782,14 @@ func (s *Store) JobsContextCursor(id int64) (int64, error) {
 func (s *Store) visitJobs(at int64, limit int, visit func(Job, string, string)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.visitJobsUsing(s.db, at, limit, "", visit)
+	return s.visitJobsUsing(s.db, at, limit, "", false, visit)
 }
 
 // visitJobsUsing visits only the jobs in the JSON list, or all jobs without a
 // list. Hold s.mu.
-func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, visit func(Job, string, string)) (int64, error) {
+func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, showDamaged bool, visit func(Job, string, string)) (int64, error) {
 	query := `SELECT j.id, j.body, h.body_hash, h.cause, COALESCE(policy.enabled,0), a.token, a.status, a.stopped, j.source, a.witness,
- CASE WHEN COALESCE(policy.enabled,0)=0 THEN ` + savedMatchInputs + ` END
+ CASE WHEN COALESCE(policy.enabled,0)=0 THEN ` + savedMatchInputs + ` END, ` + listedMatchBody + `
  FROM jobs j LEFT JOIN edition_capacity_holds h ON h.job=j.id
  LEFT JOIN auto_match_policy policy ON policy.id=1
  LEFT JOIN auto_match_results a ON a.job=j.id`
@@ -1732,7 +1822,8 @@ func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, vi
 		var token, status, witness, inputs sql.NullString
 		var source string
 		var stopped sql.NullBool
-		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness, &inputs); e != nil {
+		var match []byte
+		if e = rows.Scan(&id, &b, &hold, &cause, &enabled, &token, &status, &stopped, &source, &witness, &inputs, &match); e != nil {
 			return 0, e
 		}
 		if hold.Valid && !holdIntact(b, hold, cause) {
@@ -1740,7 +1831,12 @@ func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, vi
 			continue
 		}
 		var j Job
-		if e = unmarshalJob([]byte(b), &j); e != nil {
+		e = unmarshalJob([]byte(b), &j)
+		if !hold.Valid && showDamaged && (e != nil || j.ID != id) {
+			visit(Job{ID: id, Source: source, State: "held", Message: DamagedMessage, Damaged: true}, "", "")
+			continue
+		}
+		if e != nil {
 			if !hold.Valid {
 				return 0, e
 			}
@@ -1762,6 +1858,7 @@ func (s *Store) visitJobsUsing(q songQuery, at int64, limit int, only string, vi
 			if token.Valid && j.ID == id && j.Source == source && savedMatchFits(j, enabled, token.String, status.String, inputs.String) {
 				if s.autoMatchWitnessCurrent(source, witness.String, status.String) {
 					matchState = autoMatchActionState(status.String, stopped.Bool)
+					j.SearchCandidates = listedCandidates(match)
 				} else {
 					matchState = ""
 				}

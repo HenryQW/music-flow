@@ -468,7 +468,7 @@ func TestRecordingIdentityApprovalRetainsPending(t *testing.T) {
 				}
 				if trial == "no text" || trial == "empty text" || trial == "consents only" {
 					location, err := w.Result().Location()
-					notice := fmt.Sprintf("Approved and queued track %d.", before.ID)
+					notice := fmt.Sprintf("Approved and queued song %d.", before.ID)
 					if w.Code != 303 || err != nil || location.Path != "/jobs" || location.Fragment != fmt.Sprintf("job-%d", before.ID) || location.Query().Get("around") != strconv.FormatInt(before.ID, 10) || location.Query().Get("notice") != notice {
 						t.Fatal("missing successful approval redirect", w.Code, location)
 					}

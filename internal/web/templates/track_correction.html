@@ -5,8 +5,11 @@
 {{if .AcceptedAt.IsZero}}<p>Conversion was previewed but not accepted.</p>{{else}}<p>Conversion consent recorded at {{.AcceptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{end}}
 <details><summary>Original title evidence</summary>{{with .Imported}}{{if .Stale}}<p class="warn">This imported review is stale.</p>{{end}}<p>Source: {{.Source}}. Source version: {{.SourceHash}}. Review revision: {{.ReviewRevision}}.</p><p>Original-title evidence: {{.Note}}. Non-mixed evidence: {{.NonMixedNote}}.</p><p>Title consent: {{.TitleAt}}. Non-mixed consent: {{.NonMixedAt}}. Source order: {{range .Order}}{{.}} {{end}}.</p>{{else}}{{with .ITunes}}<p>Collection wrapper: {{.Title}}. Edition binding: {{.Edition}}.</p><p>Saved source order: {{range .Order}}{{.}} {{end}}. Winning provider: {{.Provider}}. Winning original: {{.Value}}.</p><p>Original-title evidence: {{.Note}}. Non-mixed evidence: {{.LanguageNote}}.</p><p>Review revision: {{.ReviewRevision}}. Title consent: {{.TitleAt}}. Non-mixed consent: {{.NonMixedAt}}.</p>{{else}}{{template "album-title-evidence" .Choice}}{{end}}{{end}}</details>
 {{end}}
-{{define "first-album-title-conversion-evidence"}}
+{{define "first-album-title-conversion-evidence"}}{{template "first-album-title-conversion-draft" .}}{{template "first-album-title-conversion-records" .}}{{end}}
+{{define "first-album-title-conversion-draft"}}
 {{with .FirstChineseAlbumTitle}}<section class="panel"><h2>Saved album title conversion, not approved for processing</h2>{{template "first-album-title-conversion-details" .}}<p>Identity and processing require separate approval.</p></section>{{end}}
+{{end}}
+{{define "first-album-title-conversion-records"}}
 {{with .AcceptedChineseAlbumTitle}}<section class="panel"><h2>Approved first album title conversion</h2>{{template "first-album-title-conversion-details" .}}</section>{{end}}
 {{with .HistoricalAlbumTitles}}<section class="panel"><h2>Historical album title evidence</h2><p>Earlier decisions do not establish the current identity or title.</p>{{range .}}<section>{{if .ReviewOnly}}<p>This unapproved imported review is retained as history only.</p>{{end}}{{with .Conversion}}{{template "first-album-title-conversion-details" .}}{{end}}{{with .Title}}<details><summary>Earlier original title evidence</summary>{{template "album-title-evidence" .}}</details>{{end}}</section>{{end}}</section>{{end}}
 {{end}}
@@ -33,8 +36,11 @@
 {{if not .AcceptedAt.IsZero}}<p>Conversion consent recorded at {{.AcceptedAt.UTC.Format "2006-01-02 15:04:05"}} Coordinated Universal Time.</p>{{else}}<p>Conversion consent was not recorded for this evidence.</p>{{end}}
 {{end}}
 
-{{define "first-album-artist-conversion-evidence"}}
+{{define "first-album-artist-conversion-evidence"}}{{template "first-album-artist-conversion-draft" .}}{{template "first-album-artist-conversion-records" .}}{{end}}
+{{define "first-album-artist-conversion-draft"}}
 {{with .FirstChineseAlbumArtist}}<section class="panel"><h2>Saved album artist conversion, not approved for processing</h2>{{template "first-album-artist-conversion-details" .}}<p>Identity and processing require separate approval.</p></section>{{end}}
+{{end}}
+{{define "first-album-artist-conversion-records"}}
 {{with .AcceptedChineseAlbumArtist}}<section class="panel"><h2>Approved first album artist conversion</h2>{{template "first-album-artist-conversion-details" .}}<p>This evidence applies to the original reviewed credit and source.</p></section>{{end}}
 {{with .HistoricalAlbumArtists}}<section class="panel"><h2>Historical album artist evidence</h2><p>These earlier decisions do not approve another identity or establish its current values.</p>{{range .}}<section>{{with .Conversion}}<h3>Earlier album artist conversion</h3>{{template "first-album-artist-conversion-details" .}}{{end}}{{with .Credit}}<details><summary>Earlier original credit and consents</summary>{{template "album-artist-evidence" .}}</details>{{end}}</section>{{end}}</section>{{end}}
 {{end}}
@@ -59,6 +65,10 @@
 {{template "first-chinese-genre-evidence" .}}
 {{template "first-album-title-conversion-evidence" .}}
 {{template "first-album-artist-conversion-evidence" .}}
+{{template "track-correction-records" .}}
+{{end}}
+
+{{define "track-correction-records"}}
 {{template "genre-correction-evidence" .}}
 {{with .TrackCorrections}}
 {{$credits := false}}{{range $key, $decision := .}}{{if ne $key "GENRE"}}{{$credits = true}}{{end}}{{end}}

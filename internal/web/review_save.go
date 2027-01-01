@@ -63,7 +63,7 @@ func (s *Server) savePrimary(w http.ResponseWriter, r *http.Request, csrf string
 	}
 	current, readErr := s.store.ReviewJob(n)
 	if readErr != nil {
-		s.recordingObservationRefusal(w, r, "Cannot read the review response. The primary fields may have been saved; reload before retrying.", jobReadStatus(readErr))
+		s.recordingObservationRefusal(w, r, "Cannot read the review response. The values may have been saved; reload before retrying.", jobReadStatus(readErr))
 		return
 	}
 	p := s.reviewPage(Page{Title: "Review", CSRF: csrf, Job: current}, nil)
@@ -157,7 +157,7 @@ func (s *Server) savePrimary(w http.ResponseWriter, r *http.Request, csrf string
 		p.UnsavedEdits = true
 		p.Error, status = err.Error(), http.StatusBadRequest
 	} else {
-		p.Notice = "Primary fields and any submitted identity note saved unapproved."
+		p.Notice = "The values and any identity note are saved, not approved."
 		if len(p.RelationshipInputs) > 0 {
 			p.Notice += " Other submitted choices are not saved and are shown below for reference."
 		}

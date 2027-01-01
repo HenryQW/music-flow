@@ -1,5 +1,6 @@
-{{define "recording-identity-saved"}}
-{{with .Job.AcceptedRecordingRelationships}}{{template "accepted-conditional-relationships" .}}{{end}}
+{{define "recording-identity-saved"}}{{template "accepted-relationships" .}}{{template "recording-identity-drafts" .}}{{end}}
+{{define "accepted-relationships"}}{{with .Job.AcceptedRecordingRelationships}}{{template "accepted-conditional-relationships" .}}{{end}}{{end}}
+{{define "recording-identity-drafts"}}
 {{with .Job.RecordingAlbumArtistChoice}}<section class="panel"><h2>Saved conditional album artist: UNAPPROVED</h2>{{template "album-artist-evidence" .}}</section>{{end}}
 {{with .Job.RecordingDateChoice}}<section class="panel"><h2>Saved release date: UNAPPROVED</h2>{{template "release-date-choice-evidence" .}}</section>{{end}}
 {{with .Job.RecordingAlbumTitleChoice}}<section class="panel"><h2>Saved conditional album title: UNAPPROVED</h2>{{template "album-title-evidence" .}}</section>{{end}}

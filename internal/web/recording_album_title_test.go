@@ -46,11 +46,11 @@ func TestRecordingAlbumTitleForm(t *testing.T) {
 		t.Fatal("save granted processing or called provider")
 	}
 	page = f.request("GET", "/review?id=1", "", "").Body.String()
-	if !regexp.MustCompile(`(?s)id="origin-ALBUM"[^>]*>\s*<span[^>]*>MusicBrainz — unapproved</span>`).MatchString(page) {
+	if !regexp.MustCompile(`(?s)id="origin-ALBUM"[^>]*>\s*<span.{0,300}>MusicBrainz — unapproved</span>`).MatchString(page) {
 		t.Fatal("review does not identify the saved MusicBrainz album proposal")
 	}
 	for _, field := range fields(j, map[string]string{"ALBUM": "A separate manual title"}) {
-		if field.Key == "ALBUM" && field.Origin != "Your edit" {
+		if field.Key == "ALBUM" && field.Origin != "By hand" {
 			t.Fatal("an unsaved manual title was attributed to the provider", field.Origin)
 		}
 	}

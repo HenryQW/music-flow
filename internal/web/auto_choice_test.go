@@ -35,10 +35,10 @@ func TestReviewShowsAndUsesEachCandidate(t *testing.T) {
 		}
 		return i
 	}
-	if at(`id="match"`) > at(`id="manual-match"`) || strings.Count(body, `id="match"`) != 1 || !strings.Contains(body, `<a href="#match">Match manually</a>`) {
-		t.Fatal("Match manually does not lead to the candidates")
+	if at(`id="match"`) > at(`id="manual-match"`) || strings.Count(body, `id="match"`) != 1 || !strings.Contains(body, `<a href="#match">Search</a>`) {
+		t.Fatal("the link Search does not lead to the candidates")
 	}
-	for _, text := range []string{"Song &lt;b&gt;", "Album &lt;i&gt; and 2 more", "music video", "0:01", `<p class="candidates-file"><strong>File</strong><span>`, `form="review-form" name="auto_candidate" value="MusicBrainz:` + other + `"`} {
+	for _, text := range []string{"Song &lt;b&gt;", "Album &lt;i&gt; and 2 more", "music video", "0:01", "Your file: Imported, ", `form="review-form" name="auto_candidate" value="MusicBrainz:` + other + `"`} {
 		at(text)
 	}
 	if strings.Contains(body, "Automatic matching is off") {
@@ -170,9 +170,9 @@ func TestReviewKeepsEarlierSearchWithMatchingOff(t *testing.T) {
 		t.Error("no way to start a search of the new content")
 	}
 	f.saveAutoMatch(t, flow.AutoMatchResult{Status: "kept", Changed: true, Song: &flow.AutoMatchSong{ID: mbRecording}})
-	for _, path := range []string{"/review", "/review?id=1"} {
+	for path, text := range map[string]string{"/review": "The match is for earlier file content", "/review?id=1": "The match belongs to earlier content of this file"} {
 		body := f.request("GET", path, "", "").Body.String()
-		if strings.Contains(body, "Interrupted catalogue searches") || !strings.Contains(body, "earlier file content") || !strings.Contains(body, `Start automatic matching in <a href="/settings">Settings</a>`) {
+		if strings.Contains(body, "Search stopped") || strings.Contains(body, "The search stopped") || !strings.Contains(body, text) || !strings.Contains(body, `Start automatic matching in <a href="/settings">Settings</a>`) {
 			t.Errorf("%s gives no usable action for the old match", path)
 		}
 	}
@@ -291,7 +291,7 @@ func TestMusicBrainzChoiceLeavesITunesFailureInPast(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := f.request("GET", "/review?id=1", "", "").Body.String()
-	if !strings.Contains(body, "Earlier recorded iTunes failure: "+f.job.Message) || !strings.Contains(body, "MusicBrainz recording chosen") {
+	if !strings.Contains(body, "Earlier recorded iTunes failure: "+f.job.Message) || !strings.Contains(body, "You chose a MusicBrainz match") {
 		t.Error("the current choice and the earlier failure are not distinct")
 	}
 }

@@ -91,7 +91,7 @@ func TestRecordingAlbumArtistAuthenticatedForm(t *testing.T) {
 		t.Fatal("save lost the choice or artist edits, or changed approval or provider state")
 	}
 	page = f.request("GET", "/review?id=1", "", "").Body.String()
-	if !regexp.MustCompile(`(?s)id="origin-ALBUMARTIST"[^>]*>\s*<span[^>]*>MusicBrainz — unapproved</span>`).MatchString(page) {
+	if !regexp.MustCompile(`(?s)id="origin-ALBUMARTIST"[^>]*>\s*<span.{0,300}>MusicBrainz — unapproved</span>`).MatchString(page) {
 		t.Fatal("review does not identify the saved MusicBrainz album artist proposal")
 	}
 	if !strings.Contains(page, "Original &lt;credit&gt; evidence") {

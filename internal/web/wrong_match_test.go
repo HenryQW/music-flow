@@ -102,7 +102,7 @@ func TestWrongMatchForm(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	w = request("GET", "/review?id=1", nil)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Correct the rejected identity") || strings.Contains(w.Body.String(), `action="/approve"`) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "You said that the approved match is wrong") || strings.Contains(w.Body.String(), `action="/approve"`) {
 		t.Fatal("disputed identity offered ordinary approval", w.Code)
 	}
 	for _, value := range []string{"Raw &lt;composer&gt;", "Raw &lt;comment&gt;", "Previous approval evidence (historical"} {

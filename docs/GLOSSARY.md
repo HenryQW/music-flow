@@ -182,8 +182,14 @@ The pages use a plain word where the exact term above does not help the reader. 
 | Matched recording awaiting processing approval | Ready to approve |
 | Match warning | Match differs |
 | Interrupted search | Search stopped |
+| Primary metadata fields | The six values, under "What goes into the copy" |
+| Selected candidate, before its review | Match that you chose |
+| Lock and Exclude from matching, for a field | Lock a value, or keep it out of the search |
+| Saved record that does not decode | Damaged record |
+| Imported value | From the file |
+| Manual edit | By hand |
 | Complete first-approval review, saved | Saved for the batch selection |
-| Output profile | Format of new copies |
+| Output profile | Format of new copies; Format of the copy, for one song |
 | Audio preparation, validation | Convert and check |
 | Published copy | Song in the library |
 | Pending publication journal | New publications wait, with the reason |
@@ -196,4 +202,4 @@ The pages use a plain word where the exact term above does not help the reader. 
 | Metadata source priority | Which source wins |
 | Integration, provider | Service, in Settings |
 
-Review still uses some of the exact terms. The consent texts of automatic approval also do, because the policy record saves them word for word.
+The panels of the services in Review still use some of the exact terms. The consent texts of automatic approval also do, because the policy record saves them word for word.

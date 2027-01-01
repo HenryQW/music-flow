@@ -26,8 +26,9 @@
 </section>
 {{end}}
 
-{{define "lidarr-review"}}
-{{with .LidarrError}}<p role="alert">{{.}}</p>{{end}}
+{{define "lidarr-review"}}{{template "lidarr-problem" .}}{{template "lidarr-evidence" .}}{{end}}
+{{define "lidarr-problem"}}{{with .LidarrError}}<p role="alert">{{.}}</p>{{end}}{{end}}
+{{define "lidarr-evidence"}}
 {{if .LidarrHints}}<section class="panel" aria-labelledby="lidarr-evidence-title">
   <div class="panel-head"><h2 id="lidarr-evidence-title">Unverified Lidarr report and source observation</h2>
     <p>Review source version: <code>{{.Job.SourceHash}}</code>. This is the saved source observation, not a live file read. Approval checks the source again.</p>

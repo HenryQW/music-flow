@@ -72,7 +72,7 @@ func TestApproveAndReviewNext(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if w.Code != 303 || !strings.Contains(dest.Query().Get("notice"), fmt.Sprintf("queued track %d", id)) {
+		if w.Code != 303 || !strings.Contains(dest.Query().Get("notice"), fmt.Sprintf("queued song %d", id)) {
 			t.Fatalf("approval %d status %d location %s: %s", id, w.Code, dest, w.Body.String())
 		}
 		if id == 1 && (dest.Path != "/review" || dest.Query().Get("id") != "2") {

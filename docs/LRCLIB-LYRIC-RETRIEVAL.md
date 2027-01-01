@@ -1,6 +1,6 @@
 # Selected LRCLIB lyric retrieval
 
-Review retrieves one selected LRCLIB record only after the operator records a rights basis and confirms rights for retrieval, retention, embedding and publication, including rebuilds. The operator must establish these rights for each record. Save the primary fields before retrieval; the record action uses saved fields. The service does not establish them. Tests use synthetic records only. See [provider entry](PROVIDER-ENTRY.md#lrclib).
+Review retrieves one selected LRCLIB record only after the operator records a rights basis and confirms rights for retrieval, retention, embedding and publication, including rebuilds. The operator must establish these rights for each record. Use **Save these values** before retrieval; the record action uses saved fields. The service does not establish them. Tests use synthetic records only. See [provider entry](PROVIDER-ENTRY.md#lrclib).
 
 ## Native interface
 

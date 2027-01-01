@@ -1,0 +1,60 @@
+{{define "link-choose"}}{{$t := track .Job}}{{$list := .LinkTargets}}
+<section class="track-head" aria-labelledby="track-title">
+  <p class="track-state">{{template "status-icon" .Job.State}}{{stateLabel .Job.State}}</p>
+  <h1 id="track-title">Find the published song for {{$t.Title}}</h1>
+  <p class="path">{{.Job.Source}}</p>
+  <p class="track-links"><a href="/review?id={{.Job.ID}}">Back to review</a></p>
+</section>
+{{- if .Blocked}}
+<div class="callout">{{template "icon" "info"}}<p>{{.Blocked}}. <a href="/review?id={{.Job.ID}}">Back to review</a></p></div>
+{{- else}}
+<p>Compare this source with a published song before linking. A link keeps the published filename and metadata.</p>
+<p>A saved-byte match means the files matched at the last check. They may have changed since then. Review the recording and edition before linking. Paths and filenames do not prove identity.</p>
+{{- with $list.Damaged}}
+<div class="callout callout-warn" role="status">{{template "icon" "warning"}}<div>{{template "damaged-records" .}}
+<p>The app cannot read the saved record, so the lists on this page do not have {{if eq (len .) 1}}this song{{else}}these songs{{end}}. <a href="/jobs?state=held">Show songs on hold</a></p></div></div>
+{{- end}}
+{{- with $list.Same}}
+<section aria-labelledby="link-same">
+  <h2 id="link-same">Same saved bytes</h2>
+  <ul class="items">{{range .}}{{template "link-target" (linkTarget $.Job.ID .)}}{{end}}</ul>
+</section>
+{{- end}}
+<section aria-labelledby="link-found">
+  <h2 id="link-found">Published songs</h2>
+  {{- if or $list.Found .JobFilter.Text .JobCursor}}
+  <form method="get" action="/link/choose" class="job-search" role="search" aria-label="Published songs">
+    <input type="hidden" name="id" value="{{.Job.ID}}">
+    <label class="form-label" for="link-search">Find a published song by title, artist, album or path</label>
+    <div class="job-search-row"><input class="form-control" type="search" name="q" id="link-search" maxlength="256" value="{{.JobFilter.Text}}"><button class="btn btn-secondary">Find</button></div>
+  </form>
+  {{- end}}
+  {{- if $list.Found}}
+  <ul class="items">{{range $list.Found}}{{template "link-target" (linkTarget $.Job.ID .)}}{{end}}</ul>
+  {{- else if .JobFilter.Text}}
+  <p>No published song matches{{if .JobCursor}} on this page{{end}}. <a href="/link/choose?id={{.Job.ID}}">Show all published songs</a></p>
+  {{- else if .JobCursor}}
+  <p>No published songs on this page.</p>
+  {{- else}}
+  <div class="empty">{{template "icon" "songs"}}<h3>No published song to compare</h3><p>A song comes here after its copy is in your library and no work waits for it.</p></div>
+  {{- end}}
+  {{if or .JobCursor $list.Next}}<nav aria-label="Pages of published songs" class="form-actions">
+    {{if .JobCursor}}<a class="btn btn-sm btn-ghost" href="/link/choose?id={{.Job.ID}}{{.FilterQuery}}">Newest songs</a>{{end}}
+    {{with $list.Next}}<a class="btn btn-sm btn-ghost" href="/link/choose?id={{$.Job.ID}}&amp;at={{.}}{{$.FilterQuery}}">Older songs</a>{{end}}
+  </nav>{{end}}
+</section>
+{{- end}}
+{{end}}
+
+{{define "link-target"}}{{$title := trackTitle .Title .Source}}
+<li class="item">
+  {{template "status-icon" "published"}}
+  <div class="item-main">
+    <p class="item-title"><span class="title">{{$title}}</span></p>
+    <p class="item-meta"><span class="path">{{.Source}}</span></p>
+  </div>
+  <div class="item-actions"><a class="btn btn-sm btn-secondary" href="/link?id={{.Job}}&amp;target={{.ID}}">Compare<span class="visually-hidden"> with {{$title}}</span></a></div>
+</li>{{end}}
+
+{{define "damaged-records"}}<strong>{{if eq (len .) 1}}1 song has{{else}}{{if eq (len .) 100}}At least {{end}}{{len .}} songs have{{end}} a damaged record</strong>
+<ul>{{range .}}<li class="path">{{or .Source (printf "Saved job %d" .ID)}}</li>{{end}}</ul>{{end}}

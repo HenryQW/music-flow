@@ -40,8 +40,8 @@ func TestReviewCountsTracksStillInMatching(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	if got := page(); !strings.Contains(got, "Tracks that automatic matching still checks: 1.") || !strings.Contains(got, "Nothing to review yet") {
-		t.Fatal("Review does not say that a track is still in matching")
+	if got := page(); !strings.Contains(got, "Songs that automatic matching still checks: 1.") || !strings.Contains(got, "Nothing to review yet") {
+		t.Fatal("Review does not say that a song is still in matching")
 	}
 	_, revision, err := s.AutoMatchPolicy()
 	if err != nil {
@@ -51,6 +51,6 @@ func TestReviewCountsTracksStillInMatching(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := page(); strings.Contains(got, "review-matching") || !strings.Contains(got, "song.flac") {
-		t.Fatal("Review still counts a track after matching stopped")
+		t.Fatal("Review still counts a song after matching stopped")
 	}
 }

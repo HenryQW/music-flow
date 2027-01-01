@@ -74,8 +74,8 @@ var fieldText = map[string][2]string{
 	"WORK":                {"Work", ""},
 	"CLASSICAL_HIERARCHY": {"Work and movement hierarchy", ""},
 	"ARTIST":              {"Artists", "One credit per line."},
-	"ALBUM":               {"Album", "Must match approved members of its release, or approved tracks in this folder that are in no release."},
-	"ALBUMARTIST":         {"Album artists", "One credit per line. Must match approved members of its release, or approved tracks in this folder that are in no release."},
+	"ALBUM":               {"Album", "Must match approved members of its release, or approved songs in this folder that are in no release."},
+	"ALBUMARTIST":         {"Album artists", "One credit per line. Must match approved members of its release, or approved songs in this folder that are in no release."},
 	"DISCNUMBER":          {"Disc", "Number or number/total, such as 1/2."},
 	"TRACKNUMBER":         {"Track", "Number or number/total, such as 3/12."},
 }
@@ -384,9 +384,6 @@ type Page struct {
 	PriorityError                                                                             string
 	// Automation is the saved automatic-intake policy. AutomationError says why
 	// it cannot be read or why a change was refused.
-	SavedInitialRows      []jobRow
-	MatchedRows           []jobRow
-	InterruptedRows       []jobRow
 	AutoMatch             flow.AutoMatchResult
 	AutoChoices           []flow.AutoMatchChoice // the candidates of AutoMatch, nearest length first
 	CandidateAction       bool
@@ -407,11 +404,13 @@ type Page struct {
 	Blocked      string
 	RecoveryTags []string
 	LyricPolicy  flow.LyricPolicyPreview
-	// Targets are the published tracks a reviewed track can be linked to;
+	// LinkTargets are the published songs that a reviewed song can be linked to;
 	// Target is the one compared on the link page.
-	Targets   []flow.LinkTarget
-	LinkError string
-	Target    flow.Job
+	LinkTargets flow.LinkTargetPage
+	Target      flow.Job
+	DamagedRows []jobRow
+	// BlockingRecords are the damaged records that make the app refuse an approval.
+	BlockingRecords []flow.LinkTarget
 	// Identity compares the saved approval with a changed source; Corrections
 	// are the saved manual corrections that can carry to a different identity,
 	// and Carry the ones selected in a rejected request.
@@ -465,10 +464,10 @@ type Page struct {
 }
 
 func optionalWarning(message string) string {
-	const old = "Provider and language checks have not run."
-	const current = "This warning does not establish provider or language eligibility."
-	if strings.HasPrefix(message, "No optional fields are missing. "+old) || strings.HasPrefix(message, "Optional fields missing: ") && strings.Contains(message, ". "+old) {
-		return strings.Replace(message, old, current, 1)
+	for _, saved := range []string{"Provider and language checks have not run.", "This warning does not establish provider or language eligibility."} {
+		if strings.HasPrefix(message, "No optional fields are missing. "+saved) || strings.HasPrefix(message, "Optional fields missing: ") && strings.Contains(message, ". "+saved) {
+			return strings.Replace(message, saved, "This note does not say if a service or a language is suitable for this song.", 1)
+		}
 	}
 	return message
 }
@@ -486,15 +485,25 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	if !noSignIn && len(password) < 16 {
 		return nil, fmt.Errorf("administrator password must have at least 16 characters")
 	}
-	t, e := template.New("pages").Funcs(choiceFuncs).Funcs(template.FuncMap{"searchTerm": flow.NormalizedSearchTerm, "lookupMessage": lookupMessage, "lookupRecord": lookupRecord, "optionalWarning": optionalWarning, "fieldError": func(message, key string) string {
+	var t *template.Template
+	t, e = template.New("pages").Funcs(choiceFuncs).Funcs(template.FuncMap{"searchTerm": flow.NormalizedSearchTerm, "lookupMessage": lookupMessage, "lookupRecord": lookupRecord, "optionalWarning": optionalWarning, "fieldError": func(message, key string) string {
 		if strings.HasPrefix(message, key+" ") ||
 			(key == "DISCNUMBER" && strings.HasPrefix(message, "Proposed disc ")) ||
 			(key == "TRACKNUMBER" && strings.HasPrefix(message, "Proposed track ")) {
 			return humanize(message)
 		}
 		return ""
-	}, "humanize": humanize, "fileSize": fileSize, "lyricFileName": lyricFileName, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "songView": newSongView, "approvalMode": approvalMode, "jobURL": jobURL, "slug": slug, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel, "pageName": pageName, "sum": func(a, b int) int { return a + b },
-		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
+	}, "humanize": humanize, "fileSize": fileSize, "lyricFileName": lyricFileName, "profileSummary": profileSummary, "profileGroups": profileGroups, "groups": groups, "songView": newSongView, "approvalMode": approvalMode, "jobURL": jobURL, "slug": slug, "linkTarget": func(job int64, t flow.LinkTarget) any {
+		return struct {
+			Job int64
+			flow.LinkTarget
+		}{job, t}
+	}, "position": func(i int) int { return i + 1 }, "track": track, "trackTitle": trackTitle, "stateLabel": stateLabel, "pageName": pageName, "sum": func(a, b int) int { return a + b },
+		"stores": func() any { return flow.Stores }, "acoustid": store.AcoustID.Ready, "automationConsent": func() string { return flow.AutomationDryRunConsent }, "automationActiveConsent": func() string { return flow.AutomationActiveConsent }, "automationRules": func() int { return flow.AutomationRuleVersion }, "gap": gap, "placement": placement, "originSign": originSign, "earlierRecords": func(p Page) (template.HTML, error) {
+			var b strings.Builder
+			err := t.ExecuteTemplate(&b, "earlier-records", p)
+			return template.HTML(strings.TrimSpace(b.String())), err
+		}, "lyricsNote": func(j flow.Job) string { return lyricsNote(j, store.Settings().Priority) }, "lyricsOf": lyricsOf, "releaseOf": releaseOf, "completeness": flow.Completeness, "correctable": func() []string { return flow.Correctable },
 		"short":   func(h string) string { return h[:min(12, len(h))] },
 		"carried": func(keys []string, k string) bool { return slices.Contains(keys, k) },
 		"label":   func(k string) string { return fieldText[k][0] },
@@ -559,6 +568,7 @@ func NewWithAnonymousAccess(store *flow.Store, password, origin string, lidarr L
 	mux.HandleFunc("GET /scan-recovery", s.auth(s.scanRecovery))
 	mux.HandleFunc("POST /scan-recovery", s.auth(s.acknowledgeScanRecovery))
 	mux.HandleFunc("GET /link", s.auth(s.linkPage))
+	mux.HandleFunc("GET /link/choose", s.auth(s.linkChoosePage))
 	mux.HandleFunc("POST /link", s.auth(s.link))
 	mux.HandleFunc("GET /link/cancel", s.auth(s.cancelLinkPage))
 	mux.HandleFunc("POST /link/cancel", s.auth(s.cancelLink))
@@ -1026,6 +1036,9 @@ func (s *Server) jobPageFiltered(ctx context.Context, csrf string, at int64, fil
 	next, matching, counts, e := s.store.VisitSongs(ctx, at, filter, func(j flow.Job, stage, matchState, state, reason string) {
 		row := compactJob(j, settings.Profile)
 		row.MatchState, row.State, row.Reason = matchState, state, reason
+		if reason == flow.ReasonManual && (matchState == "matched" || matchState == "kept") && len(j.RefusedRecordings()) > 0 {
+			row.MatchState = "refused"
+		}
 		if row.State == "active" && stage != "" {
 			row.Message = stage
 		}
@@ -1318,9 +1331,9 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 		f.DefaultValue, f.DefaultOrigin = base[i].Proposed, base[i].Origin
 		// An explicitly cleared lookup title is saved as a manual correction.
 		if f.Key == "TITLE" && f.DefaultValue == "" && j.CanLookup() {
-			f.DefaultOrigin = "Your edit"
+			f.DefaultOrigin = originHand
 			if f.SavedValue != j.Shown(f.Key) {
-				f.SavedValue, f.SavedOrigin = j.Shown(f.Key), "Your edit"
+				f.SavedValue, f.SavedOrigin = j.Shown(f.Key), originHand
 			}
 		}
 		if _, ok := submitted[f.Key]; ok {
@@ -1330,7 +1343,7 @@ func fields(j flow.Job, submitted map[string]string) []Field {
 			case f.DefaultValue:
 				f.Origin = f.DefaultOrigin
 			default:
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			}
 		}
 	}
@@ -1406,9 +1419,9 @@ func reviewFieldValues(j flow.Job, submitted map[string]string) []Field {
 		if j.Fresh() {
 			switch {
 			case filenameTitle:
-				f.Origin = "Source filename"
+				f.Origin = "From the file name"
 			case hasDraft && shown == drafted:
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			case mapping != nil && shown == strings.Join(mapping.Tags[k], "\n"):
 				f.Origin = "Classical mapping — unapproved"
 			case j.DraftRelease != nil && slices.Contains(j.DraftRelease.Keys, k) && shown == j.Default(k):
@@ -1436,22 +1449,22 @@ func reviewFieldValues(j flow.Job, submitted map[string]string) []Field {
 			case k == "ARTIST" && j.DraftArtistResolution != nil && j.Approved == nil && shown == j.Default(k):
 				f.Origin = j.DraftArtistResolution.Provider
 			case k == "ARTIST" && j.DraftArtistResolution != nil && j.Approved == nil:
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			case k == "ARTIST" && j.DraftITunesArtist != nil && shown == j.DraftITunesArtist.Selection.Artist:
 				f.Origin = "iTunes"
 			case k == "ARTIST" && j.DraftITunesArtist != nil:
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			case shown == "":
 			case shown == j.Proposed.Value(k):
-				f.Origin = "Imported"
+				f.Origin = originFile
 			default:
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			}
 		}
 		if !j.Fresh() {
 			switch j.FieldSources[k] {
 			case "manual":
-				f.Origin = "Your edit"
+				f.Origin = originHand
 			case "":
 				f.Origin = "Saved approval, origin unknown"
 			default:
@@ -1459,7 +1472,7 @@ func reviewFieldValues(j flow.Job, submitted map[string]string) []Field {
 			}
 		}
 		if (!j.Fresh() && hasDraft && shown == drafted) || (ok && shown != j.Shown(k)) {
-			f.Origin = "Your edit"
+			f.Origin = originHand
 		}
 		if f.Origin == "" {
 			f.Origin = "Missing"
@@ -1494,7 +1507,7 @@ func (p *Page) sourceSummary() {
 		p.SourceOrigins = "Mixed proposal origins"
 	} else {
 		for origin := range origins {
-			if origin != "Imported" {
+			if origin != originFile {
 				p.SourceOrigins = origin
 			}
 		}
@@ -1521,6 +1534,12 @@ func submitted(r *http.Request) map[string]string {
 // the kept candidates name their own storefront separately.
 func (s *Server) reviewPage(p Page, submitted map[string]string) Page {
 	j := p.Job
+	if j.State == "review" {
+		var err error
+		if p.BlockingRecords, err = s.store.DamagedRecords(); err != nil {
+			log.Printf("read damaged records: %v", err) // The approval itself refuses.
+		}
+	}
 	if j.State == "review" && j.Approved == nil && j.Pending == nil {
 		var err error
 		p.AutoMatch, err = s.store.AutoMatchStatus(j.ID)
@@ -1739,23 +1758,19 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		}
 		p.OnlyWarnings = query.Get("warnings") == "1"
 		p.JobNext, p.ReviewTotal, p.ReviewMatching, p.ReviewWarned, err = s.store.VisitReviewWarnings(p.JobCursor, p.OnlyWarnings, func(item flow.ReviewListItem) {
+			if item.Damaged {
+				p.DamagedRows = append(p.DamagedRows, jobRow{ID: item.ID, Source: item.Source})
+				return
+			}
 			row := jobRow{
-				ID: item.ID, State: "review", Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
+				ID: item.ID, State: "review", Reason: item.Reason, Source: item.Source, SavedInitial: item.SavedInitial, MatchState: item.MatchState, ShowMessage: item.Message != nil,
 				Track: Track{Title: trackTitle(item.Title, item.Source), Artists: item.Artists, Album: item.Album}, MatchDiffers: item.MatchDiffers,
+				SearchCandidates: item.SearchCandidates, Choice: item.Choice,
 			}
 			if item.Message != nil {
 				row.Message = *item.Message
 			}
-			switch {
-			case row.SavedInitial:
-				p.SavedInitialRows = append(p.SavedInitialRows, row)
-			case row.MatchState == "matched", row.MatchState == "kept":
-				p.MatchedRows = append(p.MatchedRows, row)
-			case row.MatchState == "interrupted":
-				p.InterruptedRows = append(p.InterruptedRows, row)
-			default:
-				p.JobRows = append(p.JobRows, row)
-			}
+			p.JobRows = append(p.JobRows, row)
 		})
 		if err != nil {
 			http.Error(w, "Cannot read review jobs.", http.StatusInternalServerError)
@@ -1774,9 +1789,13 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		if e != nil {
 			if errors.Is(e, sql.ErrNoRows) {
 				http.NotFound(w, r)
-			} else {
-				http.Error(w, "Cannot read review job or album conversion history.", http.StatusInternalServerError)
+				return
 			}
+			if p.Job, e = s.store.ListedSong(n); e == nil && (p.Job.Damaged || p.Job.CapacityHold) {
+				s.render(w, p, http.StatusInternalServerError, "")
+				return
+			}
+			http.Error(w, "The app cannot read this song or the history of its album conversions. It changed nothing. The service log can name the cause.", http.StatusInternalServerError)
 			return
 		}
 		var previewDraft map[string]string
@@ -1792,18 +1811,6 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request, csrf string) {
 		if previewDraft != nil {
 			p.Note = previewDraft[flow.NoteField]
 			p.Store, p.By = p.Job.SearchVariantPreview.Store, p.Job.SearchVariantPreview.By
-		}
-		if p.Job.CanLinkSource() == nil {
-			targets, err := s.store.LinkTargets()
-			if err != nil {
-				p.LinkError = "Cannot read published tracks for linking. Other review actions are still available."
-			} else {
-				for _, target := range targets {
-					if target.ID != p.Job.ID {
-						p.Targets = append(p.Targets, target)
-					}
-				}
-			}
 		}
 	}
 	s.render(w, p, 200, "")
@@ -1902,7 +1909,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		e = s.store.Approve(n, rev, m, p.Note, !j.Fresh(), p.KeepEvidence, p.KeepFingerprint, p.ImportComplete, profile)
 	}
 	if e != nil {
-		p.Error = e.Error()
+		p.Error = approvalRefusal(e)
 		if notes := r.PostForm["initial_note"]; len(notes) == 1 {
 			if len(r.PostForm["id"]) == 1 && len(r.PostForm["revision"]) == 1 && revErr == nil && rev == j.Revision && len(r.PostForm["initial_source"]) == 1 && r.PostForm.Get("initial_source") == j.SourceHash {
 				p.InitialNote = notes[0]
@@ -1935,9 +1942,10 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request, csrf string) {
 		s.render(w, receipt, 200, "recording-identity-approved")
 		return
 	}
-	notice := fmt.Sprintf("Approved and queued track %d.", n)
+	notice := fmt.Sprintf("Approved and queued song %d.", n)
 	if reviewNext {
-		s.redirectToNextReview(w, r, n, notice)
+		next, err := s.store.NextReviewID(r.Context(), n)
+		s.redirectToReview(w, r, n, next, err, notice)
 		return
 	}
 	http.Redirect(w, r, jobContextURL(n, notice), http.StatusSeeOther)
@@ -1950,13 +1958,17 @@ func (s *Server) nextReview(w http.ResponseWriter, r *http.Request, csrf string)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.redirectToNextReview(w, r, n, "")
+	find := s.store.NextReviewID
+	if r.URL.Query().Get("skip") == "1" {
+		find = s.store.SkipReviewID
+	}
+	next, err := find(r.Context(), n)
+	s.redirectToReview(w, r, n, next, err, "")
 }
 
-func (s *Server) redirectToNextReview(w http.ResponseWriter, r *http.Request, n int64, notice string) {
-	next, err := s.store.NextReviewID(r.Context(), n)
+func (s *Server) redirectToReview(w http.ResponseWriter, r *http.Request, n, next int64, err error, notice string) {
 	if err != nil || next == 0 {
-		message := "No further track is available for ordinary review."
+		message := "No other song can be opened for review now."
 		if err != nil {
 			message = "Could not read the next review."
 		}
@@ -2171,7 +2183,7 @@ func (s *Server) choose(w http.ResponseWriter, r *http.Request, csrf string) {
 		http.Error(w, "review field note is repeated", http.StatusBadRequest)
 		return
 	}
-	s.reviewStep(w, r, csrf, "/review?id=%d#metadata", func(n int64, rev int, draft map[string]string) error {
+	s.reviewStep(w, r, csrf, "/review?id=%d#auto-match-outcome", func(n int64, rev int, draft map[string]string) error {
 		track, e := strconv.ParseInt(r.PostForm.Get("candidate"), 10, 64)
 		if e != nil || track < 1 {
 			return errors.New("choose one of the listed candidates")
@@ -2190,7 +2202,7 @@ func recordingCandidate(r *http.Request) bool {
 // useAutoCandidate takes one candidate of the automatic search.
 func (s *Server) useAutoCandidate(w http.ResponseWriter, r *http.Request, csrf string) {
 	key := r.PostForm.Get("auto_candidate")
-	s.reviewRevisionStep(w, r, csrf, "/review?id=%d#metadata", func(id int64, rev int, draft map[string]string) (int, error) {
+	s.reviewRevisionStep(w, r, csrf, "/review?id=%d#auto-match-outcome", func(id int64, rev int, draft map[string]string) (int, error) {
 		if err := recordingObservationFields(r, "auto_candidate"); err != nil {
 			return rev, err
 		}
@@ -2204,7 +2216,7 @@ func (s *Server) decideMatch(w http.ResponseWriter, r *http.Request, csrf string
 	action, recording, _ := strings.Cut(r.PostForm.Get("match_decision"), ":")
 	next := "/review?id=%d#auto-match-outcome"
 	if action == "singers" {
-		next = "/review?id=%d&added=singers#metadata"
+		next = "/review?id=%d&added=singers#singers-added"
 	}
 	s.reviewStep(w, r, csrf, next, func(id int64, rev int, draft map[string]string) error {
 		if err := recordingObservationFields(r, "match_decision"); err != nil {
@@ -2491,6 +2503,9 @@ func (s *Server) reviewRevisionStep(w http.ResponseWriter, r *http.Request, csrf
 			}
 			if recordingObservationRequest(r.URL.Path) || recordingCandidate(r) {
 				p.Notice = "Recording observation action saved UNAPPROVED. No identity, metadata, files or queue changed. Other form choices remain unsaved below."
+			}
+			if recordingCandidate(r) {
+				p.Notice = "Your MusicBrainz choice is saved. Nothing is approved, and no value, file or queue changed. Other text that you entered on this page is not saved yet."
 			}
 			if r.URL.Path == "/review/recordings/artists" || r.URL.Path == "/review/artists/resolve" {
 				p.Notice = "Artist decision saved UNAPPROVED. Review the exact saved proposal and current order before separate final approval. Other pending inputs remain unsaved."
@@ -3058,6 +3073,31 @@ func (s *Server) releaseOutputs(w http.ResponseWriter, r *http.Request, csrf str
 		return
 	}
 	http.Redirect(w, r, jobURLWithNotice(n, "Ownership released. The files remain in place."), http.StatusSeeOther)
+}
+
+func (p Page) CanLink() bool { return p.Job.CanLinkSource() == nil }
+
+func (s *Server) linkChoosePage(w http.ResponseWriter, r *http.Request, csrf string) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	n, idErr := id(r)
+	at, atErr := jobsCursor(query)
+	filter, textErr := jobFilter(url.Values{"q": query["q"]})
+	if err = cmp.Or(err, idErr, atErr, textErr); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	p := Page{Title: "Find a published song", CSRF: csrf, JobCursor: at, JobFilter: filter}
+	if p.Job, err = s.store.Get(n); err != nil {
+		jobReadError(w, r, err)
+		return
+	}
+	if err = p.Job.CanLinkSource(); err != nil {
+		p.Blocked = humanize(err.Error())
+	} else if p.LinkTargets, err = s.store.LinkTargets(r.Context(), p.Job, filter.Text, at); err != nil {
+		http.Error(w, "Cannot read the published songs.", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, p, http.StatusOK, "")
 }
 
 // linkView compares a reviewed track with a published track and observes the

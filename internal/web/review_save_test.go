@@ -37,7 +37,7 @@ func TestSavePrimaryReviewForm(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("save: %d %s", w.Code, w.Body.String())
 	}
-	for _, text := range []string{"Primary fields and any submitted identity note saved unapproved", "Review &lt;note&gt;", "Pending &lt;identifier&gt;", "Pending &lt;identity&gt;", "COMPOSER", "uncertain"} {
+	for _, text := range []string{"The values and any identity note are saved, not approved.", "Review &lt;note&gt;", "Pending &lt;identifier&gt;", "Pending &lt;identity&gt;", "COMPOSER", "uncertain"} {
 		if !strings.Contains(w.Body.String(), text) {
 			t.Errorf("response lost %q", text)
 		}

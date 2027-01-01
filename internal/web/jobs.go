@@ -22,6 +22,8 @@ type jobRow struct {
 	OutputOverride, MatchState     string
 	Reason                         string // why the song waits, see flow.ReviewReasons
 	MatchDiffers                   string
+	SearchCandidates               []string
+	Choice                         flow.ReviewChoice
 	SavedInitial                   bool
 	Track                          Track
 	HasRelease                     bool
@@ -29,7 +31,7 @@ type jobRow struct {
 	ShowMessage, Instrumental      bool
 	Unverified, MissingOptional    []string
 	Owned                          []string
-	Pending, CapacityHold          bool
+	Pending, CapacityHold, Damaged bool
 	Retry                          *flow.PublicationRetry
 	Review, Skip, ReturnToReview   bool
 	Cancel, CanRetry, Archive      bool
@@ -45,7 +47,7 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 	r := jobRow{
 		ID: j.ID, SavedInitial: j.HasSavedInitialReview(), Revision: j.Revision, Source: j.Source, State: j.State, Message: j.Message, Track: track(j),
 		ShowMessage:  j.State == "failed" || j.State == "held" || j.State == "active" || j.State == "replaced",
-		Instrumental: j.Instrumental != nil, Pending: j.Pending != nil, CapacityHold: j.CapacityHold,
+		Instrumental: j.Instrumental != nil, Pending: j.Pending != nil, CapacityHold: j.CapacityHold, Damaged: j.Damaged,
 		Review: j.State == "review", Skip: (j.State == "review" || j.State == "failed") && j.Pending == nil,
 		ReturnToReview: j.State == "skipped", Cancel: j.State == "queued" && j.Pending == nil,
 		CanRetry: (j.Approved != nil || j.SkippedSourceHash != "") && (j.State == "failed" || j.State == "held"),
@@ -54,16 +56,19 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 		Rebuild:           j.State == "published", InstrumentalAction: j.State == "published" && j.Pending == nil,
 		Lyrics:       j.State == "published" && j.Pending == nil && j.Instrumental == nil,
 		CorrectTrack: j.CanCorrectTrack() == nil, Verifiable: j.Verifiable(), Refreshable: j.Refreshable() || j.PublishedCoverArtRefreshable(), LyricPolicy: j.LyricPolicyConflict() != "",
-		TimedLyrics: j.TimedLyricsPossible(),
+		TimedLyrics: j.TimedLyricsPossible(), SearchCandidates: j.SearchCandidates,
+	}
+	if j.State == "review" {
+		r.Choice = j.ReviewChoice()
 	}
 	if r.Review {
 		r.Message = j.ReviewMessage(true)
 		r.ShowMessage = r.Message != ""
 	}
-	if j.CapacityHold && j.Source == "" {
+	if (j.CapacityHold || j.Damaged) && j.Source == "" {
 		r.Track.Title = fmt.Sprintf("Saved job %d", j.ID)
 	}
-	if j.CapacityHold {
+	if j.CapacityHold || j.Damaged {
 		// The saved job can still be active or queued. Do not offer ordinary
 		// held-job actions against this display-only state.
 		r.Review, r.Skip, r.ReturnToReview, r.Cancel = false, false, false, false
@@ -133,7 +138,7 @@ func (r jobRow) actions() (list []string) {
 		{"capacity-hold", r.CapacityHold}, {"lyric-policy", r.LyricPolicy}, {"outputs", r.CheckOutputs}, {"retry", r.CanRetry}, {"archive", r.Archive},
 		{"select-batch", r.Review && r.SavedInitial}, {"review", r.Review}, {"return", r.ReturnToReview}, {"cancel", r.Cancel},
 		{"timed-lyrics", r.TimedLyrics}, {"lyrics", r.Lyrics && !r.TimedLyrics}, {"metadata", r.EditFieldPolicies}, {"correct", r.CorrectTrack},
-		{"refresh", r.Refreshable}, {"identifiers", r.Verifiable}, {"instrumental", r.InstrumentalAction}, {"history", true}, {"rebuild", r.Rebuild}, {"skip", r.Skip},
+		{"refresh", r.Refreshable}, {"identifiers", r.Verifiable}, {"instrumental", r.InstrumentalAction}, {"history", !r.Damaged}, {"rebuild", r.Rebuild}, {"skip", r.Skip},
 	} {
 		if a.ok {
 			list = append(list, a.name)
@@ -197,24 +202,41 @@ func (r jobRow) Why() string {
 			return "In your library. Timed lyrics are possible: the approved text has time codes, but it was published as plain text."
 		}
 		return "In your library."
+	case "failed":
+		if !r.CanRetry && !r.Pending {
+			return "It has no saved approval to use again. Retry all failed songs sends it back to review."
+		}
 	case "skipped":
 		return "Left out until you return it to review or its source file changes."
 	case "review":
 		switch {
 		case r.Reason == flow.ReasonDiffers:
 			return "The match differs from the file. Compare the values before you approve."
-		case r.Reason == flow.ReasonReady && r.MatchState == "kept":
-			return "An earlier match agrees with the file. No new search has replaced it yet. It waits for your approval."
-		case r.Reason == flow.ReasonReady:
-			return "The match agrees with the file. It waits for your approval."
 		case r.Reason == flow.ReasonStopped:
 			return "The search stopped without an answer. Check the source or provider first, then search again."
 		case r.Reason == flow.ReasonBatch:
 			return "Its review is saved for the batch selection."
+		case r.MatchState == "refused":
+			return "You refused the match."
 		case r.MatchState == "changed":
 			return "The match is for earlier file content. Automatic matching is off."
-		case r.MatchState == "exhausted":
-			return "The search found no match. Match it by hand."
+		}
+		agrees := ""
+		switch {
+		case r.Reason == flow.ReasonReady && r.MatchState == "kept":
+			agrees = "An earlier match agrees with the file. No new search has replaced it yet."
+		case r.Reason == flow.ReasonReady:
+			agrees = "The match agrees with the file."
+		}
+		switch state, headline := r.candidates().headline(); {
+		case state == "chosen":
+			return headline
+		case state == "choose":
+			return strings.TrimSpace(agrees + " " + headline)
+		case state == "none":
+			return headline + ". Match it by hand."
+		case agrees != "":
+			return agrees + " It waits for your approval."
 		case r.ShowMessage: // the saved message says what to check
 			return ""
 		}
