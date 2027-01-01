@@ -202,4 +202,4 @@ The pages use a plain word where the exact term above does not help the reader. 
 | Metadata source priority | Which source wins |
 | Integration, provider | Service, in Settings |
 
-The panels of the services in Review still use some of the exact terms. The consent texts of automatic approval also do, because the policy record saves them word for word.
+The panels of the services in Review still use some of the exact terms. The consent texts of automatic approval use the words on the page. The policy record saves the text that a person confirmed, so an earlier confirmation keeps its earlier words.

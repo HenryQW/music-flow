@@ -29,9 +29,9 @@ CREATE TABLE IF NOT EXISTS automation_policy_changes(id INTEGER PRIMARY KEY, rev
 
 // AutomationDryRunConsent is the exact text the administrator confirms before
 // a dry-run starts. History of each change keeps the text that was confirmed.
-const AutomationDryRunConsent = "Evaluate each Review job against the automatic-intake rules. Music Flow can send MusicBrainz and Lidarr queue requests. It uses saved AcoustID results or sends an audio fingerprint and duration to AcoustID for an eligible source. It records the evaluation without approving, queueing or publishing tracks."
+const AutomationDryRunConsent = "Check each song in Review with the rules of automatic approval. The app can send requests to MusicBrainz, and it can ask Lidarr for its download queue. For a song that the rules allow, it uses the saved AcoustID result, or it sends the audio fingerprint and the length to AcoustID. It saves the result of each check. It approves nothing, queues nothing and publishes nothing."
 
-const AutomationActiveConsent = "Automatically approve and queue eligible tracks using the current completion, catalogue and audio evidence rules. Music Flow can send MusicBrainz and Lidarr queue requests and an audio fingerprint and duration to AcoustID. You can audit and correct decisions later. Quiet files and an empty queue do not prove that another writer has stopped."
+const AutomationActiveConsent = "The app approves songs and puts them in the queue without asking you, when they pass the present rules for a complete import, the match and the audio. The app can send requests to MusicBrainz, ask Lidarr for its download queue, and send the audio fingerprint and the length to AcoustID. You can check and correct each decision later. Files that do not change and an empty queue do not prove that no other program still writes them."
 
 // AutomationPolicy is the saved automation decision. Revision 0 means no
 // decision was ever saved; the mode is then off.
