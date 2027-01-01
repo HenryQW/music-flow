@@ -38,9 +38,6 @@ func TestSavedLookupDisplayPreservesRawEvidence(t *testing.T) {
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), formatted) || strings.Contains(w.Body.String(), "provider <error>") {
 			t.Fatalf("%s omitted safe lookup display: %d", path, w.Code)
 		}
-		if !strings.Contains(w.Body.String(), "This saved lookup or selection message is not verified against the retained candidates.") {
-			t.Fatalf("%s did not qualify the saved lookup message", path)
-		}
 		if path == "/history?id=1" && (!strings.Contains(w.Body.String(), "Original saved lookup message") || !strings.Contains(w.Body.String(), html.EscapeString(old))) {
 			t.Fatal("history lost the exact saved lookup message")
 		}
@@ -92,8 +89,8 @@ func TestSavedSelectionMessageAndLookupFailureKeepTheirContext(t *testing.T) {
 	}
 	for _, path := range []string{"/jobs", "/review?id=1", "/history?id=1"} {
 		w := f.request("GET", path, "", "")
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "This saved lookup or selection message is not verified against the retained candidates.") {
-			t.Errorf("%s omitted the selection attribution warning: %d", path, w.Code)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), j.Message) || strings.Contains(w.Body.String(), "not verified against the retained candidates") {
+			t.Errorf("%s does not show the saved choice in plain words: %d", path, w.Code)
 		}
 		if path == "/review?id=1" && (!strings.Contains(w.Body.String(), "Original saved lookup failure") || !strings.Contains(w.Body.String(), html.EscapeString(failure))) {
 			t.Error("review did not retain the exact saved lookup failure")

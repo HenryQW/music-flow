@@ -40,6 +40,14 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src music-flow:ci \
             bash .github/ci/test-group.sh "$PACKAGE" "$GROUP" "$GROUP_COUNT"
+      - name: Run browser tests with the Chrome of the runner
+        if: matrix.package == 'web'
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --volume "$GITHUB_WORKSPACE:/src:ro" --volume "$RUNNER_TEMP:/out" --workdir /src music-flow:ci \
+            go test -vet=off -c -o /out/web.test ./internal/web
+          cd internal/web
+          MUSIC_FLOW_TEST_BROWSER=/opt/google/chrome/chrome "$RUNNER_TEMP/web.test" -test.run '^TestBrowser' -test.v -test.timeout 5m
       - name: Build production image
         if: matrix.package == 'other'
         run: docker build --platform linux/amd64 --target runtime --tag music-flow:ci-production .

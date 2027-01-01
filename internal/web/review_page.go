@@ -53,13 +53,23 @@ var waitKinds = []waitKind{
 		says("The search was interrupted", "")},
 	{"later", "status-searching", func(p Page) bool { return p.AutoMatch.Status == "retry" }, says("The search will run again by itself", "")},
 	{"waiting", "status-searching", func(p Page) bool { return p.AutoMatch.Waiting }, says("The search waits or runs now", "")},
+	{"failed", "icon-search", func(p Page) bool { return p.HasMatch() && p.AutoMatch.Failed != "" },
+		says("The last search failed", "The earlier match and its warnings stay until a new search succeeds.")},
 	{"chosen", "icon-match", Page.HasChoice, func(p Page) (string, string) { return choiceWords(p.Job.ReviewChoice()) }},
 	{"choose", "icon-match", func(p Page) bool { return p.candidatesAre("choose") }, func(p Page) (string, string) {
 		_, headline := p.candidates().headline()
 		return headline, p.FileLine() + " The app cannot tell which recording it is. Listen, or compare the album."
 	}},
 	{"none", "icon-match", func(p Page) bool { return p.AutoMatch.Status == "exhausted" && len(p.AutoChoices) == 0 }, says(noMatch, "")},
-	{"match", "status-review", Page.HasMatch, says("A match was found, without a warning", "Compare the values, then approve.")},
+	{"value", "icon-edit", func(p Page) bool { return p.HasMatch() && len(p.missing()) > 0 }, func(p Page) (string, string) {
+		return missingWords(p.missing()), "A match was found, without a warning."
+	}},
+	{"match", "status-review", Page.HasMatch, func(p Page) (string, string) {
+		if !p.ReadyToApprove() {
+			return "A match was found, without a warning", "Look at the open points beside Approve first."
+		}
+		return "A match was found, without a warning", "Compare the values, then approve."
+	}},
 	{"batch", "status-queued", Page.SavedForBatch, says("Its review is saved for the batch selection", "")},
 	{"manual", "icon-match", func(Page) bool { return true }, says("This song needs a match or a check by hand", "")},
 }
@@ -89,6 +99,48 @@ func (p Page) Why() wait {
 		w.Chosen = headline + " " + text
 	}
 	return w
+}
+
+// missing names the values that a person must enter.
+func (p Page) missing() (labels []string) {
+	for _, f := range p.Fields {
+		if f.missing() {
+			labels = append(labels, f.Label)
+		}
+	}
+	return labels
+}
+
+func (f Field) missing() bool { return strings.TrimSpace(f.Proposed) == "" }
+
+// missingWords has a copy in app.js, which follows the input.
+func missingWords(labels []string) string {
+	if len(labels) < 2 {
+		return strings.Join(labels, "") + " is missing"
+	}
+	last := len(labels) - 1
+	return strings.Join(labels[:last], ", ") + " and " + labels[last] + " are missing"
+}
+
+// MissingLine names the missing values, or nothing.
+func (p Page) MissingLine() string {
+	if labels := p.missing(); len(labels) > 0 {
+		return missingWords(labels)
+	}
+	return ""
+}
+
+// OthersOpen reports open points that a value does not close.
+func (p Page) OthersOpen() bool {
+	return slices.ContainsFunc(p.OpenPoints(), func(o openPoint) bool { return o.Key == "" })
+}
+
+// FirstMissing is the field that the link beside the missing values opens.
+func (p Page) FirstMissing() Field {
+	if i := slices.IndexFunc(p.Fields, Field.missing); i >= 0 {
+		return p.Fields[i]
+	}
+	return Field{}
 }
 
 func (p Page) undecidedSource() bool { return p.Job.SourceChanged() && !p.Job.Fresh() }
@@ -135,29 +187,14 @@ func (c candidates) headline() (state, headline string) {
 	case c.choice != flow.ReviewChoice{}:
 		headline, _ = choiceWords(c.choice)
 		return "chosen", headline
-	case c.several() && len(c.keys) == 1:
+	case flow.SeveralCandidates(c.keys, c.match) && len(c.keys) == 1:
 		return "choose", "One match is possible. Is it your file?"
-	case c.several():
+	case flow.SeveralCandidates(c.keys, c.match):
 		return "choose", fmt.Sprintf("%d matches are possible. Which one is your file?", len(c.keys))
 	case c.finished:
 		return "none", noMatch
 	}
 	return "", ""
-}
-
-// several reports that a person must choose. Beside a match, one candidate of
-// each service is no question.
-func (c candidates) several() bool {
-	if !c.match {
-		return len(c.keys) > 0
-	}
-	seen := map[string]bool{}
-	return slices.ContainsFunc(c.keys, func(key string) bool {
-		provider, _, _ := strings.Cut(key, ":")
-		again := seen[provider]
-		seen[provider] = true
-		return again
-	})
 }
 
 // choiceWords says what a choice does now and at the approval.
@@ -289,7 +326,11 @@ func (p Page) DateMissing() bool {
 	return p.Job.CanReviewFirstDate() && p.Job.DraftDate == nil && len(p.Job.FirstDateTags()) == 0
 }
 
-type openPoint struct{ Name, Text, Link, Do, After string }
+type openPoint struct {
+	Name, Text, Link, Do, After string
+	Key                         string // the field of a missing value
+	Closed                      bool   // The value is there. The page keeps the point for when a person clears it.
+}
 
 // approvalRefusal says in plain words which damaged record stops an approval.
 func approvalRefusal(err error) string {
@@ -305,13 +346,18 @@ func (p Page) ReadyToApprove() bool { return len(p.OpenPoints()) == 0 }
 
 // OpenPoints lists what is open before the approval. In doubt a point is open. A
 // song with an open point can still be approved, but the page does not lead there.
-func (p Page) OpenPoints() (open []openPoint) {
+func (p Page) OpenPoints() []openPoint {
+	return slices.DeleteFunc(p.ApprovalPoints(), func(o openPoint) bool { return o.Closed })
+}
+
+// ApprovalPoints are the open points, and one closed point for each value that is there.
+func (p Page) ApprovalPoints() (open []openPoint) {
 	const first = " before you approve."
 	const match = "#auto-match-outcome"
 	j, m := p.Job, p.AutoMatch
 	add := func(holds bool, name, text, link, do, after string) {
 		if holds {
-			open = append(open, openPoint{name, text, link, do, after})
+			open = append(open, openPoint{Name: name, Text: text, Link: link, Do: do, After: after})
 		}
 	}
 	undecided, other, chosen := p.undecidedSource(), p.OtherIdentity(), p.HasChoice()
@@ -348,7 +394,7 @@ func (p Page) OpenPoints() (open []openPoint) {
 	add(j.ReviewSteps.ChooseITunes, "steps", "The iTunes choice was cleared.", "#lookup", "Choose the iTunes candidate again", first)
 	add(j.ReviewSteps.InspectRelease, "steps", "The release inspection was cleared.", "#recording-search", "Inspect the release again", first)
 	for _, f := range p.Fields {
-		add(strings.TrimSpace(f.Proposed) == "", "missing", f.Label+" is missing.", "#field-"+f.Key, "Enter the value", first)
+		open = append(open, openPoint{Name: "missing", Text: f.Label + " is missing.", Link: "#field-" + f.Key, Do: "Enter the value", After: first, Key: f.Key, Closed: !f.missing()})
 	}
 	add(p.IdentifierConflict(), "identifiers", "The evidence for an identifier conflicts.", "#identifiers", "Decide about it", first)
 	if p.FutureDate != "" {
@@ -428,8 +474,9 @@ func (p Page) ExtraState() string {
 }
 
 const (
-	originFile = "From the file"
-	originHand = "By hand"
+	originFile    = "From the file"
+	originHand    = "By hand"
+	originMissing = "Missing"
 )
 
 func originSign(origin string) string {
@@ -440,6 +487,8 @@ func originSign(origin string) string {
 		return "itunes"
 	case origin == originHand:
 		return "hand"
+	case origin == originMissing:
+		return "none"
 	case strings.Contains(origin, "file"):
 		return "file"
 	}
@@ -453,6 +502,7 @@ type reviewGroup struct {
 
 var reviewGroupNames = map[string][2]string{
 	flow.ReasonReady:   {"matched-title", "Ready to approve"},
+	flow.ReasonValue:   {"missing-value", "Needs a value"},
 	flow.ReasonDiffers: {"match-differs", "Match differs"},
 	flow.ReasonManual:  {"manual-review", "Needs a match or a check by hand"},
 	flow.ReasonStopped: {"interrupted-matches", "Search stopped"},

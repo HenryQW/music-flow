@@ -43,8 +43,11 @@ func TestApproveAndReviewNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Warm the list, then change a cached review before the first approval.
-	if w := f.request("GET", "/review", "", ""); w.Code != 200 {
-		t.Fatal(w.Code)
+	if w := f.request("GET", "/review", "", ""); w.Code != 200 || strings.Contains(w.Body.String(), held.Source) {
+		t.Fatal("Review cannot be read, or lists the song on hold", w.Code)
+	}
+	if list := f.request("GET", "/jobs?state=held", "", "").Body.String(); !strings.Contains(list, held.Source) || !strings.Contains(list, "Review capacity hold</strong>") || strings.Contains(list, "Check and retry") {
+		t.Fatal("the list of held songs names an action that this hold does not have")
 	}
 	skip.State = "review"
 	saveArrivalWebJob(t, f, skip, false)
@@ -106,7 +109,7 @@ func TestReviewNextAfterReadingPendingRelease(t *testing.T) {
 	form.Set("complete", "yes")
 	form.Set("recording_release", "unsaved <release>")
 	w := f.request("POST", "/approve/next", form.Encode(), "")
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "unsaved &lt;release&gt;") || !strings.Contains(w.Body.String(), `href="/review/next?id=1"`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "unsaved &lt;release&gt;") || !strings.Contains(w.Body.String(), `href="/review/next?id=1&amp;group=manual"`) {
 		t.Fatal("missing read-only release input or continuation", w.Code)
 	}
 	j := f.job

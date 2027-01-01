@@ -16,6 +16,7 @@ The longest local test group took 510 seconds, with module download and compile 
 
 To reproduce one group inside the Linux test environment, run `bash .github/ci/test-group.sh flow 1 4` or `bash .github/ci/test-group.sh web 1 1` from the repository root.
 Use `bash .github/ci/test-group.sh other 1 1` for the formatting, static analysis, and other package tests. The workflow builds the production image separately.
+The browser test (`TestBrowser...` in `internal/web`) needs Chrome or Chromium on Linux. Set `MUSIC_FLOW_TEST_BROWSER` to the path of the program and run `go test ./internal/web -run TestBrowser`. Without the variable the test is skipped. The workflow runs it with the Chrome of the runner, so that browser version is not pinned.
 
 ## Numeric iTunes collection discovery
 
@@ -411,7 +412,15 @@ The comparison of titles does not know the meaning of a name. These rare cases a
 - One Roman letter in brackets is a part: `Song (V)` and `Song` give a warning, also when the letter is a name.
 - In two languages, a Chinese name that ends in a number beside another number can give a false warning, such as `张三` and `Someone 5`. The app cannot tell it from `故事二`, where the number is a part. The number of a weekday is no part beside another language: `星期三` and `Wednesday 5AM` give no warning about the part. In one language it counts: `星期三` and `星期五` differ.
 
-Approve publishes the values in the fields. They come from the file and from your edits, never from the match. A warning has two answers beside the match. A third choice, **Go to the next song**, decides nothing: it opens the next older waiting song, and after the oldest one the newest.
+Approve publishes the values in the fields. They come from the file and from your edits, never from the match. A warning has two answers beside the match. A third choice, **Go to the next song**, decides nothing: it opens the next older song of the same group, and after the oldest one the next group.
+
+Overview, Songs and Review use the same groups:
+
+- **Ready to approve**: the match agrees with the file, and no point is open beside Approve.
+- **Needs a value**: as above, but one of the six values is empty. The top of the page names it, with a button to its field. The button has the focus, so Enter opens the field.
+- **Needs a match or a check by hand**: there is no match, you chose a candidate or must choose one, or another point is open.
+
+**Approve and open next** opens the next older song of the same group, then the newest one of the group. When the group is empty, it opens the newest waiting song, and the notice names the next group. A damaged record blocks each approval. It does not change the groups, because Review names it above the list.
 
 - **Add ... to the artist field** adds the singers of the match that the file does not name, each as its own value. It saves the draft and approves nothing. Listen first: the match is no proof that the singer is on this recording. The button is not there for a locked artist field or for a match of other file content.
 - **Refuse this match** says that the match is another recording. The warning goes away in Review and in the list. No field, identifier or file changes, and **Take the refusal back** undoes it. The song is then under **Needs a match or a check by hand**, and automatic intake does not approve it. The refusal belongs to this content of the file. Each refusal stays until you take that one back, also when the matcher finds another recording later; the page lists the other refused recordings below the match, also when no match is saved. The match never writes an identifier. The recording, release and release track identifiers that the track has were in the tags of the file before the match, and they can be the reason why the matcher found this recording. So a refusal keeps them in the saved record, and the page names them. The listening copy gets one only when you choose **Verify and embed** for it under **Identifiers**; **Omit** is the preselected choice. See [Identifier verification](#identifier-verification).
@@ -1987,7 +1996,7 @@ During processing, **Held** is an explicit safety result, not a search for words
 
 External changes cause a hold at startup, scanning, rebuild, metadata refresh or publication checks. There is no continuous output watcher. Stop other writers before using the managed library. Do not change parent directories or staging while the service runs. If a file changes during an atomic exchange, the changed bytes remain in staging and the job stops for review.
 
-For a held track, you can restore the recorded files from your own backup and select Check and retry. Alternatively, select **Check outputs** on the held row. The Outputs page shows each owned file as Unchanged, Changed, Missing or Cannot be retained, with short recorded and current content hashes, and the consequences of retaining. To retain, select **Retain current files**. The form sends back the state shown on the page. The service checks the files again and saves nothing if a file or the track changed after the page loaded. Retaining:
+For a held track, you can restore the recorded files from your own backup and select Check and retry. A song with **Review capacity hold** does not have that action: open the hold to see its cause and what you can do. Alternatively, select **Check outputs** on the held row. The Outputs page shows each owned file as Unchanged, Changed, Missing or Cannot be retained, with short recorded and current content hashes, and the consequences of retaining. To retain, select **Retain current files**. The form sends back the state shown on the page. The service checks the files again and saves nothing if a file or the track changed after the page loaded. Retaining:
 
 - keeps changed files in place and records their current content as the owned version, marked as retained external bytes;
 - removes missing files from the owned set and does not create them again;

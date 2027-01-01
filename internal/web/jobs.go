@@ -24,6 +24,7 @@ type jobRow struct {
 	MatchDiffers                   string
 	SearchCandidates               []string
 	Choice                         flow.ReviewChoice
+	Missing                        []string // the keys of the values that a person must enter
 	SavedInitial                   bool
 	Track                          Track
 	HasRelease                     bool
@@ -59,7 +60,7 @@ func compactJob(j flow.Job, defaultProfile int) jobRow {
 		TimedLyrics: j.TimedLyricsPossible(), SearchCandidates: j.SearchCandidates,
 	}
 	if j.State == "review" {
-		r.Choice = j.ReviewChoice()
+		r.Choice, r.Missing = j.ReviewChoice(), j.MissingValues()
 	}
 	if r.Review {
 		r.Message = j.ReviewMessage(true)
@@ -193,6 +194,10 @@ func (r jobRow) Open() opens {
 		return opens{"Review individually", ""}
 	case r.Reason == flow.ReasonDiffers:
 		return opens{"Check the difference", "auto-match-outcome"}
+	case r.Reason == flow.ReasonValue && len(r.Missing) > 1:
+		return opens{"Enter the values", ""}
+	case r.Reason == flow.ReasonValue:
+		return opens{"Enter the value", ""}
 	case r.Reason == flow.ReasonStopped, r.MatchState == "interrupted":
 		return opens{"Check the stopped search", "auto-match-outcome"}
 	case waits == "chosen":
@@ -203,10 +208,23 @@ func (r jobRow) Open() opens {
 		return opens{"Match by hand", "match"}
 	case r.MatchState == "pending", r.MatchState == "retry":
 		return opens{"View matching progress", ""}
+	case r.pointOpen():
+		return opens{"Check the open point", ""}
 	case r.MatchState == "matched", r.MatchState == "kept", r.MatchState == "changed":
 		return opens{"Review", "auto-match-outcome"}
 	}
 	return opens{"Review", ""}
+}
+
+// agrees reports a match without a difference.
+func (r jobRow) agrees() bool {
+	return (r.MatchState == "matched" || r.MatchState == "kept") && r.Reason != flow.ReasonDiffers
+}
+
+// pointOpen reports that only a point beside Approve keeps the song from ready.
+func (r jobRow) pointOpen() bool {
+	waits, _ := r.candidates().headline()
+	return r.agrees() && r.Reason == flow.ReasonManual && waits == ""
 }
 
 // opens is a link to the page of a song: what to do there, and at which part.
@@ -251,9 +269,9 @@ func (r jobRow) Why() string {
 		}
 		agrees := ""
 		switch {
-		case r.Reason == flow.ReasonReady && r.MatchState == "kept":
+		case r.agrees() && r.MatchState == "kept":
 			agrees = "An earlier match agrees with the file. No new search has replaced it yet."
-		case r.Reason == flow.ReasonReady:
+		case r.agrees():
 			agrees = "The match agrees with the file."
 		}
 		switch state, headline := r.candidates().headline(); {
@@ -263,6 +281,14 @@ func (r jobRow) Why() string {
 			return strings.TrimSpace(agrees + " " + headline)
 		case state == "none":
 			return headline + ". Match it by hand."
+		case r.Reason == flow.ReasonValue && len(r.Missing) > 0:
+			labels := make([]string, len(r.Missing))
+			for i, key := range r.Missing {
+				labels[i] = fieldText[key][0]
+			}
+			return agrees + " " + missingWords(labels) + "."
+		case r.pointOpen():
+			return agrees + " A point is open. Check it before you approve."
 		case agrees != "":
 			return agrees + " It waits for your approval."
 		case r.ShowMessage: // the saved message says what to check

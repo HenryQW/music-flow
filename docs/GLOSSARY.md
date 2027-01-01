@@ -179,7 +179,8 @@ The pages use a plain word where the exact term above does not help the reader. 
 | Track that automatic matching still checks | Searching |
 | Review hold | Needs review |
 | Safety hold, held | On hold |
-| Matched recording awaiting processing approval | Ready to approve |
+| Matched recording awaiting processing approval, without an open point | Ready to approve |
+| The same, but one of the six values is empty | Needs a value |
 | Match warning | Match differs |
 | Interrupted search | Search stopped |
 | Primary metadata fields | The six values, under "What goes into the copy" |

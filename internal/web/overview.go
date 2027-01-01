@@ -79,6 +79,7 @@ func seenWork(p flow.JobsProgress) string {
 // reasonStops are the branches of Review and the reason filter of Songs.
 var reasonStops = map[string]struct{ icon, one, many string }{
 	flow.ReasonReady:   {"status-review", "ready to approve", "ready to approve"},
+	flow.ReasonValue:   {"icon-edit", "needs a value", "need a value"},
 	flow.ReasonDiffers: {"icon-warning", "match differs", "matches differ"},
 	flow.ReasonManual:  {"icon-match", "to match or check by hand", "to match or check by hand"},
 	flow.ReasonStopped: {"icon-search", "search stopped", "searches stopped"},
@@ -330,6 +331,8 @@ func (p Page) SongsTitle() string {
 		return "Songs that can get timed lyrics"
 	case f.Reason == flow.ReasonReady:
 		return "Songs that are ready to approve"
+	case f.Reason == flow.ReasonValue:
+		return "Songs that need a value"
 	case f.Reason == flow.ReasonDiffers:
 		return "Songs with a match that differs from the file"
 	case f.Reason == flow.ReasonManual:
